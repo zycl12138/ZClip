@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "checkpoint": "RC-05",
-  "status": "unverified",
-  "commit": "159590e1e02fad106cb6b06542f1e938e47dbb3f",
+  "status": "pass",
+  "commit": "19084b198cbc0dc8d5fec3aef89389bad4181f7d",
   "depends_on": [
     {
       "checkpoint": "RC-00",
@@ -10,11 +10,18 @@
       "result_sha256": "fc717059e66ad973dc7efe3be71d60b48b3736c48dd2416b751fa71dd81f917a"
     }
   ],
-  "target": {
-    "os_build": "macOS 25.6.0 (pure C++ mock host)",
-    "architecture": "arm64",
-    "environment": "local"
-  },
+  "targets": [
+    {
+      "os_build": "Windows Server 2022 10.0.20348 (GitHub-hosted)",
+      "architecture": "x64",
+      "environment": "github-hosted"
+    },
+    {
+      "os_build": "Windows 11 25H2 10.0.26200 (GitHub-hosted)",
+      "architecture": "arm64",
+      "environment": "github-hosted"
+    }
+  ],
   "cases": [
     {
       "id": "idle-no-deadline",
@@ -57,12 +64,20 @@
       "evidence": ["network-wait-harness.txt"]
     },
     {
-      "id": "windows-idle-60s",
+      "id": "windows-idle-60s-x64",
       "level": "native-system",
       "expected": "无组、无连接 60s 内无周期 select 超时，Stop 与析构及时唤醒",
-      "actual": null,
-      "status": "unverified",
-      "evidence": []
+      "actual": "periodic_select_timeouts=0，periodic_after_stop=0，stop_wake_ms=0，shutdown_wake_ms=1，状态清理干净",
+      "status": "pass",
+      "evidence": ["x64-network-idle.json"]
+    },
+    {
+      "id": "windows-idle-60s-arm64",
+      "level": "native-system",
+      "expected": "ARM64 无组、无连接 60s 内无周期 select 超时，Stop 与析构及时唤醒",
+      "actual": "periodic_select_timeouts=0，periodic_after_stop=0，stop_wake_ms=0，shutdown_wake_ms=0，状态清理干净",
+      "status": "pass",
+      "evidence": ["arm64-network-idle.json"]
     }
   ],
   "commands": [
@@ -70,20 +85,33 @@
       "command": "clang++ -std=c++17 <network_wait_harness.cpp> src/network_wait.cpp && ./harness",
       "exit_code": 0,
       "log": "network-wait-harness.txt"
+    },
+    {
+      "command": "./scripts/check-windows-network-idle.ps1 -Seconds 60 (x64)",
+      "exit_code": 0,
+      "log": "x64-network-idle.json"
+    },
+    {
+      "command": "./scripts/check-windows-network-idle.ps1 -Seconds 60 (arm64)",
+      "exit_code": 0,
+      "log": "arm64-network-idle.json"
     }
   ],
   "details": {
     "scenario": "无组且双窗隐藏 60s",
     "expected_periodic_network_poll_wakeups": 0,
-    "actual_periodic_network_poll_wakeups": null,
-    "shutdown_wakes_waiter": "机制已由唤醒套接字实现；Windows 探针待运行",
+    "actual_periodic_network_poll_wakeups": 0,
+    "shutdown_wakes_waiter": true,
     "implementation": "NetworkService::WaitForEvents 使用唤醒 UDP 套接字、网络套接字与 ComputeNetworkWait 的真实截止时间调用 select；空闲时无超时，Invoke 与析构发送唤醒",
-    "limitations": "本机不能启动 Winsock/OpenSSL 网络线程，60s 空闲与 Stop 唤醒必须由 Windows Actions 原生探针证明"
+    "evidence_sha256": {
+      "x64-network-idle.json": "9cec3ae5f81f14cb5e6652a64ccf96c3fa3420e48258a825abbadaeeb8168261",
+      "arm64-network-idle.json": "459521cefeed4890a5cc868ff92a70725487c4659f71edc76e87022796140846",
+      "network-wait-harness.txt": "37b629d81250c67ed9a090c5e84ac3c726f316f23c7179d26ff5332c63be0e88"
+    }
   },
   "unverified": [
-    "Windows 原生 60s 空闲无周期唤醒",
-    "Windows Stop 与析构唤醒实测",
-    "暂停/恢复后的发现与重连",
+    "暂停后恢复发现的实际网络行为",
+    "真实重试到期与握手截止时间的长时间运行",
     "长期 CPU/内存/句柄稳定性"
   ]
 }
