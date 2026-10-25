@@ -49,7 +49,7 @@ if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') {
 }
 $dirty = (& git -C $workspace status --porcelain) -join "`n"
 if (-not $AllowDirty -and $dirty) {
-  throw '工作区存在未提交改动；候选包必须绑定干净源码。'
+  throw ("工作区存在未提交改动；候选包必须绑定干净源码。`n" + $dirty)
 }
 
 if (-not $SkipChecks) {

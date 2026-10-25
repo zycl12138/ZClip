@@ -92,9 +92,19 @@ jobs:
             Tee-Object -FilePath dist/windows/network-idle-${{ matrix.arch }}.log
       - name: 构建候选 Release ZIP
         run: |
-          ./scripts/build-windows.ps1 -Architecture '${{ matrix.arch }}' -Mode release `
-            -BuildNumber ${{ github.run_number }} -SkipChecks 2>&1 |
-            Tee-Object -FilePath dist/windows/build-${{ matrix.arch }}.log
+          $log = "dist/windows/build-${{ matrix.arch }}.log"
+          New-Item -ItemType Directory -Path (Split-Path $log) -Force | Out-Null
+          "build-start $(Get-Date -Format o)" | Set-Content -Path $log -Encoding UTF8
+          try {
+            ./scripts/build-windows.ps1 -Architecture '${{ matrix.arch }}' -Mode release `
+              -BuildNumber ${{ github.run_number }} -SkipChecks *>> $log
+            if ($LASTEXITCODE -ne 0) { throw "构建脚本退出码：$LASTEXITCODE" }
+          } catch {
+            $_ | Out-String | Add-Content -Path $log -Encoding UTF8
+            Get-Content -Path $log
+            throw
+          }
+          Get-Content -Path $log
       - name: 验证候选包
         run: ./scripts/verify-windows-release.ps1 -Architecture '${{ matrix.arch }}'
       - name: 验证发布校验器拒绝篡改
