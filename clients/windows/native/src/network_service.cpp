@@ -40,6 +40,7 @@
 #include "mdns.h"
 #include "zclip/native/error.h"
 #include "zclip/native/frame_decoder.h"
+#include "zclip/native/network_wait.h"
 #include "zclip/native/platform_util.h"
 
 namespace zclip::native {
@@ -136,14 +137,84 @@ struct NetworkService::Impl {
     if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
       Fail(ErrorCode::kNetwork, "无法初始化 Windows 网络");
     }
+    if (!CreateWakeSockets()) {
+      WSACleanup();
+      Fail(ErrorCode::kNetwork, "无法创建网络唤醒通道");
+    }
     thread = std::thread([this] { Loop(); });
   }
 
-  /// 停止网络线程并释放 Winsock。
+  /// 停止网络线程、唤醒阻塞等待并释放 Winsock。
   ~Impl() {
     stopping.store(true);
+    Wake();
     if (thread.joinable()) thread.join();
+    CloseWakeSockets();
     WSACleanup();
+  }
+
+  /// 创建仅用于唤醒网络线程的本机 UDP 套接字对。
+  bool CreateWakeSockets() {
+    SOCKET reader = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (reader == INVALID_SOCKET) return false;
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = 0;
+    if (bind(reader, reinterpret_cast<const sockaddr*>(&address),
+             sizeof(address)) != 0) {
+      CloseSocket(reader);
+      return false;
+    }
+    int length = sizeof(address);
+    if (getsockname(reader, reinterpret_cast<sockaddr*>(&address), &length) != 0) {
+      CloseSocket(reader);
+      return false;
+    }
+    SOCKET writer = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (writer == INVALID_SOCKET) {
+      CloseSocket(reader);
+      return false;
+    }
+    if (connect(writer, reinterpret_cast<const sockaddr*>(&address),
+                length) != 0 ||
+        !SetNonBlocking(reader) || !SetNonBlocking(writer)) {
+      CloseSocket(reader);
+      CloseSocket(writer);
+      return false;
+    }
+    wake_read = reader;
+    wake_write = writer;
+    return true;
+  }
+
+  /// 释放唤醒套接字。
+  void CloseWakeSockets() {
+    CloseSocket(wake_read);
+    CloseSocket(wake_write);
+  }
+
+  /// 向阻塞的网络等待发送一个可取消唤醒信号。
+  void Wake() {
+    if (wake_write == INVALID_SOCKET) return;
+    const char signal = 1;
+    send(wake_write, &signal, 1, 0);
+  }
+
+  /// 清空唤醒信号，计数实际唤醒次数。
+  void DrainWake() {
+    if (wake_read == INVALID_SOCKET) return;
+    std::array<char, 128> buffer{};
+    while (true) {
+      const int received =
+          recv(wake_read, buffer.data(), static_cast<int>(buffer.size()), 0);
+      if (received > 0) {
+        wake_signals.fetch_add(static_cast<std::uint64_t>(received));
+        continue;
+      }
+      if (received < 0 && WSAGetLastError() == WSAEWOULDBLOCK) break;
+      break;
+    }
   }
 
   /// 会话连接阶段。
@@ -211,23 +282,19 @@ struct NetworkService::Impl {
         }
       });
     }
+    Wake();
     return future.get();
   }
 
-  /// 串行事件循环。
+  /// 串行事件循环；没有网络活动时阻塞在唤醒套接字上。
   void Loop() {
     while (!stopping.load()) {
-      std::deque<std::function<void()>> pending;
-      {
-        std::lock_guard<std::mutex> lock(task_mutex);
-        pending.swap(tasks);
-      }
-      for (auto& task : pending) {
-        try {
-          task();
-        } catch (...) {
-          // 任务异常已经写入 promise，循环继续处理后续任务。
-        }
+      ProcessTasks();
+      if (stopping.load()) break;
+      try {
+        WaitForEvents();
+      } catch (const std::exception&) {
+        emit({{"type", "error"}, {"message", "局域网等待失败，稍后恢复"}});
       }
       if (stopping.load()) break;
       try {
@@ -235,9 +302,97 @@ struct NetworkService::Impl {
       } catch (const std::exception&) {
         emit({{"type", "error"}, {"message", "局域网处理暂时不可用，稍后恢复"}});
       }
-      std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     Cleanup();
+  }
+
+  /// 执行已投递命令；任务异常已写入 promise。
+  void ProcessTasks() {
+    std::deque<std::function<void()>> pending;
+    {
+      std::lock_guard<std::mutex> lock(task_mutex);
+      pending.swap(tasks);
+    }
+    for (auto& task : pending) {
+      try {
+        task();
+      } catch (...) {
+      }
+    }
+  }
+
+  /// 使用唤醒套接字、网络套接字和最近截止时间等待事件。
+  void WaitForEvents() {
+    const std::int64_t now = MonotonicMillis();
+    NetworkWaitInputs inputs;
+    inputs.discover = discover;
+    inputs.has_listener = listener != INVALID_SOCKET;
+    inputs.mdns_sockets = mdns_sockets.size();
+    inputs.sessions = sessions.size();
+    inputs.retries = retries.size();
+    inputs.last_query = last_query;
+    inputs.last_announce = last_announce;
+    inputs.last_purge = last_purge;
+    for (const auto& retry : retries) inputs.deadlines.push_back(retry.due);
+    for (const auto& item : sessions) {
+      if (item.second && item.second->state != State::kReady &&
+          item.second->handshake_deadline > 0) {
+        inputs.deadlines.push_back(item.second->handshake_deadline);
+      }
+    }
+    const NetworkWaitDecision decision = ComputeNetworkWait(inputs, now);
+    if (!decision.active) idle_waits.fetch_add(1);
+
+    fd_set readable;
+    fd_set writable;
+    fd_set exceptional;
+    FD_ZERO(&readable);
+    FD_ZERO(&writable);
+    FD_ZERO(&exceptional);
+    if (wake_read != INVALID_SOCKET) FD_SET(wake_read, &readable);
+    if (decision.active) {
+      if (listener != INVALID_SOCKET) FD_SET(listener, &readable);
+      for (const int mdns_socket : mdns_sockets) {
+        FD_SET(static_cast<SOCKET>(mdns_socket), &readable);
+      }
+      for (const auto& item : sessions) {
+        if (!item.second) continue;
+        Conn& session = *item.second;
+        FD_SET(session.socket, &readable);
+        FD_SET(session.socket, &exceptional);
+        if (session.state == State::kConnecting ||
+            session.state == State::kHandshaking ||
+            (session.state == State::kReady && !session.send_queue.empty())) {
+          FD_SET(session.socket, &writable);
+        }
+      }
+    }
+
+    timeval timeout{};
+    timeval* timeout_pointer = nullptr;
+    if (decision.deadline.has_value()) {
+      const std::int64_t delay = std::max<std::int64_t>(0, *decision.deadline - now);
+      timeout.tv_sec = static_cast<long>(delay / 1000);
+      timeout.tv_usec = static_cast<long>((delay % 1000) * 1000);
+      timeout_pointer = &timeout;
+    }
+    const int ready = select(0, &readable, &writable, &exceptional,
+                             timeout_pointer);
+    if (ready == SOCKET_ERROR) {
+      const int error = WSAGetLastError();
+      if (stopping.load() || error == WSAEINTR) return;
+      emit({{"type", "error"}, {"message", "局域网等待失败，稍后恢复"}});
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      return;
+    }
+    if (ready == 0) {
+      select_timeouts.fetch_add(1);
+      return;
+    }
+    socket_events.fetch_add(1);
+    if (wake_read != INVALID_SOCKET && FD_ISSET(wake_read, &readable)) {
+      DrainWake();
+    }
   }
 
   /// 每轮检查发现、监听、会话与重试。
@@ -264,7 +419,7 @@ struct NetworkService::Impl {
       auto& session = sessions[id];
       if (session) ProcessConn(*session);
     }
-    ProcessRetries(now);
+    ProcessRetries(monotonic);
     if (monotonic - last_purge >= 1000) {
       FlushCandidates(true);
       last_purge = monotonic;
@@ -1129,7 +1284,8 @@ struct NetworkService::Impl {
     own_name = next_name.empty() ? "Windows" : next_name;
     group_id = OptionalString(configuration, "groupId");
     enabled = configuration.value("enabled", false);
-    discover = configuration.value("discover", false);
+    // 暂停时停止发现和周期公告；恢复后再重新发布。
+    discover = configuration.value("discover", false) && enabled;
     pair_until = configuration.value("pairUntil", static_cast<std::int64_t>(0));
     pairing_allowed = pair_until > WallClockMillis();
     blocked_candidates = security_blocked;
@@ -1188,6 +1344,8 @@ struct NetworkService::Impl {
 
   /// 释放监听、发现、会话和上下文。
   void Cleanup() {
+    discover = false;
+    enabled = false;
     StopMdns();
     StopListener();
     std::vector<std::string> ids;
@@ -1206,6 +1364,12 @@ struct NetworkService::Impl {
   std::thread thread;
   std::mutex task_mutex;
   std::deque<std::function<void()>> tasks;
+  SOCKET wake_read = INVALID_SOCKET;
+  SOCKET wake_write = INVALID_SOCKET;
+  std::atomic<std::uint64_t> select_timeouts{0};
+  std::atomic<std::uint64_t> wake_signals{0};
+  std::atomic<std::uint64_t> socket_events{0};
+  std::atomic<std::uint64_t> idle_waits{0};
 
   Json config = Json::object();
   bool discover = false;
@@ -1325,6 +1489,23 @@ void NetworkService::Disconnect(const std::string& connection_id) {
 void NetworkService::Stop() {
   if (impl_->stopping.load()) return;
   impl_->Invoke([this]() { impl_->Cleanup(); });
+}
+
+Json NetworkService::Statistics() {
+  return impl_->Invoke([this]() {
+    return Json{
+        {"select_timeouts", impl_->select_timeouts.load()},
+        {"wake_signals", impl_->wake_signals.load()},
+        {"socket_events", impl_->socket_events.load()},
+        {"idle_waits", impl_->idle_waits.load()},
+        {"discover", impl_->discover},
+        {"enabled", impl_->enabled},
+        {"listener", impl_->listener != INVALID_SOCKET},
+        {"mdns_sockets", impl_->mdns_sockets.size()},
+        {"sessions", impl_->sessions.size()},
+        {"retries", impl_->retries.size()},
+    };
+  });
 }
 
 }  // namespace zclip::native

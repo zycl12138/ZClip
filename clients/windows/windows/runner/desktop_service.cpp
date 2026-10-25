@@ -20,6 +20,8 @@
 #include "zclip/native/copy_feedback_state.h"
 #include "zclip/native/error.h"
 #include "zclip/native/floating_state.h"
+#include "zclip/native/liquid_shell.h"
+#include "zclip/native/translucency_preview.h"
 #include "zclip/native/platform_util.h"
 
 namespace {
@@ -33,6 +35,7 @@ using zclip::native::Rect;
 constexpr wchar_t kMainClass[] = L"ZClipMainWindow";
 constexpr wchar_t kFloatingClass[] = L"ZClipFloatingWindow";
 constexpr wchar_t kBarClass[] = L"ZClipChromeBar";
+constexpr wchar_t kBackdropClass[] = L"ZClipBackdropLayer";
 constexpr UINT kTrayId = 1;
 constexpr UINT kTrayMessage = WM_APP + 0x101;
 constexpr UINT kOutsideClickMessage = WM_APP + 0x102;
@@ -196,6 +199,34 @@ void ApplyRoundedRegion(HWND window) {
   if (region != nullptr) SetWindowRgn(window, region, TRUE);
 }
 
+/// 应用贴边水滴外壳区域；只裁剪外轮廓，不改变正文和按钮布局。
+void ApplyShellRegion(HWND window, Edge edge, double amount) {
+  if (window == nullptr) return;
+  if (IsZoomed(window) || IsIconic(window)) {
+    SetWindowRgn(window, nullptr, TRUE);
+    return;
+  }
+  RECT client{};
+  GetClientRect(window, &client);
+  if (client.right <= 0 || client.bottom <= 0) return;
+  const auto outline = zclip::native::ShellOutline(
+      ToDip(window, client.right), ToDip(window, client.bottom), edge, amount);
+  if (outline.size() < 3) {
+    ApplyRoundedRegion(window);
+    return;
+  }
+  const UINT dpi = DpiOf(window);
+  std::vector<POINT> points;
+  points.reserve(outline.size());
+  for (const auto& point : outline) {
+    points.push_back(POINT{MulDiv(static_cast<int>(std::lround(point.x)), dpi, 96),
+                           MulDiv(static_cast<int>(std::lround(point.y)), dpi, 96)});
+  }
+  HRGN region = CreatePolygonRgn(points.data(), static_cast<int>(points.size()),
+                                 WINDING);
+  if (region != nullptr) SetWindowRgn(window, region, TRUE);
+}
+
 /// 设置公开 DWM 系统材质；不支持时返回 false。
 bool SetBackdrop(HWND window, int type, bool dark) {
   const int dark_mode = dark ? 1 : 0;
@@ -253,6 +284,99 @@ void ShowSystemMenu(HWND window, int x, int y) {
       nullptr);
   if (command != 0) PostMessageW(window, WM_SYSCOMMAND, command, 0);
 }
+
+/// 承载主题色半透明遮罩的公开分层子窗口，不接收输入。
+class BackdropLayer {
+ public:
+  /// 绑定宿主窗口。
+  explicit BackdropLayer(HWND parent) : parent_(parent) {}
+
+  /// 释放遮罩窗口。
+  ~BackdropLayer() {
+    if (hwnd_ != nullptr) DestroyWindow(hwnd_);
+  }
+
+  /// 创建分层子窗口并置于兄弟窗口底部。
+  bool Create(HINSTANCE instance) {
+    hwnd_ = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_NOACTIVATE, kBackdropClass, L"",
+        WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, parent_, nullptr, instance, this);
+    if (hwnd_ == nullptr) return false;
+    if (!SetLayeredWindowAttributes(hwnd_, 0, alpha_, LWA_ALPHA)) {
+      DestroyWindow(hwnd_);
+      hwnd_ = nullptr;
+      return false;
+    }
+    Position();
+    return true;
+  }
+
+  /// 返回原生句柄。
+  HWND hwnd() const { return hwnd_; }
+
+  /// 更新主题遮罩颜色与背景 alpha。
+  void Apply(COLORREF color, int alpha) {
+    color_ = color;
+    alpha_ = std::max(0, std::min(255, alpha));
+    if (hwnd_ != nullptr) {
+      SetLayeredWindowAttributes(hwnd_, 0, static_cast<BYTE>(alpha_), LWA_ALPHA);
+      InvalidateRect(hwnd_, nullptr, TRUE);
+    }
+  }
+
+  /// 覆盖宿主客户区并保持在子窗口底部。
+  void Position() {
+    if (hwnd_ == nullptr || parent_ == nullptr) return;
+    RECT client{};
+    GetClientRect(parent_, &client);
+    SetWindowPos(hwnd_, HWND_BOTTOM, 0, 0, client.right, client.bottom,
+                 SWP_NOACTIVATE);
+  }
+
+  /// 显示或隐藏遮罩，不创建透明命中区域。
+  void Show(bool visible) {
+    if (hwnd_ != nullptr) ShowWindow(hwnd_, visible ? SW_SHOWNA : SW_HIDE);
+  }
+
+  /// 静态窗口过程。
+  static LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wparam,
+                                  LPARAM lparam) {
+    BackdropLayer* layer = reinterpret_cast<BackdropLayer*>(
+        GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (message == WM_NCCREATE) {
+      auto* create = reinterpret_cast<CREATESTRUCTW*>(lparam);
+      layer = static_cast<BackdropLayer*>(create->lpCreateParams);
+      SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(layer));
+      layer->hwnd_ = window;
+    }
+    if (layer == nullptr) return DefWindowProcW(window, message, wparam, lparam);
+    switch (message) {
+      case WM_NCHITTEST:
+        return HTTRANSPARENT;
+      case WM_ERASEBKGND:
+        return 1;
+      case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        HDC dc = BeginPaint(window, &paint);
+        RECT client{};
+        GetClientRect(window, &client);
+        HBRUSH brush = CreateSolidBrush(layer->color_);
+        FillRect(dc, &client, brush);
+        DeleteObject(brush);
+        EndPaint(window, &paint);
+        return 0;
+      }
+      default:
+        return DefWindowProcW(window, message, wparam, lparam);
+    }
+  }
+
+ private:
+  HWND parent_ = nullptr;
+  HWND hwnd_ = nullptr;
+  COLORREF color_ = RGB(245, 245, 247);
+  int alpha_ = 255;
+};
 
 /// 原生顶部栏控件。
 class ChromeBar {
@@ -568,6 +692,17 @@ struct DesktopService::Impl {
         GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
       return false;
     }
+    WNDCLASSEXW backdrop_class{sizeof(backdrop_class)};
+    backdrop_class.style = CS_HREDRAW | CS_VREDRAW;
+    backdrop_class.cbSize = sizeof(backdrop_class);
+    backdrop_class.lpfnWndProc = &BackdropLayer::WndProc;
+    backdrop_class.hInstance = instance;
+    backdrop_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    backdrop_class.lpszClassName = kBackdropClass;
+    if (RegisterClassExW(&backdrop_class) == 0 &&
+        GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+      return false;
+    }
     supports_backdrop = SupportsSystemBackdrop();
     CreateMainWindow();
     CreateFloatingWindow();
@@ -593,6 +728,13 @@ struct DesktopService::Impl {
             WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
         x, y, width, height, nullptr, nullptr, instance, this);
     if (main == nullptr) return;
+    main_backdrop = std::make_unique<BackdropLayer>(main);
+    if (!main_backdrop->Create(instance)) {
+      main_backdrop.reset();
+      DestroyWindow(main);
+      main = nullptr;
+      return;
+    }
     main_bar = std::make_unique<ChromeBar>(main, false);
     if (!main_bar->Create(instance)) {
       main_bar.reset();
@@ -620,6 +762,13 @@ struct DesktopService::Impl {
         WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, x, y, width,
         height, nullptr, nullptr, instance, this);
     if (floating == nullptr) return;
+    floating_backdrop = std::make_unique<BackdropLayer>(floating);
+    if (!floating_backdrop->Create(instance)) {
+      floating_backdrop.reset();
+      DestroyWindow(floating);
+      floating = nullptr;
+      return;
+    }
     floating_bar = std::make_unique<ChromeBar>(floating, true);
     if (!floating_bar->Create(instance)) {
       floating_bar.reset();
@@ -681,6 +830,10 @@ struct DesktopService::Impl {
     const int width = client.right;
     const int height = client.bottom;
     if (window == main) {
+      if (main_backdrop) {
+        main_backdrop->Position();
+        main_backdrop->Show(true);
+      }
       const bool maximized = IsZoomed(window) != 0;
       if (main_bar) {
         main_bar->SetMaximized(maximized);
@@ -697,7 +850,12 @@ struct DesktopService::Impl {
       if (collapsed) {
         if (floating_view) ShowWindow(floating_view, SW_HIDE);
         if (floating_bar && floating_bar->hwnd()) ShowWindow(floating_bar->hwnd(), SW_HIDE);
+        if (floating_backdrop) floating_backdrop->Show(false);
         return;
+      }
+      if (floating_backdrop) {
+        floating_backdrop->Position();
+        floating_backdrop->Show(true);
       }
       if (floating_bar) {
         floating_bar->Layout();
@@ -713,7 +871,11 @@ struct DesktopService::Impl {
         ShowWindow(floating_view, SW_SHOW);
       }
     }
-    ApplyRoundedRegion(window);
+    if (window == floating && shell_animating) {
+      ApplyShellRegion(window, shell_edge, shell_amount);
+    } else {
+      ApplyRoundedRegion(window);
+    }
   }
 
   /// 物理窗口矩形转 DIP。
@@ -766,6 +928,7 @@ struct DesktopService::Impl {
       CloseFloatingWindow();
       return;
     }
+    CancelAnimation();
     if (collapsed) ExpandFloating();
     floating_state.Reveal(zclip::native::MonotonicMillis());
     copy_feedback.Invalidate();
@@ -862,6 +1025,7 @@ struct DesktopService::Impl {
   /// 拖动结束后按 24/36 DIP 规则吸附并自动固定。
   void FinishMove() {
     if (floating == nullptr || collapsed) return;
+    CancelAnimation();
     Rect frame = ClampFloating(FrameDip(floating));
     const Rect work = FloatingWork();
     Edge candidate = Edge::kNone;
@@ -902,16 +1066,18 @@ struct DesktopService::Impl {
     Attach(candidate, frame, true);
   }
 
-  /// 贴齐边缘并播放短位置动画。
+  /// 贴齐边缘并播放位置、水滴外壳与回弹动画。
   void Attach(Edge candidate, Rect frame, bool animate) {
     const Rect work = FloatingWork();
     const Rect target = zclip::native::geometry::Aligned(frame, work, candidate);
     edge = candidate;
     expanded_frame = target;
     if (!animate || reduce_motion) {
+      CancelAnimation();
       SetFloatingFrame(target);
       floating_state.Reset();
       UpdateTracking();
+      if (reduce_motion) StartReducedMotionFade();
       return;
     }
     CancelAnimation();
@@ -919,39 +1085,86 @@ struct DesktopService::Impl {
     animation_to = target;
     animation_start = zclip::native::MonotonicMillis();
     floating_state.BeginSnap();
+    position_animating = true;
+    shell_animating = true;
+    shell_edge = candidate;
+    shell_amount = 0;
+    ApplyShellRegion(floating, shell_edge, 0);
     SetTimer(floating, kAnimationTimer, 16, nullptr);
   }
 
-  /// 推进 140ms 贴齐动画。
+  /// 减少动态效果时只让背景遮罩短淡入，不形变外壳或正文。
+  void StartReducedMotionFade() {
+    if (floating == nullptr || !material_active) return;
+    fade_animating = true;
+    fade_start = zclip::native::MonotonicMillis();
+    backdrop_opacity = zclip::native::ShellFade(0);
+    ApplyBackdropTheme();
+    SetTimer(floating, kAnimationTimer, 16, nullptr);
+  }
+
+  /// 推进 140ms 贴齐、260ms 外壳回弹以及减少动态效果时的短淡入。
   void Animate() {
     if (floating == nullptr) return;
-    const std::int64_t elapsed = zclip::native::MonotonicMillis() - animation_start;
-    const double progress =
-        std::min(1.0, std::max(0.0, static_cast<double>(elapsed) / 140.0));
-    const double eased = 1.0 - std::pow(1.0 - progress, 3.0);
-    Rect frame = animation_from;
-    frame.x = animation_from.x + (animation_to.x - animation_from.x) * eased;
-    frame.y = animation_from.y + (animation_to.y - animation_from.y) * eased;
-    frame.width = animation_to.width;
-    frame.height = animation_to.height;
-    adjusting = true;
-    RECT physical = ToPhysical(floating, frame);
-    SetWindowPos(floating, HWND_TOPMOST, physical.left, physical.top,
-                 physical.right - physical.left, physical.bottom - physical.top,
-                 SWP_NOACTIVATE);
-    adjusting = false;
-    if (progress >= 1.0 && elapsed >= 260) {
+    const std::int64_t now = zclip::native::MonotonicMillis();
+    if (position_animating) {
+      const std::int64_t elapsed = now - animation_start;
+      const double progress =
+          std::min(1.0, std::max(0.0, static_cast<double>(elapsed) / 140.0));
+      const double eased = 1.0 - std::pow(1.0 - progress, 3.0);
+      Rect frame = animation_from;
+      frame.x = animation_from.x + (animation_to.x - animation_from.x) * eased;
+      frame.y = animation_from.y + (animation_to.y - animation_from.y) * eased;
+      frame.width = animation_to.width;
+      frame.height = animation_to.height;
+      adjusting = true;
+      RECT physical = ToPhysical(floating, frame);
+      SetWindowPos(floating, HWND_TOPMOST, physical.left, physical.top,
+                   physical.right - physical.left, physical.bottom - physical.top,
+                   SWP_NOACTIVATE);
+      adjusting = false;
+      if (shell_animating) {
+        shell_amount = zclip::native::ShellAmount(elapsed);
+        ApplyShellRegion(floating, shell_edge, shell_amount);
+      }
+      if (elapsed >= 260) {
+        position_animating = false;
+        shell_animating = false;
+        shell_amount = 0;
+        expanded_frame = animation_to;
+        ApplyRoundedRegion(floating);
+        floating_state.Reset();
+        Layout(floating);
+        UpdateTracking();
+      }
+    }
+    if (fade_animating) {
+      const std::int64_t elapsed = now - fade_start;
+      backdrop_opacity = zclip::native::ShellFade(elapsed);
+      ApplyBackdropTheme();
+      if (elapsed >= 120) {
+        fade_animating = false;
+        backdrop_opacity = 1.0;
+        ApplyBackdropTheme();
+      }
+    }
+    if (!position_animating && !fade_animating) {
       KillTimer(floating, kAnimationTimer);
-      expanded_frame = animation_to;
-      floating_state.Reset();
-      Layout(floating);
-      UpdateTracking();
     }
   }
 
-  /// 取消未完成动画。
+  /// 取消未完成动画并立即恢复普通圆角和背景不透明度。
   void CancelAnimation() {
     if (floating != nullptr) KillTimer(floating, kAnimationTimer);
+    position_animating = false;
+    shell_animating = false;
+    fade_animating = false;
+    shell_edge = Edge::kNone;
+    shell_amount = 0;
+    const bool faded = backdrop_opacity != 1.0;
+    backdrop_opacity = 1.0;
+    if (floating != nullptr) ApplyRoundedRegion(floating);
+    if (faded) ApplyBackdropTheme();
     floating_state.Reset(collapsed);
     UpdateTracking();
   }
@@ -1049,7 +1262,9 @@ struct DesktopService::Impl {
     const bool edge_changed = next_auto_edge != auto_edge;
     const bool material_changed = next_frosted != frosted || next_dark != dark ||
                                   next_motion != reduce_motion;
-    if (pin_changed || edge_changed || next_motion) CancelAnimation();
+    if (pin_changed || edge_changed || next_motion || material_changed) {
+      CancelAnimation();
+    }
     pinned = next_pinned;
     auto_edge = next_auto_edge;
     reduce_motion = next_motion;
@@ -1075,9 +1290,11 @@ struct DesktopService::Impl {
         SetBackdrop(main, 0, dark);
         SetBackdrop(floating, 0, dark);
       }
-      InvalidateRect(main, nullptr, TRUE);
-      InvalidateRect(floating, nullptr, TRUE);
     }
+    material_active = supports_backdrop && frosted && !reduce_transparency;
+    translucency.SetSaved(saved_main_translucency, saved_floating_translucency,
+                          material_active);
+    ApplyBackdropTheme();
     RefreshBars();
     if (settings.contains("shortcut")) {
       ApplyShortcutIfNeeded(settings["shortcut"]);
@@ -1086,15 +1303,100 @@ struct DesktopService::Impl {
     return CapabilitiesJson();
   }
 
+  /// 当前主题背景色，供分层遮罩与原生回退绘制共用。
+  COLORREF ThemeColor() const {
+    return dark ? RGB(22, 22, 23) : RGB(245, 245, 247);
+  }
+
+  /// 将两个窗口各自生效的通透度写入分层遮罩，并请求重新合成背景。
+  void ApplyBackdropTheme() {
+    const COLORREF color = ThemeColor();
+    if (main_backdrop != nullptr) {
+      int alpha =
+          translucency.BackgroundAlpha(translucency.EffectiveMain());
+      if (material_active) alpha = static_cast<int>(std::lround(alpha * backdrop_opacity));
+      main_backdrop->Apply(color, alpha);
+    }
+    if (floating_backdrop != nullptr) {
+      int alpha =
+          translucency.BackgroundAlpha(translucency.EffectiveFloating());
+      if (material_active) alpha = static_cast<int>(std::lround(alpha * backdrop_opacity));
+      floating_backdrop->Apply(color, alpha);
+    }
+    if (main != nullptr) InvalidateRect(main, nullptr, TRUE);
+    if (floating != nullptr) InvalidateRect(floating, nullptr, TRUE);
+  }
+
+  /// 应用一帧预览；会话结束后迟到的帧会被拒绝并返回错误。
+  Json AppearancePreview(const Json& args) {
+    const std::string session =
+        zclip::native::OptionalString(args, "sessionId");
+    if (session.empty()) {
+      throw zclip::native::NativeError(zclip::native::ErrorCode::kInvalid,
+                                       "缺少背景预览会话");
+    }
+    const std::optional<int> main_value =
+        ReadTranslucency(args, "mainWindowTranslucency");
+    const std::optional<int> floating_value =
+        ReadTranslucency(args, "floatingWindowTranslucency");
+    if (!main_value.has_value() && !floating_value.has_value()) {
+      throw zclip::native::NativeError(zclip::native::ErrorCode::kInvalid,
+                                       "背景预览缺少通透度数值");
+    }
+    if (!translucency.Preview(session, main_value, floating_value)) {
+      throw zclip::native::NativeError(zclip::native::ErrorCode::kInvalid,
+                                       "背景预览会话已结束");
+    }
+    ApplyBackdropTheme();
+    return Json{
+        {"mainWindowTranslucency", translucency.EffectiveMain()},
+        {"floatingWindowTranslucency", translucency.EffectiveFloating()},
+        {"materialActive", material_active},
+    };
+  }
+
+  /// 结束预览会话，立即回退到其他活动会话或最近一次可靠保存值。
+  Json AppearancePreviewEnd(const Json& args) {
+    const std::string session =
+        zclip::native::OptionalString(args, "sessionId");
+    if (session.empty()) {
+      throw zclip::native::NativeError(zclip::native::ErrorCode::kInvalid,
+                                       "缺少背景预览会话");
+    }
+    translucency.End(session);
+    ApplyBackdropTheme();
+    return Json{
+        {"mainWindowTranslucency", translucency.EffectiveMain()},
+        {"floatingWindowTranslucency", translucency.EffectiveFloating()},
+        {"materialActive", material_active},
+    };
+  }
+
+  /// 读取可选的 0-100 通透度字段；类型错误时拒绝整帧。
+  static std::optional<int> ReadTranslucency(const Json& args, const char* key) {
+    if (!args.contains(key)) return std::nullopt;
+    if (!args[key].is_number_integer()) {
+      throw zclip::native::NativeError(zclip::native::ErrorCode::kInvalid,
+                                       "背景通透度必须是整数");
+    }
+    return args[key].get<int>();
+  }
+
   /// 返回能力快照。
   Json CapabilitiesJson() const {
     return Json{
         {"materialSupported", supports_backdrop},
-        {"actualMaterial",
-         frosted && supports_backdrop ? "mica" : "none"},
+        {"actualMaterial", material_active ? "mica" : "none"},
+        {"materialActive", material_active},
         {"reduceTransparency", reduce_transparency},
         {"reduceMotion", reduce_motion},
         {"nativeTopBar", true},
+        {"mainWindowTranslucency", translucency.EffectiveMain()},
+        {"floatingWindowTranslucency", translucency.EffectiveFloating()},
+        {"mainBackdropAlpha",
+         translucency.BackgroundAlpha(translucency.EffectiveMain())},
+        {"floatingBackdropAlpha",
+         translucency.BackgroundAlpha(translucency.EffectiveFloating())},
     };
   }
 
@@ -1431,10 +1733,14 @@ struct DesktopService::Impl {
         HDC dc = BeginPaint(window, &paint);
         RECT client{};
         GetClientRect(window, &client);
-        HBRUSH background =
-            CreateSolidBrush(dark ? RGB(22, 22, 23) : RGB(245, 245, 247));
-        FillRect(dc, &client, background);
-        DeleteObject(background);
+        // 材质可用时背景由分层主题遮罩与系统背板合成，宿主不再覆盖为不透明。
+        const bool mask_paints_background =
+            material_active && !(window == floating && collapsed);
+        if (!mask_paints_background) {
+          HBRUSH background = CreateSolidBrush(ThemeColor());
+          FillRect(dc, &client, background);
+          DeleteObject(background);
+        }
         if (window == floating && collapsed) {
           RECT handle = client;
           InflateRect(&handle, -1, -1);
@@ -1705,10 +2011,14 @@ struct DesktopService::Impl {
         RemoveWindowSubclass(floating_view, &Impl::ViewSubclass, 0x5A01);
         floating_view = nullptr;
       }
+      floating_backdrop.reset();
+      floating_bar.reset();
       DestroyWindow(floating);
       floating = nullptr;
     }
     if (main != nullptr) {
+      main_backdrop.reset();
+      main_bar.reset();
       DestroyWindow(main);
       main = nullptr;
     }
@@ -1720,12 +2030,16 @@ struct DesktopService::Impl {
   HWND floating = nullptr;
   HWND main_view = nullptr;
   HWND floating_view = nullptr;
+  std::unique_ptr<BackdropLayer> main_backdrop;
+  std::unique_ptr<BackdropLayer> floating_backdrop;
   std::unique_ptr<ChromeBar> main_bar;
   std::unique_ptr<ChromeBar> floating_bar;
+  TranslucencyPreview translucency;
   HHOOK hook = nullptr;
   bool tray_added = false;
   UINT taskbar_created = 0;
   bool supports_backdrop = false;
+  bool material_active = false;
   bool shutting_down = false;
   bool dark = false;
   bool frosted = true;
@@ -1751,6 +2065,13 @@ struct DesktopService::Impl {
   Rect animation_from{};
   Rect animation_to{};
   std::int64_t animation_start = 0;
+  bool position_animating = false;
+  bool shell_animating = false;
+  bool fade_animating = false;
+  Edge shell_edge = Edge::kNone;
+  double shell_amount = 0;
+  std::int64_t fade_start = 0;
+  double backdrop_opacity = 1.0;
   std::string feedback_request;
   std::int64_t feedback_generation = 0;
   struct PendingShortcut {
@@ -1800,6 +2121,16 @@ void DesktopService::UpdateSnapshot(const zclip::native::Json& snapshot) {
 
 zclip::native::Json DesktopService::Apply(const zclip::native::Json& settings) {
   return impl_->ApplySettings(settings);
+}
+
+zclip::native::Json DesktopService::AppearancePreview(
+    const zclip::native::Json& args) {
+  return impl_->AppearancePreview(args);
+}
+
+zclip::native::Json DesktopService::AppearancePreviewEnd(
+    const zclip::native::Json& args) {
+  return impl_->AppearancePreviewEnd(args);
 }
 
 zclip::native::Json DesktopService::Capabilities() const {

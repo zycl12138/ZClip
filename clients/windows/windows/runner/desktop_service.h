@@ -62,6 +62,12 @@ class DesktopService {
   /// 应用窗口偏好并返回能力快照。
   zclip::native::Json Apply(const zclip::native::Json& settings);
 
+  /// 应用一帧双窗背景通透度预览并返回实际生效值。
+  zclip::native::Json AppearancePreview(const zclip::native::Json& args);
+
+  /// 结束预览会话并回退到可靠保存值。
+  zclip::native::Json AppearancePreviewEnd(const zclip::native::Json& args);
+
   /// 返回当前系统材质与辅助外观能力。
   zclip::native::Json Capabilities() const;
 

@@ -45,6 +45,9 @@ class NetworkService {
   /// 关闭发现、监听和全部连接。
   void Stop();
 
+  /// 返回网络等待诊断计数，供空闲验收探针使用。
+  Json Statistics();
+
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;

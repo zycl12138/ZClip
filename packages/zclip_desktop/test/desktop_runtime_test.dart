@@ -29,6 +29,26 @@ Future<DesktopController> createController({
   return controller;
 }
 
+/// 第一次剪贴板写入被门闩挡住，用于验证退出等待与拒绝新请求。
+class GatedPlatform extends FakePlatform {
+  /// 第一次写入的完成门闩。
+  final gate = Completer<void>();
+
+  /// 实际执行的写入次数。
+  int writes = 0;
+
+  /// 第一次写入等待门闩，其余立即成功。
+  @override
+  Future<bool> writeClipboard(
+    ClipboardContent content, {
+    int? expectedChangeCount,
+  }) async {
+    writes++;
+    if (writes == 1) await gate.future;
+    return true;
+  }
+}
+
 /// 检查 Windows 默认值、快捷键事务和浮窗代理的行为。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -111,6 +131,48 @@ void main() {
     );
     expect(bridge.calls, ['desktop.shortcut.prepare']);
     expect(controller.engine.settings['shortcut'], before['shortcut']);
+  });
+
+  test('退出开始后拒绝新复制，等待已接纳复制且重复退出只清理一次', () async {
+    final store = FakeStore();
+    store.values['history|fixture'] = {
+      'id': 'fixture',
+      'created': 1,
+      'content': {'kind': 'text', 'text': 'ZCLIP-SYNTHETIC-FIXTURE'},
+    };
+    final platform = GatedPlatform();
+    final bridge = FakeBridge();
+    final controller = DesktopController(
+      store: store,
+      crypto: FakeCrypto(),
+      transport: FakeTransport(),
+      platform: platform,
+      bridge: bridge,
+      defaults: DesktopDefaults.windows(),
+    );
+    await controller.initialize();
+    final first = controller.command('copy', {'id': 'fixture'});
+    await Future<void>.delayed(Duration.zero);
+    final quitting = controller.command('quit');
+    final repeated = controller.command('quit');
+    var lateRejected = false;
+    final late = controller
+        .command('copy', {'id': 'fixture'})
+        .then<void>(
+          (_) {},
+          onError: (Object error) {
+            lateRejected = error is ZClipException && error.code == 'quitting';
+          },
+        );
+    platform.gate.complete();
+    await first;
+    await late;
+    await quitting;
+    await repeated;
+    expect(lateRejected, isTrue);
+    expect(platform.writes, 1);
+    expect(bridge.calls.where((call) => call == 'desktop.quit'), hasLength(1));
+    controller.dispose();
   });
 
   test('复制请求按顺序执行，容量为 128 时受控拒绝第 129 项', () async {

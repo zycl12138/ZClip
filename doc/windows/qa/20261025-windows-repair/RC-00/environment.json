@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-10-25T08:28:25Z",
+  "baseline_commit": "b7cca246c3cdd5733d90f11e928c1aec22477b20",
+  "acceptance_evidence_commit": "159590e1e02fad106cb6b06542f1e938e47dbb3f",
+  "actual_head": "159590e1e02fad106cb6b06542f1e938e47dbb3f",
+  "working_tree": "dirty (repair changes under test)",
+  "host": {
+    "os": "macOS 25.6.0",
+    "architecture": "arm64",
+    "environment": "local",
+    "windows_available": false,
+    "note": "本机不能编译或运行 Windows 原生窗口；RC-01/02/03/05 的原生证据依赖 GitHub Actions 与实机。"
+  },
+  "toolchain": {
+    "flutter": "3.47.7",
+    "framework_revision": "abaf9c523780a608bd46686fd5e53740a07077f8",
+    "dart": "3.13.5",
+    "python": "3.9.6"
+  },
+  "dependencies": {
+    "openssl": "3.5.9",
+    "openssl_source": "https://codeload.github.com/openssl/openssl/tar.gz/refs/tags/openssl-3.5.9",
+    "openssl_source_sha512": "ab29a6ed40dd8c74420b9bd19c5ac119b0f191aee72d555ba5a0601456155d39c809c77300d98c7e0bce607f32c1f7a83fc7f69f86b9909fe557bba3aa2e468f",
+    "vcpkg_baseline": "817892b0ecbc6af994dd6df999c73faf795adbf2",
+    "sqlite3": "vcpkg baseline pinned (exact version recorded by CMake/vcpkg logs)",
+    "nlohmann_json": "vcpkg baseline pinned (exact version recorded by CMake/vcpkg logs)",
+    "google_test": "vcpkg baseline pinned (test-only)"
+  },
+  "file_sha256": {
+    "clients/windows/native/dependencies.lock.json": "f6de5f95fe2e524085c770878ed781987ddf94e5123b9fb198880e34a36bcfab",
+    "clients/windows/vcpkg.json": "8ed37b8b719fe50e3acd385bd2949d53445a15743f435373c4d7b41bd7620a91",
+    "clients/windows/vcpkg-configuration.json": "207098c80a423b6f656b321351c67d416964ddaa800ba6301fb4659580dd5196",
+    "clients/windows/vcpkg-ports/openssl/vcpkg.json": "daa3b744dd622eb275c1a4863693b3e7963c3da81e611dedfba594828ad14c3b",
+    "clients/windows/vcpkg-ports/openssl/portfile.cmake": "052808b80f77b8b9020967379721f85de8026006b088c8db842420a41bb53e82"
+  },
+  "preserved_history": [
+    "doc/windows/qa/20261025-independent-acceptance/",
+    "doc/windows/qa/20261025-133554-windows-build1/"
+  ]
+}

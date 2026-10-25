@@ -1,0 +1,5 @@
+00:00 +0: loading /Users/zhaoyu/develop/zyProject/ZClip/packages/zclip_ui/test/hint_appearance_test.dart
+00:00 +0: /Users/zhaoyu/develop/zyProject/ZClip/packages/zclip_ui/test/business_test.dart: 通透度滑杆实时预览、防抖保存一次，失败回滚显示错误
+00:00 +1: /Users/zhaoyu/develop/zyProject/ZClip/packages/zclip_ui/test/business_test.dart: 复检键盘：主窗口通透度连续方向键只合并保存一次
+00:00 +2: /Users/zhaoyu/develop/zyProject/ZClip/packages/zclip_ui/test/business_test.dart: 复检键盘：快捷列表通透度连续方向键只合并保存一次
+00:01 +3: All tests passed!

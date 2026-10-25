@@ -16,10 +16,13 @@ add_library(zclip_native STATIC
   "src/floating_state.cpp"
   "src/frame_decoder.cpp"
   "src/json_util.cpp"
+  "src/liquid_shell.cpp"
   "src/network_service.cpp"
+  "src/network_wait.cpp"
   "src/platform_identity.cpp"
   "src/platform_util.cpp"
   "src/secret_vault.cpp"
+  "src/translucency_preview.cpp"
 )
 
 target_compile_features(zclip_native PUBLIC cxx_std_17)
@@ -73,6 +76,9 @@ if(BUILD_TESTING)
     "tests/copy_feedback_test.cpp"
     "tests/crypto_service_test.cpp"
     "tests/secret_vault_test.cpp"
+    "tests/liquid_shell_test.cpp"
+    "tests/network_wait_test.cpp"
+    "tests/translucency_preview_test.cpp"
   )
   target_compile_features(zclip_native_tests PRIVATE cxx_std_17)
   target_compile_options(zclip_native_tests PRIVATE /W4 /utf-8 /EHsc)
@@ -85,4 +91,17 @@ if(BUILD_TESTING)
   target_link_libraries(zclip_native_tests PRIVATE zclip_native GTest::gtest_main)
   include(GoogleTest)
   gtest_discover_tests(zclip_native_tests)
+
+  add_executable(zclip_network_idle_probe
+    "tests/network_idle_probe.cpp"
+  )
+  target_compile_features(zclip_network_idle_probe PRIVATE cxx_std_17)
+  target_compile_options(zclip_network_idle_probe PRIVATE /W4 /utf-8 /EHsc)
+  target_compile_definitions(zclip_network_idle_probe PRIVATE
+    NOMINMAX
+    _WIN32_WINNT=0x0A00
+    _CRT_SECURE_NO_WARNINGS
+    _HAS_EXCEPTIONS=1
+  )
+  target_link_libraries(zclip_network_idle_probe PRIVATE zclip_native)
 endif()

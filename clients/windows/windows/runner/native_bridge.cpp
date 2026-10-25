@@ -531,9 +531,15 @@ void NativeBridge::HandleMainCall(
     }
     if (method == "desktop.appearancePreview" ||
         method == "desktop.appearancePreviewEnd") {
-      // 原生系统材质不支持直接设置背景透明度；界面数值由可靠设置保存，
-      // 原生仅在最终 Apply 中应用公开材质与辅助外观能力。
-      ReplySuccess(result, Json(nullptr));
+      if (desktop_ == nullptr) {
+        throw zclip::native::NativeError(zclip::native::ErrorCode::kStorage,
+                                         "桌面服务尚未初始化");
+      }
+      const Json outcome =
+          method == "desktop.appearancePreview"
+              ? desktop_->AppearancePreview(args)
+              : desktop_->AppearancePreviewEnd(args);
+      ReplySuccess(result, outcome);
       return;
     }
     if (method == "desktop.action") {

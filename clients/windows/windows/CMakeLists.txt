@@ -2,17 +2,31 @@
 cmake_minimum_required(VERSION 3.20)
 
 # 使用仓库脚本准备的 vcpkg 静态依赖；未设置时不修改开发者环境。
-if(NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{VCPKG_ROOT})
-  set(CMAKE_TOOLCHAIN_FILE
-    "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
-    CACHE STRING "vcpkg 工具链")
+if(DEFINED ENV{VCPKG_ROOT})
+  if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+    set(CMAKE_TOOLCHAIN_FILE
+      "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
+      CACHE STRING "vcpkg 工具链")
+  endif()
   set(VCPKG_MANIFEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." CACHE PATH "Windows vcpkg manifest")
+  if(DEFINED ENV{VCPKG_OVERLAY_PORTS})
+    set(VCPKG_OVERLAY_PORTS "$ENV{VCPKG_OVERLAY_PORTS}" CACHE STRING "vcpkg overlay ports")
+  elseif(NOT DEFINED VCPKG_OVERLAY_PORTS)
+    set(VCPKG_OVERLAY_PORTS "${CMAKE_CURRENT_SOURCE_DIR}/../vcpkg-ports"
+      CACHE STRING "vcpkg overlay ports")
+  endif()
 endif()
 if(DEFINED ENV{VCPKG_DEFAULT_TRIPLET} AND NOT DEFINED VCPKG_TARGET_TRIPLET)
   set(VCPKG_TARGET_TRIPLET "$ENV{VCPKG_DEFAULT_TRIPLET}" CACHE STRING "vcpkg triplet")
 endif()
 
 project(zclip_windows LANGUAGES CXX)
+
+if(DEFINED VCPKG_TARGET_TRIPLET AND
+   NOT VCPKG_TARGET_TRIPLET MATCHES "^((x64)|(arm64))-windows-static-md$")
+  message(FATAL_ERROR
+    "无效的 vcpkg triplet '${VCPKG_TARGET_TRIPLET}'；必须是 x64-windows-static-md 或 arm64-windows-static-md")
+endif()
 
 # 应用生成的可执行文件名称。修改此值会影响
 # 磁盘上的程序文件名。

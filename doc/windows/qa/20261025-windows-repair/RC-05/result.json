@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "checkpoint": "RC-05",
+  "status": "unverified",
+  "commit": "159590e1e02fad106cb6b06542f1e938e47dbb3f",
+  "depends_on": [
+    {
+      "checkpoint": "RC-00",
+      "target": "failure-map",
+      "result_sha256": "fc717059e66ad973dc7efe3be71d60b48b3736c48dd2416b751fa71dd81f917a"
+    }
+  ],
+  "target": {
+    "os_build": "macOS 25.6.0 (pure C++ mock host)",
+    "architecture": "arm64",
+    "environment": "local"
+  },
+  "cases": [
+    {
+      "id": "idle-no-deadline",
+      "level": "unit-mock",
+      "expected": "无发现、监听、连接与重试时不安排任何截止时间",
+      "actual": "ComputeNetworkWait 返回 active=false、deadline=nullopt",
+      "status": "pass",
+      "evidence": ["network-wait-harness.txt"]
+    },
+    {
+      "id": "paused-no-deadline",
+      "level": "unit-mock",
+      "expected": "暂停后无连接时保持空闲阻塞",
+      "actual": "discover=false 且无套接字时 active=false",
+      "status": "pass",
+      "evidence": ["network-wait-harness.txt"]
+    },
+    {
+      "id": "discovery-real-deadline",
+      "level": "unit-mock",
+      "expected": "发现活动按最近查询/公告/清理截止时间唤醒，而非固定 50Hz",
+      "actual": "给定 last_query=10000、now=12000 时截止时间为 15000",
+      "status": "pass",
+      "evidence": ["network-wait-harness.txt"]
+    },
+    {
+      "id": "connected-socket-wait",
+      "level": "unit-mock",
+      "expected": "已有连接只等待套接字事件，不设周期截止时间",
+      "actual": "sessions=1 时 active=true、deadline=nullopt",
+      "status": "pass",
+      "evidence": ["network-wait-harness.txt"]
+    },
+    {
+      "id": "earliest-explicit-deadline",
+      "level": "unit-mock",
+      "expected": "重试与握手截止时间取最早值，到期立即处理",
+      "actual": "deadlines={9000,7000}、now=8000 时截止时间为 8000",
+      "status": "pass",
+      "evidence": ["network-wait-harness.txt"]
+    },
+    {
+      "id": "windows-idle-60s",
+      "level": "native-system",
+      "expected": "无组、无连接 60s 内无周期 select 超时，Stop 与析构及时唤醒",
+      "actual": null,
+      "status": "unverified",
+      "evidence": []
+    }
+  ],
+  "commands": [
+    {
+      "command": "clang++ -std=c++17 <network_wait_harness.cpp> src/network_wait.cpp && ./harness",
+      "exit_code": 0,
+      "log": "network-wait-harness.txt"
+    }
+  ],
+  "details": {
+    "scenario": "无组且双窗隐藏 60s",
+    "expected_periodic_network_poll_wakeups": 0,
+    "actual_periodic_network_poll_wakeups": null,
+    "shutdown_wakes_waiter": "机制已由唤醒套接字实现；Windows 探针待运行",
+    "implementation": "NetworkService::WaitForEvents 使用唤醒 UDP 套接字、网络套接字与 ComputeNetworkWait 的真实截止时间调用 select；空闲时无超时，Invoke 与析构发送唤醒",
+    "limitations": "本机不能启动 Winsock/OpenSSL 网络线程，60s 空闲与 Stop 唤醒必须由 Windows Actions 原生探针证明"
+  },
+  "unverified": [
+    "Windows 原生 60s 空闲无周期唤醒",
+    "Windows Stop 与析构唤醒实测",
+    "暂停/恢复后的发现与重连",
+    "长期 CPU/内存/句柄稳定性"
+  ]
+}

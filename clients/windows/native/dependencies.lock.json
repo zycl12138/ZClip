@@ -1,6 +1,9 @@
 {
   "schema_version": 1,
-  "targets": ["windows-x64", "windows-arm64"],
+  "targets": [
+    "windows-x64",
+    "windows-arm64"
+  ],
   "resolver": "vcpkg manifest",
   "vcpkg_baseline": "817892b0ecbc6af994dd6df999c73faf795adbf2",
   "triplet": "windows-static-md",
@@ -10,7 +13,10 @@
       "version": "3.5.9",
       "source": "https://github.com/openssl/openssl/releases/tag/openssl-3.5.9",
       "license": "Apache-2.0",
-      "linkage": "static"
+      "linkage": "static",
+      "source_archive": "https://codeload.github.com/openssl/openssl/tar.gz/refs/tags/openssl-3.5.9",
+      "sha512": "ab29a6ed40dd8c74420b9bd19c5ac119b0f191aee72d555ba5a0601456155d39c809c77300d98c7e0bce607f32c1f7a83fc7f69f86b9909fe557bba3aa2e468f",
+      "overlay_port": "clients/windows/vcpkg-ports/openssl"
     },
     {
       "name": "sqlite3",
@@ -46,5 +52,6 @@
       "linkage": "header-only",
       "note": "随仓库嵌入，不要求系统安装 Bonjour。"
     }
-  ]
+  ],
+  "openssl_patch_basis": "vcpkg baseline ports/openssl (3.6.5) patches; dry-run applied to 3.5.9"
 }

@@ -9,11 +9,5 @@
     "sqlite3",
     "gtest"
   ],
-  "overrides": [
-    {
-      "name": "openssl",
-      "version": "3.5.9"
-    }
-  ],
   "supports": "windows"
 }

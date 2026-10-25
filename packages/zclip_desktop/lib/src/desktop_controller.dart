@@ -67,6 +67,8 @@ class DesktopController extends ZClipController {
   StreamSubscription<JsonMap>? _desktopEvents;
   bool _ready = false;
   bool _closed = false;
+  bool _quitting = false;
+  Future<void>? _quitFuture;
   String? _error;
   String? _systemNotice;
   String? _requestedPage;
@@ -131,6 +133,18 @@ class DesktopController extends ZClipController {
   /// 分发界面命令；系统能力返回真实结果，错误传递给调用方。
   @override
   Future<dynamic> command(String name, [JsonMap arguments = const {}]) async {
+    if (name == 'quit') {
+      final existing = _quitFuture;
+      if (existing != null) return existing;
+      // 同步进入退出状态，后续命令在任何 await 之前即被拒绝。
+      _quitting = true;
+      final future = _quit();
+      _quitFuture = future;
+      return future;
+    }
+    if (_quitting) {
+      throw const ZClipException('quitting', '应用正在退出，不再接纳新操作');
+    }
     switch (name) {
       case 'discover':
         await engine.discoverDevices();
@@ -193,17 +207,19 @@ class DesktopController extends ZClipController {
         return bridge.call('clipboard.selectImage');
       case 'desktop':
         return bridge.call('desktop.action', arguments);
-      case 'quit':
-        // 退出前等待已接纳的复制完成，再关闭业务核心并释放原生服务。
-        await _copies.awaitIdle();
-        await engine.close();
-        _closed = true;
-        await bridge.call('desktop.quit');
       default:
         throw const ZClipException('command', '不支持的操作');
     }
     _publish();
     return null;
+  }
+
+  /// 等待已接纳复制和核心持久化落定，再释放原生资源。
+  Future<void> _quit() async {
+    await _copies.awaitIdle();
+    await engine.close();
+    _closed = true;
+    await bridge.call('desktop.quit');
   }
 
   /// 快捷键先注册新组合，设置保存成功后提交，失败则回滚并恢复旧设置。

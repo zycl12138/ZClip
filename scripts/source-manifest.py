@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from datetime import datetime, timezone
 from pathlib import Path
 
 # 不进入源码身份的文件或目录；QA 证据和清单自身避免摘要循环或污染源码身份。
@@ -61,20 +60,26 @@ def should_skip(path: Path, root: Path) -> bool:
     } and "qa" in relative.parts
 
 
-def build_manifest(root: Path) -> dict:
-    """收集全部自维护源码并生成稳定聚合摘要。"""
+def build_manifest(root: Path, commit: str, version: str, architecture: str,
+                   mode: str) -> dict:
+    """收集全部自维护源码并生成稳定聚合摘要，不写入时间字段。"""
     files: list[dict[str, str]] = []
-    for path in sorted(root.rglob("*")):
-        if not path.is_file() or should_skip(path, root):
-            continue
+    candidates = [
+        path for path in root.rglob("*")
+        if path.is_file() and not should_skip(path, root)
+    ]
+    for path in sorted(candidates, key=lambda item: item.relative_to(root).as_posix()):
         relative = path.relative_to(root).as_posix()
         files.append({"path": relative, "sha256": sha256_file(path)})
     aggregate = hashlib.sha256()
     for entry in files:
         aggregate.update(f"{entry['sha256']}  {entry['path']}\n".encode("utf-8"))
     return {
-        "schema_version": 1,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "schema_version": 2,
+        "commit": commit,
+        "version": version,
+        "architecture": architecture,
+        "mode": mode,
         "algorithm": "sha256",
         "file_count": len(files),
         "aggregate_sha256": aggregate.hexdigest(),
@@ -83,18 +88,23 @@ def build_manifest(root: Path) -> dict:
 
 
 def main() -> None:
-    """解析输出路径并写出源码清单。"""
+    """解析构建身份与输出路径，写出可重复的源码清单。"""
     parser = argparse.ArgumentParser(description="生成 ZClip 源码摘要清单")
     parser.add_argument(
         "--output",
         default="doc/windows/qa/source-manifest.json",
         help="相对仓库根目录的输出路径",
     )
+    parser.add_argument("--commit", default="", help="候选包对应的 Git 提交")
+    parser.add_argument("--version", default="", help="候选包版本，包含构建号")
+    parser.add_argument("--architecture", default="", help="目标架构")
+    parser.add_argument("--mode", default="", help="构建模式")
     arguments = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     output = (root / arguments.output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
-    manifest = build_manifest(root)
+    manifest = build_manifest(root, arguments.commit, arguments.version,
+                              arguments.architecture, arguments.mode)
     output.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

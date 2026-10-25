@@ -76,10 +76,17 @@ jobs:
         run: ./scripts/check-windows.ps1
       - name: 编译并执行原生单元测试
         run: ./scripts/check-windows-native.ps1
+      - name: 验证网络空闲无周期轮询
+        run: ./scripts/check-windows-network-idle.ps1 -Seconds 60
       - name: 构建候选 Release ZIP
-        run: ./scripts/build-windows.ps1 -Architecture '${{ matrix.arch }}' -Mode release -SkipChecks
+        run: ./scripts/build-windows.ps1 -Architecture '${{ matrix.arch }}' -Mode release -BuildNumber ${{ github.run_number }} -SkipChecks
       - name: 验证候选包
         run: ./scripts/verify-windows-release.ps1 -Architecture '${{ matrix.arch }}'
+      - name: 验证发布校验器拒绝篡改
+        run: |
+          ./scripts/test-windows-release-negative.ps1 -Architecture '${{ matrix.arch }}' |
+            Tee-Object -FilePath "dist/windows/negative-${{ matrix.arch }}.json"
+          if ($LASTEXITCODE -ne 0) { throw '发布负面用例未全部被拒绝。' }
       - name: 保存候选包与诊断证据
         if: always()
         uses: actions/upload-artifact@v4
@@ -91,7 +98,23 @@ jobs:
             dist/windows/
             build/windows-native-*/Testing/Temporary/
             build/windows-native-*/CMakeFiles/CMakeConfigureLog.yaml
+            build/windows-native-*/CMakeCache.txt
+            build/windows-native-*/native-check.json
+            build/windows-native-*/network-idle.json
+            .tools/windows-env.ps1
             .tools/vcpkg/buildtrees/*/*.log
+      - name: 记录依赖与CMake关键项
+        if: always()
+        run: |
+          Get-ChildItem build/windows-native-*/CMakeCache.txt -ErrorAction SilentlyContinue |
+            ForEach-Object {
+              Select-String -Path $_.FullName -Pattern 'VCPKG_TARGET_TRIPLET','VCPKG_OVERLAY_PORTS','CMAKE_GENERATOR:','CMAKE_GENERATOR_PLATFORM:'
+            }
+          if (Test-Path "$env:GITHUB_WORKSPACE/.tools/vcpkg/vcpkg.exe") {
+            & "$env:GITHUB_WORKSPACE/.tools/vcpkg/vcpkg.exe" list `
+              --x-install-root="$env:GITHUB_WORKSPACE/.tools/vcpkg_installed/${{ matrix.arch }}-windows-static-md"
+          }
+          exit 0
       - name: 说明验证边界
         if: always()
         run: |
