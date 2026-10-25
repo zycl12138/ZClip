@@ -16,6 +16,9 @@ if (-not (Test-Path $dartBat)) { $dartBat = (Get-Command dart).Source }
 
 Push-Location $workspace
 try {
+  # 先解析所有脚本 AST，避免语法绑定问题拖到构建阶段才暴露。
+  & (Join-Path $PSScriptRoot 'check-powershell.ps1')
+  if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'PowerShell 静态检查失败。' }
   & $dartBat --suppress-analytics format --output=none --set-exit-if-changed clients packages
   if ($LASTEXITCODE -ne 0) { throw 'Dart 格式检查失败。' }
   & $flutterBat analyze --no-pub

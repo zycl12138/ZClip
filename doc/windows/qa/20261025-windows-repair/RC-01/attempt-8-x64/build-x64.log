@@ -1,0 +1,28 @@
+build-start 2026-10-25T11:05:14.4967789+00:00
+Resolving dependencies in `D:\a\ZClip\ZClip`...
+Downloading packages...
+  _fe_analyzer_shared 103.0.0 (110.0.0 available)
+  analyzer 13.3.0 (14.6.0 available)
+  material_color_utilities 0.13.0 (0.13.1 available)
+  package_config 2.2.0 (3.0.0 available)
+  test 1.31.1 (1.33.0 available)
+  test_api 0.7.12 (0.7.15 available)
+  test_core 0.6.18 (0.6.21 available)
+  web 1.1.1 (1.1.2 available)
+Got dependencies in `D:\a\ZClip\ZClip`!
+8 packages have newer versions incompatible with dependency constraints.
+Try `flutter pub outdated` for more information.
+Building Windows application...                                 
+D:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1116,36): warning C4244: 'argument': conversion from 'const mdns_record_type_t' to 'uint16_t', possible loss of data [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\zclip_native\zclip_native.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1205,26): warning C4244: 'argument': conversion from 'mdns_record_type_t' to 'uint16_t', possible loss of data [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\zclip_native\zclip_native.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1221,32): warning C4244: 'argument': conversion from 'mdns_record_type_t' to 'uint16_t', possible loss of data [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\zclip_native\zclip_native.vcxproj]
+LINK : warning LNK4098: defaultlib 'MSVCRTD' conflicts with use of other libs; use /NODEFAULTLIB:library [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+Building Windows application...                                    99.2s
+√ Built build\windows\x64\runner\Release\zclip_windows.exe
+Where-Object: D:\a\ZClip\ZClip\scripts\build-windows.ps1:172
+Line |
+ 172 |    Where-Object {
+     |    ~~~~~~~~~~~~~~
+     | A parameter cannot be found that matches parameter name 'and'.
+
+

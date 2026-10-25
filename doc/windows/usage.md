@@ -22,6 +22,18 @@ cd <repo>
 
 `check-windows-native.ps1` 只构建 `clients/windows/native` 的 GoogleTest 目标，不启动窗口、不访问真实剪贴板或业务数据库。
 
+## 非 Windows 宿主的本地预检
+
+Actions 单轮耗时较长，macOS/Linux 可先执行 `bash scripts/check.sh windows`，它依次运行：
+
+```bash
+pwsh -NoProfile -File scripts/check-powershell.ps1   # AST 解析与已知参数绑定陷阱
+pwsh -NoProfile -File scripts/test-windows-pe.ps1    # PE 头与导入表断言的单元测试
+bash scripts/check-windows-compile.sh x64 all        # MinGW-w64 交叉语法检查 32 个编译单元
+```
+
+交叉预检需要 `brew install mingw-w64 nlohmann-json openssl@3 sqlite googletest` 与一次 `flutter precache --windows`；它只能抓类型、作用域与头文件缺失一类错误，不替代 MSVC/vcpkg 真实构建，也不验证链接与打包。
+
 ## 运行
 
 ```powershell
@@ -46,7 +58,7 @@ ARM64 必须在 Windows ARM64 环境中执行：
 .\scripts\verify-windows-release.ps1 -Architecture arm64
 ```
 
-脚本会校验宿主架构与目标一致、PE machine、源码清单、ZIP 摘要，并拒绝把 x64 仿真产物标记为 ARM64。产物写入 `dist/windows/`，不覆盖 macOS 产物。
+脚本会校验宿主架构与目标一致、PE machine、源码清单、ZIP 摘要，并拒绝把 x64 仿真产物标记为 ARM64。Release/Profile 还会读取每个 PE 的导入表，拒绝 `ucrtbased.dll`、`vcruntime140d.dll` 一类调试运行库；`runner/CMakeLists.txt` 同步对 Release/Profile 传入 `/NODEFAULTLIB:MSVCRTD`，把这类污染变成链接期硬失败。产物写入 `dist/windows/`，不覆盖 macOS 产物。
 
 ## 本机使用
 

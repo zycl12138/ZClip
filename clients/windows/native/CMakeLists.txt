@@ -59,11 +59,40 @@ find_package(SQLite3 REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 
+# CMake 4 起 SQLite::SQLite3 已弃用；保留旧名兼容低版本 FindSQLite3。
+if(TARGET SQLite3::SQLite3)
+  set(ZCLIP_SQLITE3_TARGET SQLite3::SQLite3)
+else()
+  set(ZCLIP_SQLITE3_TARGET SQLite::SQLite3)
+endif()
+
+# Release 链接混入调试 CRT 只表现为 LNK4098 告警，导入库路径是唯一可提前定位的证据。
+# 多配置生成器下 IMPORTED_LOCATION 通常为空，必须读按配置拆分的属性。
+function(zclip_report_imported_library TARGET)
+  if(NOT TARGET ${TARGET})
+    return()
+  endif()
+  foreach(config RELEASE DEBUG)
+    get_target_property(_location ${TARGET} IMPORTED_LOCATION_${config})
+    if(NOT _location)
+      get_target_property(_location ${TARGET} IMPORTED_LOCATION)
+    endif()
+    message(STATUS "ZClip 依赖 ${TARGET} ${config}: ${_location}")
+    if(config STREQUAL "RELEASE" AND _location AND _location MATCHES "/debug/")
+      message(FATAL_ERROR
+        "${TARGET} 的 Release 导入库解析到 vcpkg debug 目录，Release 包会混入调试运行库。")
+    endif()
+  endforeach()
+endfunction()
+zclip_report_imported_library(${ZCLIP_SQLITE3_TARGET})
+zclip_report_imported_library(OpenSSL::SSL)
+zclip_report_imported_library(OpenSSL::Crypto)
+
 target_link_libraries(zclip_native PUBLIC
   zclip_mdns
   OpenSSL::SSL
   OpenSSL::Crypto
-  SQLite::SQLite3
+  ${ZCLIP_SQLITE3_TARGET}
   nlohmann_json::nlohmann_json
   Threads::Threads
   ws2_32

@@ -113,31 +113,23 @@ if ($Mode -ne 'debug' -and
   throw 'Release/Profile 构建混入 JIT kernel，不能作为候选包。'
 }
 
-function Get-PeMachine([string]$Path) {
-  $stream = [System.IO.File]::OpenRead($Path)
-  try {
-    $reader = New-Object System.IO.BinaryReader($stream)
-    $stream.Position = 0x3C
-    $peOffset = $reader.ReadInt32()
-    $stream.Position = $peOffset
-    if ($reader.ReadUInt32() -ne 0x00004550) { throw "不是有效 PE 文件：$Path" }
-    return $reader.ReadUInt16()
-  } finally {
-    $stream.Dispose()
-  }
-}
-
-function Assert-PeArchitecture([string]$Path, [int]$Expected) {
-  $machine = Get-PeMachine $Path
-  if ($machine -ne $Expected) {
-    throw ("PE 架构不匹配：{0} 期望 0x{1:X4}，实际 0x{2:X4}" -f
-      (Split-Path $Path -Leaf), $Expected, $machine)
-  }
-}
+. (Join-Path $PSScriptRoot 'windows-pe.ps1')
 
 $expectedMachine = if ($Architecture -eq 'arm64') { 0xAA64 } else { 0x8664 }
-Assert-PeArchitecture $exe $expectedMachine
-Assert-PeArchitecture (Join-Path $bundle 'flutter_windows.dll') $expectedMachine
+Assert-PeArchitecture -Path $exe -Expected $expectedMachine
+Assert-PeArchitecture -Path (Join-Path $bundle 'flutter_windows.dll') -Expected $expectedMachine
+# 链接期 LNK4098 只是告警；调试运行库会真实进入候选包，必须按导入表拦截。
+# 先把完整导入清单打进日志，失败时无需再跑一轮才能定位来源。
+Write-Host ("可执行文件导入：" + ((Get-PeImportName -Path $exe) -join ', '))
+if ($Mode -ne 'debug') {
+  foreach ($dll in @(Get-ChildItem $bundle -Filter '*.dll' -Recurse)) {
+    Write-Host ("$($dll.Name) 导入：" + ((Get-PeImportName -Path $dll.FullName) -join ', '))
+  }
+  Assert-NoDebugRuntime -Path $exe
+  foreach ($dll in Get-ChildItem $bundle -Filter '*.dll' -Recurse) {
+    Assert-NoDebugRuntime -Path $dll.FullName
+  }
+}
 $versionInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
 if ($versionInfo.FileVersion.Trim() -ne $fullVersion) {
   throw ("PE 文件版本不匹配：期望 {0}，实际 {1}。" -f
@@ -170,8 +162,8 @@ if ($runtimeCandidates.Count -eq 0) {
 }
 $runtime = $runtimeCandidates |
   Where-Object {
-    Test-Path (Join-Path $_.FullName 'msvcp140.dll') -and
-    Test-Path (Join-Path $_.FullName 'vcruntime140.dll')
+    (Test-Path (Join-Path $_.FullName 'msvcp140.dll')) -and
+    (Test-Path (Join-Path $_.FullName 'vcruntime140.dll'))
   } |
   Select-Object -First 1
 if ($null -eq $runtime) {
@@ -193,7 +185,8 @@ New-Item -ItemType Directory -Path $staging | Out-Null
 Copy-Item -Path (Join-Path $bundle '*') -Destination $staging -Recurse -Force
 Copy-Item (Join-Path $runtime '*.dll') -Destination $staging -Force
 foreach ($dll in Get-ChildItem $staging -Filter '*.dll') {
-  Assert-PeArchitecture $dll.FullName $expectedMachine
+  Assert-PeArchitecture -Path $dll.FullName -Expected $expectedMachine
+  Assert-NoDebugRuntime -Path $dll.FullName
 }
 
 $licenseDir = Join-Path $staging 'licenses'

@@ -1,0 +1,354 @@
+Cloning into 'C:\a\ZClip\ZClip/.tools/vcpkg'...
+Updating files:   7% (1014/14398)
+Updating files:   8% (1152/14398)
+Updating files:   9% (1296/14398)
+Updating files:  10% (1440/14398)
+Updating files:  11% (1584/14398)
+Updating files:  12% (1728/14398)
+Updating files:  13% (1872/14398)
+Updating files:  14% (2016/14398)
+Updating files:  14% (2141/14398)
+Updating files:  15% (2160/14398)
+Updating files:  16% (2304/14398)
+Updating files:  17% (2448/14398)
+Updating files:  18% (2592/14398)
+Updating files:  18% (2658/14398)
+Updating files:  19% (2736/14398)
+Updating files:  20% (2880/14398)
+Updating files:  21% (3024/14398)
+Updating files:  22% (3168/14398)
+Updating files:  23% (3312/14398)
+Updating files:  24% (3456/14398)
+Updating files:  24% (3586/14398)
+Updating files:  25% (3600/14398)
+Updating files:  26% (3744/14398)
+Updating files:  27% (3888/14398)
+Updating files:  28% (4032/14398)
+Updating files:  29% (4176/14398)
+Updating files:  30% (4320/14398)
+Updating files:  31% (4464/14398)
+Updating files:  31% (4581/14398)
+Updating files:  32% (4608/14398)
+Updating files:  33% (4752/14398)
+Updating files:  34% (4896/14398)
+Updating files:  35% (5040/14398)
+Updating files:  36% (5184/14398)
+Updating files:  36% (5222/14398)
+Updating files:  37% (5328/14398)
+Updating files:  38% (5472/14398)
+Updating files:  39% (5616/14398)
+Updating files:  40% (5760/14398)
+Updating files:  41% (5904/14398)
+Updating files:  42% (6048/14398)
+Updating files:  42% (6077/14398)
+Updating files:  43% (6192/14398)
+Updating files:  44% (6336/14398)
+Updating files:  45% (6480/14398)
+Updating files:  46% (6624/14398)
+Updating files:  47% (6768/14398)
+Updating files:  48% (6912/14398)
+Updating files:  48% (6990/14398)
+Updating files:  49% (7056/14398)
+Updating files:  50% (7199/14398)
+Updating files:  51% (7343/14398)
+Updating files:  52% (7487/14398)
+Updating files:  53% (7631/14398)
+Updating files:  54% (7775/14398)
+Updating files:  54% (7868/14398)
+Updating files:  55% (7919/14398)
+Updating files:  56% (8063/14398)
+Updating files:  57% (8207/14398)
+Updating files:  57% (8263/14398)
+Updating files:  58% (8351/14398)
+Updating files:  59% (8495/14398)
+Updating files:  60% (8639/14398)
+Updating files:  61% (8783/14398)
+Updating files:  62% (8927/14398)
+Updating files:  63% (9071/14398)
+Updating files:  64% (9215/14398)
+Updating files:  64% (9275/14398)
+Updating files:  65% (9359/14398)
+Updating files:  66% (9503/14398)
+Updating files:  67% (9647/14398)
+Updating files:  68% (9791/14398)
+Updating files:  69% (9935/14398)
+Updating files:  70% (10079/14398)
+Updating files:  71% (10223/14398)
+Updating files:  71% (10260/14398)
+Updating files:  72% (10367/14398)
+Updating files:  73% (10511/14398)
+Updating files:  74% (10655/14398)
+Updating files:  75% (10799/14398)
+Updating files:  76% (10943/14398)
+Updating files:  77% (11087/14398)
+Updating files:  78% (11231/14398)
+Updating files:  78% (11339/14398)
+Updating files:  79% (11375/14398)
+Updating files:  80% (11519/14398)
+Updating files:  81% (11663/14398)
+Updating files:  82% (11807/14398)
+Updating files:  83% (11951/14398)
+Updating files:  84% (12095/14398)
+Updating files:  85% (12239/14398)
+Updating files:  86% (12383/14398)
+Updating files:  87% (12527/14398)
+Updating files:  87% (12576/14398)
+Updating files:  88% (12671/14398)
+Updating files:  89% (12815/14398)
+Updating files:  90% (12959/14398)
+Updating files:  91% (13103/14398)
+Updating files:  92% (13247/14398)
+Updating files:  93% (13391/14398)
+Updating files:  94% (13535/14398)
+Updating files:  94% (13631/14398)
+Updating files:  95% (13679/14398)
+Updating files:  96% (13823/14398)
+Updating files:  97% (13967/14398)
+Updating files:  98% (14111/14398)
+Updating files:  99% (14255/14398)
+Updating files: 100% (14398/14398)
+Updating files: 100% (14398/14398), done.
+Downloading https://github.com/microsoft/vcpkg-tool/releases/download/2026-09-26/vcpkg-arm64.exe -> C:\a\ZClip\ZClip\.tools\vcpkg\vcpkg.exe... done.
+Validating signature... done.
+
+vcpkg package management program version 2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b
+
+See LICENSE.txt for license information.
+warning: attempting to set builtin-baseline in vcpkg.json while overriding the default-registry in vcpkg-configuration.json.
+the default-registry from vcpkg-configuration.json will be used.
+Detecting compiler hash for triplet arm64-windows...
+Compiler found: C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/14.51.36231/bin/Hostarm64/arm64/cl.exe
+Detecting compiler hash for triplet arm64-windows-static-md...
+Compiler found: C:/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/14.51.36231/bin/Hostarm64/arm64/cl.exe
+The following packages will be built and installed:
+    gtest:arm64-windows-static-md@1.18.0
+    nlohmann-json:arm64-windows-static-md@3.12.0#2
+    openssl:arm64-windows-static-md@3.5.9 -- C:\a\ZClip\ZClip\clients\windows\vcpkg-ports\openssl
+    sqlite3[core,json1]:arm64-windows-static-md@3.54.1
+  * vcpkg-cmake:arm64-windows@2025-08-07
+  * vcpkg-cmake-config:arm64-windows@2026-07-21
+  * vcpkg-cmake-get-vars:arm64-windows@2025-05-29
+Additional packages (*) will be modified to complete this operation.
+Restored 0 package(s) from C:\Users\runneradmin\AppData\Local\vcpkg\archives in 146 us. Use --debug to see more details.
+Installing 1/7 vcpkg-cmake-config:arm64-windows@2026-07-21...
+vcpkg-cmake-config:arm64-windows@2026-07-21 package ABI: ee3100beabaf94369a225baf7b8eb78e30f0de45564b598cf921ff7bbff631e7
+Building vcpkg-cmake-config:arm64-windows@2026-07-21...
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/vcpkg-cmake-config_arm64-windows/share/vcpkg-cmake-config/vcpkg_cmake_config_fixup.cmake
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/vcpkg-cmake-config_arm64-windows/share/vcpkg-cmake-config/vcpkg-port-config.cmake
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/vcpkg-cmake-config_arm64-windows/share/vcpkg-cmake-config/copyright
+-- Skipping post-build validation due to VCPKG_POLICY_EMPTY_PACKAGE
+Starting submission of vcpkg-cmake-config:arm64-windows@2026-07-21 to 1 binary cache(s) in the background
+Elapsed time to handle vcpkg-cmake-config:arm64-windows: 96.4 ms
+Installing 2/7 vcpkg-cmake:arm64-windows@2025-08-07...
+vcpkg-cmake:arm64-windows@2025-08-07 package ABI: bcd17222cdbb1343b0f1c3a42efac9b49df132a40525aa24f9b773edafa64550
+Building vcpkg-cmake:arm64-windows@2025-08-07...
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/vcpkg-cmake_arm64-windows/share/vcpkg-cmake/vcpkg_cmake_configure.cmake
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/vcpkg-cmake_arm64-windows/share/vcpkg-cmake/vcpkg_cmake_build.cmake
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/vcpkg-cmake_arm64-windows/share/vcpkg-cmake/vcpkg_cmake_install.cmake
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/vcpkg-cmake_arm64-windows/share/vcpkg-cmake/vcpkg-port-config.cmake
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/vcpkg-cmake_arm64-windows/share/vcpkg-cmake/copyright
+-- Performing post-build validation
+Starting submission of vcpkg-cmake:arm64-windows@2025-08-07 to 1 binary cache(s) in the background
+Elapsed time to handle vcpkg-cmake:arm64-windows: 116 ms
+Installing 3/7 gtest:arm64-windows-static-md@1.18.0...
+gtest:arm64-windows-static-md@1.18.0 package ABI: bb41914facf2f04d77de9d1cf6e0c8fa99024ff7251e8b3ae4ba38a0843c25cb
+Building gtest:arm64-windows-static-md@1.18.0...
+Downloading https://github.com/google/googletest/archive/v1.18.0.tar.gz -> google-googletest-v1.18.0.tar.gz
+Successfully downloaded google-googletest-v1.18.0.tar.gz
+-- Extracting source C:/a/ZClip/ZClip/.tools/vcpkg/downloads/google-googletest-v1.18.0.tar.gz
+-- Applying patch 001-fix-UWP-death-test.patch
+-- Applying patch clang-tidy-no-lint.patch
+-- Applying patch fix-main-lib-path.patch
+-- Using source at C:/a/ZClip/ZClip/.tools/vcpkg/buildtrees/gtest/src/v1.18.0-e6987f02b9.clean
+-- Configuring arm64-windows-static-md
+-- Building arm64-windows-static-md-dbg
+-- Building arm64-windows-static-md-rel
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/src/gtest.cc
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/src/gtest_main.cc
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/src/gtest-all.cc
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/src/gtest-assertion-result.cc
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/src/gtest-death-test.cc
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/src/gtest-filepath.cc
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/src/gtest-internal-inl.h
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/src/gtest-matchers.cc
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/src/gtest-port.cc
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/src/gtest-printers.cc
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/src/gtest-test-part.cc
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/src/gtest-typed-test.cc
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/lib/pkgconfig/gmock.pc
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/lib/pkgconfig/gmock_main.pc
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/lib/pkgconfig/gtest.pc
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/lib/pkgconfig/gtest_main.pc
+Downloading msys2-mingw-w64-clang-aarch64-pkgconf-1~3.0.7-1-any.pkg.tar.zst, trying https://mirror.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-pkgconf-1~3.0.7-1-any.pkg.tar.zst
+Successfully downloaded msys2-mingw-w64-clang-aarch64-pkgconf-1~3.0.7-1-any.pkg.tar.zst
+Downloading msys2-msys2-runtime-3.6.10-4-x86_64.pkg.tar.zst, trying https://mirror.msys2.org/msys/x86_64/msys2-runtime-3.6.10-4-x86_64.pkg.tar.zst
+Successfully downloaded msys2-msys2-runtime-3.6.10-4-x86_64.pkg.tar.zst
+-- Using msys root at C:/a/ZClip/ZClip/.tools/vcpkg/downloads/tools/msys2/0d3f3a93a3dfeb3f
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/debug/lib/pkgconfig/gmock.pc
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/debug/lib/pkgconfig/gmock_main.pc
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/debug/lib/pkgconfig/gtest.pc
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/debug/lib/pkgconfig/gtest_main.pc
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/share/gtest/copyright
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/gtest_arm64-windows-static-md/share/gtest/usage
+-- Performing post-build validation
+Starting submission of gtest:arm64-windows-static-md@1.18.0 to 1 binary cache(s) in the background
+Elapsed time to handle gtest:arm64-windows-static-md: 55 s
+Completed submission of vcpkg-cmake-config:arm64-windows@2026-07-21 to 1 binary cache(s) in 709 ms
+Completed submission of vcpkg-cmake:arm64-windows@2025-08-07 to 1 binary cache(s) in 311 ms
+Installing 4/7 nlohmann-json:arm64-windows-static-md@3.12.0#2...
+nlohmann-json:arm64-windows-static-md@3.12.0#2 package ABI: 2e2f41a02f5d6796e446f4ae7d0bb57c467bf3d4f4088c531ab0464548e11ab3
+Building nlohmann-json:arm64-windows-static-md@3.12.0#2...
+Downloading https://github.com/nlohmann/json/archive/v3.12.0.tar.gz -> nlohmann-json-v3.12.0.tar.gz
+Successfully downloaded nlohmann-json-v3.12.0.tar.gz
+-- Extracting source C:/a/ZClip/ZClip/.tools/vcpkg/downloads/nlohmann-json-v3.12.0.tar.gz
+-- Applying patch fix-4736_char8_t.patch
+-- Applying patch fix-4742_std_optional.patch
+-- Using source at C:/a/ZClip/ZClip/.tools/vcpkg/buildtrees/nlohmann-json/src/v3.12.0-89fed620e6.clean
+-- Configuring arm64-windows-static-md
+-- Building arm64-windows-static-md-dbg
+-- Building arm64-windows-static-md-rel
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/nlohmann-json_arm64-windows-static-md/share/pkgconfig/nlohmann_json.pc
+-- Using cached msys2-mingw-w64-clang-aarch64-pkgconf-1~3.0.7-1-any.pkg.tar.zst
+-- Using cached msys2-msys2-runtime-3.6.10-4-x86_64.pkg.tar.zst
+-- Using msys root at C:/a/ZClip/ZClip/.tools/vcpkg/downloads/tools/msys2/0d3f3a93a3dfeb3f
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/nlohmann-json_arm64-windows-static-md/debug/share/pkgconfig/nlohmann_json.pc
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/nlohmann-json_arm64-windows-static-md/share/nlohmann-json/copyright
+-- Performing post-build validation
+Starting submission of nlohmann-json:arm64-windows-static-md@3.12.0#2 to 1 binary cache(s) in the background
+Elapsed time to handle nlohmann-json:arm64-windows-static-md: 7.6 s
+Completed submission of gtest:arm64-windows-static-md@1.18.0 to 1 binary cache(s) in 6.9 s
+Installing 5/7 vcpkg-cmake-get-vars:arm64-windows@2025-05-29...
+vcpkg-cmake-get-vars:arm64-windows@2025-05-29 package ABI: da26834c2c7826c072736accaa1aadc9576e562e31bd80b6922780bd75319b6c
+Building vcpkg-cmake-get-vars:arm64-windows@2025-05-29...
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/vcpkg-cmake-get-vars_arm64-windows/share/vcpkg-cmake-get-vars/vcpkg_cmake_get_vars.cmake
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/vcpkg-cmake-get-vars_arm64-windows/share/vcpkg-cmake-get-vars/cmake_get_vars
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/vcpkg-cmake-get-vars_arm64-windows/share/vcpkg-cmake-get-vars/cmake_get_vars/CMakeLists.txt
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/vcpkg-cmake-get-vars_arm64-windows/share/vcpkg-cmake-get-vars/cmake-get-vars.cmake.in
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/vcpkg-cmake-get-vars_arm64-windows/share/vcpkg-cmake-get-vars/vcpkg-port-config.cmake
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/vcpkg-cmake-get-vars_arm64-windows/share/vcpkg-cmake-get-vars/copyright
+-- Performing post-build validation
+Starting submission of vcpkg-cmake-get-vars:arm64-windows@2025-05-29 to 1 binary cache(s) in the background
+Elapsed time to handle vcpkg-cmake-get-vars:arm64-windows: 143 ms
+Installing 6/7 openssl:arm64-windows-static-md@3.5.9...
+openssl:arm64-windows-static-md@3.5.9 package ABI: c8ca831d339ce5841697a06c4d4691d0f3a2d2d71d6bf6f8ff0d33d6068eaf52
+Building openssl:arm64-windows-static-md@3.5.9...
+C:\a\ZClip\ZClip\clients\windows\vcpkg-ports\openssl: info: installing overlay port from here
+Downloading https://github.com/openssl/openssl/archive/openssl-3.5.9.tar.gz -> openssl-openssl-openssl-3.5.9.tar.gz
+Successfully downloaded openssl-openssl-openssl-3.5.9.tar.gz
+-- Extracting source C:/a/ZClip/ZClip/.tools/vcpkg/downloads/openssl-openssl-openssl-3.5.9.tar.gz
+-- Applying patch cmake-config.patch
+-- Applying patch command-line-length.patch
+-- Applying patch script-prefix.patch
+-- Applying patch windows/install-layout.patch
+-- Applying patch windows/install-pdbs.patch
+-- Applying patch windows/install-programs.diff
+-- Applying patch unix/android-cc.patch
+-- Applying patch unix/move-openssldir.patch
+-- Applying patch unix/no-empty-dirs.patch
+-- Applying patch unix/no-static-libs-for-shared.patch
+-- Using source at C:/a/ZClip/ZClip/.tools/vcpkg/buildtrees/openssl/src/nssl-3.5.9-128e444a75.clean
+-- Getting CMake variables for arm64-windows-static-md
+-- Loading CMake variables from C:/a/ZClip/ZClip/.tools/vcpkg/buildtrees/openssl/cmake-get-vars_C_CXX-arm64-windows-static-md.cmake.log
+Downloading https://github.com/StrawberryPerl/Perl-Dist-Strawberry/releases/download/SP_54221_64bit/strawberry-perl-5.42.2.1-64bit-portable.zip -> strawberry-perl-5.42.2.1-64bit-portable.zip
+Successfully downloaded strawberry-perl-5.42.2.1-64bit-portable.zip
+-- Getting CMake variables for arm64-windows-static-md
+Downloading jom_1_1_7.zip, trying https://download.qt.io/official_releases/jom/jom_1_1_7.zip
+Successfully downloaded jom_1_1_7.zip
+-- Prerunning arm64-windows-static-md-dbg
+-- Building arm64-windows-static-md-dbg
+-- Prerunning arm64-windows-static-md-rel
+-- Building arm64-windows-static-md-rel
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/openssl_arm64-windows-static-md/lib/pkgconfig/libcrypto.pc
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/openssl_arm64-windows-static-md/lib/pkgconfig/libssl.pc
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/openssl_arm64-windows-static-md/lib/pkgconfig/openssl.pc
+-- Using cached msys2-mingw-w64-clang-aarch64-pkgconf-1~3.0.7-1-any.pkg.tar.zst
+-- Using cached msys2-msys2-runtime-3.6.10-4-x86_64.pkg.tar.zst
+-- Using msys root at C:/a/ZClip/ZClip/.tools/vcpkg/downloads/tools/msys2/0d3f3a93a3dfeb3f
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/openssl_arm64-windows-static-md/debug/lib/pkgconfig/libcrypto.pc
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/openssl_arm64-windows-static-md/debug/lib/pkgconfig/libssl.pc
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/openssl_arm64-windows-static-md/debug/lib/pkgconfig/openssl.pc
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/openssl_arm64-windows-static-md/share/openssl/usage
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/openssl_arm64-windows-static-md/share/openssl/copyright
+-- Performing post-build validation
+Starting submission of openssl:arm64-windows-static-md@3.5.9 to 1 binary cache(s) in the background
+Elapsed time to handle openssl:arm64-windows-static-md: 8.6 min
+Completed submission of nlohmann-json:arm64-windows-static-md@3.12.0#2 to 1 binary cache(s) in 408 ms
+Completed submission of vcpkg-cmake-get-vars:arm64-windows@2025-05-29 to 1 binary cache(s) in 311 ms
+Installing 7/7 sqlite3[core,json1]:arm64-windows-static-md@3.54.1...
+sqlite3[core,json1]:arm64-windows-static-md@3.54.1 package ABI: 44dfd7c4f7c902f2b18b66a2966dcd0de98a08e5b8b51b78cc4dd6abf1c1b162
+Building sqlite3[core,json1]:arm64-windows-static-md@3.54.1...
+Downloading https://sqlite.org/2026/sqlite-autoconf-3540100.tar.gz -> sqlite-autoconf-3540100.tar.gz
+Successfully downloaded sqlite-autoconf-3540100.tar.gz
+-- Extracting source C:/a/ZClip/ZClip/.tools/vcpkg/downloads/sqlite-autoconf-3540100.tar.gz
+-- Applying patch fix-arm-uwp.patch
+-- Applying patch add-config-include.patch
+-- Using source at C:/a/ZClip/ZClip/.tools/vcpkg/buildtrees/sqlite3/src/nf-3540100-0b4b6fce90.clean
+-- Configuring arm64-windows-static-md
+-- Building arm64-windows-static-md-dbg
+-- Building arm64-windows-static-md-rel
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/sqlite3_arm64-windows-static-md/lib/pkgconfig/sqlite3.pc
+-- Using cached msys2-mingw-w64-clang-aarch64-pkgconf-1~3.0.7-1-any.pkg.tar.zst
+-- Using cached msys2-msys2-runtime-3.6.10-4-x86_64.pkg.tar.zst
+-- Using msys root at C:/a/ZClip/ZClip/.tools/vcpkg/downloads/tools/msys2/0d3f3a93a3dfeb3f
+-- Fixing pkgconfig file: C:/a/ZClip/ZClip/.tools/vcpkg/packages/sqlite3_arm64-windows-static-md/debug/lib/pkgconfig/sqlite3.pc
+-- Installing: C:/a/ZClip/ZClip/.tools/vcpkg/packages/sqlite3_arm64-windows-static-md/share/sqlite3/usage
+-- Performing post-build validation
+Starting submission of sqlite3[core,json1]:arm64-windows-static-md@3.54.1 to 1 binary cache(s) in the background
+Elapsed time to handle sqlite3:arm64-windows-static-md: 39 s
+Installed contents are licensed to you by owners. Microsoft is not responsible for, nor does it grant any licenses to, third-party packages.
+Packages installed in this vcpkg installation declare the following licenses:
+Apache-2.0
+BSD-3-Clause
+MIT
+blessing
+The package gtest is compatible with built-in CMake targets:
+
+    enable_testing()
+    
+    find_package(GTest CONFIG REQUIRED)
+    target_link_libraries(main PRIVATE GTest::gtest GTest::gtest_main GTest::gmock GTest::gmock_main)
+    
+    add_test(AllTestsInMain main)
+
+The package nlohmann-json provides CMake targets:
+
+    find_package(nlohmann_json CONFIG REQUIRED)
+    target_link_libraries(main PRIVATE nlohmann_json::nlohmann_json)
+
+The package nlohmann-json can be configured to not provide implicit conversions via a custom triplet file:
+
+    set(nlohmann-json_IMPLICIT_CONVERSIONS OFF)
+
+For more information, see the docs here:
+    
+    https://json.nlohmann.me/api/macros/json_use_implicit_conversions/
+
+openssl is compatible with built-in CMake targets:
+
+  find_package(OpenSSL REQUIRED)
+  target_link_libraries(main PRIVATE OpenSSL::SSL)
+  target_link_libraries(main PRIVATE OpenSSL::Crypto)
+
+sqlite3 provides pkgconfig bindings.
+sqlite3 provides CMake targets:
+
+    find_package(unofficial-sqlite3 CONFIG REQUIRED)
+    target_link_libraries(main PRIVATE unofficial::sqlite3::sqlite3)
+
+Completed submission of openssl:arm64-windows-static-md@3.5.9 to 1 binary cache(s) in 10 s
+Waiting for 1 remaining binary cache submissions...
+Completed submission of sqlite3[core,json1]:arm64-windows-static-md@3.54.1 to 1 binary cache(s) in 1.2 s (1/1)
+All requested installations completed successfully in: 10 min
+Resolving dependencies...
+Downloading packages...
+  _fe_analyzer_shared 103.0.0 (110.0.0 available)
+  analyzer 13.3.0 (14.6.0 available)
+  material_color_utilities 0.13.0 (0.13.1 available)
+  package_config 2.2.0 (3.0.0 available)
+  test 1.31.1 (1.33.0 available)
+  test_api 0.7.12 (0.7.15 available)
+  test_core 0.6.18 (0.6.21 available)
+  web 1.1.1 (1.1.2 available)
+Got dependencies!
+8 packages have newer versions incompatible with dependency constraints.
+Try `flutter pub outdated` for more information.

@@ -49,3 +49,9 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # 执行 Flutter 工具的构建步骤，不应移除此依赖。
 add_dependencies(${BINARY_NAME} flutter_assemble)
+
+# Release/Profile 链接期若混入 msvcrtd.lib，MSVC 只报 LNK4098 告警并静默产出
+# 依赖调试运行库的 exe；候选包必须只链接发布 CRT，因此这里直接拒绝调试
+# defaultlib。真有调试 CRT 符号被引用时改为链接期未解析报错，比打包后才发现便宜。
+target_link_options(${BINARY_NAME} PRIVATE
+  "$<$<OR:$<CONFIG:Release>,$<CONFIG:Profile>>:/NODEFAULTLIB:MSVCRTD>")

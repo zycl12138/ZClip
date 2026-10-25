@@ -2,7 +2,7 @@
   "schema_version": 1,
   "checkpoint": "RC-01",
   "status": "fail",
-  "commit": "19084b198cbc0dc8d5fec3aef89389bad4181f7d",
+  "commit": "a8816501c9f58b2467c4a86598115315bcffa677",
   "depends_on": [
     {
       "checkpoint": "RC-00",
@@ -67,25 +67,41 @@
       "id": "runner-compile",
       "level": "native-build",
       "expected": "Flutter Release 构建可编译并链接 C++ Runner",
-      "actual": "第七轮首次捕获完整日志：desktop_service.cpp 产生 24 条错误（C3646/C4430/17×C2065/C2352/C2672×3/C2660），x64 与 ARM64 错误集合一致，说明是源码问题；已在 8cdb13c 修复，等待新一轮验证",
+      "actual": "第八轮两架构均输出 `√ Built build\\windows\\<arch>\\runner\\Release\\zclip_windows.exe`；第七轮的 24 条 desktop_service.cpp 错误已清零，剩余仅第三方 mdns.h 的 3 条 warning C4244（runner 未启用 /WX，不阻断）",
+      "status": "pass",
+      "evidence": ["attempt-8-x64/build-x64.log", "attempt-8-arm64/build-arm64.log", "attempt-8-x64/README.md", "attempt-8-arm64/README.md"]
+    },
+    {
+      "id": "runner-crt-purity",
+      "level": "native-build",
+      "expected": "Release Runner 只链接发布版 MSVC 运行库，不导入 ucrtbased/vcruntime140d/msvcp140d",
+      "actual": "第八轮 x64 与 ARM64 的 zclip_windows.vcxproj 链接期均出现 `LINK : warning LNK4098: defaultlib 'MSVCRTD'`；同轮原生测试 Debug/Release 链接无该告警，说明污染来自 runner 链接输入，尚未定位到具体导入库，导入表断言也未运行",
       "status": "fail",
-      "evidence": ["attempt-7-x64/build-x64.log", "attempt-7-arm64/build-arm64.log", "attempt-7-x64/README.md", "attempt-7-arm64/README.md"]
+      "evidence": ["attempt-8-x64/build-x64.log", "attempt-8-arm64/build-arm64.log"]
+    },
+    {
+      "id": "release-script-redist-binding",
+      "level": "release-pipeline",
+      "expected": "build-windows.ps1 在打包前完成 PE 校验与 MSVC 运行库挑选",
+      "actual": "第八轮失败于 build-windows.ps1:172 `Where-Object { Test-Path x -and Test-Path y }`，PowerShell 把 `-and` 绑定为命令参数（A parameter cannot be found that matches parameter name 'and'），两架构一致；已在候选提交中加括号修复，并新增 scripts/check-powershell.ps1 的 AST 规则在本地拦截同类写法",
+      "status": "fail",
+      "evidence": ["attempt-8-x64/build-x64.log", "attempt-8-arm64/build-arm64.log", "local-preflight-20261025.md"]
     },
     {
       "id": "release-zip-x64",
       "level": "native-system",
       "expected": "Flutter Release 构建成功，生成经校验的 x64 ZIP",
-      "actual": "第六轮失败但工作流未留下日志（缺口由 9dd9ad1 修复），第七轮失败于 Runner 编译；没有 ZIP 就不能判定发布通过",
+      "actual": "构建产物已生成，但候选 ZIP 仍未产出：先败于 runner 编译（第七轮），本轮败于发布脚本的运行库挑选；没有 ZIP 与校验记录就不能判定发布通过",
       "status": "fail",
-      "evidence": ["attempt-5-x64/status.json", "attempt-6-x64/README.md", "attempt-7-x64/status.json"]
+      "evidence": ["attempt-7-x64/status.json", "attempt-8-x64/build-x64.log", "attempt-8-x64/status.json"]
     },
     {
       "id": "release-zip-arm64",
       "level": "native-system",
       "expected": "Flutter ARM64 Release 构建成功，生成经校验的 ARM64 ZIP",
-      "actual": "第六轮失败且无日志，第七轮失败于同一批 Runner 编译错误；自建 windows_arm64 ABI 引擎已进入构建但未产出 ZIP",
+      "actual": "物理 ARM64 宿主已完成 Release 编译链接（自建 windows_arm64 ABI 引擎生效），但同一发布脚本缺陷导致 ZIP 未产出",
       "status": "fail",
-      "evidence": ["attempt-5-arm64/status.json", "attempt-6-arm64/README.md", "attempt-7-arm64/status.json"]
+      "evidence": ["attempt-7-arm64/status.json", "attempt-8-arm64/build-arm64.log", "attempt-8-arm64/status.json"]
     }
   ],
   "commands": [
@@ -118,6 +134,21 @@
       "command": "./scripts/build-windows.ps1 -Mode Release (arm64, 提交 9dd9ad1)",
       "exit_code": 1,
       "log": "attempt-7-arm64/build-arm64.log"
+    },
+    {
+      "command": "./scripts/build-windows.ps1 -Architecture 'x64' -Mode release -BuildNumber 40186427880 -SkipChecks (提交 a881650)",
+      "exit_code": 1,
+      "log": "attempt-8-x64/build-x64.log"
+    },
+    {
+      "command": "./scripts/build-windows.ps1 -Architecture 'arm64' -Mode release -BuildNumber 40186427880 -SkipChecks (提交 a881650)",
+      "exit_code": 1,
+      "log": "attempt-8-arm64/build-arm64.log"
+    },
+    {
+      "command": "bash scripts/check.sh windows（macOS 宿主：PowerShell AST 检查、PE 单元测试、32 个编译单元交叉语法检查）",
+      "exit_code": 0,
+      "log": "local-preflight-20261025.md"
     }
   ],
   "details": {
@@ -136,13 +167,16 @@
       "x64": "0x8664",
       "arm64": "0xAA64"
     },
-    "known_blocker": "Release ZIP 仍未产出：第七轮定位到 desktop_service.cpp 的 4 个源码根因并在 8cdb13c 修复，第八轮验证进行中；不能用原生静态库与单元测试通过代替完整应用构建。",
+    "known_blocker": "Runner 已能编译链接，但候选 ZIP 仍未产出：第八轮暴露 build-windows.ps1:172 的 `-and` 参数绑定缺陷（已在候选提交加括号修复并新增 AST 静态检查）与 Release 链接混入 MSVCRTD 的 LNK4098（候选提交改为 /NODEFAULTLIB:MSVCRTD 并在打包前断言导入表）。下一轮才能验证 ZIP、PE 版本与负面用例。",
+    "runner_link_warning": "LNK4098 defaultlib 'MSVCRTD' 同时出现在 x64 与 ARM64 的 runner Release 链接；同轮原生测试 Debug/Release 无该告警",
+    "local_preflight": "macOS 宿主使用 MinGW-w64 交叉语法检查 32 个编译单元、PowerShell AST 解析与 PE 导入表单元测试，全部通过后才推送 Actions",
     "candidate_commit": "8cdb13c99a1444c8e4ff8dcb6dc681ef63c71650",
     "rounds": [
       {"attempt": 5, "run_id": "40182544739", "commit": "19084b1", "outcome": "依赖/生成器/triplet/41 项原生测试通过；Release 构建失败且无日志"},
       {"attempt": 6, "run_id": "40182976994", "commit": "e6a3e1a", "outcome": "同上，Release 构建失败且仍无日志（日志捕获缺口）"},
       {"attempt": 7, "run_id": "40184113710", "commit": "9dd9ad1", "outcome": "首次捕获 build-*.log：Runner 24 条编译错误，两架构一致"},
-      {"attempt": 8, "run_id": "pending", "commit": "8cdb13c", "outcome": "修复 4 个根因后重新验证，等待 Actions 证据"}
+      {"attempt": 8, "run_id": "40186427880", "commit": "a881650", "outcome": "Runner 编译链接成功（两架构 √ Built），败于发布脚本 -and 绑定；同时暴露 LNK4098 调试 CRT 告警"},
+      {"attempt": 9, "run_id": "pending", "commit": "待推送", "outcome": "本地预检绿灯后重跑：验证 ZIP、导入表断言与候选包校验"}
     ]
   },
   "unverified": [

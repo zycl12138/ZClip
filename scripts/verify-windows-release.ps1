@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'windows-pe.ps1')
 $workspace = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $dist = Join-Path $workspace 'dist\windows'
 $releaseFile = Join-Path $dist "release-$Architecture.json"
@@ -42,34 +43,22 @@ if ($release.zip_name -ne $expectedZipName) {
 $temporary = Join-Path $env:TEMP ("zclip-verify-" + [guid]::NewGuid().ToString('N'))
 Expand-Archive -Path $ZipPath -DestinationPath $temporary -Force
 try {
-  function Get-PeMachine([string]$Path) {
-    $stream = [System.IO.File]::OpenRead($Path)
-    try {
-      $reader = New-Object System.IO.BinaryReader($stream)
-      $stream.Position = 0x3C
-      $peOffset = $reader.ReadInt32()
-      $stream.Position = $peOffset
-      if ($reader.ReadUInt32() -ne 0x00004550) { throw "不是有效 PE：$Path" }
-      return $reader.ReadUInt16()
-    } finally {
-      $stream.Dispose()
-    }
-  }
-
   $exe = Join-Path $temporary 'zclip_windows.exe'
   if (-not (Test-Path $exe)) { throw 'ZIP 根目录缺少 zclip_windows.exe。' }
   $expectedMachine = if ($Architecture -eq 'arm64') { 0xAA64 } else { 0x8664 }
   if ($release.pe_machine -ne ('0x{0:X4}' -f $expectedMachine)) {
     throw 'release JSON PE 架构与目标不一致。'
   }
-  if ((Get-PeMachine $exe) -ne $expectedMachine) {
-    throw '可执行文件 PE 架构与目标不一致。'
+  Assert-PeArchitecture -Path $exe -Expected $expectedMachine
+  if ($release.mode -ne 'debug') {
+    Assert-NoDebugRuntime -Path $exe
   }
   $flutterDll = Join-Path $temporary 'flutter_windows.dll'
   if (-not (Test-Path $flutterDll)) { throw 'ZIP 缺少 flutter_windows.dll。' }
   foreach ($dll in Get-ChildItem $temporary -Filter '*.dll') {
-    if ((Get-PeMachine $dll.FullName) -ne $expectedMachine) {
-      throw "ZIP 中混入错误架构的 DLL：$($dll.Name)"
+    Assert-PeArchitecture -Path $dll.FullName -Expected $expectedMachine
+    if ($release.mode -ne 'debug') {
+      Assert-NoDebugRuntime -Path $dll.FullName
     }
   }
 

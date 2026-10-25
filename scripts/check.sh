@@ -6,8 +6,8 @@ source scripts/toolchain.sh
 
 target="${1:-all}"
 case "$target" in
-  all|clients|server) ;;
-  *) echo '用法: bash scripts/check.sh [all|clients|server]' >&2; exit 2 ;;
+  all|clients|server|windows) ;;
+  *) echo '用法: bash scripts/check.sh [all|clients|server|windows]' >&2; exit 2 ;;
 esac
 
 if [[ "$target" == all || "$target" == clients ]]; then
@@ -43,4 +43,13 @@ if [[ "$target" == all || "$target" == server ]]; then
     go test ./...
     go build ./...
   )
+fi
+
+if [[ "$target" == windows ]]; then
+  # 在推送 Actions 前于本地拦截 PowerShell、PE 解析和 Windows C++ 编译错误。
+  command -v pwsh >/dev/null || { echo '缺少 pwsh，无法执行 Windows 脚本检查。' >&2; exit 1; }
+  pwsh -NoProfile -File scripts/check-powershell.ps1
+  pwsh -NoProfile -File scripts/test-windows-pe.ps1
+  bash scripts/check-windows-compile.sh x64 all
+  echo 'Windows 本地预检通过。'
 fi
