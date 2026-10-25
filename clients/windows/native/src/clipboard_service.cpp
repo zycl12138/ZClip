@@ -557,6 +557,14 @@ struct ClipboardService::Impl {
     CancelTimerIfIdle();
   }
 
+  /// 待处理的剪贴板读取请求。
+  struct PendingRead {
+    std::uint64_t count = 0;
+    std::string reason;
+    int generation = 0;
+    std::int64_t deadline = 0;
+  };
+
   /// 转换并发布文本内容。
   void EmitText(const std::wstring& text, const PendingRead& request,
                 std::int64_t tick) {
@@ -952,12 +960,6 @@ struct ClipboardService::Impl {
   std::atomic<std::size_t> text_limit{1024 * 1024};
   std::atomic<std::size_t> image_limit{20 * 1024 * 1024};
 
-  struct PendingRead {
-    std::uint64_t count = 0;
-    std::string reason;
-    int generation = 0;
-    std::int64_t deadline = 0;
-  };
   std::optional<PendingRead> pending_read;
   std::optional<PreparedWrite> pending_write;
   bool timer_active = false;

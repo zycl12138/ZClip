@@ -3,6 +3,8 @@ name: Windows acceptance
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'doc/windows/qa/**'
   pull_request:
   workflow_dispatch:
 

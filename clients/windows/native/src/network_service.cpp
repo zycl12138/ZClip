@@ -1132,10 +1132,10 @@ struct NetworkService::Impl {
   }
 
   /// 从实例名提取设备标识。
-  std::string InstanceKey(const std::string& instance) const {
+  std::string InstanceKey(const std::string& full_name) const {
     std::string service = service_type;
     while (!service.empty() && service.back() == '.') service.pop_back();
-    std::string value = instance;
+    std::string value = full_name;
     while (!value.empty() && value.back() == '.') value.pop_back();
     const std::string suffix = "." + service;
     if (value.size() <= suffix.size() ||

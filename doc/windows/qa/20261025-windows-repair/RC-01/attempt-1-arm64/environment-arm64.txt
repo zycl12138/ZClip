@@ -1,0 +1,54 @@
+Flutter 3.47.7 • channel [user-branch] • https://github.com/flutter/flutter
+Framework • revision abaf9c5237 (2 weeks ago) • 2026-10-08 09:51:21 -0700
+Engine • hash d8a2d6c768c334d53e16277f837970ffa1e2de81 (revision deb287481e) (17 days ago) • 2026-10-07 17:09:12.000Z
+Tools • Dart 3.13.5 • DevTools 2.60.0
+[1/10] Material Fonts                                              311ms
+[2/10] Gradle Wrapper                                               10ms
+[3/10] Flutter SDK
+  ├─ [1/5] sky_engine                                               94ms
+  ├─ [2/5] flutter_gpu                                              12ms
+  ├─ [3/5] flutter_patched_sdk                                     230ms
+  ├─ [4/5] flutter_patched_sdk_product                             203ms
+  └─ [5/5] windows-arm64                                         1,514ms
+[10/10] windows-arm64/font-subset                                  100ms
+[!] Flutter (Channel [user-branch], 3.47.7, on Microsoft Windows [Version 10.0.26200.9711], locale en-US) [1,169ms]
+    ! Flutter version 3.47.7 on channel [user-branch] at C:\a\ZClip\ZClip\.tools\flutter
+      Currently on an unknown channel. Run `flutter channel` to switch to an official channel.
+      If that doesn't fix the issue, try deleting the 'bin/cache/flutter.version.json' file in your Flutter SDK directory and then reinstall Flutter by following instructions at https://flutter.dev/setup.
+    • Upstream repository https://github.com/flutter/flutter
+    • Framework revision abaf9c5237 (2 weeks ago), 2026-10-08 09:51:21 -0700
+    • Engine revision deb287481e
+    • Dart version 3.13.5
+    • DevTools version 2.60.0
+    • Feature flags: enable-web, enable-linux-desktop, enable-macos-desktop, enable-windows-desktop, enable-android, enable-ios, cli-animations, enable-native-assets, enable-record-use, enable-swift-package-manager, omit-legacy-version-file, enable-lldb-debugging, enable-uiscene-migration, enable-riscv64
+    • If those were intentional, you can disregard the above warnings; however it is recommended to use "git" directly to perform update checks and upgrades.
+
+[√] Windows Version (Windows 11 or higher, 25H2, 2009) [7.5s]
+
+[X] Android toolchain - develop for Android devices [790ms]
+    X Unable to locate Android SDK.
+      Install Android Studio from: https://developer.android.com/studio/index.html
+      On first launch it will assist you in installing the Android SDK components.
+      (or visit https://flutter.dev/to/windows-android-setup for detailed instructions).
+      If the Android SDK has been installed to a custom location, please use
+      `flutter config --android-sdk` to update to that location.
+
+
+[√] Chrome - develop for the web [750ms]
+    • Chrome at C:\Program Files\Google\Chrome\Application\chrome.exe
+
+[√] Visual Studio - develop Windows apps (Visual Studio Enterprise 2026 18.11.1) [748ms]
+    • Visual Studio at C:\Program Files\Microsoft Visual Studio\18\Enterprise
+    • Visual Studio Enterprise 2026 version 18.11.12315.225
+    • Windows 10 SDK version 10.0.26100.0
+
+[√] Connected device (2 available) [227ms]
+    • Windows (desktop) • windows • windows-arm64  • Microsoft Windows [Version 10.0.26200.9711]
+    • Chrome (web)      • chrome  • web-javascript • unknown
+
+[√] Network resources [317ms]
+    • All expected network resources are available.
+
+! Doctor found issues in 2 categories.
+PROCESSOR_ARCHITECTURE=ARM64
+014f7b515b5e73aa3868da3e8795b5973797a1b4
