@@ -60,6 +60,16 @@ ARM64 必须在 Windows ARM64 环境中执行：
 
 脚本会校验宿主架构与目标一致、PE machine、源码清单、ZIP 摘要，并拒绝把 x64 仿真产物标记为 ARM64。Release/Profile 还会读取每个 PE 的导入表，拒绝 `ucrtbased.dll`、`vcruntime140d.dll` 一类调试运行库；`runner/CMakeLists.txt` 同步对 Release/Profile 传入 `/NODEFAULTLIB:MSVCRTD`，把这类污染变成链接期硬失败。产物写入 `dist/windows/`，不覆盖 macOS 产物。
 
+## 桌面冒烟
+
+```powershell
+.\scripts\smoke-windows-release.ps1 -Architecture x64
+```
+
+脚本解包候选 ZIP，在宿主桌面启动 `zclip_windows.exe`，等待主窗口句柄出现后用 `PrintWindow` 只抓取应用自己的窗口（不使用全屏截图，避免把桌面上其它窗口写入证据），按 7 像素步进统计“与左上角不同的像素比例”和颜色数，写入 `dist/windows/smoke-<arch>.png` 与 `smoke-<arch>.json`，随后强制结束进程。采样比例低于 1% 判定为空白窗口并失败；进程提前退出、句柄缺失或窗口不可见同样失败。JSON 在 `finally` 中写出，失败也留证。
+
+冒烟只证明“该架构的包能在该 Windows 宿主上起窗口并渲染出内容”，不读取剪贴板、不写业务数据，也不替代真实用户机器、多显示器、睡眠恢复与长时间运行的验收。
+
 ## 本机使用
 
 - **历史**：单击卡片主体复制到本机；预览和删除按钮独立处理，不触发复制；上下方向键只选择，列表获得焦点后回车复制。
