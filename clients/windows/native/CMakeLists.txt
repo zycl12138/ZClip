@@ -6,6 +6,20 @@ if(NOT DEFINED VCPKG_MANIFEST_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../vcp
 endif()
 
 project(zclip_native LANGUAGES CXX)
+enable_language(C)
+
+# 随仓库嵌入的 mDNS 实现；mdns.c 自带演示入口，重命名后仅复用库函数。
+add_library(zclip_mdns STATIC
+  "third_party/mdns/mdns.c"
+)
+target_compile_definitions(zclip_mdns PRIVATE
+  NOMINMAX
+  _CRT_SECURE_NO_WARNINGS
+  main=zclip_mdns_demo_main
+)
+target_include_directories(zclip_mdns PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mdns"
+)
 
 # 原生服务保持 C++17，静态链接密码、SQLite 与 JSON 依赖。
 add_library(zclip_native STATIC
@@ -46,6 +60,7 @@ find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 
 target_link_libraries(zclip_native PUBLIC
+  zclip_mdns
   OpenSSL::SSL
   OpenSSL::Crypto
   SQLite::SQLite3
