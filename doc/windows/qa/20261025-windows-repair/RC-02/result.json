@@ -57,6 +57,18 @@
       "evidence": ["ui-preview-session-tests.txt", "ui-translucency-tests.txt"]
     },
     {
+      "id": "windows-host-state-machine",
+      "level": "native-test",
+      "expected": "TranslucencyPreview 状态机在真实 Windows 主机与 MSVC/Release 下编译并通过 8 项断言",
+      "actual": "运行 40184113710：x64（Windows Server 2022）与 ARM64（Windows 11 25H2）各 8 项 TranslucencyPreviewTest 全部通过，ctest 无失败",
+      "status": "pass",
+      "evidence": [
+        "../RC-01/attempt-7-x64/ctest-last.log",
+        "../RC-01/attempt-7-arm64/ctest-last.log",
+        "../RC-01/attempt-7-x64/native-check.json"
+      ]
+    },
+    {
       "id": "native-backdrop-composition",
       "level": "native-system",
       "expected": "两个窗口的背景主题遮罩独立改变，文字/图片/按钮不透明；系统不支持时回退不透明",
@@ -88,6 +100,11 @@
       "command": "flutter test --no-pub --plain-name \"通透度\"",
       "exit_code": 0,
       "log": "ui-translucency-tests.txt"
+    },
+    {
+      "command": "ctest -C Release (zclip_native_tests, Windows x64/arm64)",
+      "exit_code": 0,
+      "log": "../RC-01/attempt-7-x64/ctest-last.log"
     }
   ],
   "details": {

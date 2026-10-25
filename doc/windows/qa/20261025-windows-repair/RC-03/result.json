@@ -49,6 +49,18 @@
       "evidence": ["liquid-shell-harness.txt"]
     },
     {
+      "id": "windows-host-shell-geometry",
+      "level": "native-test",
+      "expected": "四边外壳几何与回弹关键帧在 MSVC/Release + 真实 Windows 主机编译并通过",
+      "actual": "运行 40184113710：LiquidShellTest 6 项在 x64 与 ARM64 均通过；NetworkWaitTest 5 项同轮通过（RC-05）；ctest 无失败",
+      "status": "pass",
+      "evidence": [
+        "../RC-01/attempt-7-x64/ctest-last.log",
+        "../RC-01/attempt-7-arm64/ctest-last.log",
+        "../RC-01/attempt-7-arm64/native-check.json"
+      ]
+    },
+    {
       "id": "four-edge-native-shell",
       "level": "native-system",
       "expected": "四边实际贴齐可观察到窗口区域变化，正文与按钮布局不变",
@@ -78,6 +90,11 @@
       "command": "clang++ -std=c++17 <shell_harness.cpp> src/liquid_shell.cpp && ./harness",
       "exit_code": 0,
       "log": "liquid-shell-harness.txt"
+    },
+    {
+      "command": "ctest -C Release (zclip_native_tests, Windows x64/arm64)",
+      "exit_code": 0,
+      "log": "../RC-01/attempt-7-x64/ctest-last.log"
     }
   ],
   "details": {
