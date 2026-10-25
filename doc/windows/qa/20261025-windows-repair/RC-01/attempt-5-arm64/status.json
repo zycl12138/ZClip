@@ -1,8 +1,0 @@
-{
-  "architecture": "arm64",
-  "job_status": "failure",
-  "run_id": "40182544739",
-  "run_attempt": "1",
-  "commit": "19084b198cbc0dc8d5fec3aef89389bad4181f7d",
-  "run_url": "https://github.com/zycl12138/ZClip/actions/runs/40182544739"
-}

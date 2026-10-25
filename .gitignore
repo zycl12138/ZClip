@@ -30,7 +30,10 @@ __pycache__/
 *.pyc
 *.pyo
 
-# GitHub 工作流需要随源码提交，以执行远端验收。
+# 原型、设计、验收证据和 GitHub 工作流不进入业务仓库。
+/doc/
+/.github/
+README.md
 
 # Flutter、Dart 的依赖缓存、构建输出和生成文档。
 # pubspec.lock 与各模块 pubspec.yaml 需要纳入版本管理。

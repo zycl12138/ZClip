@@ -78,7 +78,7 @@ function Write-Candidate([string]$Root, [string]$Name) {
 }
 
 try {
-  Test-Rejected 'source-changed' $null (Join-Path $workspace 'README.md')
+  Test-Rejected 'source-changed' $null (Join-Path $workspace 'pubspec.yaml')
 
   $root = Read-Candidate $ZipPath
   $manifest = Join-Path $root 'source-manifest.json'

@@ -92,7 +92,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="生成 ZClip 源码摘要清单")
     parser.add_argument(
         "--output",
-        default="doc/windows/qa/source-manifest.json",
+        default="dist/windows/source-manifest.json",
         help="相对仓库根目录的输出路径",
     )
     parser.add_argument("--commit", default="", help="候选包对应的 Git 提交")

@@ -1,6 +1,0 @@
-
-build\windows-native-arm64-windows-static-md\CMakeCache.txt:292:VCPKG_OVERLAY_PORTS:STRING=C:\a\ZClip\ZClip\clients\windows\vcpkg-ports
-build\windows-native-arm64-windows-static-md\CMakeCache.txt:306:VCPKG_TARGET_TRIPLET:STRING=arm64-windows-static-md
-build\windows-native-arm64-windows-static-md\CMakeCache.txt:408:CMAKE_GENERATOR:INTERNAL=Visual Studio 18 2026
-build\windows-native-arm64-windows-static-md\CMakeCache.txt:412:CMAKE_GENERATOR_PLATFORM:INTERNAL=ARM64
-

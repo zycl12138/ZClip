@@ -1,8 +1,0 @@
-gtest:x64-windows-static-md                       1.18.0              Google Testing and Mocking Framework
-nlohmann-json:x64-windows-static-md               3.12.0#2            JSON for Modern C++
-openssl:x64-windows-static-md                     3.5.9               OpenSSL is an open source project that provides ...
-sqlite3:x64-windows-static-md                     3.54.1              SQLite is a software library that implements a s...
-sqlite3[json1]:x64-windows-static-md                                  Enable JSON functionality for sqlite3
-vcpkg-cmake-config:x64-windows                    2026-07-21          
-vcpkg-cmake-get-vars:x64-windows                  2025-05-29          
-vcpkg-cmake:x64-windows                           2025-08-07          

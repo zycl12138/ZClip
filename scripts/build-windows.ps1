@@ -193,7 +193,7 @@ $licenseDir = Join-Path $staging 'licenses'
 New-Item -ItemType Directory -Path $licenseDir | Out-Null
 $licenseSources = [ordered]@{
   'mdns-LICENSE.txt' = Join-Path $workspace 'clients\windows\native\third_party\mdns\LICENSE'
-  'THIRD_PARTY.md' = Join-Path $workspace 'doc\windows\third-party.md'
+  'THIRD_PARTY.md' = Join-Path $workspace 'clients\windows\THIRD_PARTY.md'
 }
 foreach ($port in @('openssl', 'sqlite3', 'nlohmann-json')) {
   $licenseSources["$port-copyright.txt"] =
@@ -206,9 +206,9 @@ foreach ($entry in $licenseSources.GetEnumerator()) {
   Copy-Item $entry.Value (Join-Path $licenseDir $entry.Key) -Force
 }
 
-$manifestPath = Join-Path $workspace 'doc\windows\qa\release-source-manifest.json'
+$manifestPath = Join-Path $dist 'release-source-manifest.json'
 python (Join-Path $workspace 'scripts\source-manifest.py') `
-  --output 'doc/windows/qa/release-source-manifest.json' `
+  --output 'dist/windows/release-source-manifest.json' `
   --commit $commit --version $fullVersion `
   --architecture $Architecture --mode $Mode
 if ($LASTEXITCODE -ne 0) { throw '源码清单生成失败。' }

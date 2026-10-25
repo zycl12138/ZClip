@@ -1,3 +1,0 @@
-00:00 +0: loading /Users/zhaoyu/develop/zyProject/ZClip/doc/windows/qa/20261025-independent-acceptance/quit_probe_test.dart
-00:00 +0: 退出开始后拒绝新复制，同时等待已经接纳的复制落定
-00:00 +1: All tests passed!
