@@ -7,12 +7,12 @@
 | 检查点 | 状态 | 说明 |
 |---|---|---|
 | RC-00 | pass | 失败事实、HEAD、工具链、依赖锁和 F01–F06 映射已记录 |
-| RC-01 | 进行中 | 首轮 Actions 已完成依赖安装与双架构 CMake 配置，但在原生测试阶段失败；日志因 `*.log` 忽略未进入证据分支，第二轮改为强制提交 |
+| RC-01 | 进行中（fail） | 依赖、生成器、triplet、PE、41 项原生测试与空闲探针在 Windows Server 2022 x64 与 Windows 11 ARM64 均通过；Release 构建第七轮首次捕获日志，`desktop_service.cpp` 4 个根因已在 `8cdb13c` 修复，第 8 轮验证中，ZIP 未产出前不判 pass |
 | RC-02 | unverified | 状态机/UI 测试通过；Windows 实机背景合成与 0/50/100 截图待补 |
 | RC-03 | unverified | 四边几何/回弹关键帧单元测试通过；Windows 实机轮廓与取消待补 |
 | RC-04 | pass（Dart 范围） | 包内回归与独立探针绿灯；Windows 原生退出顺序待联调 |
-| RC-05 | unverified | 纯状态机通过；Windows 60s 空闲/Stop/析构探针待运行 |
-| RC-06 | unverified | 清单确定性与源码突变检测通过；Windows ZIP、PE 版本与负面用例待运行 |
+| RC-05 | pass（CI 主机范围） | x64 与 ARM64 60 秒空闲均 `periodic_select_timeouts=0`、`stop_wake_ms=0`、停止后状态干净；Windows 10 实机与长稳仍未测 |
+| RC-06 | unverified | 清单确定性和源码突变检测通过；Windows ZIP、PE 版本与负面用例待运行 |
 | RC-07 | 未开始 | 无 Windows 10/物理 ARM64/第二端环境，不能以 Actions 构建替代系统、跨端和资源验收 |
 
 ## 已确认缺陷映射

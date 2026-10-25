@@ -1,0 +1,6 @@
+
+build\windows-native-x64-windows-static-md\CMakeCache.txt:286:VCPKG_OVERLAY_PORTS:STRING=D:\a\ZClip\ZClip\clients\windows\vcpkg-ports
+build\windows-native-x64-windows-static-md\CMakeCache.txt:300:VCPKG_TARGET_TRIPLET:STRING=x64-windows-static-md
+build\windows-native-x64-windows-static-md\CMakeCache.txt:397:CMAKE_GENERATOR:INTERNAL=Visual Studio 17 2022
+build\windows-native-x64-windows-static-md\CMakeCache.txt:401:CMAKE_GENERATOR_PLATFORM:INTERNAL=x64
+

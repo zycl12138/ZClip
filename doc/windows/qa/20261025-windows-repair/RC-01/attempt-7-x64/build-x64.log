@@ -1,0 +1,52 @@
+build-start 2026-10-25T10:33:52.1319284+00:00
+Resolving dependencies in `D:\a\ZClip\ZClip`...
+Downloading packages...
+  _fe_analyzer_shared 103.0.0 (110.0.0 available)
+  analyzer 13.3.0 (14.6.0 available)
+  material_color_utilities 0.13.0 (0.13.1 available)
+  package_config 2.2.0 (3.0.0 available)
+  test 1.31.1 (1.33.0 available)
+  test_api 0.7.12 (0.7.15 available)
+  test_core 0.6.18 (0.6.21 available)
+  web 1.1.1 (1.1.2 available)
+Got dependencies in `D:\a\ZClip\ZClip`!
+8 packages have newer versions incompatible with dependency constraints.
+Try `flutter pub outdated` for more information.
+Building Windows application...                                 
+D:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1116,36): warning C4244: 'argument': conversion from 'const mdns_record_type_t' to 'uint16_t', possible loss of data [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\zclip_native\zclip_native.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1205,26): warning C4244: 'argument': conversion from 'mdns_record_type_t' to 'uint16_t', possible loss of data [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\zclip_native\zclip_native.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1221,32): warning C4244: 'argument': conversion from 'mdns_record_type_t' to 'uint16_t', possible loss of data [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\zclip_native\zclip_native.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(305,47): warning C4244: 'argument': conversion from 'int' to 'BYTE', possible loss of data [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(461,23): error C2672: 'std::max': no matching overloaded function found [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(460,5): error C2660: 'SetWindowPos': function does not take 6 arguments [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(2039,23): error C3646: 'translucency': unknown override specifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(2039,3): error C4430: missing type specifier - int assumed. Note: C++ does not support default-int [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1295,5): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1300,7): error C2352: 'DesktopService::ApplyShortcutIfNeeded': a call of a non-static member function requires an object [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1316,11): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1316,40): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1322,11): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1322,40): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1346,10): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1352,36): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1353,40): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1366,5): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1369,36): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1370,40): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1394,36): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1395,40): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1397,10): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1397,39): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1399,10): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1399,39): error C2065: 'translucency': undeclared identifier [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1598,20): error C2672: 'std::min': no matching overloaded function found [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+D:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1600,20): error C2672: 'std::min': no matching overloaded function found [D:\a\ZClip\ZClip\clients\windows\build\windows\x64\runner\zclip_windows.vcxproj]
+Building Windows application...                                   112.0s
+Build process failed.
+Exception: D:\a\ZClip\ZClip\scripts\build-windows.ps1:88
+Line |
+  88 |    if ($LASTEXITCODE -ne 0) { throw 'Flutter Windows 构建失败。' }
+     |                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     | Flutter Windows 构建失败。
+
+
