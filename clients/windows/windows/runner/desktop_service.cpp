@@ -31,6 +31,7 @@ using zclip::native::Edge;
 using zclip::native::FloatingState;
 using zclip::native::Json;
 using zclip::native::Rect;
+using zclip::native::TranslucencyPreview;
 
 constexpr wchar_t kMainClass[] = L"ZClipMainWindow";
 constexpr wchar_t kFloatingClass[] = L"ZClipFloatingWindow";
@@ -302,7 +303,8 @@ class BackdropLayer {
         WS_EX_LAYERED | WS_EX_NOACTIVATE, kBackdropClass, L"",
         WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, parent_, nullptr, instance, this);
     if (hwnd_ == nullptr) return false;
-    if (!SetLayeredWindowAttributes(hwnd_, 0, alpha_, LWA_ALPHA)) {
+    if (!SetLayeredWindowAttributes(hwnd_, 0, static_cast<BYTE>(alpha_),
+                                   LWA_ALPHA)) {
       DestroyWindow(hwnd_);
       hwnd_ = nullptr;
       return false;
@@ -458,7 +460,7 @@ class ChromeBar {
     const int height = Dip(parent_, floating_ ? 44 : 48);
     const int border = IsZoomed(parent_) ? 0 : Dip(parent_, kResizeBorder);
     SetWindowPos(hwnd_, nullptr, border, border,
-                 std::max(0, client.right - border * 2), height,
+                 std::max(0, static_cast<int>(client.right) - border * 2), height,
                  SWP_NOZORDER | SWP_NOACTIVATE);
     RECT bar_client{};
     GetClientRect(hwnd_, &bar_client);
@@ -1297,7 +1299,7 @@ struct DesktopService::Impl {
     ApplyBackdropTheme();
     RefreshBars();
     if (settings.contains("shortcut")) {
-      ApplyShortcutIfNeeded(settings["shortcut"]);
+      ApplyShortcut(settings["shortcut"]);
     }
     UpdateTracking();
     return CapabilitiesJson();
@@ -1595,9 +1597,11 @@ struct DesktopService::Impl {
         if (window == main) {
           const RECT work = WorkArea(window);
           info->ptMinTrackSize.x =
-              std::min(Dip(window, kMinimumMainWidth), work.right - work.left);
+              std::min(Dip(window, kMinimumMainWidth),
+                       static_cast<int>(work.right - work.left));
           info->ptMinTrackSize.y =
-              std::min(Dip(window, kMinimumMainHeight), work.bottom - work.top);
+              std::min(Dip(window, kMinimumMainHeight),
+                       static_cast<int>(work.bottom - work.top));
           info->ptMaxPosition.x = work.left;
           info->ptMaxPosition.y = work.top;
           info->ptMaxSize.x = work.right - work.left;
