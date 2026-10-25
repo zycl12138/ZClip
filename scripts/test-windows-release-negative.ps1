@@ -91,7 +91,7 @@ try {
   Test-Rejected 'missing-aot' (Write-Candidate $root 'missing-aot')
 
   $root = Read-Candidate $ZipPath
-  Remove-Item (Join-Path $root 'msvcp140.dll') -Force
+  Get-ChildItem (Join-Path $root 'msvcp*.dll') | Remove-Item -Force
   Test-Rejected 'missing-crt' (Write-Candidate $root 'missing-crt')
 
   $root = Read-Candidate $ZipPath

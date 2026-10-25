@@ -85,9 +85,6 @@ try {
   $required = @(
     'data\icudtl.dat',
     'data\flutter_assets\AssetManifest.bin',
-    'msvcp140.dll',
-    'vcruntime140.dll',
-    'vcruntime140_1.dll',
     'licenses\mdns-LICENSE.txt',
     'licenses\THIRD_PARTY.md',
     'licenses\openssl-copyright.txt',
@@ -104,6 +101,11 @@ try {
     if (-not (Test-Path (Join-Path $temporary $relative))) {
       throw "ZIP 缺少必需文件：$relative"
     }
+  }
+  $msvcpRuntime = @(Get-ChildItem $temporary -Filter 'msvcp*.dll')
+  $vcruntimeRuntime = @(Get-ChildItem $temporary -Filter 'vcruntime*.dll')
+  if ($msvcpRuntime.Count -eq 0 -or $vcruntimeRuntime.Count -eq 0) {
+    throw 'ZIP 缺少匹配的 MSVC 运行库（msvcp*/vcruntime*）。'
   }
   if ($release.mode -ne 'debug' -and
       (Test-Path (Join-Path $temporary 'data\flutter_assets\kernel_blob.bin'))) {

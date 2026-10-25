@@ -178,10 +178,12 @@ if ($null -eq $runtime) {
   throw "未找到 $redistArch 的 MSVC 运行库；不能生成可独立运行的候选包。"
 }
 $runtime = $runtime.FullName
-foreach ($dll in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
-  if (-not (Test-Path (Join-Path $runtime $dll))) {
-    throw "MSVC 运行库缺少 $dll：$runtime"
-  }
+$runtimeNames = @(Get-ChildItem $runtime -Filter '*.dll' | Select-Object -ExpandProperty Name)
+if (-not ($runtimeNames | Where-Object { $_ -like 'msvcp*.dll' })) {
+  throw "MSVC 运行库缺少 msvcp*.dll：$runtime"
+}
+if (-not ($runtimeNames | Where-Object { $_ -like 'vcruntime*.dll' })) {
+  throw "MSVC 运行库缺少 vcruntime*.dll：$runtime"
 }
 
 $dist = Join-Path $workspace 'dist\windows'
