@@ -36,7 +36,7 @@ ARM64 必须在 Windows ARM64 环境原生构建，不能用 x64 仿真冒充。
 
 - Dart/Flutter 层已接入真实控制器、Windows 平台适配和原生通道测试。
 - 原生 C++ 与 Runner 源码已写入，但本机为 macOS，尚未在 Windows 编译或运行。
-- 水滴外壳轮廓、逐窗背景通透度、Snap Layout、真实 ACL/WAL/剪贴板/TLS/跨端和资源验收尚未完成或未验证。
+- 水滴外壳与逐窗背景通透度已接入源码和本地状态机测试；Snap Layout、真实 ACL/WAL/剪贴板/TLS/跨端和资源验收仍未验证。
 - 完整边界见 [Windows 验收状态](../../doc/windows/acceptance.md)，产品与设计见 [Windows 文档](../../doc/windows/README.md)。
 
 不要在源码、日志或发行包中写入剪贴板明文、私钥、完整核对码或配对凭据。

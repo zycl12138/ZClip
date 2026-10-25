@@ -1655,7 +1655,9 @@ struct DesktopService::Impl {
       case WM_ENTERSIZEMOVE:
         if (window == floating) {
           CancelAnimation();
+          floating_state.BeginDrag();
           dragging = true;
+          UpdateTracking();
         }
         return 0;
       case WM_EXITSIZEMOVE:

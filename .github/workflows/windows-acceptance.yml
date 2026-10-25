@@ -21,7 +21,7 @@ jobs:
           - arch: arm64
             runner: windows-11-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
@@ -178,9 +178,9 @@ jobs:
           } | ConvertTo-Json | Set-Content (Join-Path $evidence 'status.json') -Encoding UTF8
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          $branch = "ci-evidence/${{ github.run_id }}-$arch"
+          $branch = "ci-evidence/${{ github.run_id }}-${{ github.run_attempt }}-$arch"
           git checkout -b $branch
-          git add $evidence
+          git add -f $evidence
           git commit -m "test(windows): record CI evidence ${{ github.run_id }} $arch"
           git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" $branch
       - name: 说明验证边界

@@ -120,9 +120,9 @@ clients/windows (Flutter 双入口)
 
 ### 已知窗口差距
 
-1. 水滴/外壳轮廓动画尚未实现；当前只有贴齐位置动画、收起把手和可取消状态机。W08 未通过。
+1. 水滴/外壳轮廓动画已在源码中实现：`liquid_shell` 生成四边颈部/肩部轮廓，runner 以 260ms 关键帧和 140ms 位置动画应用窗口区域；尚未在 Windows 实机观察四边轮廓与取消路径。
 2. 顶部按钮是原生子按钮，最大化悬停触发 Win11 Snap Layout 尚未实机验证；不得以 `WM_NCHITTEST` 代码存在代替验证。
-3. `desktop.appearancePreview` 只接受并确认命令，未改变公开 DWM 材质透明度。公开 DWM 接口没有逐窗背景透明度；当前滑杆值会可靠保存但实际材质通透度未实现/未验证。W09 未通过。
+3. `desktop.appearancePreview` 已接入每窗独立的分层主题遮罩与会话状态机；Flutter Windows 透明视图与 DWM 材质的真实合成仍需在支持的 Windows 实机验证，不能只凭桥接返回成功判定通过。
 4. Flutter Windows 视图的背景透明度与 DWM 材质的实际合成未在真实机器验证；`materialSupported` 只表示公开接口可用。
 
 ## 5. 共享 UI 平台参数

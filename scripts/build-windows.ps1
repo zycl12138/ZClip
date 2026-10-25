@@ -144,33 +144,43 @@ if ($versionInfo.FileVersion.Trim() -ne $fullVersion) {
     $fullVersion, $versionInfo.FileVersion)
 }
 
-# 运行库必须与目标架构一致；缺任何必需 DLL 即失败，不能只警告。
+# 运行库必须与目标架构一致；VS2022 使用 VC143，VS2026 使用 VC145。
 $redistArch = if ($Architecture -eq 'arm64') { 'arm64' } else { 'x64' }
-$runtime = $null
+$runtimeCandidates = @()
 if ($env:VCToolsRedistDir) {
-  $candidate = Join-Path $env:VCToolsRedistDir "$redistArch\Microsoft.VC143.CRT"
-  if (Test-Path $candidate) { $runtime = $candidate }
+  $runtimeCandidates += Get-ChildItem (Join-Path $env:VCToolsRedistDir $redistArch) `
+    -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like 'Microsoft.VC*.CRT' }
 }
-if (-not $runtime) {
+if ($runtimeCandidates.Count -eq 0) {
   $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
   if (Test-Path $vswhere) {
     $vsPath = (& $vswhere -latest -products * -property installationPath)
     if ($vsPath) {
-      $runtime = Get-ChildItem (Join-Path $vsPath 'VC\Redist\MSVC') -Directory `
+      $runtimeCandidates = Get-ChildItem (Join-Path $vsPath 'VC\Redist\MSVC') -Directory `
         -ErrorAction SilentlyContinue |
         Sort-Object Name -Descending |
-        ForEach-Object { Join-Path $_.FullName "$redistArch\Microsoft.VC143.CRT" } |
-        Where-Object { Test-Path $_ } |
-        Select-Object -First 1
+        ForEach-Object {
+          Get-ChildItem (Join-Path $_.FullName $redistArch) -Directory `
+            -ErrorAction SilentlyContinue
+        } |
+        Where-Object { $_.Name -like 'Microsoft.VC*.CRT' }
     }
   }
 }
-if (-not $runtime) {
-  throw "未找到 $redistArch 的 VC143 运行库；不能生成可独立运行的候选包。"
+$runtime = $runtimeCandidates |
+  Where-Object {
+    Test-Path (Join-Path $_.FullName 'msvcp140.dll') -and
+    Test-Path (Join-Path $_.FullName 'vcruntime140.dll')
+  } |
+  Select-Object -First 1
+if ($null -eq $runtime) {
+  throw "未找到 $redistArch 的 MSVC 运行库；不能生成可独立运行的候选包。"
 }
+$runtime = $runtime.FullName
 foreach ($dll in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
   if (-not (Test-Path (Join-Path $runtime $dll))) {
-    throw "VC143 运行库缺少 $dll。"
+    throw "MSVC 运行库缺少 $dll：$runtime"
   }
 }
 

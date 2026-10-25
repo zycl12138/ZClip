@@ -83,4 +83,4 @@ ARM64 必须在 Windows ARM64 环境中执行：
 
 ## 已知未完成
 
-水滴外壳轮廓、逐窗背景通透度、Windows Snap Layout、Windows 原生编译/实机、跨端同步和资源验收尚未完成或未验证。详见 [acceptance.md](acceptance.md)。
+水滴外壳与逐窗背景通透度已在源码中实现并有本地状态机/UI 测试，但 Windows 实机构建、桌面合成、Snap Layout、跨端同步和资源验收仍未完成或未验证。详见 [acceptance.md](acceptance.md)。
