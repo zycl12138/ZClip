@@ -8,6 +8,7 @@
 #include "zclip/native/crypto_service.h"
 #include "zclip/native/error.h"
 #include "zclip/native/json_util.h"
+#include "zclip/native/platform_util.h"
 #include "zclip/native/secret_vault.h"
 
 namespace {
