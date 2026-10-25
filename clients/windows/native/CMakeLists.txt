@@ -1,0 +1,88 @@
+cmake_minimum_required(VERSION 3.20)
+
+# 独立原生测试使用 clients/windows/vcpkg.json 的锁定依赖。
+if(NOT DEFINED VCPKG_MANIFEST_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../vcpkg.json")
+  set(VCPKG_MANIFEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." CACHE PATH "Windows vcpkg manifest")
+endif()
+
+project(zclip_native LANGUAGES CXX)
+
+# 原生服务保持 C++17，静态链接密码、SQLite 与 JSON 依赖。
+add_library(zclip_native STATIC
+  "src/clipboard_service.cpp"
+  "src/copy_feedback_state.cpp"
+  "src/crypto_service.cpp"
+  "src/encrypted_store.cpp"
+  "src/floating_state.cpp"
+  "src/frame_decoder.cpp"
+  "src/json_util.cpp"
+  "src/network_service.cpp"
+  "src/platform_identity.cpp"
+  "src/platform_util.cpp"
+  "src/secret_vault.cpp"
+)
+
+target_compile_features(zclip_native PUBLIC cxx_std_17)
+target_compile_options(zclip_native PRIVATE /W4 /utf-8 /EHsc)
+target_compile_definitions(zclip_native PRIVATE
+  NOMINMAX
+  _WIN32_WINNT=0x0A00
+  _CRT_SECURE_NO_WARNINGS
+  _HAS_EXCEPTIONS=1
+)
+target_include_directories(zclip_native PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mdns"
+)
+
+find_package(OpenSSL 3.5 CONFIG REQUIRED)
+find_package(SQLite3 REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
+find_package(Threads REQUIRED)
+
+target_link_libraries(zclip_native PUBLIC
+  OpenSSL::SSL
+  OpenSSL::Crypto
+  SQLite::SQLite3
+  nlohmann_json::nlohmann_json
+  Threads::Threads
+  ws2_32
+  iphlpapi
+  crypt32
+  bcrypt
+  userenv
+  advapi32
+  ole32
+  oleaut32
+  wbemuuid
+  shlwapi
+  windowscodecs
+  imm32
+  comctl32
+  shell32
+)
+
+include(CTest)
+if(BUILD_TESTING)
+  find_package(GTest CONFIG REQUIRED)
+  add_executable(zclip_native_tests
+    "tests/frame_decoder_test.cpp"
+    "tests/floating_state_test.cpp"
+    "tests/copy_feedback_test.cpp"
+    "tests/crypto_service_test.cpp"
+    "tests/secret_vault_test.cpp"
+  )
+  target_compile_features(zclip_native_tests PRIVATE cxx_std_17)
+  target_compile_options(zclip_native_tests PRIVATE /W4 /utf-8 /EHsc)
+  target_compile_definitions(zclip_native_tests PRIVATE
+    NOMINMAX
+    _WIN32_WINNT=0x0A00
+    _CRT_SECURE_NO_WARNINGS
+    _HAS_EXCEPTIONS=1
+  )
+  target_link_libraries(zclip_native_tests PRIVATE zclip_native GTest::gtest_main)
+  include(GoogleTest)
+  gtest_discover_tests(zclip_native_tests)
+endif()

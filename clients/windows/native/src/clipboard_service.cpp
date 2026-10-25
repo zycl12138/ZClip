@@ -1,0 +1,1099 @@
+#include "zclip/native/clipboard_service.h"
+
+#include <objbase.h>
+#include <wincodec.h>
+#include <wrl/client.h>
+#include <shobjidl.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <cstring>
+#include <cwctype>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "zclip/native/error.h"
+#include "zclip/native/platform_identity.h"
+#include "zclip/native/platform_util.h"
+
+namespace zclip::native {
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+constexpr UINT_PTR kRetryTimer = 0x8502;
+constexpr std::int64_t kRetryWindowMillis = 500;
+
+/// 释放全局内存。
+struct GlobalDeleter {
+  void operator()(HGLOBAL value) const {
+    if (value != nullptr) GlobalFree(value);
+  }
+};
+using GlobalPtr = std::unique_ptr<void, GlobalDeleter>;
+
+/// 释放 GDI 对象。
+struct GdiDeleter {
+  void operator()(HGDIOBJ value) const {
+    if (value != nullptr) DeleteObject(value);
+  }
+};
+using GdiPtr = std::unique_ptr<void, GdiDeleter>;
+
+/// 读取剪贴板 DWORD 值。
+std::optional<DWORD> DwordFromClipboard(UINT format) {
+  HANDLE handle = GetClipboardData(format);
+  if (handle == nullptr) return std::nullopt;
+  if (GlobalSize(handle) < sizeof(DWORD)) return std::nullopt;
+  const void* data = GlobalLock(handle);
+  if (data == nullptr) return std::nullopt;
+  DWORD value = 0;
+  std::memcpy(&value, data, sizeof(value));
+  GlobalUnlock(handle);
+  return value;
+}
+
+/// 从剪贴板复制任意格式的原始字节。
+std::optional<Bytes> BytesFromClipboard(UINT format) {
+  HANDLE handle = GetClipboardData(format);
+  if (handle == nullptr) return std::nullopt;
+  const SIZE_T size = GlobalSize(handle);
+  if (size == 0 || size > 128 * 1024 * 1024) return std::nullopt;
+  const void* data = GlobalLock(handle);
+  if (data == nullptr) return std::nullopt;
+  const auto* bytes = static_cast<const std::uint8_t*>(data);
+  Bytes output(bytes, bytes + size);
+  GlobalUnlock(handle);
+  if (output.empty()) return std::nullopt;
+  return output;
+}
+
+/// 从剪贴板读取 Unicode 文本。
+std::optional<std::wstring> TextFromClipboard() {
+  HANDLE handle = GetClipboardData(CF_UNICODETEXT);
+  if (handle == nullptr) return std::nullopt;
+  const SIZE_T size = GlobalSize(handle);
+  if (size < sizeof(wchar_t)) return std::nullopt;
+  const void* data = GlobalLock(handle);
+  if (data == nullptr) return std::nullopt;
+  const auto* text = static_cast<const wchar_t*>(data);
+  std::wstring value(text, size / sizeof(wchar_t));
+  GlobalUnlock(handle);
+  while (!value.empty() && value.back() == L'\0') value.pop_back();
+  return value;
+}
+
+/// 判断并裁剪首尾空白。
+std::wstring Trim(const std::wstring& value) {
+  std::size_t begin = 0;
+  std::size_t end = value.size();
+  while (begin < end && iswspace(value[begin])) ++begin;
+  while (end > begin && iswspace(value[end - 1])) --end;
+  return value.substr(begin, end - begin);
+}
+
+/// 判断完整 HTTP/HTTPS 链接。
+bool LooksLikeLink(const std::wstring& value) {
+  for (const wchar_t character : value) {
+    if (iswspace(character) || iswcntrl(character)) return false;
+  }
+  auto lower = value;
+  std::transform(lower.begin(), lower.end(), lower.begin(),
+                 [](wchar_t character) { return std::towlower(character); });
+  std::size_t prefix = 0;
+  if (lower.rfind(L"https://", 0) == 0) {
+    prefix = 8;
+  } else if (lower.rfind(L"http://", 0) == 0) {
+    prefix = 7;
+  } else {
+    return false;
+  }
+  const std::size_t end = lower.find_first_of(L"/?#", prefix);
+  return end != prefix;
+}
+
+/// 校验图片尺寸，阻断解码资源失控。
+void ValidateSize(UINT width, UINT height) {
+  if (width == 0 || height == 0 || width > 32768 || height > 32768 ||
+      static_cast<std::uint64_t>(width) * height > 100000000ULL) {
+    Fail(ErrorCode::kInvalid, "图片尺寸不符合当前限制");
+  }
+}
+
+/// 创建 WIC 工厂。
+ComPtr<IWICImagingFactory> CreateWicFactory() {
+  ComPtr<IWICImagingFactory> factory;
+  if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+                              CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) {
+    Fail(ErrorCode::kSecurity, "无法初始化图像转换");
+  }
+  return factory;
+}
+
+/// 从内存流创建 WIC 解码器帧。
+ComPtr<IWICBitmapSource> DecodeContainer(IWICImagingFactory* factory,
+                                         const Bytes& encoded) {
+  HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, encoded.size());
+  if (memory == nullptr) Fail(ErrorCode::kInvalid, "无法读取图片");
+  void* target = GlobalLock(memory);
+  if (target == nullptr) {
+    GlobalFree(memory);
+    Fail(ErrorCode::kInvalid, "无法读取图片");
+  }
+  std::memcpy(target, encoded.data(), encoded.size());
+  GlobalUnlock(memory);
+  ComPtr<IStream> stream;
+  if (FAILED(CreateStreamOnHGlobal(memory, TRUE, &stream))) {
+    GlobalFree(memory);
+    Fail(ErrorCode::kInvalid, "无法读取图片");
+  }
+  ComPtr<IWICBitmapDecoder> decoder;
+  if (FAILED(factory->CreateDecoderFromStream(
+          stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder))) {
+    Fail(ErrorCode::kInvalid, "图片格式无法识别");
+  }
+  ComPtr<IWICBitmapFrameDecode> frame;
+  if (FAILED(decoder->GetFrame(0, &frame))) {
+    Fail(ErrorCode::kInvalid, "图片帧无法读取");
+  }
+  ComPtr<IWICBitmapSource> source;
+  if (FAILED(frame.As(&source))) Fail(ErrorCode::kInvalid, "图片帧无法读取");
+  return source;
+}
+
+/// 将 DIB 转换为 WIC 位图源。
+ComPtr<IWICBitmapSource> DecodeDib(IWICImagingFactory* factory,
+                                   const Bytes& dib) {
+  if (dib.size() < sizeof(BITMAPINFOHEADER)) {
+    Fail(ErrorCode::kInvalid, "DIB 数据不完整");
+  }
+  const auto* header = reinterpret_cast<const BITMAPINFOHEADER*>(dib.data());
+  if (header->biSize < sizeof(BITMAPINFOHEADER) || header->biSize > dib.size() ||
+      header->biWidth <= 0 || header->biHeight == 0 ||
+      (header->biBitCount != 1 && header->biBitCount != 4 &&
+       header->biBitCount != 8 && header->biBitCount != 16 &&
+       header->biBitCount != 24 && header->biBitCount != 32)) {
+    Fail(ErrorCode::kInvalid, "DIB 头无效");
+  }
+  std::size_t palette = 0;
+  if (header->biBitCount <= 8) {
+    const DWORD colors = header->biClrUsed == 0
+                             ? (1u << header->biBitCount)
+                             : header->biClrUsed;
+    palette = static_cast<std::size_t>(colors) * 4;
+  } else if (header->biCompression == BI_BITFIELDS &&
+             header->biSize == sizeof(BITMAPINFOHEADER)) {
+    palette = 12;
+  }
+  const std::size_t offset = header->biSize + palette;
+  const std::size_t row =
+      ((static_cast<std::size_t>(header->biWidth) * header->biBitCount + 31) / 32) *
+      4;
+  const std::size_t pixels = row * std::abs(header->biHeight);
+  if (offset > dib.size() || pixels > dib.size() - offset) {
+    Fail(ErrorCode::kInvalid, "DIB 像素数据不完整");
+  }
+  HDC screen = GetDC(nullptr);
+  if (screen == nullptr) Fail(ErrorCode::kInvalid, "无法读取 DIB");
+  HBITMAP bitmap = CreateDIBitmap(
+      screen, header, CBM_INIT, dib.data() + offset,
+      reinterpret_cast<const BITMAPINFO*>(header), DIB_RGB_COLORS);
+  ReleaseDC(nullptr, screen);
+  if (bitmap == nullptr) Fail(ErrorCode::kInvalid, "DIB 转换失败");
+  GdiPtr holder(bitmap);
+  ComPtr<IWICBitmap> source;
+  if (FAILED(factory->CreateBitmapFromHBITMAP(
+          bitmap, nullptr, WICBitmapIgnoreAlpha, &source))) {
+    Fail(ErrorCode::kInvalid, "DIB 转换失败");
+  }
+  ComPtr<IWICBitmapSource> result;
+  if (FAILED(source.As(&result))) Fail(ErrorCode::kInvalid, "DIB 转换失败");
+  return result;
+}
+
+/// 将位图源编码为有界 PNG。
+Bytes EncodePng(IWICImagingFactory* factory, IWICBitmapSource* source,
+                std::size_t limit) {
+  UINT width = 0;
+  UINT height = 0;
+  if (FAILED(source->GetSize(&width, &height))) {
+    Fail(ErrorCode::kInvalid, "无法读取图片尺寸");
+  }
+  ValidateSize(width, height);
+  ComPtr<IStream> stream;
+  HGLOBAL memory = nullptr;
+  if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream))) {
+    Fail(ErrorCode::kStorage, "无法创建图片输出流");
+  }
+  ComPtr<IWICBitmapEncoder> encoder;
+  if (FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) ||
+      FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache))) {
+    Fail(ErrorCode::kStorage, "无法创建 PNG 编码器");
+  }
+  ComPtr<IWICBitmapFrameEncode> frame;
+  if (FAILED(encoder->CreateNewFrame(&frame, nullptr)) ||
+      FAILED(frame->Initialize(nullptr)) ||
+      FAILED(frame->WriteSource(source, nullptr)) || FAILED(frame->Commit()) ||
+      FAILED(encoder->Commit())) {
+    Fail(ErrorCode::kInvalid, "PNG 编码失败");
+  }
+  if (FAILED(GetHGlobalFromStream(stream.Get(), &memory)) || memory == nullptr) {
+    Fail(ErrorCode::kStorage, "无法读取 PNG 输出");
+  }
+  const SIZE_T size = GlobalSize(memory);
+  if (size == 0 || size > limit) {
+    Fail(ErrorCode::kInvalid, "图片超过当前大小限制");
+  }
+  const void* data = GlobalLock(memory);
+  if (data == nullptr) Fail(ErrorCode::kStorage, "无法读取 PNG 输出");
+  const auto* bytes = static_cast<const std::uint8_t*>(data);
+  Bytes output(bytes, bytes + size);
+  GlobalUnlock(memory);
+  return output;
+}
+
+/// 将 PNG 转换为 CF_DIBV5 所需的 BGRA 数据。
+Bytes DibFromPng(IWICImagingFactory* factory, const Bytes& png) {
+  ComPtr<IWICBitmapSource> source = DecodeContainer(factory, png);
+  UINT width = 0;
+  UINT height = 0;
+  if (FAILED(source->GetSize(&width, &height))) {
+    Fail(ErrorCode::kInvalid, "无法读取图片尺寸");
+  }
+  ValidateSize(width, height);
+  ComPtr<IWICFormatConverter> converter;
+  if (FAILED(factory->CreateFormatConverter(&converter)) ||
+      FAILED(converter->Initialize(source.Get(), GUID_WICPixelFormat32bppBGRA,
+                                   WICBitmapDitherTypeNone, nullptr, 0,
+                                   WICBitmapPaletteTypeCustom))) {
+    Fail(ErrorCode::kInvalid, "图片格式无法转换");
+  }
+  const UINT stride = width * 4;
+  const UINT size = stride * height;
+  Bytes pixels(size);
+  if (FAILED(converter->CopyPixels(nullptr, stride, size, pixels.data()))) {
+    Fail(ErrorCode::kInvalid, "图片像素无法读取");
+  }
+  BITMAPV5HEADER header{};
+  header.bV5Size = sizeof(BITMAPV5HEADER);
+  header.bV5Width = static_cast<LONG>(width);
+  header.bV5Height = static_cast<LONG>(height);
+  header.bV5Planes = 1;
+  header.bV5BitCount = 32;
+  header.bV5Compression = BI_BITFIELDS;
+  header.bV5SizeImage = size;
+  header.bV5RedMask = 0x00FF0000;
+  header.bV5GreenMask = 0x0000FF00;
+  header.bV5BlueMask = 0x000000FF;
+  header.bV5AlphaMask = 0xFF000000;
+  header.bV5CSType = LCS_sRGB;
+  header.bV5Intent = LCS_GM_IMAGES;
+  Bytes output(sizeof(BITMAPV5HEADER) + size);
+  std::memcpy(output.data(), &header, sizeof(header));
+  // DIB 正高度要求自底向上存储，WIC 返回自上而下像素。
+  for (UINT row = 0; row < height; ++row) {
+    std::memcpy(output.data() + sizeof(BITMAPV5HEADER) + row * stride,
+                pixels.data() + (height - 1 - row) * stride, stride);
+  }
+  return output;
+}
+
+/// 解码输入并编码为 PNG。
+Bytes NormalizeWithFactory(IWICImagingFactory* factory, const Bytes& encoded,
+                           bool is_png, std::size_t limit, bool container) {
+  ComPtr<IWICBitmapSource> source =
+      container ? DecodeContainer(factory, encoded)
+                : (is_png ? DecodeContainer(factory, encoded)
+                          : DecodeDib(factory, encoded));
+  return EncodePng(factory, source.Get(), limit);
+}
+
+/// 图片任务类型。
+enum class ImageTaskKind { kCapture, kWrite, kSelect };
+
+/// 后台图片任务。
+struct ImageTask {
+  ImageTaskKind kind = ImageTaskKind::kCapture;
+  Bytes data;
+  bool is_png = false;
+  bool container = false;
+  std::uint64_t count = 0;
+  std::int64_t tick = 0;
+  int generation = 0;
+  std::string reason;
+  Json content;
+  std::optional<std::int64_t> expected;
+  ClipboardService::WriteCompletion write_done;
+  std::filesystem::path path;
+  ClipboardService::ImageCompletion image_done;
+};
+
+/// 后台线程需要的最小主线程提交数据。
+struct PreparedWrite {
+  std::string kind;
+  std::wstring text;
+  Bytes png;
+  Bytes dib;
+  std::optional<std::int64_t> expected;
+  ClipboardService::WriteCompletion done;
+  std::int64_t deadline = 0;
+};
+
+}  // namespace
+
+struct ClipboardService::Impl {
+  /// 建立唯一图片线程，不读取任何正文。
+  Impl(HWND window, EventCallback callback)
+      : owner(window),
+        emit(std::move(callback)),
+        marker_format(RegisterClipboardFormatW(L"ZClip.Origin")),
+        png_format(RegisterClipboardFormatW(L"PNG")),
+        concealed_format(
+            RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing")),
+        hidden_format(RegisterClipboardFormatW(L"org.nspasteboard.ConcealedType")),
+        history_format(RegisterClipboardFormatW(L"CanIncludeInClipboardHistory")),
+        cloud_format(RegisterClipboardFormatW(L"CanUploadToCloudClipboard")),
+        last_raw(GetClipboardSequenceNumber()),
+        last_local_tick(MonotonicMillis()) {
+    if (marker_format == 0 || png_format == 0) {
+      Fail(ErrorCode::kStorage, "无法注册剪贴板格式");
+    }
+    worker = std::thread([this] { WorkerLoop(); });
+  }
+
+  ~Impl() { Shutdown(); }
+
+  /// 返回当前扩展变化编号并处理 DWORD 回绕。
+  std::uint64_t CurrentExtended() {
+    const DWORD raw = GetClipboardSequenceNumber();
+    if (raw < last_raw) ++epoch;
+    last_raw = raw;
+    return (static_cast<std::uint64_t>(epoch) << 32) | raw;
+  }
+
+  /// 更新观察编号和最近本机操作时间。
+  std::uint64_t TouchSequence() {
+    const std::uint64_t current = CurrentExtended();
+    if (current != observed) {
+      if (current != written) last_local_tick = MonotonicMillis();
+      observed = current;
+    }
+    return current;
+  }
+
+  /// 构造操作标识。
+  Json Operation() const {
+    return {
+        {"boot", boot},
+        {"count", static_cast<std::int64_t>(captured)},
+    };
+  }
+
+  /// 主线程排入一个短任务并唤醒消息循环。
+  void PostMain(std::function<void()> task) {
+    {
+      std::lock_guard<std::mutex> lock(main_mutex);
+      main_tasks.push_back(std::move(task));
+    }
+    PostMessageW(owner, ClipboardService::kMainTaskMessage, 0, 0);
+  }
+
+  /// 确保重试计时器存在。
+  void EnsureTimer() {
+    if (!timer_active) {
+      timer_active = SetTimer(owner, kRetryTimer, 20, nullptr) != 0;
+    }
+  }
+
+  /// 没有等待任务时释放计时器。
+  void CancelTimerIfIdle() {
+    if (!pending_read.has_value() && !pending_write.has_value() && timer_active) {
+      KillTimer(owner, kRetryTimer);
+      timer_active = false;
+    }
+  }
+
+  /// 判断剪贴板项目是否明确拒绝监控。
+  bool Hidden() const {
+    if ((concealed_format != 0 &&
+         IsClipboardFormatAvailable(concealed_format)) ||
+        (hidden_format != 0 && IsClipboardFormatAvailable(hidden_format))) {
+      return true;
+    }
+    for (const UINT format : {history_format, cloud_format}) {
+      if (format != 0 && IsClipboardFormatAvailable(format)) {
+        const auto value = DwordFromClipboard(format);
+        if (value.has_value() && *value == 0) return true;
+      }
+    }
+    return false;
+  }
+
+  /// 提交一次读取；旧的重试被最新变化替换。
+  void ScheduleRead(std::uint64_t count, const std::string& reason) {
+    pending_read = PendingRead{count, reason, generation,
+                               MonotonicMillis() + kRetryWindowMillis};
+    AttemptRead();
+  }
+
+  /// 尝试打开剪贴板并读取稳定快照。
+  void AttemptRead() {
+    if (!pending_read.has_value()) return;
+    const PendingRead request = *pending_read;
+    if (!enabled || request.generation != generation ||
+        (request.count & 0xFFFFFFFFULL) != GetClipboardSequenceNumber()) {
+      pending_read.reset();
+      CancelTimerIfIdle();
+      return;
+    }
+    if (!OpenClipboard(owner)) {
+      if (MonotonicMillis() >= request.deadline) {
+        pending_read.reset();
+        CancelTimerIfIdle();
+      } else {
+        EnsureTimer();
+      }
+      return;
+    }
+    const std::int64_t tick = MonotonicMillis();
+    bool image = false;
+    Bytes image_bytes;
+    bool image_is_png = false;
+    try {
+      if ((request.count & 0xFFFFFFFFULL) != GetClipboardSequenceNumber() ||
+          IsClipboardFormatAvailable(marker_format)) {
+        CloseClipboard();
+        pending_read.reset();
+        CancelTimerIfIdle();
+        return;
+      }
+      if (Hidden()) {
+        CloseClipboard();
+        pending_read.reset();
+        CancelTimerIfIdle();
+        return;
+      }
+      if (IsClipboardFormatAvailable(CF_HDROP)) {
+        CloseClipboard();
+        pending_read.reset();
+        CancelTimerIfIdle();
+        EmitError("本版不采集文件，请复制文字、链接或图片内容");
+        return;
+      }
+      if (IsClipboardFormatAvailable(png_format)) {
+        const auto data = BytesFromClipboard(png_format);
+        if (data.has_value()) {
+          image = true;
+          image_is_png = true;
+          image_bytes = *data;
+        }
+      }
+      if (!image && (IsClipboardFormatAvailable(CF_DIBV5) ||
+                     IsClipboardFormatAvailable(CF_DIB))) {
+        const UINT format = IsClipboardFormatAvailable(CF_DIBV5) ? CF_DIBV5 : CF_DIB;
+        const auto data = BytesFromClipboard(format);
+        if (data.has_value()) {
+          image = true;
+          image_is_png = false;
+          image_bytes = *data;
+        }
+      }
+      if (image) {
+        if ((request.count & 0xFFFFFFFFULL) != GetClipboardSequenceNumber()) {
+          CloseClipboard();
+          pending_read.reset();
+          CancelTimerIfIdle();
+          return;
+        }
+        CloseClipboard();
+        SubmitCapture(std::move(image_bytes), image_is_png, request, tick);
+        pending_read.reset();
+        CancelTimerIfIdle();
+        return;
+      }
+      if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+        const auto text = TextFromClipboard();
+        if (!text.has_value()) {
+          CloseClipboard();
+          pending_read.reset();
+          CancelTimerIfIdle();
+          return;
+        }
+        if ((request.count & 0xFFFFFFFFULL) != GetClipboardSequenceNumber()) {
+          CloseClipboard();
+          pending_read.reset();
+          CancelTimerIfIdle();
+          return;
+        }
+        CloseClipboard();
+        EmitText(*text, request, tick);
+        pending_read.reset();
+        CancelTimerIfIdle();
+        return;
+      }
+      CloseClipboard();
+      if (CountClipboardFormats() > 0) {
+        EmitError("这次剪贴板格式暂不支持，未创建历史");
+      }
+    } catch (...) {
+      CloseClipboard();
+      pending_read.reset();
+      CancelTimerIfIdle();
+      EmitError("剪贴板读取失败，未创建历史");
+      return;
+    }
+    pending_read.reset();
+    CancelTimerIfIdle();
+  }
+
+  /// 转换并发布文本内容。
+  void EmitText(const std::wstring& text, const PendingRead& request,
+                std::int64_t tick) {
+    const std::wstring trimmed = Trim(text);
+    if (trimmed.empty()) return;
+    const std::string utf8 = Utf8FromWide(text);
+    if (utf8.size() > text_limit.load()) {
+      EmitError("文本超过当前大小限制，未采集");
+      return;
+    }
+    emit({
+        {"type", "clipboard"},
+        {"tick", tick},
+        {"operation",
+         {{"boot", boot}, {"count", static_cast<std::int64_t>(request.count)}}},
+        {"reason", request.reason},
+        {"content",
+         {{"kind", LooksLikeLink(trimmed) ? "link" : "text"}, {"text", utf8}}},
+    });
+  }
+
+  /// 发布受控错误，不包含剪贴板正文。
+  void EmitError(const char* message) {
+    emit({{"type", "error"}, {"message", message}});
+  }
+
+  /// 提交图片转换任务，只保留最新等待项。
+  void SubmitCapture(Bytes data, bool is_png, const PendingRead& request,
+                     std::int64_t tick) {
+    ImageTask task;
+    task.kind = ImageTaskKind::kCapture;
+    task.data = std::move(data);
+    task.is_png = is_png;
+    task.count = request.count;
+    task.tick = tick;
+    task.generation = request.generation;
+    task.reason = request.reason;
+    {
+      std::lock_guard<std::mutex> lock(worker_mutex);
+      const auto remove_from = std::remove_if(
+          tasks.begin(), tasks.end(), [](const ImageTask& existing) {
+            return existing.kind == ImageTaskKind::kCapture;
+          });
+      tasks.erase(remove_from, tasks.end());
+      tasks.push_back(std::move(task));
+    }
+    worker_condition.notify_one();
+  }
+
+  /// 提交图片写入转换任务。
+  void SubmitWrite(Json content, std::optional<std::int64_t> expected,
+                   WriteCompletion done) {
+    ImageTask task;
+    task.kind = ImageTaskKind::kWrite;
+    task.content = std::move(content);
+    task.expected = expected;
+    task.write_done = std::move(done);
+    {
+      std::lock_guard<std::mutex> lock(worker_mutex);
+      tasks.push_back(std::move(task));
+    }
+    worker_condition.notify_one();
+  }
+
+  /// 提交图片选择转换任务。
+  void SubmitSelect(std::filesystem::path path, ImageCompletion done) {
+    ImageTask task;
+    task.kind = ImageTaskKind::kSelect;
+    task.path = std::move(path);
+    task.image_done = std::move(done);
+    {
+      std::lock_guard<std::mutex> lock(worker_mutex);
+      tasks.push_back(std::move(task));
+    }
+    worker_condition.notify_one();
+  }
+
+  /// 图片线程主循环；只处理有界任务并回到主线程提交窗口操作。
+  void WorkerLoop() {
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool uninitialize = SUCCEEDED(com);
+    try {
+      const auto factory = CreateWicFactory();
+      while (true) {
+        ImageTask task;
+        {
+          std::unique_lock<std::mutex> lock(worker_mutex);
+          worker_condition.wait(lock, [this] { return stopping || !tasks.empty(); });
+          if (stopping) break;
+          task = std::move(tasks.front());
+          tasks.pop_front();
+        }
+        if (task.kind == ImageTaskKind::kCapture) {
+          try {
+            const Bytes png =
+                NormalizeWithFactory(factory.Get(), task.data, task.is_png,
+                                     image_limit.load(), false);
+            if (!enabled.load() || task.generation != generation.load() ||
+                (task.count & 0xFFFFFFFFULL) != GetClipboardSequenceNumber()) {
+              continue;
+            }
+            emit({
+                {"type", "clipboard"},
+                {"tick", task.tick},
+                {"operation",
+                 {{"boot", boot},
+                  {"count", static_cast<std::int64_t>(task.count)}}},
+                {"reason", task.reason},
+                {"content",
+                 {{"kind", "image"}, {"png", Base64Encode(png)}}},
+            });
+          } catch (const std::exception&) {
+            emit({{"type", "error"},
+                  {"message", "图片格式、尺寸或大小不符合当前限制"}});
+          }
+          continue;
+        }
+        if (task.kind == ImageTaskKind::kWrite) {
+          try {
+            if (task.content.value("kind", std::string()) != "image") {
+              throw NativeError(ErrorCode::kInvalid, "图片内容无效");
+            }
+            const Bytes png =
+                Base64Decode(task.content.at("png").get<std::string>());
+            if (png.size() > image_limit.load()) {
+              throw NativeError(ErrorCode::kInvalid, "图片超过当前大小限制");
+            }
+            const Bytes dib = DibFromPng(factory.Get(), png);
+            PostMain([this, png, dib, expected = task.expected,
+                      done = std::move(task.write_done)]() mutable {
+              QueuePreparedWrite(PreparedWrite{"image", {}, png, dib, expected,
+                                               std::move(done)});
+            });
+          } catch (const std::exception&) {
+            if (task.write_done) {
+              PostMain([done = std::move(task.write_done)]() mutable { done(false); });
+            }
+          }
+          continue;
+        }
+        if (task.kind == ImageTaskKind::kSelect) {
+          try {
+            std::ifstream file(task.path, std::ios::binary);
+            if (!file) throw NativeError(ErrorCode::kStorage, "无法读取图片");
+            file.seekg(0, std::ios::end);
+            const std::streamoff size = file.tellg();
+            if (size <= 0 || size > 64 * 1024 * 1024) {
+              throw NativeError(ErrorCode::kInvalid, "图片文件过大");
+            }
+            file.seekg(0, std::ios::beg);
+            Bytes bytes(static_cast<std::size_t>(size));
+            file.read(reinterpret_cast<char*>(bytes.data()),
+                      static_cast<std::streamsize>(size));
+            if (!file) throw NativeError(ErrorCode::kStorage, "无法读取图片");
+            const Bytes png = NormalizeWithFactory(
+                factory.Get(), bytes, false, image_limit.load(), true);
+            PostMain([done = std::move(task.image_done), png]() mutable {
+              if (done) done(Json{{"kind", "image"}, {"png", Base64Encode(png)}});
+            });
+          } catch (const std::exception&) {
+            if (task.image_done) {
+              PostMain([done = std::move(task.image_done)]() mutable { done(std::nullopt); });
+            }
+          }
+        }
+      }
+    } catch (const std::exception&) {
+      emit({{"type", "error"}, {"message", "图片处理线程不可用"}});
+    }
+    if (uninitialize) CoUninitialize();
+  }
+
+  /// 执行主线程中的剪贴板短任务。
+  void DrainMainTasks() {
+    std::deque<std::function<void()>> pending;
+    {
+      std::lock_guard<std::mutex> lock(main_mutex);
+      pending.swap(main_tasks);
+    }
+    for (auto& task : pending) {
+      try {
+        task();
+      } catch (...) {
+        // 主线程任务失败由各自受控回调反馈，不输出敏感信息。
+      }
+    }
+  }
+
+  /// 记录一次待提交写入；图片转换完成后也从这里进入。
+  void QueuePreparedWrite(PreparedWrite request) {
+    if (pending_write.has_value()) {
+      auto previous = std::move(*pending_write);
+      pending_write.reset();
+      if (previous.done) previous.done(false);
+    }
+    request.deadline = MonotonicMillis() + kRetryWindowMillis;
+    pending_write = std::move(request);
+    AttemptWrite();
+  }
+
+  /// 尝试打开剪贴板并完成写入；占用时有限重试。
+  void AttemptWrite() {
+    if (!pending_write.has_value()) return;
+    if (!OpenClipboard(owner)) {
+      if (MonotonicMillis() >= pending_write->deadline) {
+        auto request = std::move(*pending_write);
+        pending_write.reset();
+        CancelTimerIfIdle();
+        if (request.done) request.done(false);
+      } else {
+        EnsureTimer();
+      }
+      return;
+    }
+    PreparedWrite request = std::move(*pending_write);
+    pending_write.reset();
+    bool success = false;
+    try {
+      if (request.expected.has_value() &&
+          CurrentExtended() != static_cast<std::uint64_t>(*request.expected)) {
+        CloseClipboard();
+        CancelTimerIfIdle();
+        if (request.done) request.done(false);
+        return;
+      }
+      if (!EmptyClipboard()) throw NativeError(ErrorCode::kStorage, "无法清空剪贴板");
+      const std::wstring token = WideFromUtf8(NewId());
+      HGLOBAL marker = GlobalAlloc(GMEM_MOVEABLE,
+                                   (token.size() + 1) * sizeof(wchar_t));
+      if (marker == nullptr) throw NativeError(ErrorCode::kStorage, "无法写入来源标记");
+      void* marker_data = GlobalLock(marker);
+      if (marker_data == nullptr) {
+        GlobalFree(marker);
+        throw NativeError(ErrorCode::kStorage, "无法写入来源标记");
+      }
+      std::memcpy(marker_data, token.c_str(), (token.size() + 1) * sizeof(wchar_t));
+      GlobalUnlock(marker);
+      if (SetClipboardData(marker_format, marker) == nullptr) {
+        GlobalFree(marker);
+        throw NativeError(ErrorCode::kStorage, "无法写入来源标记");
+      }
+      if (request.kind == "image") {
+        HGLOBAL png = GlobalAlloc(GMEM_MOVEABLE, request.png.size());
+        if (png == nullptr) throw NativeError(ErrorCode::kStorage, "无法写入图片");
+        void* png_data = GlobalLock(png);
+        if (png_data == nullptr) {
+          GlobalFree(png);
+          throw NativeError(ErrorCode::kStorage, "无法写入图片");
+        }
+        std::memcpy(png_data, request.png.data(), request.png.size());
+        GlobalUnlock(png);
+        if (SetClipboardData(png_format, png) == nullptr) {
+          GlobalFree(png);
+          throw NativeError(ErrorCode::kStorage, "无法写入图片");
+        }
+        if (!request.dib.empty()) {
+          HGLOBAL dib = GlobalAlloc(GMEM_MOVEABLE, request.dib.size());
+          if (dib == nullptr) throw NativeError(ErrorCode::kStorage, "无法写入图片");
+          void* dib_data = GlobalLock(dib);
+          if (dib_data == nullptr) {
+            GlobalFree(dib);
+            throw NativeError(ErrorCode::kStorage, "无法写入图片");
+          }
+          std::memcpy(dib_data, request.dib.data(), request.dib.size());
+          GlobalUnlock(dib);
+          if (SetClipboardData(CF_DIBV5, dib) == nullptr) {
+            GlobalFree(dib);
+            throw NativeError(ErrorCode::kStorage, "无法写入图片");
+          }
+        }
+      } else {
+        HGLOBAL text = GlobalAlloc(GMEM_MOVEABLE,
+                                   (request.text.size() + 1) * sizeof(wchar_t));
+        if (text == nullptr) throw NativeError(ErrorCode::kStorage, "无法写入文本");
+        void* text_data = GlobalLock(text);
+        if (text_data == nullptr) {
+          GlobalFree(text);
+          throw NativeError(ErrorCode::kStorage, "无法写入文本");
+        }
+        std::memcpy(text_data, request.text.c_str(),
+                    (request.text.size() + 1) * sizeof(wchar_t));
+        GlobalUnlock(text);
+        if (SetClipboardData(CF_UNICODETEXT, text) == nullptr) {
+          GlobalFree(text);
+          throw NativeError(ErrorCode::kStorage, "无法写入文本");
+        }
+      }
+      success = true;
+    } catch (const std::exception&) {
+      success = false;
+    }
+    CloseClipboard();
+    if (success) {
+      written = CurrentExtended();
+      observed = written;
+      // 来源标记负责抑制自身写入；不把 captured 直接推进到 written，
+      // 避免在关闭剪贴板后正好发生的新复制被误当作自身操作跳过。
+      if (!request.expected.has_value()) last_local_tick = MonotonicMillis();
+    }
+    CancelTimerIfIdle();
+    if (request.done) request.done(success);
+  }
+
+  /// 读取当前正文并提交写入。
+  void StartTextWrite(Json content, std::optional<std::int64_t> expected,
+                      WriteCompletion done) {
+    const std::string kind = content.value("kind", std::string());
+    const std::string text = content.value("text", std::string());
+    if (kind != "text" && kind != "link") {
+      if (done) done(false);
+      return;
+    }
+    if (text.size() > text_limit.load()) {
+      if (done) done(false);
+      return;
+    }
+    QueuePreparedWrite(PreparedWrite{kind, WideFromUtf8(text), {}, {}, expected,
+                                     std::move(done)});
+  }
+
+  /// 打开系统图片选择器。
+  void OpenImageDialog(ImageCompletion done) {
+    ComPtr<IFileOpenDialog> dialog;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&dialog)))) {
+      if (done) done(std::nullopt);
+      return;
+    }
+    DWORD options = 0;
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST |
+                       FOS_PATHMUSTEXIST);
+    COMDLG_FILTERSPEC filters[] = {{L"图片", L"*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp"}};
+    dialog->SetFileTypes(1, filters);
+    if (FAILED(dialog->Show(owner))) {
+      if (done) done(std::nullopt);
+      return;
+    }
+    ComPtr<IShellItem> item;
+    if (FAILED(dialog->GetResult(&item))) {
+      if (done) done(std::nullopt);
+      return;
+    }
+    PWSTR path = nullptr;
+    if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || path == nullptr) {
+      if (done) done(std::nullopt);
+      return;
+    }
+    std::filesystem::path selected(path);
+    CoTaskMemFree(path);
+    SubmitSelect(std::move(selected), std::move(done));
+  }
+
+  /// 停止监听、清空等待并关闭图片线程。
+  void Shutdown() {
+    if (stopping.exchange(true)) return;
+    if (enabled.exchange(false)) RemoveClipboardFormatListener(owner);
+    ++generation;
+    pending_read.reset();
+    if (pending_write.has_value()) {
+      auto request = std::move(*pending_write);
+      pending_write.reset();
+      if (request.done) request.done(false);
+    }
+    if (timer_active) {
+      KillTimer(owner, kRetryTimer);
+      timer_active = false;
+    }
+    worker_condition.notify_all();
+    if (worker.joinable()) worker.join();
+    std::lock_guard<std::mutex> lock(main_mutex);
+    main_tasks.clear();
+  }
+
+  HWND owner;
+  EventCallback emit;
+  UINT marker_format;
+  UINT png_format;
+  UINT concealed_format;
+  UINT hidden_format;
+  UINT history_format;
+  UINT cloud_format;
+  std::string boot;
+  std::uint32_t epoch = 0;
+  DWORD last_raw = 0;
+  std::uint64_t observed = 0;
+  std::uint64_t captured = 0;
+  std::uint64_t written = 0;
+  int generation_value = 0;
+  std::atomic<int> generation{0};
+  std::atomic<bool> enabled{false};
+  std::int64_t last_local_tick = 0;
+  std::atomic<std::size_t> text_limit{1024 * 1024};
+  std::atomic<std::size_t> image_limit{20 * 1024 * 1024};
+
+  struct PendingRead {
+    std::uint64_t count = 0;
+    std::string reason;
+    int generation = 0;
+    std::int64_t deadline = 0;
+  };
+  std::optional<PendingRead> pending_read;
+  std::optional<PreparedWrite> pending_write;
+  bool timer_active = false;
+
+  std::mutex worker_mutex;
+  std::condition_variable worker_condition;
+  std::deque<ImageTask> tasks;
+  std::thread worker;
+  std::atomic<bool> stopping{false};
+
+  std::mutex main_mutex;
+  std::deque<std::function<void()>> main_tasks;
+};
+
+ClipboardService::ClipboardService(HWND owner, EventCallback emit)
+    : impl_(std::make_unique<Impl>(owner, std::move(emit))) {}
+
+ClipboardService::~ClipboardService() = default;
+
+void ClipboardService::SetLimits(const Json& capacity) {
+  if (!capacity.is_object()) return;
+  const auto text = capacity.find("textBytes");
+  if (text != capacity.end() && text->is_number_integer() && text->get<int>() > 0) {
+    impl_->text_limit = static_cast<std::size_t>(text->get<int>());
+  }
+  const auto image = capacity.find("imageBytes");
+  if (image != capacity.end() && image->is_number_integer() &&
+      image->get<int>() > 0) {
+    impl_->image_limit = static_cast<std::size_t>(image->get<int>());
+  }
+}
+
+Json ClipboardService::Capture(bool enabled, bool capture_current) {
+  if (enabled && impl_->boot.empty()) impl_->boot = SystemBootIdentity();
+  const bool current = impl_->enabled.load();
+  if (current != enabled) {
+    ++impl_->generation_value;
+    impl_->generation.store(impl_->generation_value);
+    impl_->enabled.store(enabled);
+    if (enabled) {
+      if (!AddClipboardFormatListener(impl_->owner)) {
+        impl_->enabled.store(false);
+        Fail(ErrorCode::kStorage, "无法监听剪贴板变化");
+      }
+      impl_->captured = impl_->CurrentExtended();
+      impl_->observed = impl_->captured;
+    } else {
+      RemoveClipboardFormatListener(impl_->owner);
+      impl_->pending_read.reset();
+      impl_->CancelTimerIfIdle();
+    }
+  }
+  const Json operation = impl_->Operation();
+  if (enabled && capture_current) {
+    impl_->ScheduleRead(impl_->captured, "startup");
+  }
+  return {{"operation", operation}};
+}
+
+Json ClipboardService::Clock() {
+  const std::uint64_t count = impl_->TouchSequence();
+  return {
+      {"tick", MonotonicMillis()},
+      {"changeCount", static_cast<std::int64_t>(count)},
+      {"lastLocalTick", impl_->last_local_tick},
+  };
+}
+
+void ClipboardService::Write(
+    Json content, std::optional<std::int64_t> expected_change_count,
+    WriteCompletion done) {
+  if (!content.is_object()) {
+    if (done) done(false);
+    return;
+  }
+  const std::string kind = content.value("kind", std::string());
+  if (kind == "image") {
+    impl_->SubmitWrite(std::move(content), expected_change_count, std::move(done));
+    return;
+  }
+  impl_->StartTextWrite(std::move(content), expected_change_count, std::move(done));
+}
+
+void ClipboardService::SelectImage(ImageCompletion done) {
+  impl_->OpenImageDialog(std::move(done));
+}
+
+void ClipboardService::HandleClipboardUpdate() {
+  if (!impl_->enabled.load()) return;
+  const std::uint64_t count = impl_->TouchSequence();
+  if (count == impl_->captured) return;
+  impl_->captured = count;
+  impl_->ScheduleRead(count, "change");
+}
+
+void ClipboardService::HandleTimer(unsigned int id) {
+  if (id != kRetryTimer) return;
+  if (impl_->pending_read.has_value()) impl_->AttemptRead();
+  if (impl_->pending_write.has_value()) impl_->AttemptWrite();
+  impl_->CancelTimerIfIdle();
+}
+
+void ClipboardService::HandleMainTaskMessage() { impl_->DrainMainTasks(); }
+
+void ClipboardService::RestoreCheckpoint(const Json& checkpoint) {
+  if (!checkpoint.is_object()) return;
+  const auto boot = checkpoint.find("boot");
+  const auto count = checkpoint.find("count");
+  if (boot == checkpoint.end() || !boot->is_string() || count == checkpoint.end() ||
+      !count->is_number_integer() || count->get<std::int64_t>() < 0) {
+    return;
+  }
+  if (impl_->boot.empty()) impl_->boot = SystemBootIdentity();
+  if (boot->get<std::string>() != impl_->boot) return;
+  const std::uint64_t saved = static_cast<std::uint64_t>(count->get<std::int64_t>());
+  impl_->epoch = static_cast<std::uint32_t>(saved >> 32);
+  impl_->last_raw = GetClipboardSequenceNumber();
+  if (impl_->last_raw < (saved & 0xFFFFFFFFULL)) ++impl_->epoch;
+}
+
+Bytes ClipboardService::NormalizePng(const Bytes& encoded, bool is_png,
+                                     std::size_t limit, bool container) {
+  const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  const bool uninitialize = SUCCEEDED(com);
+  try {
+    const auto factory = CreateWicFactory();
+    const Bytes result = NormalizeWithFactory(factory.Get(), encoded, is_png, limit,
+                                              container);
+    if (uninitialize) CoUninitialize();
+    return result;
+  } catch (...) {
+    if (uninitialize) CoUninitialize();
+    throw;
+  }
+}
+
+void ClipboardService::Shutdown() { impl_->Shutdown(); }
+
+}  // namespace zclip::native

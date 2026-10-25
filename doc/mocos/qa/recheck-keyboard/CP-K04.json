@@ -1,0 +1,36 @@
+{
+  "checkpoint": "CP-K04",
+  "status": "pass",
+  "depends_on": ["CP-K03"],
+  "checks": {
+    "clients_exit": 0,
+    "native_exit": 0,
+    "keyboard_regression_exit": 0,
+    "previous_regression_exit": 0
+  },
+  "test_counts": {
+    "macos_assembly": 6,
+    "zclip_core": 33,
+    "zclip_ui": 51,
+    "native_swift": 46,
+    "total": 136,
+    "change_from_previous": "界面 45→51（新增键盘合并保存用例 6 项：K01×2、K02、K03、K04、K05）；既有 R01/R02 场景改用真实手势驱动同帧松开，断言语义不降级"
+  },
+  "release": {
+    "version": "0.1.2+7",
+    "zip_sha256": "95f0ebac9c2766d4bb8fd955464576343d16258c1484854f599a04b0555b88f6",
+    "signature_exit": 0,
+    "zip_exit": 0,
+    "checksum_exit": 0,
+    "archs": ["x86_64", "arm64"]
+  },
+  "commands": [
+    {"command": "bash scripts/check.sh clients", "exit": 0},
+    {"command": "bash scripts/check-macos-native.sh", "exit": 0},
+    {"command": "bash scripts/build-macos.sh release", "exit": 0},
+    {"command": "codesign --verify --deep --strict dist/ZClip.app", "exit": 0},
+    {"command": "unzip -tq dist/ZClip-macos.zip", "exit": 0},
+    {"command": "shasum -a 256 -c dist/SHA256SUMS", "exit": 0}
+  ],
+  "evidence": ["clients.log", "native.log", "green-keyboard.log", "previous-regression.log", "release.log"]
+}

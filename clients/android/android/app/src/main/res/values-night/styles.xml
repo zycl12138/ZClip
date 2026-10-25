@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 系统开启深色模式时，进程启动期间采用的 Android 窗口主题。 -->
+    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <!-- 显示活动启动画面，在 Flutter 引擎绘制首帧后自动移除。 -->
+        <item name="android:windowBackground">@drawable/launch_background</item>
+    </style>
+    <!-- 进程启动后立即应用的窗口主题，用于 Flutter 初始化期间及运行中的窗口背景；此配置适用于第二版 Android 嵌入方式。 -->
+    <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">?android:colorBackground</item>
+    </style>
+</resources>

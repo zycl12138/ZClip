@@ -1,0 +1,16 @@
+name: zclip_desktop
+description: Windows 桌面客户端共享运行时；macOS 保持既有独立实现。
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: '>=3.13.5 <4.0.0'
+resolution: workspace
+dependencies:
+  flutter:
+    sdk: flutter
+  zclip_core: ^0.1.0
+  zclip_platform: ^0.1.0
+  zclip_ui: ^0.1.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

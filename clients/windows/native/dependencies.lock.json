@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "targets": ["windows-x64", "windows-arm64"],
+  "resolver": "vcpkg manifest",
+  "vcpkg_baseline": "817892b0ecbc6af994dd6df999c73faf795adbf2",
+  "triplet": "windows-static-md",
+  "dependencies": [
+    {
+      "name": "openssl",
+      "version": "3.5.9",
+      "source": "https://github.com/openssl/openssl/releases/tag/openssl-3.5.9",
+      "license": "Apache-2.0",
+      "linkage": "static"
+    },
+    {
+      "name": "sqlite3",
+      "version": "vcpkg baseline 817892b0ecbc6af994dd6df999c73faf795adbf2",
+      "source": "https://github.com/microsoft/vcpkg/tree/817892b0ecbc6af994dd6df999c73faf795adbf2/ports/sqlite3",
+      "license": "Public Domain",
+      "linkage": "static"
+    },
+    {
+      "name": "nlohmann-json",
+      "version": "vcpkg baseline 817892b0ecbc6af994dd6df999c73faf795adbf2",
+      "source": "https://github.com/microsoft/vcpkg/tree/817892b0ecbc6af994dd6df999c73faf795adbf2/ports/nlohmann-json",
+      "license": "MIT",
+      "linkage": "header-only"
+    },
+    {
+      "name": "gtest",
+      "version": "vcpkg baseline 817892b0ecbc6af994dd6df999c73faf795adbf2",
+      "source": "https://github.com/microsoft/vcpkg/tree/817892b0ecbc6af994dd6df999c73faf795adbf2/ports/gtest",
+      "license": "BSD-3-Clause",
+      "scope": "test-only"
+    },
+    {
+      "name": "mjansson/mdns",
+      "commit": "a569c4759bd47e0f2a7bfc4d4c19620445782806",
+      "source": "https://github.com/mjansson/mdns",
+      "license": "Public Domain",
+      "files": {
+        "mdns.h": "e4ea21d627178f6b5501a608aceccd0cd6ac4e9f20922d42c0de140468479405",
+        "mdns.c": "16df0a7da87a753fc610ffc5cbc0af04c2b3bd63a34c60bd5067f654afa88aa1",
+        "LICENSE": "88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd"
+      },
+      "linkage": "header-only",
+      "note": "随仓库嵌入，不要求系统安装 Bonjour。"
+    }
+  ]
+}

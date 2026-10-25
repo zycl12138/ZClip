@@ -1,0 +1,1330 @@
+#include "zclip/native/network_service.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <winnls.h>
+#include <iphlpapi.h>
+
+#include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/ssl.h>
+#include <openssl/x509.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <cstring>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <exception>
+#include <future>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <set>
+#include <string>
+#include <thread>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include "mdns.h"
+#include "zclip/native/error.h"
+#include "zclip/native/frame_decoder.h"
+#include "zclip/native/platform_util.h"
+
+namespace zclip::native {
+namespace {
+
+/// 最大并发会话数。
+constexpr std::size_t kMaximumSessions = 16;
+/// 全局发送与接收在途缓冲上限。
+constexpr std::size_t kMaximumInflight = 64 * 1024 * 1024;
+/// 单次协议收发块大小。
+constexpr std::size_t kChunkBytes = 64 * 1024;
+/// 配对核对码导出标签。
+constexpr char kExporterLabel[] = "EXPORTER-ZClip-pairing-v1";
+
+/// 管理 OpenSSL 上下文。
+struct SslCtxDeleter {
+  void operator()(SSL_CTX* value) const {
+    if (value != nullptr) SSL_CTX_free(value);
+  }
+};
+using SslCtxPtr = std::unique_ptr<SSL_CTX, SslCtxDeleter>;
+
+/// 管理 OpenSSL 会话。
+struct SslDeleter {
+  void operator()(SSL* value) const {
+    if (value != nullptr) SSL_free(value);
+  }
+};
+using SslPtr = std::unique_ptr<SSL, SslDeleter>;
+
+/// 管理证书。
+struct X509Deleter {
+  void operator()(X509* value) const {
+    if (value != nullptr) X509_free(value);
+  }
+};
+using X509Ptr = std::unique_ptr<X509, X509Deleter>;
+
+/// 管理 PKEY。
+struct PkeyDeleter {
+  void operator()(EVP_PKEY* value) const {
+    if (value != nullptr) EVP_PKEY_free(value);
+  }
+};
+using PkeyPtr = std::unique_ptr<EVP_PKEY, PkeyDeleter>;
+
+/// 将套接字设为非阻塞。
+bool SetNonBlocking(SOCKET socket) {
+  u_long mode = 1;
+  return ioctlsocket(socket, FIONBIO, &mode) == 0;
+}
+
+/// 关闭 Winsock 套接字。
+void CloseSocket(SOCKET& socket) {
+  if (socket != INVALID_SOCKET) {
+    closesocket(socket);
+    socket = INVALID_SOCKET;
+  }
+}
+
+/// 忽略大小写比较 DNS 名称，并忽略末尾点。
+bool EqualsName(const std::string& left, const std::string& right) {
+  auto trim = [](std::string value) {
+    while (!value.empty() && value.back() == '.') value.pop_back();
+    return value;
+  };
+  const std::wstring a = WideFromUtf8(trim(left));
+  const std::wstring b = WideFromUtf8(trim(right));
+  return CompareStringOrdinal(a.c_str(), static_cast<int>(a.size()), b.c_str(),
+                              static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+}
+
+/// 计算带抖动和上限的退避时长。
+std::int64_t BackoffMillis(int attempt) {
+  const int capped = std::min(attempt, 5);
+  const double base = std::min(std::pow(2.0, capped), 30.0);
+  double jitter = 1.0;
+  try {
+    const Bytes jitter_bytes = RandomBytes(1);
+    jitter = 0.8 + (static_cast<double>(jitter_bytes[0]) / 255.0) * 0.4;
+  } catch (...) {
+    // 随机源不可用时使用无抖动退避，不阻断网络状态机。
+  }
+  return static_cast<std::int64_t>(base * jitter * 1000.0);
+}
+
+}  // namespace
+
+struct NetworkService::Impl {
+  /// 建立 Winsock 和唯一网络线程。
+  Impl(CryptoService& service, EventCallback callback)
+      : crypto(service), emit(std::move(callback)) {
+    WSADATA data{};
+    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
+      Fail(ErrorCode::kNetwork, "无法初始化 Windows 网络");
+    }
+    thread = std::thread([this] { Loop(); });
+  }
+
+  /// 停止网络线程并释放 Winsock。
+  ~Impl() {
+    stopping.store(true);
+    if (thread.joinable()) thread.join();
+    WSACleanup();
+  }
+
+  /// 会话连接阶段。
+  enum class State { kConnecting, kHandshaking, kReady };
+
+  /// 单个 TLS 会话。
+  struct Conn {
+    std::string id;
+    SOCKET socket = INVALID_SOCKET;
+    SslPtr ssl;
+    bool outgoing = false;
+    bool pairing = false;
+    std::string candidate;
+    State state = State::kConnecting;
+    std::string pin;
+    FrameDecoder decoder;
+    std::size_t reported_buffer = 0;
+    std::deque<Bytes> send_queue;
+    std::size_t send_bytes = 0;
+    std::int64_t handshake_deadline = 0;
+  };
+
+  /// 已发现候选，仅用于建立连接。
+  struct Candidate {
+    std::string device_id;
+    std::string name;
+    bool pairing = false;
+    std::string version;
+    std::uint16_t port = 0;
+    bool has_address = false;
+    sockaddr_storage address{};
+    int address_length = 0;
+    std::int64_t last_seen = 0;
+    bool emitted = false;
+    std::string emitted_device_id;
+    std::string emitted_name;
+    bool emitted_pairing = false;
+  };
+
+  /// 自动重试计划。
+  struct Retry {
+    std::string candidate;
+    std::int64_t due = 0;
+  };
+
+  /// 在主线程之外提交任务并等待真实结果。
+  template <typename Function>
+  auto Invoke(Function&& function) -> std::invoke_result_t<Function> {
+    using Result = std::invoke_result_t<Function>;
+    if (stopping.load()) Fail(ErrorCode::kNetwork, "局域网服务已停止");
+    auto promise = std::make_shared<std::promise<Result>>();
+    auto future = promise->get_future();
+    {
+      std::lock_guard<std::mutex> lock(task_mutex);
+      tasks.emplace_back([promise, task = std::forward<Function>(function)]() mutable {
+        try {
+          if constexpr (std::is_void_v<Result>) {
+            task();
+            promise->set_value();
+          } else {
+            promise->set_value(task());
+          }
+        } catch (...) {
+          promise->set_exception(std::current_exception());
+        }
+      });
+    }
+    return future.get();
+  }
+
+  /// 串行事件循环。
+  void Loop() {
+    while (!stopping.load()) {
+      std::deque<std::function<void()>> pending;
+      {
+        std::lock_guard<std::mutex> lock(task_mutex);
+        pending.swap(tasks);
+      }
+      for (auto& task : pending) {
+        try {
+          task();
+        } catch (...) {
+          // 任务异常已经写入 promise，循环继续处理后续任务。
+        }
+      }
+      if (stopping.load()) break;
+      try {
+        Tick();
+      } catch (const std::exception&) {
+        emit({{"type", "error"}, {"message", "局域网处理暂时不可用，稍后恢复"}});
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    Cleanup();
+  }
+
+  /// 每轮检查发现、监听、会话与重试。
+  void Tick() {
+    const std::int64_t now = WallClockMillis();
+    const std::int64_t monotonic = MonotonicMillis();
+    pairing_allowed = pair_until > now;
+    if (discover && !own_id.empty()) {
+      AcceptLoop();
+      PollMdns();
+      if (monotonic - last_query >= 5000) {
+        SendQueries();
+        last_query = monotonic;
+      }
+      if (monotonic - last_announce >= 60000 && listen_port != 0) {
+        Announce();
+        last_announce = monotonic;
+      }
+    }
+    std::vector<std::string> ids;
+    ids.reserve(sessions.size());
+    for (const auto& item : sessions) ids.push_back(item.first);
+    for (const auto& id : ids) {
+      auto& session = sessions[id];
+      if (session) ProcessConn(*session);
+    }
+    ProcessRetries(now);
+    if (monotonic - last_purge >= 1000) {
+      FlushCandidates(true);
+      last_purge = monotonic;
+    }
+  }
+
+  /// 建立或复用本机 TLS 上下文。
+  void EnsureContexts() {
+    if (server_context && client_context) return;
+    const Bytes certificate = crypto.CertificateDer();
+    const Bytes private_key = crypto.TlsPrivateKeyDer();
+    const unsigned char* cert_pointer = certificate.data();
+    X509Ptr cert(d2i_X509(nullptr, &cert_pointer,
+                          static_cast<long>(certificate.size())));
+    if (!cert) Fail(ErrorCode::kSecurity, "TLS 证书无法解析");
+    const unsigned char* key_pointer = private_key.data();
+    const PKCS8_PRIV_KEY_INFO* info =
+        d2i_PKCS8_PRIV_KEY_INFO(nullptr, &key_pointer,
+                                static_cast<long>(private_key.size()));
+    if (info == nullptr) Fail(ErrorCode::kSecurity, "TLS 私钥无法解析");
+    EVP_PKEY* raw_key = EVP_PKCS82PKEY(info);
+    PKCS8_PRIV_KEY_INFO_free(const_cast<PKCS8_PRIV_KEY_INFO*>(info));
+    PkeyPtr key(raw_key);
+    if (!key) Fail(ErrorCode::kSecurity, "TLS 私钥无法解析");
+    server_context.reset(SSL_CTX_new(TLS_method()));
+    client_context.reset(SSL_CTX_new(TLS_method()));
+    if (!server_context || !client_context) Fail(ErrorCode::kSecurity, "无法创建 TLS 上下文");
+    for (SSL_CTX* context : {server_context.get(), client_context.get()}) {
+      SSL_CTX_set_app_data(context, this);
+      if (SSL_CTX_set_min_proto_version(context, TLS1_3_VERSION) != 1 ||
+          SSL_CTX_use_certificate(context, cert.get()) != 1 ||
+          SSL_CTX_use_PrivateKey(context, key.get()) != 1 ||
+          SSL_CTX_check_private_key(context) != 1) {
+        Fail(ErrorCode::kSecurity, "无法加载本机 TLS 身份");
+      }
+      SSL_CTX_set_verify(context, SSL_VERIFY_PEER, &Impl::VerifyCallback);
+    }
+    SSL_CTX_set_verify(server_context.get(),
+                       SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+                       &Impl::VerifyCallback);
+  }
+
+  /// 仅接受已批准证书或当前限时配对中的未知证书。
+  static int VerifyCallback(int preverify_ok, X509_STORE_CTX* store) {
+    (void)preverify_ok;
+    SSL* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(
+        store, SSL_get_ex_data_X509_STORE_CTX_idx()));
+    if (ssl == nullptr) return 0;
+    auto* conn = static_cast<Conn*>(SSL_get_app_data(ssl));
+    auto* service = static_cast<Impl*>(SSL_CTX_get_app_data(SSL_get_SSL_CTX(ssl)));
+    if (conn == nullptr || service == nullptr) return 0;
+    X509* certificate = X509_STORE_CTX_get_current_cert(store);
+    if (certificate == nullptr) return 0;
+    unsigned char* encoded = nullptr;
+    const int length = i2d_X509(certificate, &encoded);
+    if (length <= 0 || encoded == nullptr) return 0;
+    const Bytes der(encoded, encoded + length);
+    OPENSSL_free(encoded);
+    conn->pin = Sha256Hex(der);
+    if (conn->pairing || (!conn->outgoing && service->pairing_allowed)) return 1;
+    return service->allowed_pins.count(conn->pin) > 0 ? 1 : 0;
+  }
+
+  /// 启动 TCP 监听并记录实际端口。
+  void StartListener() {
+    EnsureContexts();
+    if (listener != INVALID_SOCKET) return;
+    SOCKET server = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_storage bound{};
+    int bound_length = 0;
+    if (server != INVALID_SOCKET) {
+      int disable = 0;
+      setsockopt(server, IPPROTO_IPV6, IPV6_V6ONLY,
+                 reinterpret_cast<const char*>(&disable), sizeof(disable));
+      sockaddr_in6 address{};
+      address.sin6_family = AF_INET6;
+      address.sin6_addr = in6addr_any;
+      address.sin6_port = 0;
+      if (bind(server, reinterpret_cast<const sockaddr*>(&address),
+               sizeof(address)) != 0 ||
+          listen(server, SOMAXCONN) != 0) {
+        CloseSocket(server);
+      } else {
+        bound_length = sizeof(address);
+        std::memcpy(&bound, &address, sizeof(address));
+      }
+    }
+    if (server == INVALID_SOCKET) {
+      server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+      if (server == INVALID_SOCKET) Fail(ErrorCode::kNetwork, "无法创建局域网监听");
+      sockaddr_in address{};
+      address.sin_family = AF_INET;
+      address.sin_addr.s_addr = htonl(INADDR_ANY);
+      address.sin_port = 0;
+      if (bind(server, reinterpret_cast<const sockaddr*>(&address),
+               sizeof(address)) != 0 ||
+          listen(server, SOMAXCONN) != 0) {
+        CloseSocket(server);
+        Fail(ErrorCode::kNetwork, "无法创建局域网监听");
+      }
+      bound_length = sizeof(address);
+      std::memcpy(&bound, &address, sizeof(address));
+    }
+    if (getsockname(server, reinterpret_cast<sockaddr*>(&bound), &bound_length) != 0) {
+      CloseSocket(server);
+      Fail(ErrorCode::kNetwork, "无法读取监听端口");
+    }
+    if (bound.ss_family == AF_INET6) {
+      listen_port = ntohs(reinterpret_cast<sockaddr_in6*>(&bound)->sin6_port);
+    } else {
+      listen_port = ntohs(reinterpret_cast<sockaddr_in*>(&bound)->sin_port);
+    }
+    if (!SetNonBlocking(server)) {
+      CloseSocket(server);
+      Fail(ErrorCode::kNetwork, "无法配置局域网监听");
+    }
+    listener = server;
+  }
+
+  /// 关闭监听。
+  void StopListener() {
+    CloseSocket(listener);
+    listen_port = 0;
+  }
+
+  /// 接受全部待处理连接，超过上限直接关闭。
+  void AcceptLoop() {
+    if (listener == INVALID_SOCKET) return;
+    while (true) {
+      sockaddr_storage address{};
+      int length = sizeof(address);
+      SOCKET client = accept(listener, reinterpret_cast<sockaddr*>(&address), &length);
+      if (client == INVALID_SOCKET) break;
+      if (sessions.size() >= kMaximumSessions) {
+        CloseSocket(client);
+        continue;
+      }
+      if (!SetNonBlocking(client)) {
+        CloseSocket(client);
+        continue;
+      }
+      auto session = std::make_unique<Conn>();
+      session->id = RandomHex(16);
+      session->socket = client;
+      session->outgoing = false;
+      session->state = State::kHandshaking;
+      session->handshake_deadline = MonotonicMillis() + 5000;
+      if (!StartTls(*session, true)) {
+        CloseSocket(client);
+        continue;
+      }
+      sessions[session->id] = std::move(session);
+    }
+  }
+
+  /// 为会话创建 TLS 状态。
+  bool StartTls(Conn& session, bool server) {
+    EnsureContexts();
+    SSL* raw = SSL_new(server ? server_context.get() : client_context.get());
+    if (raw == nullptr) return false;
+    session.ssl.reset(raw);
+    if (SSL_set_fd(raw, static_cast<int>(session.socket)) != 1) return false;
+    SSL_set_app_data(raw, &session);
+    if (server) {
+      SSL_set_accept_state(raw);
+    } else {
+      SSL_set_connect_state(raw);
+    }
+    session.state = State::kHandshaking;
+    session.handshake_deadline = MonotonicMillis() + 5000;
+    return true;
+  }
+
+  /// 发起连接到候选地址。
+  void ConnectInternal(const std::string& candidate_id, bool pairing) {
+    if (blocked_candidates.count(candidate_id) > 0) return;
+    const auto found = candidates.find(candidate_id);
+    if (found == candidates.end() || !found->second.has_address) return;
+    if (SessionsFor(candidate_id) > 0) return;
+    if (sessions.size() >= kMaximumSessions) {
+      Fail(ErrorCode::kNetwork, "局域网连接数量已达上限");
+    }
+    const Candidate& candidate = found->second;
+    SOCKET client =
+        socket(candidate.address.ss_family, SOCK_STREAM, IPPROTO_TCP);
+    if (client == INVALID_SOCKET) {
+      ScheduleRetry(candidate_id);
+      return;
+    }
+    if (!SetNonBlocking(client)) {
+      CloseSocket(client);
+      ScheduleRetry(candidate_id);
+      return;
+    }
+    auto session = std::make_unique<Conn>();
+    session->id = RandomHex(16);
+    session->socket = client;
+    session->outgoing = true;
+    session->pairing = pairing;
+    session->candidate = candidate_id;
+    session->state = State::kConnecting;
+    session->handshake_deadline = MonotonicMillis() + 5000;
+    const int result =
+        connect(client, reinterpret_cast<const sockaddr*>(&candidate.address),
+                candidate.address_length);
+    if (result != 0 && WSAGetLastError() != WSAEWOULDBLOCK) {
+      CloseSocket(client);
+      ScheduleRetry(candidate_id);
+      return;
+    }
+    if (result == 0 && !StartTls(*session, false)) {
+      CloseSocket(client);
+      ScheduleRetry(candidate_id);
+      return;
+    }
+    sessions[session->id] = std::move(session);
+  }
+
+  /// 统计指向某候选的会话数量。
+  std::size_t SessionsFor(const std::string& candidate_id) const {
+    std::size_t count = 0;
+    for (const auto& item : sessions) {
+      if (item.second && item.second->candidate == candidate_id) ++count;
+    }
+    return count;
+  }
+
+  /// 推进单个会话的握手、读取与写入。
+  void ProcessConn(Conn& session) {
+    const std::string id = session.id;
+    if (session.state == State::kConnecting) {
+      fd_set writable;
+      FD_ZERO(&writable);
+      FD_SET(session.socket, &writable);
+      timeval timeout{0, 0};
+      const int ready = select(0, nullptr, &writable, nullptr, &timeout);
+      if (ready <= 0) {
+        if (MonotonicMillis() > session.handshake_deadline) {
+          Close(id, true, false, nullptr);
+        }
+        return;
+      }
+      int error = 0;
+      int size = sizeof(error);
+      getsockopt(session.socket, SOL_SOCKET, SO_ERROR,
+                 reinterpret_cast<char*>(&error), &size);
+      if (error != 0) {
+        Close(id, true, false, nullptr);
+        return;
+      }
+      if (!StartTls(session, false)) {
+        Close(id, true, false, nullptr);
+      }
+      return;
+    }
+    if (session.state == State::kHandshaking) {
+      ERR_clear_error();
+      const int result = SSL_do_handshake(session.ssl.get());
+      if (result == 1) {
+        if (session.pin.empty()) {
+          X509* certificate = SSL_get1_peer_certificate(session.ssl.get());
+          if (certificate == nullptr) {
+            Close(session.id, false, true, "设备证书校验失败，已阻断连接");
+            return;
+          }
+          unsigned char* encoded = nullptr;
+          const int length = i2d_X509(certificate, &encoded);
+          X509_free(certificate);
+          if (length <= 0 || encoded == nullptr) {
+            Close(session.id, false, true, "设备证书校验失败，已阻断连接");
+            return;
+          }
+          session.pin =
+              Sha256Hex(Bytes(encoded, encoded + length));
+          OPENSSL_free(encoded);
+        }
+        session.state = State::kReady;
+        session.reported_buffer = session.decoder.buffered();
+        if (!session.candidate.empty()) {
+          attempts[session.candidate] = 0;
+          retry_pending.erase(session.candidate);
+        }
+        emit({{"type", "connected"}, {"id", session.id}, {"pin", session.pin}});
+        return;
+      }
+      const int error = SSL_get_error(session.ssl.get(), result);
+      if (error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) {
+        const bool security = error == SSL_ERROR_SSL;
+        Close(session.id, !security, security,
+              security ? "设备证书校验失败，已阻断连接"
+                       : "局域网握手失败，稍后重试");
+        return;
+      }
+      if (MonotonicMillis() > session.handshake_deadline) {
+        Close(session.id, true, false, nullptr);
+      }
+      return;
+    }
+    FlushWrites(session);
+    if (sessions.find(id) == sessions.end()) return;
+    ReadFrames(*sessions[id]);
+  }
+
+  /// 将已排队数据写入 TLS；背压时保留剩余块。
+  void FlushWrites(Conn& session) {
+    while (!session.send_queue.empty()) {
+      Bytes& chunk = session.send_queue.front();
+      ERR_clear_error();
+      const int written =
+          SSL_write(session.ssl.get(), chunk.data(), static_cast<int>(chunk.size()));
+      if (written > 0) {
+        global_send -= static_cast<std::size_t>(written);
+        session.send_bytes -= static_cast<std::size_t>(written);
+        if (static_cast<std::size_t>(written) == chunk.size()) {
+          session.send_queue.pop_front();
+        } else {
+          chunk.erase(chunk.begin(), chunk.begin() + written);
+        }
+        continue;
+      }
+      const int error = SSL_get_error(session.ssl.get(), written);
+      if (error == SSL_ERROR_WANT_WRITE || error == SSL_ERROR_WANT_READ) return;
+      Close(session.id, true, false, nullptr);
+      return;
+    }
+  }
+
+  /// 读取协议帧并交给核心；分帧超限立即阻断。
+  void ReadFrames(Conn& session) {
+    std::array<std::uint8_t, kChunkBytes> buffer{};
+    for (int round = 0; round < 8; ++round) {
+      ERR_clear_error();
+      const int received = SSL_read(session.ssl.get(), buffer.data(),
+                                    static_cast<int>(buffer.size()));
+      if (received > 0) {
+        const std::size_t before = session.decoder.buffered();
+        std::vector<Bytes> frames;
+        try {
+          frames = session.decoder.Append(buffer.data(),
+                                          static_cast<std::size_t>(received));
+        } catch (const std::exception&) {
+          Close(session.id, false, true, "收到无效或超限消息，连接已阻断");
+          return;
+        }
+        const std::size_t after = session.decoder.buffered();
+        if (after >= before) {
+          global_receive += after - before;
+        } else {
+          global_receive -= before - after;
+        }
+        session.reported_buffer = after;
+        if (global_receive > kMaximumInflight) {
+          Close(session.id, false, true, "局域网接收缓冲已满，连接已阻断");
+          return;
+        }
+        for (const auto& frame : frames) {
+          try {
+            const Json message = ParseJsonObject(BytesString(frame));
+            emit({{"type", "message"}, {"id", session.id}, {"message", message}});
+          } catch (const std::exception&) {
+            Close(session.id, false, true, "收到无效或超限消息，连接已阻断");
+            return;
+          }
+        }
+        if (static_cast<std::size_t>(received) < buffer.size()) break;
+        continue;
+      }
+      if (received == 0) {
+        Close(session.id, true, false, nullptr);
+        return;
+      }
+      const int error = SSL_get_error(session.ssl.get(), received);
+      if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) return;
+      Close(session.id, true, false, nullptr);
+      return;
+    }
+  }
+
+  /// 关闭会话、释放缓冲并按规则安排重试。
+  void Close(const std::string& id, bool retry, bool security,
+             const char* message) {
+    const auto found = sessions.find(id);
+    if (found == sessions.end()) return;
+    std::unique_ptr<Conn> session = std::move(found->second);
+    sessions.erase(found);
+    global_send -= std::min(global_send, session->send_bytes);
+    global_receive -= std::min(global_receive, session->reported_buffer);
+    session->send_queue.clear();
+    session->ssl.reset();
+    CloseSocket(session->socket);
+    emit({{"type", "disconnected"}, {"id", id}});
+    const std::string candidate = session->candidate;
+    if (!candidate.empty()) {
+      if (security) {
+        blocked_candidates.insert(candidate);
+        security_blocked.insert(candidate);
+        retry_pending.erase(candidate);
+        if (message != nullptr) emit({{"type", "error"}, {"message", message}});
+        return;
+      }
+      attempts[candidate] = std::min(attempts[candidate], 5);
+      if (retry) ScheduleRetry(candidate);
+    } else if (security && message != nullptr) {
+      emit({{"type", "error"}, {"message", message}});
+    }
+  }
+
+  /// 为已配对成员安排有界退避重连。
+  void ScheduleRetry(const std::string& candidate) {
+    if (!enabled || candidate.empty() || blocked_candidates.count(candidate) > 0 ||
+        member_ids.count(candidate) == 0 || retry_pending.count(candidate) > 0) {
+      return;
+    }
+    retry_pending.insert(candidate);
+    Retry retry;
+    retry.candidate = candidate;
+    retry.due = MonotonicMillis() + BackoffMillis(attempts[candidate]);
+    attempts[candidate] = std::min(attempts[candidate] + 1, 6);
+    retries.push_back(std::move(retry));
+  }
+
+  /// 执行到期的重连。
+  void ProcessRetries(std::int64_t now) {
+    if (retries.empty()) return;
+    std::vector<Retry> pending;
+    pending.swap(retries);
+    for (auto& retry : pending) {
+      if (retry.due > now) {
+        retries.push_back(std::move(retry));
+        continue;
+      }
+      retry_pending.erase(retry.candidate);
+      if (!enabled || blocked_candidates.count(retry.candidate) > 0) continue;
+      try {
+        ConnectInternal(retry.candidate, false);
+      } catch (...) {
+        ScheduleRetry(retry.candidate);
+      }
+    }
+  }
+
+  /// 开始 DNS-SD 发现与发布。
+  void StartMdns() {
+    StopMdns();
+    if (own_id.empty()) return;
+    EnumerateAddresses();
+    for (const auto& address : ipv4_addresses) {
+      sockaddr_in local = address;
+      local.sin_port = htons(MDNS_PORT);
+      const int mdns_socket = mdns_socket_open_ipv4(&local);
+      if (mdns_socket >= 0) {
+        u_long mode = 1;
+        ioctlsocket(static_cast<SOCKET>(mdns_socket), FIONBIO, &mode);
+        mdns_sockets.push_back(mdns_socket);
+      }
+    }
+    if (mdns_sockets.empty()) {
+      const int mdns_socket = mdns_socket_open_ipv4(nullptr);
+      if (mdns_socket >= 0) {
+        u_long mode = 1;
+        ioctlsocket(static_cast<SOCKET>(mdns_socket), FIONBIO, &mode);
+        mdns_sockets.push_back(mdns_socket);
+      }
+    }
+    const int ipv6_socket = mdns_socket_open_ipv6(nullptr);
+    if (ipv6_socket >= 0) {
+      u_long mode = 1;
+      ioctlsocket(static_cast<SOCKET>(ipv6_socket), FIONBIO, &mode);
+      mdns_sockets.push_back(ipv6_socket);
+    }
+    if (mdns_sockets.empty()) {
+      emit({{"type", "error"},
+            {"message", "无法开始局域网发现，请检查网络和防火墙"}});
+      return;
+    }
+    last_query = 0;
+    last_announce = 0;
+    SendQueries();
+    Announce();
+  }
+
+  /// 关闭全部 mDNS 套接字。
+  void StopMdns() {
+    for (const int mdns_socket : mdns_sockets) mdns_socket_close(mdns_socket);
+    mdns_sockets.clear();
+    candidates.clear();
+  }
+
+  /// 枚举当前活动网卡的非回环地址。
+  void EnumerateAddresses() {
+    ipv4_addresses.clear();
+    ipv6_addresses.clear();
+    ULONG size = 16 * 1024;
+    std::vector<std::uint8_t> buffer(size);
+    for (int attempt = 0; attempt < 4; ++attempt) {
+      const ULONG result = GetAdaptersAddresses(
+          AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
+                          GAA_FLAG_SKIP_DNS_SERVER,
+          nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()), &size);
+      if (result == ERROR_BUFFER_OVERFLOW) {
+        buffer.resize(size);
+        continue;
+      }
+      if (result != NO_ERROR) break;
+      auto* adapter =
+          reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
+      for (; adapter != nullptr; adapter = adapter->Next) {
+        if (adapter->OperStatus != IfOperStatusUp ||
+            adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK) {
+          continue;
+        }
+        for (auto* unicast = adapter->FirstUnicastAddress; unicast != nullptr;
+             unicast = unicast->Next) {
+          if (unicast->Address.lpSockaddr == nullptr) continue;
+          if (unicast->Address.lpSockaddr->sa_family == AF_INET) {
+            const auto* address =
+                reinterpret_cast<const sockaddr_in*>(unicast->Address.lpSockaddr);
+            if (address->sin_addr.s_addr == 0 ||
+                (ntohl(address->sin_addr.s_addr) >> 24) == 127) {
+              continue;
+            }
+            ipv4_addresses.push_back(*address);
+          } else if (unicast->Address.lpSockaddr->sa_family == AF_INET6) {
+            const auto* address = reinterpret_cast<const sockaddr_in6*>(
+                unicast->Address.lpSockaddr);
+            if (IN6_IS_ADDR_UNSPECIFIED(&address->sin6_addr) ||
+                IN6_IS_ADDR_LOOPBACK(&address->sin6_addr)) {
+              continue;
+            }
+            ipv6_addresses.push_back(*address);
+          }
+        }
+      }
+      break;
+    }
+  }
+
+  /// 发送服务类型 PTR 查询。
+  void SendQueries() {
+    alignas(8) char buffer[512] = {};
+    for (const int mdns_socket : mdns_sockets) {
+      mdns_query_send(mdns_socket, MDNS_RECORDTYPE_PTR, service_type.c_str(),
+                      service_type.size(), buffer, sizeof(buffer), 0);
+    }
+  }
+
+  /// 发布当前服务，包含与 macOS 一致的 TXT 字段。
+  void Announce() {
+    if (listen_port == 0 || mdns_sockets.empty() || own_id.empty()) return;
+    mdns_record_t additional[24] = {};
+    std::size_t count = 0;
+    const mdns_record_t srv = SrvRecord();
+    additional[count++] = srv;
+    for (const auto& text : TxtRecords()) {
+      if (count < 24) additional[count++] = text;
+    }
+    for (const auto& address : ipv4_addresses) {
+      if (count < 24) additional[count++] = ARecord(address);
+    }
+    for (const auto& address : ipv6_addresses) {
+      if (count < 24) additional[count++] = AaaaRecord(address);
+    }
+    alignas(8) char buffer[8192] = {};
+    for (const int mdns_socket : mdns_sockets) {
+      mdns_announce_multicast(mdns_socket, buffer, sizeof(buffer), PtrRecord(),
+                              nullptr, 0, additional, count);
+    }
+  }
+
+  /// 构建 PTR 记录。
+  mdns_record_t PtrRecord() const {
+    mdns_record_t record{};
+    record.name = {service_type.data(), service_type.size()};
+    record.type = MDNS_RECORDTYPE_PTR;
+    record.data.ptr.name = {instance.data(), instance.size()};
+    record.rclass = MDNS_CLASS_IN;
+    record.ttl = 120;
+    return record;
+  }
+
+  /// 构建 SRV 记录。
+  mdns_record_t SrvRecord() const {
+    mdns_record_t record{};
+    record.name = {instance.data(), instance.size()};
+    record.type = MDNS_RECORDTYPE_SRV;
+    record.data.srv = {0, 0, listen_port, {host.data(), host.size()}};
+    record.rclass = MDNS_CLASS_IN;
+    record.ttl = 120;
+    return record;
+  }
+
+  /// 构建全部 TXT 记录，由库合并为一条。
+  std::vector<mdns_record_t> TxtRecords() const {
+    std::vector<mdns_record_t> records;
+    for (const auto& item : txt_values) {
+      mdns_record_t record{};
+      record.name = {instance.data(), instance.size()};
+      record.type = MDNS_RECORDTYPE_TXT;
+      record.data.txt.key = {item.first.data(), item.first.size()};
+      record.data.txt.value = {item.second.data(), item.second.size()};
+      record.rclass = MDNS_CLASS_IN;
+      record.ttl = 120;
+      records.push_back(record);
+    }
+    return records;
+  }
+
+  /// 构建 IPv4 地址记录。
+  mdns_record_t ARecord(const sockaddr_in& address) const {
+    mdns_record_t record{};
+    record.name = {host.data(), host.size()};
+    record.type = MDNS_RECORDTYPE_A;
+    record.data.a.addr = address;
+    record.rclass = MDNS_CLASS_IN;
+    record.ttl = 120;
+    return record;
+  }
+
+  /// 构建 IPv6 地址记录。
+  mdns_record_t AaaaRecord(const sockaddr_in6& address) const {
+    mdns_record_t record{};
+    record.name = {host.data(), host.size()};
+    record.type = MDNS_RECORDTYPE_AAAA;
+    record.data.aaaa.addr = address;
+    record.rclass = MDNS_CLASS_IN;
+    record.ttl = 120;
+    return record;
+  }
+
+  /// 轮询所有 mDNS 套接字并刷新候选。
+  void PollMdns() {
+    for (const int mdns_socket : mdns_sockets) {
+      mdns_socket_listen(mdns_socket, mdns_buffer.data(), mdns_buffer.size(),
+                         &Impl::MdnsCallback, this);
+    }
+    FlushCandidates(false);
+  }
+
+  /// mDNS 回调：回答查询并解析发现记录。
+  static int MdnsCallback(int sock, const struct sockaddr* from, size_t addrlen,
+                          mdns_entry_type_t entry, uint16_t query_id,
+                          uint16_t rtype, uint16_t rclass, uint32_t ttl,
+                          const void* data, size_t size, size_t name_offset,
+                          size_t name_length, size_t record_offset,
+                          size_t record_length, void* user_data) {
+    (void)ttl;
+    (void)name_length;
+    auto* self = static_cast<Impl*>(user_data);
+    try {
+    char name_buffer[512] = {};
+    size_t offset = name_offset;
+    mdns_string_t name = mdns_string_extract(data, size, &offset, name_buffer,
+                                            sizeof(name_buffer));
+    if (name.str == nullptr) return 0;
+    const std::string record_name(name.str, name.length);
+    if (entry == MDNS_ENTRYTYPE_QUESTION) {
+      self->Answer(sock, from, addrlen, query_id, rtype, rclass, record_name,
+                   name);
+      return 0;
+    }
+    if (rtype == MDNS_RECORDTYPE_PTR) {
+      char buffer[512] = {};
+      const mdns_string_t instance =
+          mdns_record_parse_ptr(data, size, record_offset, record_length, buffer,
+                                sizeof(buffer));
+      if (instance.str == nullptr || instance.length == 0) return 0;
+      const std::string value(instance.str, instance.length);
+      if (value.size() > self->service_type.size() &&
+          value.compare(value.size() - self->service_type.size(),
+                         self->service_type.size(), self->service_type) == 0) {
+        const std::string key =
+            value.substr(0, value.size() - self->service_type.size() - 1);
+        self->TouchCandidate(key);
+        self->RecordAddress(key, from, addrlen);
+      }
+    } else if (rtype == MDNS_RECORDTYPE_SRV) {
+      const std::string key = self->InstanceKey(record_name);
+      if (key.empty()) return 0;
+      char buffer[512] = {};
+      const mdns_record_srv_t srv =
+          mdns_record_parse_srv(data, size, record_offset, record_length, buffer,
+                                sizeof(buffer));
+      auto& candidate = self->TouchCandidate(key);
+      candidate.port = srv.port;
+      self->RecordAddress(key, from, addrlen);
+    } else if (rtype == MDNS_RECORDTYPE_TXT) {
+      const std::string key = self->InstanceKey(record_name);
+      if (key.empty()) return 0;
+      mdns_record_txt_t texts[32] = {};
+      const size_t parsed = mdns_record_parse_txt(
+          data, size, record_offset, record_length, texts, 32);
+      auto& candidate = self->TouchCandidate(key);
+      for (size_t index = 0; index < parsed; ++index) {
+        if (texts[index].key.str == nullptr || texts[index].key.length == 0) continue;
+        const std::string text_key(texts[index].key.str, texts[index].key.length);
+        const std::string text_value =
+            texts[index].value.str == nullptr
+                ? std::string()
+                : std::string(texts[index].value.str, texts[index].value.length);
+        if (text_key == "id") candidate.device_id = text_value;
+        if (text_key == "name") candidate.name = text_value;
+        if (text_key == "pair") candidate.pairing = text_value == "1";
+        if (text_key == "version") candidate.version = text_value;
+      }
+    }
+    } catch (...) {
+      // 发现包中的异常内容不能终止网络线程。
+    }
+    return 0;
+  }
+
+  /// 从实例名提取设备标识。
+  std::string InstanceKey(const std::string& instance) const {
+    std::string service = service_type;
+    while (!service.empty() && service.back() == '.') service.pop_back();
+    std::string value = instance;
+    while (!value.empty() && value.back() == '.') value.pop_back();
+    const std::string suffix = "." + service;
+    if (value.size() <= suffix.size() ||
+        value.compare(value.size() - suffix.size(), suffix.size(), suffix) != 0) {
+      return {};
+    }
+    return value.substr(0, value.size() - suffix.size());
+  }
+
+  /// 记录候选最近出现时间。
+  Candidate& TouchCandidate(const std::string& key) {
+    auto& candidate = candidates[key];
+    candidate.last_seen = MonotonicMillis();
+    return candidate;
+  }
+
+  /// 记录候选网络地址。
+  void RecordAddress(const std::string& key, const struct sockaddr* from,
+                     size_t length) {
+    if (from == nullptr || length > sizeof(sockaddr_storage)) return;
+    auto& candidate = candidates[key];
+    std::memcpy(&candidate.address, from, length);
+    candidate.address_length = static_cast<int>(length);
+    candidate.has_address = true;
+  }
+
+  /// 回答 PTR/SRV/TXT/A/AAAA 查询。
+  void Answer(int sock, const struct sockaddr* from, size_t addrlen,
+              uint16_t query_id, uint16_t rtype, uint16_t rclass,
+              const std::string& name, mdns_string_t raw_name) {
+    if (from == nullptr || own_id.empty()) return;
+    const bool service_query = EqualsName(name, service_type);
+    const bool instance_query = EqualsName(name, instance);
+    const bool host_query = EqualsName(name, host);
+    if (!service_query && !instance_query && !host_query) return;
+    mdns_record_t additional[24] = {};
+    std::size_t count = 0;
+    mdns_record_t answer{};
+    bool has_answer = false;
+    if (service_query && (rtype == MDNS_RECORDTYPE_PTR ||
+                          rtype == MDNS_RECORDTYPE_ANY)) {
+      answer = PtrRecord();
+      has_answer = true;
+      additional[count++] = SrvRecord();
+      for (const auto& text : TxtRecords()) {
+        if (count < 24) additional[count++] = text;
+      }
+    } else if (instance_query &&
+               (rtype == MDNS_RECORDTYPE_SRV || rtype == MDNS_RECORDTYPE_ANY)) {
+      answer = SrvRecord();
+      has_answer = true;
+      for (const auto& text : TxtRecords()) {
+        if (count < 24) additional[count++] = text;
+      }
+    } else if (instance_query && rtype == MDNS_RECORDTYPE_TXT) {
+      const auto texts = TxtRecords();
+      if (!texts.empty()) {
+        answer = texts.front();
+        has_answer = true;
+        for (std::size_t index = 1; index < texts.size() && count < 24; ++index) {
+          additional[count++] = texts[index];
+        }
+      }
+    } else if (host_query && (rtype == MDNS_RECORDTYPE_A ||
+                              rtype == MDNS_RECORDTYPE_AAAA ||
+                              rtype == MDNS_RECORDTYPE_ANY)) {
+      if (!ipv4_addresses.empty() &&
+          (rtype == MDNS_RECORDTYPE_A || rtype == MDNS_RECORDTYPE_ANY)) {
+        answer = ARecord(ipv4_addresses.front());
+        has_answer = true;
+      } else if (!ipv6_addresses.empty()) {
+        answer = AaaaRecord(ipv6_addresses.front());
+        has_answer = true;
+      }
+    }
+    if (!has_answer) return;
+    for (const auto& address : ipv4_addresses) {
+      if (count < 24) additional[count++] = ARecord(address);
+    }
+    for (const auto& address : ipv6_addresses) {
+      if (count < 24) additional[count++] = AaaaRecord(address);
+    }
+    alignas(8) char buffer[8192] = {};
+    if ((rclass & MDNS_UNICAST_RESPONSE) != 0) {
+      mdns_query_answer_unicast(
+          sock, from, addrlen, buffer, sizeof(buffer), query_id, answer.type,
+          raw_name.str, raw_name.length, answer, nullptr, 0, additional, count);
+    } else {
+      mdns_query_answer_multicast(sock, buffer, sizeof(buffer), answer, nullptr, 0,
+                                  additional, count);
+    }
+  }
+
+  /// 发布新增或变化的候选，并清理过期项。
+  void FlushCandidates(bool purge) {
+    const std::int64_t now = MonotonicMillis();
+    for (auto item = candidates.begin(); item != candidates.end();) {
+      if (purge && now - item->second.last_seen > 120000) {
+        if (item->second.emitted) {
+          emit({{"type", "candidateRemoved"}, {"id", item->first}});
+        }
+        item = candidates.erase(item);
+        continue;
+      }
+      Candidate& candidate = item->second;
+      if (!candidate.has_address || candidate.port == 0) {
+        ++item;
+        continue;
+      }
+      const std::string device_id = candidate.device_id.empty()
+                                        ? item->first
+                                        : candidate.device_id;
+      if (item->first == own_id || device_id == own_id ||
+          (!candidate.version.empty() && candidate.version != "1")) {
+        ++item;
+        continue;
+      }
+      const std::string name =
+          candidate.name.empty() ? "局域网 Windows" : candidate.name;
+      if (!candidate.emitted || candidate.emitted_device_id != device_id ||
+          candidate.emitted_name != name ||
+          candidate.emitted_pairing != candidate.pairing) {
+        candidate.emitted = true;
+        candidate.emitted_device_id = device_id;
+        candidate.emitted_name = name;
+        candidate.emitted_pairing = candidate.pairing;
+        emit({{"type", "candidate"},
+              {"id", item->first},
+              {"deviceId", device_id},
+              {"name", name},
+              {"pairing", candidate.pairing}});
+      }
+      ++item;
+    }
+  }
+
+  /// 更新已验证成员和本机网络身份。
+  void Configure(const Json& configuration) {
+    config = configuration;
+    const Json identity = configuration.contains("identity")
+                              ? configuration["identity"]
+                              : Json::object();
+    const std::string next_id = OptionalString(identity, "id");
+    const std::string next_name = OptionalString(identity, "name");
+    own_id = next_id;
+    own_name = next_name.empty() ? "Windows" : next_name;
+    group_id = OptionalString(configuration, "groupId");
+    enabled = configuration.value("enabled", false);
+    discover = configuration.value("discover", false);
+    pair_until = configuration.value("pairUntil", static_cast<std::int64_t>(0));
+    pairing_allowed = pair_until > WallClockMillis();
+    blocked_candidates = security_blocked;
+    if (configuration.contains("blocked") && configuration["blocked"].is_array()) {
+      for (const auto& item : configuration["blocked"]) {
+        if (item.is_string()) blocked_candidates.insert(item.get<std::string>());
+      }
+    }
+    allowed_pins.clear();
+    member_ids.clear();
+    if (configuration.contains("members") && configuration["members"].is_array()) {
+      for (const auto& member : configuration["members"]) {
+        if (!member.is_object()) continue;
+        const std::string id = OptionalString(member, "id");
+        const std::string pin = OptionalString(member, "tlsPin");
+        if (id.empty() || pin.empty() || blocked_candidates.count(id) > 0) continue;
+        member_ids.insert(id);
+        allowed_pins.insert(pin);
+      }
+    }
+    service_type = "_zclip._tcp.local.";
+    instance = own_id + "._zclip._tcp.local.";
+    host = own_id + ".local.";
+    txt_values = {
+        {"id", own_id},
+        {"name", own_name},
+        {"pair", pairing_allowed ? "1" : "0"},
+        {"version", "1"},
+    };
+    if (discover && !own_id.empty()) {
+      StartListener();
+      if (mdns_sockets.empty() || mdns_identity != own_id) {
+        StartMdns();
+        mdns_identity = own_id;
+      } else {
+        SendQueries();
+        Announce();
+      }
+    } else {
+      StopMdns();
+      StopListener();
+      mdns_identity.clear();
+    }
+    // 正式连接只保留已批准指纹；未知证书仅限当前配对窗口。
+    std::vector<std::string> close_ids;
+    for (const auto& item : sessions) {
+      const Conn& session = *item.second;
+      if (session.state != State::kReady) continue;
+      const bool known = allowed_pins.count(session.pin) > 0;
+      const bool pairing_allowed_session =
+          pairing_allowed && (session.pairing || !session.outgoing);
+      if (!known && !pairing_allowed_session) close_ids.push_back(item.first);
+    }
+    for (const auto& id : close_ids) Close(id, false, false, nullptr);
+  }
+
+  /// 释放监听、发现、会话和上下文。
+  void Cleanup() {
+    StopMdns();
+    StopListener();
+    std::vector<std::string> ids;
+    for (const auto& item : sessions) ids.push_back(item.first);
+    for (const auto& id : ids) Close(id, false, false, nullptr);
+    retries.clear();
+    retry_pending.clear();
+    server_context.reset();
+    client_context.reset();
+  }
+
+  CryptoService& crypto;
+  EventCallback emit;
+
+  std::atomic<bool> stopping{false};
+  std::thread thread;
+  std::mutex task_mutex;
+  std::deque<std::function<void()>> tasks;
+
+  Json config = Json::object();
+  bool discover = false;
+  bool enabled = false;
+  bool pairing_allowed = false;
+  std::string group_id;
+  std::string own_id;
+  std::string own_name;
+  std::string service_type = "_zclip._tcp.local.";
+  std::string instance;
+  std::string host;
+  std::string mdns_identity;
+  std::map<std::string, std::string> txt_values;
+  std::int64_t pair_until = 0;
+  std::set<std::string> allowed_pins;
+  std::set<std::string> member_ids;
+  std::set<std::string> blocked_candidates;
+  std::set<std::string> security_blocked;
+
+  SOCKET listener = INVALID_SOCKET;
+  std::uint16_t listen_port = 0;
+  SslCtxPtr server_context;
+  SslCtxPtr client_context;
+
+  std::vector<int> mdns_sockets;
+  std::vector<sockaddr_in> ipv4_addresses;
+  std::vector<sockaddr_in6> ipv6_addresses;
+  alignas(8) std::array<std::uint8_t, 9000> mdns_buffer{};
+  std::int64_t last_query = 0;
+  std::int64_t last_announce = 0;
+  std::int64_t last_purge = 0;
+
+  std::map<std::string, std::unique_ptr<Conn>> sessions;
+  std::map<std::string, Candidate> candidates;
+  std::map<std::string, int> attempts;
+  std::set<std::string> retry_pending;
+  std::vector<Retry> retries;
+  std::size_t global_send = 0;
+  std::size_t global_receive = 0;
+};
+
+NetworkService::NetworkService(CryptoService& crypto, EventCallback emit)
+    : impl_(std::make_unique<Impl>(crypto, std::move(emit))) {}
+
+NetworkService::~NetworkService() = default;
+
+void NetworkService::Configure(Json configuration) {
+  impl_->Invoke([this, configuration = std::move(configuration)]() mutable {
+    impl_->Configure(configuration);
+  });
+}
+
+void NetworkService::Connect(const std::string& candidate, bool pairing) {
+  impl_->Invoke([this, candidate, pairing]() {
+    impl_->ConnectInternal(candidate, pairing);
+  });
+}
+
+void NetworkService::Send(const std::string& connection_id, Json message) {
+  impl_->Invoke([this, connection_id, message = std::move(message)]() mutable {
+    const auto found = impl_->sessions.find(connection_id);
+    if (found == impl_->sessions.end() ||
+        found->second->state != Impl::State::kReady) {
+      Fail(ErrorCode::kNetwork, "局域网连接暂不可用");
+    }
+    Impl::Conn& session = *found->second;
+    const Bytes payload = StringBytes(StableJson(message));
+    const Bytes frame = FrameDecoder::Encode(payload);
+    if (impl_->global_send + frame.size() > kMaximumInflight) {
+      Fail(ErrorCode::kNetwork, "局域网发送缓冲已满，请稍后重试");
+    }
+    for (std::size_t offset = 0; offset < frame.size(); offset += kChunkBytes) {
+      const std::size_t end = std::min(offset + kChunkBytes, frame.size());
+      session.send_queue.emplace_back(frame.begin() + static_cast<std::ptrdiff_t>(offset),
+                                      frame.begin() + static_cast<std::ptrdiff_t>(end));
+      session.send_bytes += end - offset;
+      impl_->global_send += end - offset;
+    }
+  });
+}
+
+std::string NetworkService::PairingCode(const std::string& connection_id,
+                                        const Bytes& transcript) {
+  return impl_->Invoke([this, connection_id, transcript]() {
+    const auto found = impl_->sessions.find(connection_id);
+    if (found == impl_->sessions.end() ||
+        found->second->state != Impl::State::kReady ||
+        found->second->ssl == nullptr) {
+      Fail(ErrorCode::kSecurity, "无法读取当前 TLS 会话");
+    }
+    std::array<unsigned char, 32> secret{};
+    if (SSL_export_keying_material(
+            found->second->ssl.get(), secret.data(), secret.size(),
+            kExporterLabel, sizeof(kExporterLabel) - 1, nullptr, 0, 0) != 1) {
+      Fail(ErrorCode::kSecurity, "无法导出当前 TLS 会话");
+    }
+    Bytes material(secret.begin(), secret.end());
+    material.insert(material.end(), transcript.begin(), transcript.end());
+    std::string code = Sha256Hex(material).substr(0, 12);
+    std::transform(code.begin(), code.end(), code.begin(),
+                   [](unsigned char value) { return std::toupper(value); });
+    std::string grouped;
+    for (std::size_t index = 0; index < code.size(); index += 4) {
+      if (!grouped.empty()) grouped.push_back(' ');
+      grouped += code.substr(index, 4);
+    }
+    return grouped;
+  });
+}
+
+void NetworkService::Disconnect(const std::string& connection_id) {
+  impl_->Invoke([this, connection_id]() {
+    impl_->Close(connection_id, false, false, nullptr);
+  });
+}
+
+void NetworkService::Stop() {
+  if (impl_->stopping.load()) return;
+  impl_->Invoke([this]() { impl_->Cleanup(); });
+}
+
+}  // namespace zclip::native

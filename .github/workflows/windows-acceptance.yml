@@ -1,0 +1,72 @@
+name: Windows acceptance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2022
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - name: 准备固定 Flutter SDK
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.7'
+          architecture: ${{ matrix.arch }}
+          cache: true
+      - name: 记录构建环境
+        run: |
+          flutter --version
+          flutter doctor -v
+          Write-Output "PROCESSOR_ARCHITECTURE=$env:PROCESSOR_ARCHITECTURE"
+          git rev-parse HEAD
+      - name: 准备原生依赖
+        run: |
+          ./scripts/bootstrap-windows.ps1 -VcpkgRoot "$env:GITHUB_WORKSPACE/.tools/vcpkg"
+      - name: 检查 Dart 与 Flutter
+        run: ./scripts/check-windows.ps1
+      - name: 编译并执行原生单元测试
+        run: ./scripts/check-windows-native.ps1
+      - name: 构建候选 Release ZIP
+        run: ./scripts/build-windows.ps1 -Architecture '${{ matrix.arch }}' -Mode release -SkipChecks
+      - name: 验证候选包
+        run: ./scripts/verify-windows-release.ps1 -Architecture '${{ matrix.arch }}'
+      - name: 保存候选包与诊断证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}-${{ github.sha }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            dist/windows/
+            build/windows-native-*/Testing/Temporary/
+            build/windows-native-*/CMakeFiles/CMakeConfigureLog.yaml
+            .tools/vcpkg/buildtrees/*/*.log
+      - name: 说明验证边界
+        if: always()
+        run: |
+          @'
+          构建及原生测试只代表本次提交在对应 Actions 宿主上的结果。
+          本工作流不证明 Windows 10 1809、真实双机互通、桌面视觉、IME、休眠、多显示器及长期资源验收通过。
+          '@ | Add-Content $env:GITHUB_STEP_SUMMARY

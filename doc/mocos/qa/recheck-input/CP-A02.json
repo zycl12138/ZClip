@@ -1,0 +1,67 @@
+{
+  "checkpoint": "CP-A02",
+  "status": "pass",
+  "depends_on": ["CP-A01"],
+  "implementation": {
+    "file": "packages/zclip_ui/lib/src/business/desktop_app.dart",
+    "changes": [
+      "以 _activePointer 记录指针身份，仅 event.buttons == kPrimaryButton 的按下进入调节状态",
+      "新增 Listener.onPointerUp 与 _pointerUp，按指针身份匹配清理并提交",
+      "_dragEnd 仅在同一有效指针仍按下时作为兜底提交，原始抬起与 Slider 结束回调最多保存一次",
+      "_pointerCancel 匹配后撤销预览、结束会话，不保存",
+      "didUpdateWidget 在离开设置页或控件禁用时清理指针、脏值与预览；dispose 同步清理",
+      "移除固定延时或“最近指针操作”判断，来源只由真实指针生命周期决定"
+    ]
+  },
+  "secondary_then_keyboard": {
+    "sliders": ["mainWindowTranslucency", "floatingWindowTranslucency"],
+    "writes_during_input": 0,
+    "writes_after_idle": 1,
+    "final_value": 96
+  },
+  "middle_button_then_keyboard": {
+    "writes_during_input": 0,
+    "writes_after_idle": 1,
+    "final_value": 96
+  },
+  "primary_drag": {
+    "writes_during_hold": 0,
+    "writes_after_release": 1,
+    "value_below_100": true
+  },
+  "pointer_cancel": {
+    "writes_before_keyboard": 0,
+    "display_restored_to_100": true,
+    "writes_during_keyboard": 0,
+    "writes_after_idle": 1,
+    "final_value": 96
+  },
+  "leave_and_return": {
+    "writes_while_away": 0,
+    "late_up_writes": 0,
+    "display_restored_to_100": true,
+    "writes_during_keyboard": 0,
+    "writes_after_idle": 1,
+    "final_value": 96
+  },
+  "same_frame_move_and_release": {
+    "writes": 1
+  },
+  "stale_pointer_state": false,
+  "test_cases": [
+    "复检输入：主窗口滑杆右键松开后连续方向键只保存一次",
+    "复检输入：快捷列表滑杆右键松开后连续方向键只保存一次",
+    "复检输入：中键松开后连续方向键只保存一次",
+    "复检输入：主按钮拖动期间只预览，松开只保存一次",
+    "复检输入：指针取消后恢复已保存值并继续键盘调节",
+    "复检输入：拖动中离开设置页再返回，数值恢复且键盘只保存一次",
+    "复检输入：同帧移动并松开只保存一次"
+  ],
+  "evidence": [
+    "green-pointer-focus.log",
+    "red-native-ui.log",
+    "previous-regressions.log",
+    "../../../../packages/zclip_ui/test/input_reliability_test.dart"
+  ],
+  "blockers": []
+}

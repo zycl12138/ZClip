@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "checkpoint": "W07",
+  "status": "blocked",
+  "source_manifest_sha256": "ba5233940d7dd3560199a98c63ecd325c7fcb0c84b9bcf3c8dd8c3683b42bb8b",
+  "depends_on": [
+    {
+      "checkpoint": "W02",
+      "target": "report-present",
+      "gate": "report-exists",
+      "evidence_sha256": "fbb87a40e369708f20e58523a5522c6b8994c1713406b326642c99b7f723a927"
+    },
+    {
+      "checkpoint": "W04",
+      "target": "report-present",
+      "gate": "report-exists",
+      "evidence_sha256": "89178a84c8baacb17e1c9eda74fd4ddca361d5e7460b4be65197b405b6087112"
+    }
+  ],
+  "targets": [
+    {
+      "id": "windows-x64",
+      "os_build": "not-run",
+      "environment": "physical",
+      "status": "blocked",
+      "required_cases": [
+        "close-main-hide"
+      ],
+      "cases": [
+        {
+          "id": "close-main-hide",
+          "level": "native-system",
+          "expected": "关闭主窗进程存活且仅一个核心",
+          "actual": null,
+          "status": "unverified",
+          "evidence": []
+        }
+      ]
+    }
+  ],
+  "commands": [],
+  "details": {
+    "implementation": [
+      "main/floating HWND",
+      "ChromeBar native buttons",
+      "Shell_NotifyIcon tray",
+      "RegisterHotKey prepare/commit/rollback",
+      "named mutex single instance",
+      "WM_CLOSE hides"
+    ],
+    "lifecycle_matrix": "not executed",
+    "shortcut_trace": "not executed on Windows",
+    "actual_process_events": null
+  },
+  "unverified": [
+    "close hides and process alive",
+    "tray restore",
+    "single core on duplicate start",
+    "shortcut rollback trace",
+    "15s quit wait",
+    "OS shutdown recovery"
+  ],
+  "next_allowed": []
+}

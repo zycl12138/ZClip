@@ -1,0 +1,7 @@
+name: zclip_platform
+description: 共享平台标识及原生能力适配边界。
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: '>=3.13.5 <4.0.0'
+resolution: workspace

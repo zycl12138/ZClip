@@ -1,0 +1,9 @@
+name: zclip_core
+description: 平台无关的 ZClip 共享业务核心边界。
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: '>=3.13.5 <4.0.0'
+resolution: workspace
+dev_dependencies:
+  test: ^1.26.3

@@ -1,0 +1,17 @@
+name: zclip_ui
+description: ZClip 共享应用外壳、主题与页面占位。
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: '>=3.13.5 <4.0.0'
+resolution: workspace
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  zclip_platform: ^0.1.0
+  zclip_core: ^0.1.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

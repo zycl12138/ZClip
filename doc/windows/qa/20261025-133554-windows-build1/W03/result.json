@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "checkpoint": "W03",
+  "status": "blocked",
+  "source_manifest_sha256": "ba5233940d7dd3560199a98c63ecd325c7fcb0c84b9bcf3c8dd8c3683b42bb8b",
+  "depends_on": [
+    {
+      "checkpoint": "W01",
+      "target": "report-present",
+      "gate": "report-exists",
+      "evidence_sha256": "0b753f4e1bb92bb1e4c5a195c3d804825b24bebab16c716bf47edee2db956267"
+    }
+  ],
+  "targets": [
+    {
+      "id": "windows-x64",
+      "os_build": "not-run",
+      "environment": "physical",
+      "status": "blocked",
+      "required_cases": [
+        "vault-acl-fail-closed"
+      ],
+      "cases": [
+        {
+          "id": "vault-acl-fail-closed",
+          "level": "native-system",
+          "expected": "ACL/所有者/链接失败关闭",
+          "actual": null,
+          "status": "unverified",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "windows-arm64",
+      "os_build": "not-run",
+      "environment": "virtual-machine",
+      "status": "blocked",
+      "required_cases": [
+        "vault-acl-fail-closed"
+      ],
+      "cases": [
+        {
+          "id": "vault-acl-fail-closed",
+          "level": "native-system",
+          "expected": "ACL/所有者/链接失败关闭",
+          "actual": null,
+          "status": "unverified",
+          "evidence": []
+        }
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "cwd": "/Users/zhaoyu/develop/zyProject/ZClip",
+      "command": "clang++ portable crypto smoke + run",
+      "exit_code": 0,
+      "log": "W03/crypto-smoke.log"
+    }
+  ],
+  "details": {
+    "secret_boundary": {
+      "storage": "private-files",
+      "dpapi": false,
+      "credential_manager": false,
+      "persistent_certificate_store": false,
+      "missing_existing_key": "fail-closed"
+    },
+    "implementation": [
+      "WindowsSecretFiles ACL/atomic create",
+      "Ed25519/X25519/HKDF/ChaCha",
+      "P-256 TLS certificate",
+      "RFC8032 test source",
+      "seal/open test source"
+    ],
+    "native_tests": "written but not compiled or executed",
+    "portable_crypto_smoke": {
+      "status": "pass",
+      "environment": "macOS arm64, OpenSSL 3.6.0, nlohmann single header",
+      "cases": [
+        "RFC8032 Ed25519 vector",
+        "identity and stable P-256 certificate",
+        "seal/open to target",
+        "tamper rejection",
+        "ChaCha20-Poly1305 local roundtrip"
+      ],
+      "boundary": "不等同 Windows MSVC/OpenSSL 3.5.9 或 ACL 验证"
+    }
+  },
+  "unverified": [
+    "Windows ACL system report",
+    "Windows GoogleTest",
+    "macOS↔Windows crypto vectors",
+    "certificate mismatch",
+    "Windows MSVC/OpenSSL 3.5.9 编译与测试"
+  ],
+  "next_allowed": []
+}

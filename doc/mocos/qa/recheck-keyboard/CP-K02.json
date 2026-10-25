@@ -1,0 +1,28 @@
+{
+  "checkpoint": "CP-K02",
+  "status": "pass",
+  "depends_on": ["CP-K01"],
+  "fix": {
+    "location": "packages/zclip_ui/lib/src/business/desktop_app.dart _TranslucencyGroupState",
+    "changes": [
+      "删除 _dragging 及 Slider.onChangeStart 绑定；新增 _pointerDragging，仅由真实指针生命周期驱动（Listener onPointerDown 置位，onChangeEnd 且指针按下时提交并复位，onPointerCancel 撤销未提交预览）",
+      "Slider 键盘调整触发的 onChangeStart/onChangeEnd 序列不再被当作拖动结束；键盘 onChanged 走 200ms 防抖合并",
+      "保留 sessionId、帧代次与 preview → settings → end 顺序不变；保存失败恢复可靠值并结束会话"
+    ]
+  },
+  "cases": [
+    {"id": "K01-main", "writes_during_input": 0, "writes_before_window_end": 0, "writes_after_idle": 1, "final_value_matches": true},
+    {"id": "K01-floating", "writes_during_input": 0, "writes_before_window_end": 0, "writes_after_idle": 1, "final_value_matches": true},
+    {"id": "K02-switch-slider", "writes_after_idle": 1, "main_saved": 99, "floating_saved": 98, "fields_not_lost": true},
+    {"id": "K03-mouse-hold-250ms", "writes_during_hold": 0, "writes_after_release": 1},
+    {"id": "K04-leave-page-during-debounce", "late_writes": 0, "preview_end_sent": true},
+    {"id": "K05-failure-once", "error_snackbars": 1, "preview_end_count": 1, "display_restored": 100},
+    {"id": "K06-same-frame-and-cancel", "coverage": "由既有『复检：同一帧松开…』×2（真实手势版）与『鼠标按住…』覆盖，end 后无同会话 preview 断言保持"}
+  ],
+  "active_sessions_after_cleanup": 0,
+  "no_regression": {
+    "ui_suite": "51 项全部通过（含鼠标拖动 250ms、同帧松开、取消路径）",
+    "native_suite": "46 项全部通过（未改动原生）"
+  },
+  "evidence": ["green-keyboard.log"]
+}

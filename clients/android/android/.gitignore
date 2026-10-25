@@ -1,0 +1,14 @@
+gradle-wrapper.jar
+/.gradle
+/captures/
+/gradlew
+/gradlew.bat
+/local.properties
+GeneratedPluginRegistrant.java
+.cxx/
+
+# 不要公开分享签名密钥库。
+# 说明见 https://flutter.dev/to/reference-keystore。
+key.properties
+**/*.keystore
+**/*.jks

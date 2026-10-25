@@ -1,0 +1,14 @@
+name: zclip_ios
+description: ZClip ios 客户端工程骨架。
+publish_to: none
+version: 0.1.0+1
+environment:
+  sdk: '>=3.13.5 <4.0.0'
+resolution: workspace
+dependencies:
+  flutter:
+    sdk: flutter
+  zclip_ui: ^0.1.0
+  zclip_platform: ^0.1.0
+flutter:
+  uses-material-design: true

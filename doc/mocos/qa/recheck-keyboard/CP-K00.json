@@ -1,0 +1,20 @@
+{
+  "checkpoint": "CP-K00",
+  "status": "pass",
+  "depends_on": [],
+  "baseline_version": "0.1.2+6",
+  "baseline_zip_sha256": "bd7d5e90874bb999c1520bd2908c11c58c1e2e31986bea86407c4eb651984fc2",
+  "checks": {
+    "signature_exit": 0,
+    "zip_exit": 0,
+    "checksum_exit": 0
+  },
+  "scope": ["F-01", "E-01"],
+  "f01_confirmation": {
+    "code_location": "packages/zclip_ui/lib/src/business/desktop_app.dart _changed/_dragStart/_dragEnd 与 Slider 回调绑定",
+    "root_cause": "Flutter Slider 的键盘调整（Actions 路径）同样触发 onChangeStart/onChanged/onChangeEnd 完整序列；_dragEnd 无条件保存，把每次方向键当作拖动结束立即提交",
+    "audit_reproduction": "/tmp/zclip_audit_r3_keyboard_test.dart 期间 4 次保存（应为 0），日志 /tmp/zclip-audit-r3-keyboard.log 与指令一致"
+  },
+  "baseline_records": "doc/macos/qa/recheck-next/CP-00..06.json 既有通过及 unverified 记录保留不动；构建 6 实机事实仅对应构建 6",
+  "evidence": ["baseline-checks.log"]
+}

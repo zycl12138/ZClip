@@ -1,0 +1,90 @@
+{
+  "checkpoint": "CP-A05",
+  "status": "pass",
+  "depends_on": ["CP-A04"],
+  "candidate": {
+    "version": "0.1.2",
+    "build_number": 8,
+    "bundle_identifier": "com.zclip.zclipMacos",
+    "architectures": ["x86_64", "arm64"],
+    "app_path": "dist/ZClip.app",
+    "zip_path": "dist/ZClip-macos.zip",
+    "zip_size_bytes": 23218611,
+    "zip_sha256": "733c0c55e717bfb3f1090a1bb0da90cc998a1eb3945e7f86cced2b20d7df250d",
+    "signature": {
+      "type": "adhoc",
+      "team_identifier": null,
+      "cdhash": "18d0f890ab833ae9c934ccdaaf313020d6ecf5dc",
+      "verify_deep_strict": "pass",
+      "designated_requirement": "satisfied"
+    },
+    "info_plist": {
+      "CFBundleShortVersionString": "0.1.2",
+      "CFBundleVersion": "8"
+    }
+  },
+  "verification": {
+    "sha256sums_exit": 0,
+    "zip_integrity_exit": 0,
+    "zip_inner_version_build": "0.1.2+8",
+    "dist_signature_exit": 0,
+    "build_product_signature_exit": 0,
+    "main_binary_matches_dist": true,
+    "app_framework_matches_dist": true,
+    "no_keychain_exit": 0,
+    "format_exit": 0,
+    "analyze_exit": 0
+  },
+  "regression": {
+    "commands": [
+      "bash scripts/check.sh clients",
+      "bash scripts/check-macos-native.sh",
+      "bash scripts/build-macos.sh release"
+    ],
+    "clients_total": 104,
+    "clients_breakdown": {
+      "macos_assembly": 6,
+      "zclip_core": 33,
+      "zclip_ui": 65
+    },
+    "new_input_cases": 14,
+    "native_swift": 46,
+    "total": 150,
+    "baseline_total_build7": 136,
+    "baseline_preserved": true,
+    "failures": 0,
+    "skipped": 0,
+    "independent_regressions": {
+      "total": 17,
+      "failures": 0,
+      "note": "上一轮验收 9 项、R4 边界 6 项、键盘 1 项及本次 F-A/F-B 红测文件复跑通过",
+      "log": "independent-regressions.log"
+    }
+  },
+  "server_regression": {
+    "status": "not_run",
+    "reason": "当前环境缺少 Go SDK（bash scripts/check.sh server 报缺少 Go SDK）；本轮无服务端改动，不在本次返修范围内",
+    "log": "check-server.log"
+  },
+  "source_fingerprints": {
+    "packages/zclip_ui/lib/src/business/desktop_app.dart": "0369ba83e6d025c5707783a235c47b15013840d4bf0a97a41687f9be5381a4d4",
+    "packages/zclip_ui/test/input_reliability_test.dart": "509fe4f438fff77c002ef9713547526fb3e8aa1b4127ea0e968b21948bb52665",
+    "doc/prototype/macos.html": "18b1406687dfbd357de0dad77ab6c154ac3a5a8137dab910b718dd4118ad1979",
+    "clients/macos/pubspec.yaml": "1ec6bf553629f8da599afb384e63d9fec336d5fa4223585c5b211f48627f7b00",
+    "doc/macos/design.md": "3d4caa50c2794b37af82f97b29dcf8451ad201f112ba497c28fc501f1ae4833f",
+    "doc/macos/usage.md": "e87250d52c8640d29f6fff34003c40936b4d0c88ae3580e2d96dfbd4fa01682a",
+    "doc/macos/acceptance.md": "4ccf0cec270ff35a66094a0eeb2b789256e2697f6fce12139a78dea163dde6c0",
+    "doc/architecture.md": "54260699842b574634a116a38d7c991eb0ef63cdd7e9e5267cb1718cc517cb5b",
+    "doc/prototype/README.md": "c824d0a31093a3dbed5ff9148fd4c6512972279122fe27fffffee22da548dd19"
+  },
+  "evidence": [
+    "check-clients.log",
+    "check-macos-native.log",
+    "check-server.log",
+    "independent-regressions.log",
+    "build-release.log",
+    "verify-release.log",
+    "../../../../dist/SHA256SUMS"
+  ],
+  "blockers": []
+}

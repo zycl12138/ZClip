@@ -1,0 +1,17 @@
+flutter/ephemeral/
+
+# Visual Studio 用户配置文件。
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# Visual Studio 构建产物。
+x64/
+x86/
+
+# Visual Studio 缓存文件。
+# 忽略以 .cache 结尾的文件，
+*.[Cc]ache
+# 但保留以 .cache 结尾的目录。
+!*.[Cc]ache/

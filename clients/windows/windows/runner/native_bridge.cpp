@@ -1,0 +1,726 @@
+#include "native_bridge.h"
+
+#include <flutter/event_stream_handler_functions.h>
+#include <flutter/method_result_functions.h>
+#include <flutter/standard_method_codec.h>
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
+
+#include "zclip/native/clipboard_service.h"
+#include "zclip/native/crypto_service.h"
+#include "zclip/native/encrypted_store.h"
+#include "zclip/native/error.h"
+#include "zclip/native/network_service.h"
+#include "zclip/native/platform_util.h"
+#include "zclip/native/secret_vault.h"
+
+namespace {
+
+using flutter::EncodableList;
+using flutter::EncodableMap;
+using flutter::EncodableValue;
+using zclip::native::Json;
+
+/// 将 Flutter 标准消息编码值转换为 JSON。
+Json FromEncodable(const EncodableValue& value) {
+  if (std::holds_alternative<std::monostate>(value)) return nullptr;
+  if (const auto* boolean = std::get_if<bool>(&value)) return *boolean;
+  if (const auto* integer = std::get_if<int32_t>(&value)) return *integer;
+  if (const auto* integer = std::get_if<int64_t>(&value)) return *integer;
+  if (const auto* number = std::get_if<double>(&value)) return *number;
+  if (const auto* text = std::get_if<std::string>(&value)) return *text;
+  if (const auto* list = std::get_if<EncodableList>(&value)) {
+    Json result = Json::array();
+    for (const auto& item : *list) result.push_back(FromEncodable(item));
+    return result;
+  }
+  if (const auto* map = std::get_if<EncodableMap>(&value)) {
+    Json result = Json::object();
+    for (const auto& item : *map) {
+      if (const auto* key = std::get_if<std::string>(&item.first)) {
+        result[*key] = FromEncodable(item.second);
+      }
+    }
+    return result;
+  }
+  if (const auto* bytes = std::get_if<std::vector<uint8_t>>(&value)) {
+    Json result = Json::array();
+    for (const auto byte : *bytes) result.push_back(byte);
+    return result;
+  }
+  return nullptr;
+}
+
+/// 将 JSON 转换为 Flutter 标准消息编码值。
+EncodableValue ToEncodable(const Json& value) {
+  if (value.is_null()) return EncodableValue();
+  if (value.is_boolean()) return EncodableValue(value.get<bool>());
+  if (value.is_number_integer()) return EncodableValue(value.get<int64_t>());
+  if (value.is_number_unsigned()) {
+    return EncodableValue(static_cast<int64_t>(value.get<std::uint64_t>()));
+  }
+  if (value.is_number_float()) return EncodableValue(value.get<double>());
+  if (value.is_string()) return EncodableValue(value.get<std::string>());
+  if (value.is_array()) {
+    EncodableList list;
+    list.reserve(value.size());
+    for (const auto& item : value) list.push_back(ToEncodable(item));
+    return EncodableValue(std::move(list));
+  }
+  if (value.is_object()) {
+    EncodableMap map;
+    for (const auto& item : value.items()) {
+      map[EncodableValue(item.key())] = ToEncodable(item.value());
+    }
+    return EncodableValue(std::move(map));
+  }
+  return EncodableValue();
+}
+
+/// 为副引擎快照附加实际可见性。
+Json WithVisibility(Json snapshot, bool visible) {
+  snapshot["floatingVisible"] = visible;
+  return snapshot;
+}
+
+/// 从参数读取对象，缺失时返回空对象。
+Json ObjectArgument(const Json& args, const std::string& key) {
+  const auto item = args.find(key);
+  return item != args.end() && item->is_object() ? *item : Json::object();
+}
+
+/// 从参数读取字符串。
+std::string StringArgument(const Json& args, const std::string& key) {
+  const auto item = args.find(key);
+  return item != args.end() && item->is_string() ? item->get<std::string>()
+                                                 : std::string();
+}
+
+}  // namespace
+
+NativeBridge::NativeBridge(DesktopService* desktop, HWND window,
+                           flutter::FlutterEngine* engine,
+                           flutter::BinaryMessenger* messenger)
+    : desktop_(desktop), window_(window), engine_(engine) {
+  const auto* codec = &flutter::StandardMethodCodec::GetInstance();
+  native_channel_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
+      messenger, "zclip/native", codec);
+  ui_channel_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
+      messenger, "zclip/ui", codec);
+  event_channel_ = std::make_unique<flutter::EventChannel<EncodableValue>>(
+      messenger, "zclip/events", codec);
+  native_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+        HandleNativeCall(call, std::move(result));
+      });
+  ui_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+        if (call.method_name() == "publish" && call.arguments() != nullptr) {
+          snapshot_ = FromEncodable(*call.arguments());
+          if (desktop_ != nullptr) desktop_->UpdateSnapshot(snapshot_);
+          if (floating_ui_ != nullptr) {
+            floating_ui_->InvokeMethod(
+                "state",
+                std::make_unique<EncodableValue>(
+                    ToEncodable(WithVisibility(snapshot_, floating_visible_))));
+          }
+          result->Success();
+        } else {
+          result->NotImplemented();
+        }
+      });
+  event_channel_->SetStreamHandler(
+      std::make_unique<flutter::StreamHandlerFunctions<EncodableValue>>(
+          [this](const EncodableValue*,
+                 std::unique_ptr<flutter::EventSink<EncodableValue>>&& sink)
+              -> std::unique_ptr<flutter::StreamHandlerError<EncodableValue>> {
+            event_sink_ = std::move(sink);
+            event_sink_active_.store(true);
+            for (const auto& event : pending_events_) {
+              event_sink_->Success(ToEncodable(event));
+            }
+            pending_events_.clear();
+            FlushEvents();
+            return nullptr;
+          },
+          [this](const EncodableValue*)
+              -> std::unique_ptr<flutter::StreamHandlerError<EncodableValue>> {
+            event_sink_.reset();
+            event_sink_active_.store(false);
+            pending_events_.clear();
+            std::lock_guard<std::mutex> lock(event_mutex_);
+            queued_events_.clear();
+            return nullptr;
+          }));
+  clipboard_ = std::make_unique<zclip::native::ClipboardService>(
+      window_, [this](Json event) { Emit(std::move(event)); });
+  worker_ = std::thread([this] { WorkerLoop(); });
+}
+
+NativeBridge::~NativeBridge() {
+  if (worker_.joinable()) {
+    {
+      std::lock_guard<std::mutex> lock(worker_mutex_);
+      worker_stopping_ = true;
+    }
+    worker_condition_.notify_all();
+    worker_.join();
+  }
+  clipboard_.reset();
+  network_.reset();
+  store_.reset();
+  if (data_lock_ != INVALID_HANDLE_VALUE) {
+    CloseHandle(data_lock_);
+    data_lock_ = INVALID_HANDLE_VALUE;
+  }
+  crypto_.reset();
+  vault_.reset();
+  if (floating_ui_ != nullptr) floating_ui_->SetMethodCallHandler(nullptr);
+  if (ui_channel_ != nullptr) ui_channel_->SetMethodCallHandler(nullptr);
+  if (native_channel_ != nullptr) native_channel_->SetMethodCallHandler(nullptr);
+  event_channel_->SetStreamHandler(nullptr);
+}
+
+void NativeBridge::RegisterFloating(flutter::BinaryMessenger* messenger) {
+  floating_ui_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
+      messenger, "zclip/ui", &flutter::StandardMethodCodec::GetInstance());
+  floating_ui_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+        if (call.method_name() == "snapshot") {
+          result->Success(
+              ToEncodable(WithVisibility(snapshot_, floating_visible_)));
+          return;
+        }
+        if (call.method_name() == "command" && call.arguments() != nullptr &&
+            ui_channel_ != nullptr) {
+          auto shared = std::shared_ptr<flutter::MethodResult<EncodableValue>>(
+              result.release());
+          auto forward =
+              std::make_unique<flutter::MethodResultFunctions<EncodableValue>>(
+                  [shared](const EncodableValue* value) {
+                    if (value != nullptr) {
+                      shared->Success(*value);
+                    } else {
+                      shared->Success();
+                    }
+                  },
+                  [shared](const std::string& code, const std::string& message,
+                           const EncodableValue* details) {
+                    if (details != nullptr) {
+                      shared->Error(code, message, *details);
+                    } else {
+                      shared->Error(code, message);
+                    }
+                  },
+                  [shared]() { shared->NotImplemented(); });
+          ui_channel_->InvokeMethod(
+              "command",
+              std::make_unique<EncodableValue>(*call.arguments()),
+              std::move(forward));
+          return;
+        }
+        result->NotImplemented();
+      });
+}
+
+void NativeBridge::Emit(Json event) {
+  // 无订阅者时不保留剪贴板正文或协议消息，避免启动竞态造成明文驻留。
+  if (!event_sink_active_.load() && event.is_object()) {
+    const std::string type = event.value("type", std::string());
+    if (type == "clipboard" || type == "message") return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(event_mutex_);
+    queued_events_.push_back(std::move(event));
+  }
+  PostMessageW(window_, NativeBridge::kEventMessage, 0, 0);
+}
+
+void NativeBridge::SetFloatingVisible(bool visible) {
+  floating_visible_ = visible;
+  if (floating_ui_ != nullptr) {
+    floating_ui_->InvokeMethod(
+        "visibility", std::make_unique<EncodableValue>(visible));
+  }
+}
+
+void NativeBridge::FocusFloating() {
+  if (floating_ui_ != nullptr) floating_ui_->InvokeMethod("focus", nullptr);
+}
+
+void NativeBridge::RequestMainCommand(
+    const std::string& name, Json arguments,
+    std::function<void(std::optional<std::string>)> completion) {
+  if (ui_channel_ == nullptr || snapshot_.value("ready", false) != true) {
+    if (completion) completion("应用正在恢复，请稍后重试");
+    return;
+  }
+  Json command = {
+      {"name", name},
+      {"arguments", std::move(arguments)},
+  };
+  auto forward =
+      std::make_unique<flutter::MethodResultFunctions<EncodableValue>>(
+          [completion](const EncodableValue*) {
+            if (completion) completion(std::nullopt);
+          },
+          [completion](const std::string& code, const std::string& message,
+                       const EncodableValue*) {
+            if (completion) completion(message.empty() ? code : message);
+          },
+          [completion]() {
+            if (completion) completion("设置保存失败");
+          });
+  ui_channel_->InvokeMethod(
+      "command", std::make_unique<EncodableValue>(ToEncodable(command)),
+      std::move(forward));
+}
+
+void NativeBridge::HandleWindowMessage(HWND window, UINT message, WPARAM wparam,
+                                       LPARAM lparam) {
+  (void)window;
+  (void)lparam;
+  if (message == NativeBridge::kEventMessage) {
+    FlushEvents();
+    return;
+  }
+  if (message == NativeBridge::kQuitMessage) {
+    if (desktop_ != nullptr) desktop_->Quit();
+    return;
+  }
+  if (message == WM_CLIPBOARDUPDATE && clipboard_ != nullptr) {
+    clipboard_->HandleClipboardUpdate();
+    return;
+  }
+  if (message == zclip::native::ClipboardService::kMainTaskMessage &&
+      clipboard_ != nullptr) {
+    clipboard_->HandleMainTaskMessage();
+    return;
+  }
+  if (message == WM_TIMER) {
+    if (static_cast<UINT_PTR>(wparam) == NativeBridge::kQuitWatchdog) {
+      KillTimer(window_, NativeBridge::kQuitWatchdog);
+      quit_watchdog_active_ = false;
+      MessageBoxW(window_,
+                  L"ZClip 正在完成安全保存，请稍候；资源和待发任务仍会保留。",
+                  L"ZClip", MB_OK | MB_ICONINFORMATION);
+      return;
+    }
+    if (clipboard_ != nullptr) {
+      clipboard_->HandleTimer(static_cast<unsigned int>(wparam));
+    }
+  }
+}
+
+void NativeBridge::StartQuitWatchdog() {
+  if (quit_watchdog_active_) return;
+  quit_watchdog_active_ =
+      SetTimer(window_, NativeBridge::kQuitWatchdog, 15000, nullptr) != 0;
+}
+
+void NativeBridge::FlushEvents() {
+  std::deque<Json> pending;
+  {
+    std::lock_guard<std::mutex> lock(event_mutex_);
+    pending.swap(queued_events_);
+  }
+  for (auto& event : pending) {
+    if (event.is_object() && event.value("type", std::string()) ==
+                                 "desktopCommand" &&
+        event.value("name", std::string()) == "quit") {
+      StartQuitWatchdog();
+    }
+    if (event_sink_ != nullptr) {
+      event_sink_->Success(ToEncodable(event));
+      continue;
+    }
+    const std::string type =
+        event.is_object() ? event.value("type", std::string()) : std::string();
+    if ((type == "clipboard" || type == "message") || pending_events_.size() >= 64) {
+      continue;
+    }
+    pending_events_.push_back(std::move(event));
+  }
+}
+
+void NativeBridge::Post(std::function<void()> task) {
+  {
+    std::lock_guard<std::mutex> lock(worker_mutex_);
+    if (worker_stopping_) return;
+    tasks_.push_back(std::move(task));
+  }
+  worker_condition_.notify_one();
+}
+
+void NativeBridge::WorkerLoop() {
+  while (true) {
+    std::function<void()> task;
+    {
+      std::unique_lock<std::mutex> lock(worker_mutex_);
+      worker_condition_.wait(lock, [this] {
+        return worker_stopping_ || !tasks_.empty();
+      });
+      if (worker_stopping_ && tasks_.empty()) break;
+      task = std::move(tasks_.front());
+      tasks_.pop_front();
+    }
+    task();
+  }
+}
+
+void NativeBridge::ReplySuccess(
+    const std::shared_ptr<flutter::MethodResult<EncodableValue>>& result,
+    const Json& value) {
+  if (result == nullptr) return;
+  if (value.is_null()) {
+    result->Success();
+  } else {
+    result->Success(ToEncodable(value));
+  }
+}
+
+void NativeBridge::ReplyError(
+    const std::shared_ptr<flutter::MethodResult<EncodableValue>>& result,
+    const std::string& code, const std::string& message) {
+  if (result != nullptr) result->Error(code, message);
+}
+
+void NativeBridge::HandleNativeCall(
+    const flutter::MethodCall<EncodableValue>& call,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  const std::string method = call.method_name();
+  const Json args =
+      call.arguments() == nullptr ? Json::object() : FromEncodable(*call.arguments());
+  auto shared = std::shared_ptr<flutter::MethodResult<EncodableValue>>(
+      result.release());
+  if (method.rfind("clipboard.", 0) == 0 || method.rfind("desktop.", 0) == 0) {
+    HandleMainCall(method, args, shared);
+    return;
+  }
+  Post([this, method, args, shared]() {
+    try {
+      const Json value = BackgroundCall(method, args);
+      if (engine_ == nullptr) {
+        ReplySuccess(shared, value);
+        return;
+      }
+      engine_->PostPlatformThreadTask(
+          [this, shared, value]() { ReplySuccess(shared, value); });
+    } catch (const zclip::native::NativeError& error) {
+      const std::string code = zclip::native::ErrorCodeName(error.code());
+      const std::string message = error.what();
+      if (engine_ == nullptr) {
+        ReplyError(shared, code, message);
+        return;
+      }
+      engine_->PostPlatformThreadTask(
+          [this, shared, code, message]() { ReplyError(shared, code, message); });
+    } catch (const std::exception&) {
+      if (engine_ == nullptr) {
+        ReplyError(shared, "security",
+                   "安全校验或密钥访问失败，已停止对应操作");
+        return;
+      }
+      engine_->PostPlatformThreadTask([this, shared]() {
+        ReplyError(shared, "security", "安全校验或密钥访问失败，已停止对应操作");
+      });
+    }
+  });
+}
+
+void NativeBridge::HandleMainCall(
+    const std::string& method, const Json& args,
+    std::shared_ptr<flutter::MethodResult<EncodableValue>> result) {
+  try {
+    if (method == "clipboard.capture") {
+      if (clipboard_ == nullptr) {
+        throw zclip::native::NativeError(zclip::native::ErrorCode::kStorage,
+                                         "剪贴板服务尚未初始化");
+      }
+      if (!restored_checkpoint_) {
+        Json checkpoint;
+        {
+          std::lock_guard<std::mutex> lock(checkpoint_mutex_);
+          checkpoint = capture_checkpoint_;
+        }
+        clipboard_->RestoreCheckpoint(checkpoint);
+        restored_checkpoint_ = true;
+      }
+      clipboard_->SetLimits(ObjectArgument(args, "capacity"));
+      ReplySuccess(result,
+                   clipboard_->Capture(args.value("enabled", false),
+                                       args.value("captureCurrent", false)));
+      return;
+    }
+    if (method == "clipboard.clock") {
+      if (clipboard_ == nullptr) {
+        throw zclip::native::NativeError(zclip::native::ErrorCode::kStorage,
+                                         "剪贴板服务尚未初始化");
+      }
+      ReplySuccess(result, clipboard_->Clock());
+      return;
+    }
+    if (method == "clipboard.write") {
+      if (clipboard_ == nullptr) {
+        throw zclip::native::NativeError(zclip::native::ErrorCode::kStorage,
+                                         "剪贴板服务尚未初始化");
+      }
+      const Json content = ObjectArgument(args, "content");
+      std::optional<std::int64_t> expected;
+      if (args.contains("expectedChangeCount") &&
+          args["expectedChangeCount"].is_number_integer()) {
+        expected = args["expectedChangeCount"].get<std::int64_t>();
+      }
+      clipboard_->Write(content, expected,
+                        [this, result](bool success) {
+                          ReplySuccess(result, Json(success));
+                        });
+      return;
+    }
+    if (method == "clipboard.selectImage") {
+      if (clipboard_ == nullptr) {
+        throw zclip::native::NativeError(zclip::native::ErrorCode::kStorage,
+                                         "剪贴板服务尚未初始化");
+      }
+      clipboard_->SelectImage([this, result](std::optional<Json> image) {
+        ReplySuccess(result, image.has_value() ? *image : Json(nullptr));
+      });
+      return;
+    }
+    if (method == "desktop.apply") {
+      if (desktop_ == nullptr) {
+        throw zclip::native::NativeError(zclip::native::ErrorCode::kStorage,
+                                         "桌面服务尚未初始化");
+      }
+      if (clipboard_ != nullptr) {
+        clipboard_->SetLimits(ObjectArgument(args, "capacity"));
+      }
+      ReplySuccess(result, desktop_->Apply(args));
+      return;
+    }
+    if (method == "desktop.shortcut") {
+      const Json nested = ObjectArgument(args, "shortcut");
+      const Json shortcut = nested.empty() ? args : nested;
+      if (desktop_ != nullptr) desktop_->ApplyShortcutIfNeeded(shortcut);
+      ReplySuccess(result, Json(nullptr));
+      return;
+    }
+    if (method == "desktop.shortcut.prepare") {
+      ReplySuccess(result,
+                   desktop_->PrepareShortcut(ObjectArgument(args, "shortcut")));
+      return;
+    }
+    if (method == "desktop.shortcut.commit") {
+      desktop_->CommitShortcut(StringArgument(args, "ticket"));
+      ReplySuccess(result, Json(nullptr));
+      return;
+    }
+    if (method == "desktop.shortcut.rollback") {
+      desktop_->RollbackShortcut(StringArgument(args, "ticket"));
+      ReplySuccess(result, Json(nullptr));
+      return;
+    }
+    if (method == "desktop.appearancePreview" ||
+        method == "desktop.appearancePreviewEnd") {
+      // 原生系统材质不支持直接设置背景透明度；界面数值由可靠设置保存，
+      // 原生仅在最终 Apply 中应用公开材质与辅助外观能力。
+      ReplySuccess(result, Json(nullptr));
+      return;
+    }
+    if (method == "desktop.action") {
+      if (desktop_ != nullptr) desktop_->Action(args);
+      ReplySuccess(result, Json(nullptr));
+      return;
+    }
+    if (method == "desktop.quit") {
+      if (quit_watchdog_active_) {
+        KillTimer(window_, NativeBridge::kQuitWatchdog);
+        quit_watchdog_active_ = false;
+      }
+      ReplySuccess(result, Json(nullptr));
+      PostMessageW(window_, NativeBridge::kQuitMessage, 0, 0);
+      return;
+    }
+    result->NotImplemented();
+  } catch (const zclip::native::NativeError& error) {
+    ReplyError(result, zclip::native::ErrorCodeName(error.code()), error.what());
+  } catch (const std::exception&) {
+    ReplyError(result, "security", "安全校验或密钥访问失败，已停止对应操作");
+  }
+}
+
+Json NativeBridge::Initialize() {
+  if (initialized_) return nullptr;
+  const std::filesystem::path root = zclip::native::DefaultDataRoot();
+  zclip::native::EnsurePrivateDirectory(root.parent_path());
+  zclip::native::EnsurePrivateDirectory(root);
+  const std::filesystem::path lock_path = root / L".lock";
+  data_lock_ = CreateFileW(
+      lock_path.c_str(), GENERIC_READ | GENERIC_WRITE,
+      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+      FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (data_lock_ == INVALID_HANDLE_VALUE) {
+    throw zclip::native::NativeError(zclip::native::ErrorCode::kStorage,
+                                     "无法打开本机数据目录锁");
+  }
+  zclip::native::SecurePrivateFile(lock_path);
+  OVERLAPPED overlap{};
+  if (!LockFileEx(data_lock_, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                  0, 1, 0, &overlap)) {
+    CloseHandle(data_lock_);
+    data_lock_ = INVALID_HANDLE_VALUE;
+    throw zclip::native::NativeError(
+        zclip::native::ErrorCode::kStorage,
+        "另一个 ZClip 实例正在使用本机数据目录");
+  }
+  vault_ = std::make_unique<zclip::native::SecretVault>(
+      std::make_unique<zclip::native::WindowsSecretFiles>(
+          zclip::native::DefaultSecretsDirectory()));
+  crypto_ = std::make_unique<zclip::native::CryptoService>(*vault_);
+  const std::filesystem::path database = root / L"zclip.sqlite3";
+  const bool existing = std::filesystem::exists(database);
+  if (existing) {
+    crypto_->Material("device.sign", false);
+    crypto_->Material("device.exchange", false);
+    crypto_->Material("tls.key", false);
+    if (!vault_->Read("tls.certificate").has_value()) {
+      throw zclip::native::NativeError(
+          zclip::native::ErrorCode::kSecurity,
+          "既有数据库缺少 TLS 证书，已停止生成替代身份");
+    }
+  }
+  crypto_->Identity();
+  store_ = std::make_unique<zclip::native::EncryptedStore>(database, *crypto_);
+  network_ = std::make_unique<zclip::native::NetworkService>(
+      *crypto_, [this](Json event) { Emit(std::move(event)); });
+  if (const auto checkpoint = store_->Get("meta", "captureCheckpoint");
+      checkpoint.has_value()) {
+    std::lock_guard<std::mutex> lock(checkpoint_mutex_);
+    capture_checkpoint_ = *checkpoint;
+  }
+  initialized_ = true;
+  return nullptr;
+}
+
+Json NativeBridge::BackgroundCall(const std::string& method, const Json& args) {
+  if (method == "initialize") return Initialize();
+  if (method == "network.stop" && network_ == nullptr) return nullptr;
+  if (store_ == nullptr || crypto_ == nullptr) {
+    throw zclip::native::NativeError(zclip::native::ErrorCode::kStorage,
+                                     "本机服务尚未初始化");
+  }
+  if (method == "store.get") {
+    const auto value =
+        store_->Get(zclip::native::RequiredString(args, "collection"),
+                    zclip::native::RequiredString(args, "id"));
+    return value.has_value() ? *value : Json(nullptr);
+  }
+  if (method == "store.list") {
+    const int offset = args.value("offset", 0);
+    const int limit = args.value("limit", 10000);
+    return store_->List(zclip::native::RequiredString(args, "collection"), offset,
+                        limit, args.value("query", std::string()));
+  }
+  if (method == "store.commit") {
+    const auto item = args.find("mutations");
+    if (item == args.end() || !item->is_array()) {
+      throw zclip::native::NativeError(zclip::native::ErrorCode::kInvalid,
+                                       "存储变更格式无效");
+    }
+    store_->Commit(*item);
+    return nullptr;
+  }
+  if (method == "crypto.identity") return crypto_->Identity();
+  if (method == "crypto.admin") {
+    return crypto_->AdminKey(zclip::native::RequiredString(args, "groupId"));
+  }
+  if (method == "crypto.sign") {
+    const auto bytes = zclip::native::Base64Decode(
+        zclip::native::RequiredString(args, "bytes"));
+    std::optional<std::string> group;
+    if (args.contains("groupId") && args["groupId"].is_string()) {
+      group = args["groupId"].get<std::string>();
+    }
+    return crypto_->Sign(bytes, group);
+  }
+  if (method == "crypto.verify") {
+    return crypto_->Verify(
+        zclip::native::Base64Decode(zclip::native::RequiredString(args, "bytes")),
+        zclip::native::RequiredString(args, "signature"),
+        zclip::native::RequiredString(args, "publicKey"));
+  }
+  if (method == "crypto.seal") {
+    return crypto_->Seal(
+        ObjectArgument(args, "header"),
+        zclip::native::Base64Decode(
+            zclip::native::RequiredString(args, "headerBytes")),
+        zclip::native::Base64Decode(
+            zclip::native::RequiredString(args, "plaintext")),
+        args.contains("recipients") && args["recipients"].is_array()
+            ? args["recipients"]
+            : Json::array());
+  }
+  if (method == "crypto.open") {
+    if (!args.contains("envelope") || !args["envelope"].is_object()) {
+      throw zclip::native::NativeError(zclip::native::ErrorCode::kInvalid,
+                                       "信封格式无效");
+    }
+    const zclip::native::Bytes plaintext = crypto_->Open(
+        args["envelope"], zclip::native::RequiredString(args, "sourceKey"),
+        zclip::native::RequiredString(args, "ownId"));
+    const Json payload = zclip::native::ParseJsonObject(
+        zclip::native::BytesString(plaintext));
+    if (payload.value("kind", std::string()) == "image") {
+      const auto png = payload.find("png");
+      if (png != payload.end() && png->is_string()) {
+        zclip::native::ClipboardService::NormalizePng(
+            zclip::native::Base64Decode(png->get<std::string>()), true,
+            24 * 1024 * 1024);
+      }
+    }
+    return zclip::native::Base64Encode(plaintext);
+  }
+  if (network_ == nullptr) {
+    throw zclip::native::NativeError(zclip::native::ErrorCode::kNetwork,
+                                     "局域网服务尚未初始化");
+  }
+  if (method == "network.configure") {
+    network_->Configure(args);
+    return nullptr;
+  }
+  if (method == "network.connect") {
+    network_->Connect(zclip::native::RequiredString(args, "id"),
+                      args.value("pairing", false));
+    return nullptr;
+  }
+  if (method == "network.send") {
+    network_->Send(zclip::native::RequiredString(args, "id"),
+                   ObjectArgument(args, "message"));
+    return nullptr;
+  }
+  if (method == "network.code") {
+    return network_->PairingCode(
+        zclip::native::RequiredString(args, "id"),
+        zclip::native::Base64Decode(
+            zclip::native::RequiredString(args, "transcript")));
+  }
+  if (method == "network.disconnect") {
+    network_->Disconnect(zclip::native::RequiredString(args, "id"));
+    return nullptr;
+  }
+  if (method == "network.stop") {
+    network_->Stop();
+    return nullptr;
+  }
+  throw zclip::native::NativeError(zclip::native::ErrorCode::kInvalid,
+                                   "不支持的本机操作");
+}

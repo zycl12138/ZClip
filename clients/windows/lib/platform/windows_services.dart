@@ -1,0 +1,28 @@
+import 'package:zclip_desktop/zclip_desktop.dart';
+
+/// Windows 主引擎原生服务装配；副引擎不创建该对象。
+class WindowsServices extends MethodChannelDesktopServices {
+  /// 使用 Windows Runner 注册的方法通道和事件通道。
+  WindowsServices()
+    : super(nativeChannel: 'zclip/native', eventsChannel: 'zclip/events');
+}
+
+/// Windows 主窗口控制器，持有唯一业务核心。
+class WindowsController extends DesktopController {
+  /// 注入 Windows 原生服务与平台默认值。
+  WindowsController(WindowsServices services)
+    : super(
+        store: services,
+        crypto: services,
+        transport: services,
+        platform: services,
+        bridge: services,
+        defaults: DesktopDefaults.windows(),
+      );
+}
+
+/// Windows 独立浮窗控制器，只代理快照和命令。
+class WindowsFloatingController extends DesktopFloatingController {
+  /// 使用主副窗口共享通道创建代理。
+  WindowsFloatingController();
+}

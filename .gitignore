@@ -1,0 +1,110 @@
+# 操作系统、编辑器及临时文件。
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+.vs/
+*.iml
+*.ipr
+*.iws
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.swp
+*.swo
+*~
+*.tmp
+*.log
+*.pid
+*.pid.lock
+
+# 本地工具、索引、缓存和发行产物。
+/.tools/
+/.codegraph/
+/dist/
+.cache/
+__pycache__/
+*.pyc
+*.pyo
+
+# GitHub 工作流需要随源码提交，以执行远端验收。
+
+# Flutter、Dart 的依赖缓存、构建输出和生成文档。
+# pubspec.lock 与各模块 pubspec.yaml 需要纳入版本管理。
+.dart_tool/
+.pub-cache/
+.pub/
+.packages
+.flutter-plugins
+.flutter-plugins-dependencies
+.widget_preview/
+build/
+coverage/
+**/doc/api/
+migrate_working_dir/
+app.*.symbols
+app.*.map.json
+ephemeral/
+**/Flutter/Generated.xcconfig
+**/Flutter/flutter_export_environment.sh
+**/Flutter/.last_build_id
+GeneratedPluginRegistrant.*
+**/flutter/generated_plugin_registrant.*
+**/flutter/generated_plugins.cmake
+
+# Android 本机配置、Gradle 和原生构建缓存。
+.gradle/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+local.properties
+key.properties
+
+# Apple 依赖下载、Swift 构建输出和 Xcode 用户状态。
+# 保留 Package.resolved、Podfile.lock、共享工程配置与原生源码。
+Pods/
+.symlinks/
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult/
+
+# Windows 原生构建缓存与本机 CMake 配置。
+CMakeFiles/
+CMakeCache.txt
+CMakeUserPresets.json
+cmake-build-*/
+compile_commands.json
+vcpkg_installed/
+
+# Go 服务运行数据、可执行文件和测试产物。
+/server/data/
+/server/bin/
+/server/zclip-server
+/server/zclip-server.exe
+/server/coverage*.out
+*.test
+*.test.exe
+
+# 本地环境变量和签名凭据；允许提交不含凭据的配置模板。
+.env
+.env.*
+!.env.example
+!.env.*.example
+!.env.sample
+!.env.*.sample
+!.env.template
+!.env.*.template
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.mobileprovision
+*.provisionprofile
+
+AGENTS.md

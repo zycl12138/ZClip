@@ -1,0 +1,48 @@
+# 通用临时文件。
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IntelliJ 工程文件。
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# .vscode 目录包含调试和任务配置，
+# 这些配置可能需要纳入版本控制，因此该规则
+# 默认保持注释状态。
+#.vscode/
+
+# Flutter、Dart 和 Pub 的生成文件。
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+
+# 符号解析文件。
+app.*.symbols
+
+# 代码混淆产物。
+app.*.map.json
+
+# Android Studio 在此保存构建产物。
+/android/app/debug
+/android/app/profile
+/android/app/release
+
+# 组件预览产物。
+.widget_preview/

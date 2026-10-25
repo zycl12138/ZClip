@@ -1,0 +1,335 @@
+#include "zclip/native/encrypted_store.h"
+
+#include <windows.h>
+
+#include <winnls.h>
+
+#include <sqlite3.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <utility>
+
+#include "zclip/native/error.h"
+#include "zclip/native/platform_util.h"
+
+namespace zclip::native {
+namespace {
+
+/// 管理 SQLite 语句生命周期。
+struct StatementDeleter {
+  void operator()(sqlite3_stmt* statement) const {
+    if (statement != nullptr) sqlite3_finalize(statement);
+  }
+};
+using StatementPtr = std::unique_ptr<sqlite3_stmt, StatementDeleter>;
+
+/// 管理 SQLite 连接生命周期。
+struct DatabaseDeleter {
+  void operator()(sqlite3* database) const {
+    if (database != nullptr) sqlite3_close(database);
+  }
+};
+using DatabasePtr = std::unique_ptr<sqlite3, DatabaseDeleter>;
+
+/// 校验业务集合名称，阻止任意表访问。
+bool AllowedCollection(const std::string& collection) {
+  return collection == "history" || collection == "tasks" ||
+         collection == "envelopes" || collection == "meta" ||
+         collection == "watermarks" || collection == "receipts";
+}
+
+/// 准备固定参数化语句。
+StatementPtr Prepare(sqlite3* database, const char* sql) {
+  sqlite3_stmt* raw = nullptr;
+  if (sqlite3_prepare_v2(database, sql, -1, &raw, nullptr) != SQLITE_OK ||
+      raw == nullptr) {
+    Fail(ErrorCode::kStorage, "无法准备本机存储语句");
+  }
+  return StatementPtr(raw);
+}
+
+/// 绑定文本参数，生命周期由 SQLite 复制。
+void BindText(sqlite3_stmt* statement, int index, const std::string& value) {
+  if (sqlite3_bind_text(statement, index, value.c_str(), -1, SQLITE_TRANSIENT) !=
+      SQLITE_OK) {
+    Fail(ErrorCode::kStorage, "无法绑定本机存储参数");
+  }
+}
+
+/// 读取文本列。
+std::string ColumnText(sqlite3_stmt* statement, int column) {
+  const auto* text = sqlite3_column_text(statement, column);
+  return text == nullptr ? std::string()
+                         : std::string(reinterpret_cast<const char*>(text));
+}
+
+/// 读取二进制列并复制到独立内存。
+Bytes ColumnBlob(sqlite3_stmt* statement, int column) {
+  const void* data = sqlite3_column_blob(statement, column);
+  const int size = sqlite3_column_bytes(statement, column);
+  if (data == nullptr || size <= 0) return {};
+  const auto* bytes = static_cast<const std::uint8_t*>(data);
+  return Bytes(bytes, bytes + size);
+}
+
+/// 使用系统序数比较做不区分大小写的子串匹配。
+bool ContainsIgnoreCase(const std::string& source, const std::string& query) {
+  if (query.empty()) return true;
+  if (source.empty()) return false;
+  try {
+    const std::wstring wide_source = WideFromUtf8(source);
+    const std::wstring wide_query = WideFromUtf8(query);
+    return FindStringOrdinal(FIND_FROMSTART, wide_source.c_str(),
+                             static_cast<int>(wide_source.size()),
+                             wide_query.c_str(),
+                             static_cast<int>(wide_query.size()), TRUE) >= 0;
+  } catch (const NativeError&) {
+    return false;
+  }
+}
+
+/// 判断对象是否包含可搜索的查询文本。
+bool MatchesSearch(const Json& row, const std::string& query) {
+  if (query.empty()) return true;
+  std::string text;
+  if (row.contains("title") && row["title"].is_string()) {
+    text += row["title"].get<std::string>();
+  }
+  if (row.contains("sourceName") && row["sourceName"].is_string()) {
+    text += "\n" + row["sourceName"].get<std::string>();
+  }
+  if (row.contains("content") && row["content"].is_object()) {
+    const auto& content = row["content"];
+    if (content.contains("text") && content["text"].is_string()) {
+      text += "\n" + content["text"].get<std::string>();
+    }
+  }
+  return ContainsIgnoreCase(text, query);
+}
+
+/// 创建不覆盖的数据库文件，随后设置私有 ACL。
+void CreateDatabaseFile(const std::filesystem::path& path) {
+  HANDLE handle =
+      CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                  FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    Fail(ErrorCode::kStorage, "无法创建本机数据库文件");
+  }
+  CloseHandle(handle);
+  SecurePrivateFile(path);
+}
+
+}  // namespace
+
+EncryptedStore::EncryptedStore(std::filesystem::path path, CryptoService& crypto) {
+  try {
+    EnsurePrivateDirectory(path.parent_path());
+    const bool existing = std::filesystem::exists(path);
+    if (existing) SecurePrivateFile(path);
+    key_ = crypto.Material("local.database", !existing);
+    if (!existing) CreateDatabaseFile(path);
+
+    sqlite3* raw = nullptr;
+    const std::string database_path = Utf8FromWide(path.wstring());
+    if (sqlite3_open_v2(
+            database_path.c_str(), &raw,
+            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX |
+                SQLITE_OPEN_NOFOLLOW,
+            nullptr) != SQLITE_OK ||
+        raw == nullptr) {
+      if (raw != nullptr) sqlite3_close(raw);
+      Fail(ErrorCode::kStorage, "无法打开本机加密数据库");
+    }
+    DatabasePtr database(raw);
+    sqlite3* db = database.get();
+    const auto execute = [db](const char* sql) {
+      if (sqlite3_exec(db, sql, nullptr, nullptr, nullptr) != SQLITE_OK) {
+        Fail(ErrorCode::kStorage, "本机存储语句执行失败");
+      }
+    };
+    sqlite3_busy_timeout(db, 3000);
+    execute("PRAGMA journal_mode=WAL");
+    execute("PRAGMA synchronous=FULL");
+    execute("PRAGMA secure_delete=ON");
+    execute("PRAGMA temp_store=MEMORY");
+    execute(
+        "CREATE TABLE IF NOT EXISTS records ("
+        "collection TEXT NOT NULL,"
+        "id TEXT NOT NULL,"
+        "created INTEGER NOT NULL,"
+        "value BLOB NOT NULL,"
+        "PRIMARY KEY(collection,id))");
+    execute(
+        "CREATE INDEX IF NOT EXISTS records_order "
+        "ON records(collection,created DESC,id)");
+    database_ = database.release();
+    SecurePrivateFile(path);
+  } catch (...) {
+    if (database_ != nullptr) {
+      sqlite3_close(database_);
+      database_ = nullptr;
+    }
+    WipeBytes(key_);
+    throw;
+  }
+}
+
+EncryptedStore::~EncryptedStore() {
+  if (database_ != nullptr) sqlite3_close(database_);
+  WipeBytes(key_);
+}
+
+void EncryptedStore::Validate(const std::string& collection, const std::string& id,
+                              bool allow_empty_id) {
+  if (!AllowedCollection(collection) || id.size() > 512 ||
+      (!allow_empty_id && id.empty())) {
+    Fail(ErrorCode::kInvalid, "本机存储集合或标识无效");
+  }
+}
+
+Bytes EncryptedStore::Context(const std::string& collection, const std::string& id) {
+  return StringBytes("zclip.local.v1|" + collection + "|" + id);
+}
+
+Json EncryptedStore::Decrypt(const Bytes& ciphertext, const std::string& collection,
+                             const std::string& id) {
+  if (ciphertext.empty()) Fail(ErrorCode::kStorage, "本机记录密文缺失");
+  const Bytes plaintext =
+      CryptoService::Decrypt(key_, ciphertext, Context(collection, id));
+  return ParseJsonObject(BytesString(plaintext));
+}
+
+std::optional<Json> EncryptedStore::Get(const std::string& collection,
+                                        const std::string& id) {
+  Validate(collection, id, false);
+  StatementPtr statement =
+      Prepare(database_, "SELECT value FROM records WHERE collection=? AND id=?");
+  BindText(statement.get(), 1, collection);
+  BindText(statement.get(), 2, id);
+  const int status = sqlite3_step(statement.get());
+  if (status == SQLITE_DONE) return std::nullopt;
+  if (status != SQLITE_ROW) Fail(ErrorCode::kStorage, "读取本机记录失败");
+  const Bytes ciphertext = ColumnBlob(statement.get(), 0);
+  return Decrypt(ciphertext, collection, id);
+}
+
+std::vector<Json> EncryptedStore::List(const std::string& collection, int offset,
+                                       int limit, const std::string& query) {
+  Validate(collection, "", true);
+  if (offset < 0 || limit <= 0 ||
+      limit > std::numeric_limits<std::int32_t>::max()) {
+    Fail(ErrorCode::kInvalid, "分页参数无效");
+  }
+  StatementPtr statement = Prepare(
+      database_,
+      collection == "envelopes"
+          ? "SELECT id FROM records WHERE collection=? ORDER BY created DESC,id"
+          : "SELECT id,value FROM records WHERE collection=? "
+            "ORDER BY created DESC,id");
+  BindText(statement.get(), 1, collection);
+  std::vector<Json> result;
+  int matched = 0;
+  while (true) {
+    const int status = sqlite3_step(statement.get());
+    if (status == SQLITE_DONE) break;
+    if (status != SQLITE_ROW) Fail(ErrorCode::kStorage, "扫描本机记录失败");
+    const std::string id = ColumnText(statement.get(), 0);
+    if (id.empty()) Fail(ErrorCode::kStorage, "本机记录标识损坏");
+    Json row = collection == "envelopes"
+                   ? Json{{"id", id}}
+                   : Decrypt(ColumnBlob(statement.get(), 1), collection, id);
+    if (!MatchesSearch(row, query)) continue;
+    ++matched;
+    if (matched <= offset) continue;
+    if (collection == "history") row.erase("content");
+    if (!row.contains("id")) row["id"] = id;
+    result.push_back(std::move(row));
+    if (static_cast<int>(result.size()) == limit) break;
+  }
+  return result;
+}
+
+void EncryptedStore::Commit(const Json& mutations) {
+  if (!mutations.is_array()) Fail(ErrorCode::kInvalid, "存储变更必须是数组");
+  struct PreparedMutation {
+    std::string collection;
+    std::string id;
+    std::int64_t created = 0;
+    std::optional<Bytes> ciphertext;
+  };
+  std::vector<PreparedMutation> prepared;
+  prepared.reserve(mutations.size());
+  for (const auto& change : mutations) {
+    if (!change.is_object()) Fail(ErrorCode::kInvalid, "存储变更格式无效");
+    const std::string collection = RequiredString(change, "collection");
+    const std::string id = RequiredString(change, "id");
+    Validate(collection, id, false);
+    const auto value = change.find("value");
+    if (value == change.end() || value->is_null()) {
+      prepared.push_back({collection, id, 0, std::nullopt});
+      continue;
+    }
+    if (!value->is_object()) Fail(ErrorCode::kInvalid, "存储值必须是对象");
+    const Bytes plaintext = CanonicalBytes(*value);
+    std::int64_t created = 0;
+    const auto created_value = value->find("created");
+    if (created_value != value->end() && created_value->is_number_integer() &&
+        !created_value->is_number_float()) {
+      created = created_value->get<std::int64_t>();
+    }
+    prepared.push_back({collection, id, created,
+                        CryptoService::Encrypt(key_, plaintext,
+                                               Context(collection, id))});
+  }
+  if (prepared.empty()) return;
+
+  Execute("BEGIN IMMEDIATE");
+  try {
+    {
+      StatementPtr upsert = Prepare(
+          database_,
+          "INSERT INTO records(collection,id,created,value) VALUES(?,?,?,?) "
+          "ON CONFLICT(collection,id) DO UPDATE SET "
+          "created=excluded.created,value=excluded.value");
+      StatementPtr deletion =
+          Prepare(database_, "DELETE FROM records WHERE collection=? AND id=?");
+      for (const auto& mutation : prepared) {
+        sqlite3_stmt* statement =
+            mutation.ciphertext.has_value() ? upsert.get() : deletion.get();
+        sqlite3_reset(statement);
+        sqlite3_clear_bindings(statement);
+        BindText(statement, 1, mutation.collection);
+        BindText(statement, 2, mutation.id);
+        if (mutation.ciphertext.has_value()) {
+          if (sqlite3_bind_int64(statement, 3, mutation.created) != SQLITE_OK) {
+            Fail(ErrorCode::kStorage, "无法绑定记录时间");
+          }
+          const Bytes& ciphertext = *mutation.ciphertext;
+          if (sqlite3_bind_blob(statement, 4, ciphertext.data(),
+                                static_cast<int>(ciphertext.size()),
+                                SQLITE_TRANSIENT) != SQLITE_OK) {
+            Fail(ErrorCode::kStorage, "无法绑定记录密文");
+          }
+        }
+        if (sqlite3_step(statement) != SQLITE_DONE) {
+          Fail(ErrorCode::kStorage, "写入本机记录失败");
+        }
+      }
+    }
+    Execute("COMMIT");
+  } catch (...) {
+    sqlite3_exec(database_, "ROLLBACK", nullptr, nullptr, nullptr);
+    throw;
+  }
+}
+
+void EncryptedStore::Execute(const char* sql) {
+  if (sqlite3_exec(database_, sql, nullptr, nullptr, nullptr) != SQLITE_OK) {
+    Fail(ErrorCode::kStorage, "本机存储语句执行失败");
+  }
+}
+
+}  // namespace zclip::native

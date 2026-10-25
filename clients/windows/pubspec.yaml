@@ -1,0 +1,19 @@
+name: zclip_windows
+description: ZClip windows 客户端工程骨架。
+publish_to: none
+version: 0.1.0+1
+environment:
+  sdk: '>=3.13.5 <4.0.0'
+resolution: workspace
+dependencies:
+  flutter:
+    sdk: flutter
+  zclip_core: ^0.1.0
+  zclip_desktop: ^0.1.0
+  zclip_platform: ^0.1.0
+  zclip_ui: ^0.1.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true

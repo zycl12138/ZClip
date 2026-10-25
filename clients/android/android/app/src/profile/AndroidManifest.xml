@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 开发期间需要网络权限，使 Flutter 工具能够连接应用、设置断点和执行热重载。 -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+</manifest>

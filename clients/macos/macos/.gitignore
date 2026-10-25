@@ -1,0 +1,7 @@
+# Flutter 生成文件。
+**/Flutter/ephemeral/
+**/Pods/
+
+# Xcode 工程与缓存文件。
+**/dgph
+**/xcuserdata/

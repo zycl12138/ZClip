@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "checkpoint": "W10",
+  "status": "blocked",
+  "source_manifest_sha256": "ba5233940d7dd3560199a98c63ecd325c7fcb0c84b9bcf3c8dd8c3683b42bb8b",
+  "depends_on": [
+    {
+      "checkpoint": "W02",
+      "target": "report-present",
+      "gate": "report-exists",
+      "evidence_sha256": "fbb87a40e369708f20e58523a5522c6b8994c1713406b326642c99b7f723a927"
+    },
+    {
+      "checkpoint": "W03",
+      "target": "report-present",
+      "gate": "report-exists",
+      "evidence_sha256": "0a899194dea9daaf615032612c3c2af666c8d0fa7cd95432fd225c1838cf11a4"
+    },
+    {
+      "checkpoint": "W04",
+      "target": "report-present",
+      "gate": "report-exists",
+      "evidence_sha256": "89178a84c8baacb17e1c9eda74fd4ddca361d5e7460b4be65197b405b6087112"
+    }
+  ],
+  "targets": [
+    {
+      "id": "windows-x64",
+      "os_build": "not-run",
+      "environment": "physical",
+      "status": "blocked",
+      "required_cases": [
+        "windows-macos-pairing"
+      ],
+      "cases": [
+        {
+          "id": "windows-macos-pairing",
+          "level": "real-interop",
+          "expected": "Windows↔macOS 核对码一致",
+          "actual": "未执行",
+          "status": "unverified",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "windows-arm64",
+      "os_build": "not-run",
+      "environment": "virtual-machine",
+      "status": "blocked",
+      "required_cases": [
+        "windows-macos-pairing"
+      ],
+      "cases": [
+        {
+          "id": "windows-macos-pairing",
+          "level": "real-interop",
+          "expected": "Windows↔macOS 核对码一致",
+          "actual": "未执行",
+          "status": "unverified",
+          "evidence": []
+        }
+      ]
+    }
+  ],
+  "commands": [],
+  "details": {
+    "wire": {
+      "protocol": 1,
+      "frame_length": "uint32-big-endian",
+      "max_frame_bytes": 50331648,
+      "chunk_bytes": 65536
+    },
+    "pairing": {
+      "expected_same_code": true,
+      "actual_same_code": null,
+      "records_exporter_secret": false
+    },
+    "implementation": [
+      "embedded mdns commit a569c475...",
+      "TLS1.3",
+      "pin binding",
+      "exporter label EXPORTER-ZClip-pairing-v1",
+      "bounded sessions 16/64MiB"
+    ],
+    "interop": "no Windows instance and no second end"
+  },
+  "unverified": [
+    "discovery",
+    "TLS handshake",
+    "pairing code equality",
+    "certificate rejection",
+    "backpressure",
+    "firewall diagnostics"
+  ],
+  "next_allowed": []
+}
