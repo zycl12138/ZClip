@@ -108,7 +108,12 @@ jobs:
           }
           Get-Content -Path $log
       - name: 验证候选包
-        run: ./scripts/verify-windows-release.ps1 -Architecture '${{ matrix.arch }}'
+        run: |
+          ./scripts/verify-windows-release.ps1 -Architecture '${{ matrix.arch }}' |
+            Tee-Object -FilePath "dist/windows/verify-${{ matrix.arch }}.json"
+          if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) {
+            throw '候选包验证失败。'
+          }
       - name: 验证发布校验器拒绝篡改
         run: |
           ./scripts/test-windows-release-negative.ps1 -Architecture '${{ matrix.arch }}' |
@@ -154,7 +159,7 @@ jobs:
           $patterns = @(
             "environment-$arch.txt", "bootstrap-$arch.log", "check-$arch.log",
             "native-$arch.log", "network-idle-$arch.log", "build-$arch.log",
-            "release-$arch.json", "negative-$arch.json", "SHA256SUMS-$arch"
+            "release-$arch.json", "verify-$arch.json", "negative-$arch.json", "SHA256SUMS-$arch"
           )
           foreach ($pattern in $patterns) {
             Get-ChildItem -Path (Join-Path 'dist/windows' $pattern) -ErrorAction SilentlyContinue |
