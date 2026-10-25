@@ -28,12 +28,41 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: 准备固定 Flutter SDK
+        if: matrix.arch == 'x64'
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: '3.47.7'
           architecture: ${{ matrix.arch }}
           cache: true
+      - name: 获取固定版本 Flutter ARM64 源码
+        if: matrix.arch == 'arm64'
+        uses: actions/checkout@v6
+        with:
+          repository: flutter/flutter
+          ref: '3.47.7'
+          path: .tools/flutter
+          persist-credentials: false
+      - name: 自举并核对 ARM64 Dart 工具链
+        if: matrix.arch == 'arm64'
+        run: |
+          $flutterBin = Join-Path $env:GITHUB_WORKSPACE '.tools/flutter/bin'
+          & (Join-Path $flutterBin 'flutter.bat') --version
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter ARM64 自举失败。' }
+          $probe = Join-Path $env:RUNNER_TEMP 'zclip-check-abi.dart'
+          @'
+          import 'dart:ffi';
+          /// 只接受原生 ARM64 Dart，禁止回退到 x64 仿真后误报通过。
+          void main() {
+            if (Abi.current() != Abi.windowsArm64) {
+              throw StateError('需要原生 Windows ARM64 Dart');
+            }
+            print(Abi.current());
+          }
+          '@ | Set-Content $probe -Encoding utf8
+          & (Join-Path $flutterBin 'dart.bat') $probe
+          if ($LASTEXITCODE -ne 0) { throw '当前固定版本无法提供原生 ARM64 Dart。' }
+          $flutterBin | Add-Content $env:GITHUB_PATH
       - name: 记录构建环境
         run: |
           flutter --version
