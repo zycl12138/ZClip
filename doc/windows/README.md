@@ -20,8 +20,8 @@
 
 - Windows Dart/Flutter 壳、共享桌面运行时、Windows 原生服务源码、双引擎 Runner、托盘/快捷键/浮窗状态机、mDNS/TLS 协议实现和构建脚本均已写入仓库。
 - 共享 UI 只增加 Windows 参数路径；`clients/macos` 及其原生代码未修改。macOS 现有 6 项原生桥接/队列相关 Dart 测试和 107 项基线测试继续通过。
-- 本机为 macOS，未能在 Windows x64 或 ARM64 上编译原生代码。W01 及其依赖的原生系统检查为 `blocked`/`unverified`，不能将源码存在等同于 Windows 功能验收通过。
-- 当前没有 Windows ZIP、PE 架构检查、双机互通、真实窗口、ACL、SQLite WAL 或资源验收证据。详见 [acceptance.md](acceptance.md)。
+- 原生代码已在 Windows 主机上编译与测试：GitHub Actions 的 x64（VS2022）与 ARM64（VS2026）宿主上，`clients/windows/native` 的 Debug/Release 各 41 项 GoogleTest 用例、triplet/PE 架构校验与 60 秒网络空闲探针通过；第 8 轮起双架构 Runner 的 Release 编译链接成功。本地 macOS 侧另有 MinGW 交叉语法预检（`bash scripts/check.sh windows`）。
+- 仍未通过的是打包与实机层：候选 ZIP 未产出，Release 链接存在 `LNK4098 defaultlib 'MSVCRTD'` 待证伪；没有真实窗口、ACL、SQLite WAL、双机互通或资源验收证据。详见 [acceptance.md](acceptance.md) 与 [qa/20261025-windows-repair/](qa/20261025-windows-repair/)。
 
 ## 非目标
 

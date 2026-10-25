@@ -28,6 +28,14 @@
 - 下一步允许执行的检查点：先恢复 W01（准备 Windows x64 和 ARM64 环境并编译最小窗口），之后按依赖重跑 W02 及后续；W08/W09 必须先完成缺失实现。不得直接从当前状态进入 W13。
 - 最终结论：**failed**。
 
+## 返修后状态更新（2026-10-25，RC 序列）
+
+上文记录的是首轮 W00–W15 交接事实，保留不改。返修后的当前事实以 [qa/20261025-windows-repair/](qa/20261025-windows-repair/README.md) 为准：
+
+- 本文件第 4、10、23、25 行的“无 Windows 编译”“原生代码尚未编译”已不再成立：GitHub Actions 的 x64（VS2022 17.14/CMake 3.31.6）与 ARM64（VS2026 18.11/CMake 4.4.4）主机上，`clients/windows/native` 的 Debug/Release 各 41 项 GoogleTest 用例、triplet、PE 架构（`0x8664`/`0xAA64`）与 60 秒网络空闲探针均通过。
+- 第 8 轮双架构 Runner 首次完成 Release 编译链接（`√ Built build\windows\<arch>\runner\Release\zclip_windows.exe`），W08 水滴外壳几何/回弹与 W09 双窗通透度预览会话已实现并在 Windows 原生测试中通过（分别 6 项与 8 项）。
+- 仍不成立的结论保持不变：候选 ZIP 未产出，Release 链接出现 `LNK4098 defaultlib 'MSVCRTD'`；没有真实窗口/托盘/输入、ACL、SQLite WAL、跨端互通、资源和 Windows 10 实机证据。整体仍为 **failed**，不得据此进入 W13/RC-07 的系统层判定。
+
 ## 复现入口
 
 ```text

@@ -2,6 +2,8 @@
 
 运行目录：`qa/20261025-133554-windows-build1`。状态只描述本轮实际证据；不能用“源码已写入”代替 Windows 原生验证。
 
+下表是首轮交付的封存记录，其中“无 Windows 构建环境”等结论已随返修失效：当前的 Windows x64/ARM64 编译、原生测试与 Runner 链接状态见 [qa/20261025-windows-repair/README.md](qa/20261025-windows-repair/README.md) 的 RC-00～RC-07。
+
 | 检查点 | 内容 | 依赖 | 状态 | 证据/说明 |
 |---|---|---|---|---|
 | W00 | 冻结需求、源码与协议 | 无 | pass | `requirements.csv` 45 项，`protocol-contract.md`、W00 `result.json`、107 项基线 |
