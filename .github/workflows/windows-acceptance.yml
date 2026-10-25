@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   windows:
@@ -65,21 +65,34 @@ jobs:
           $flutterBin | Add-Content $env:GITHUB_PATH
       - name: 记录构建环境
         run: |
-          flutter --version
-          flutter doctor -v
-          Write-Output "PROCESSOR_ARCHITECTURE=$env:PROCESSOR_ARCHITECTURE"
-          git rev-parse HEAD
+          New-Item -ItemType Directory -Path dist/windows -Force | Out-Null
+          flutter --version 2>&1 | Tee-Object -FilePath dist/windows/environment-${{ matrix.arch }}.txt -Append
+          flutter doctor -v 2>&1 | Tee-Object -FilePath dist/windows/environment-${{ matrix.arch }}.txt -Append
+          Write-Output "PROCESSOR_ARCHITECTURE=$env:PROCESSOR_ARCHITECTURE" |
+            Tee-Object -FilePath dist/windows/environment-${{ matrix.arch }}.txt -Append
+          git rev-parse HEAD |
+            Tee-Object -FilePath dist/windows/environment-${{ matrix.arch }}.txt -Append
       - name: 准备原生依赖
         run: |
-          ./scripts/bootstrap-windows.ps1 -VcpkgRoot "$env:GITHUB_WORKSPACE/.tools/vcpkg"
+          ./scripts/bootstrap-windows.ps1 -VcpkgRoot "$env:GITHUB_WORKSPACE/.tools/vcpkg" 2>&1 |
+            Tee-Object -FilePath dist/windows/bootstrap-${{ matrix.arch }}.log
       - name: 检查 Dart 与 Flutter
-        run: ./scripts/check-windows.ps1
+        run: |
+          ./scripts/check-windows.ps1 2>&1 |
+            Tee-Object -FilePath dist/windows/check-${{ matrix.arch }}.log
       - name: 编译并执行原生单元测试
-        run: ./scripts/check-windows-native.ps1
+        run: |
+          ./scripts/check-windows-native.ps1 2>&1 |
+            Tee-Object -FilePath dist/windows/native-${{ matrix.arch }}.log
       - name: 验证网络空闲无周期轮询
-        run: ./scripts/check-windows-network-idle.ps1 -Seconds 60
+        run: |
+          ./scripts/check-windows-network-idle.ps1 -Seconds 60 2>&1 |
+            Tee-Object -FilePath dist/windows/network-idle-${{ matrix.arch }}.log
       - name: 构建候选 Release ZIP
-        run: ./scripts/build-windows.ps1 -Architecture '${{ matrix.arch }}' -Mode release -BuildNumber ${{ github.run_number }} -SkipChecks
+        run: |
+          ./scripts/build-windows.ps1 -Architecture '${{ matrix.arch }}' -Mode release `
+            -BuildNumber ${{ github.run_number }} -SkipChecks 2>&1 |
+            Tee-Object -FilePath dist/windows/build-${{ matrix.arch }}.log
       - name: 验证候选包
         run: ./scripts/verify-windows-release.ps1 -Architecture '${{ matrix.arch }}'
       - name: 验证发布校验器拒绝篡改
@@ -115,6 +128,61 @@ jobs:
               --x-install-root="$env:GITHUB_WORKSPACE/.tools/vcpkg_installed/${{ matrix.arch }}-windows-static-md"
           }
           exit 0
+      - name: 发布 CI 证据分支
+        if: always() && github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $arch = '${{ matrix.arch }}'
+          $evidence = "doc/windows/qa/ci/${{ github.run_id }}-$arch"
+          New-Item -ItemType Directory -Path $evidence -Force | Out-Null
+          $patterns = @(
+            "environment-$arch.txt", "bootstrap-$arch.log", "check-$arch.log",
+            "native-$arch.log", "network-idle-$arch.log", "build-$arch.log",
+            "release-$arch.json", "negative-$arch.json", "SHA256SUMS-$arch"
+          )
+          foreach ($pattern in $patterns) {
+            Get-ChildItem -Path (Join-Path 'dist/windows' $pattern) -ErrorAction SilentlyContinue |
+              Copy-Item -Destination $evidence -Force
+          }
+          Get-ChildItem 'build/windows-native-*' -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object {
+              foreach ($name in @('native-check.json', 'network-idle.json')) {
+                $file = Join-Path $_.FullName $name
+                if (Test-Path $file) { Copy-Item $file (Join-Path $evidence $name) -Force }
+              }
+              $testLog = Join-Path $_.FullName 'Testing/Temporary/LastTest.log'
+              if (Test-Path $testLog) {
+                Copy-Item $testLog (Join-Path $evidence 'ctest-last.log') -Force
+              }
+            }
+          $manifest = 'doc/windows/qa/release-source-manifest.json'
+          if (Test-Path $manifest) {
+            Copy-Item $manifest (Join-Path $evidence 'source-manifest.json') -Force
+          }
+          Get-ChildItem 'build/windows-native-*/CMakeCache.txt' -ErrorAction SilentlyContinue |
+            ForEach-Object {
+              Select-String -Path $_.FullName -Pattern 'VCPKG_TARGET_TRIPLET','VCPKG_OVERLAY_PORTS','CMAKE_GENERATOR:','CMAKE_GENERATOR_PLATFORM:'
+            } | Out-File (Join-Path $evidence 'cmake-cache-keys.txt') -Encoding UTF8
+          $vcpkg = Join-Path $env:GITHUB_WORKSPACE '.tools/vcpkg/vcpkg.exe'
+          if (Test-Path $vcpkg) {
+            & $vcpkg list --x-install-root="$env:GITHUB_WORKSPACE/.tools/vcpkg_installed/$arch-windows-static-md" |
+              Out-File (Join-Path $evidence 'vcpkg-list.txt') -Encoding UTF8
+          }
+          [ordered]@{
+            architecture = $arch
+            job_status = '${{ job.status }}'
+            run_id = '${{ github.run_id }}'
+            run_attempt = '${{ github.run_attempt }}'
+            commit = '${{ github.sha }}'
+            run_url = 'https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}'
+          } | ConvertTo-Json | Set-Content (Join-Path $evidence 'status.json') -Encoding UTF8
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          $branch = "ci-evidence/${{ github.run_id }}-$arch"
+          git checkout -b $branch
+          git add $evidence
+          git commit -m "test(windows): record CI evidence ${{ github.run_id }} $arch"
+          git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" $branch
       - name: 说明验证边界
         if: always()
         run: |

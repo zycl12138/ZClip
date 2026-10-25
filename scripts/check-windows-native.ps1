@@ -95,7 +95,8 @@ foreach ($configuration in @('Debug', 'Release')) {
   if ($machine -ne $expectedMachine) {
     throw ("测试可执行文件 PE 架构不匹配：期望 0x{0:X4}，实际 0x{1:X4}" -f $expectedMachine, $machine)
   }
-  & ctest --test-dir $build -C $configuration --output-on-failure
+  & ctest --test-dir $build -C $configuration --output-on-failure 2>&1 |
+    Tee-Object -FilePath (Join-Path $build "ctest-$configuration.txt")
   if ($LASTEXITCODE -ne 0) { throw "原生单元测试失败：$configuration" }
   $summary.configurations[$configuration] = [ordered]@{
     pe_machine = ('0x{0:X4}' -f $machine)
