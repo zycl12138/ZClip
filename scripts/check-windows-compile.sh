@@ -26,7 +26,9 @@ if ! command -v "$cxx" >/dev/null 2>&1; then
   done
 fi
 if ! command -v "$cxx" >/dev/null 2>&1; then
-  echo "未找到 $cxx；macOS 可执行 brew install mingw-w64 后重试。" >&2
+  # 中文标点必须与变量名用花括号隔开：macOS 自带 bash 3.2 在 UTF-8 locale 下
+  # 会把标点的首字节并入变量名，set -u 随即以 unbound variable 退出。
+  echo "未找到 ${cxx}；macOS 可执行 brew install mingw-w64 后重试。" >&2
   exit 127
 fi
 
@@ -209,5 +211,5 @@ if [ "$scope" = native ] || [ "$scope" = all ]; then
   fi
 fi
 
-echo "预检完成：$checked 个编译单元，失败 $failures 个（架构 $arch，范围 $scope）。"
-[ "$failures" -eq 0 ] || exit 1
+echo "预检完成：${checked} 个编译单元，失败 ${failures} 个（架构 ${arch}，范围 ${scope}）。"
+[ "${failures}" -eq 0 ] || exit 1
