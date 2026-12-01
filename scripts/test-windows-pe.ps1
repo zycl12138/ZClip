@@ -1,13 +1,16 @@
-# 本地/CI 共用的 PE 解析单元测试：用 MinGW 产物或现有 DLL 验证解析与调试运行库检测。
+﻿# 本地/CI 共用的 PE 解析单元测试：用 MinGW 产物或现有 DLL 验证解析与调试运行库检测。
 [CmdletBinding()]
 param(
-  [string]$FixturePath = ''
+  [string]$FixturePath = '',
+  [switch]$AllowSkip
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'windows-pe.ps1')
 
 $results = New-Object System.Collections.Generic.List[object]
+$generatedSource = $null
+$notPe = $null
 
 function Add-Result([string]$Name, [bool]$Passed, [string]$Detail) {
   $results.Add([pscustomobject]@{ name = $Name; passed = $Passed; detail = $Detail })
@@ -24,6 +27,7 @@ function New-MingwFixture {
       $source = Join-Path ([System.IO.Path]::GetTempPath()) 'zclip_pe_fixture.cpp'
       $binary = Join-Path ([System.IO.Path]::GetTempPath()) 'zclip_pe_fixture.exe'
       Set-Content -Path $source -Value 'int main(void) { return 0; }' -Encoding ASCII
+      $script:generatedSource = $source
       & $compiler '-static' '-o' $binary $source
       if ($LASTEXITCODE -ne 0 -or -not (Test-Path $binary)) { throw "$compiler 未能生成 PE 夹具。" }
       return [pscustomobject]@{
@@ -42,8 +46,12 @@ $fixture = if ($FixturePath) {
 }
 
 if ($null -eq $fixture) {
-  Write-Host '未找到 MinGW 交叉编译器，且未提供 -FixturePath；跳过 PE 解析用例。'
-  exit 0
+  if ($AllowSkip) {
+    Write-Host '未找到 MinGW 交叉编译器，且未提供 -FixturePath；按显式开关跳过 PE 解析用例。'
+    exit 0
+  }
+  Write-Error '未找到 MinGW 交叉编译器，且未提供 -FixturePath；无法执行 PE 解析用例（如需跳过请显式传入 -AllowSkip）。'
+  exit 1
 }
 
 try {
@@ -83,6 +91,12 @@ try {
 } finally {
   if (-not $FixturePath) {
     Remove-Item $fixture.Path -Force -ErrorAction SilentlyContinue
+  }
+  if ($generatedSource) {
+    Remove-Item $generatedSource -Force -ErrorAction SilentlyContinue
+  }
+  if ($notPe) {
+    Remove-Item $notPe -Force -ErrorAction SilentlyContinue
   }
 }
 

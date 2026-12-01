@@ -1,4 +1,4 @@
-# 校验候选 ZIP 的版本、架构、运行库、AOT、许可证、源码身份与 PE 版本；不重新构建。
+﻿# 校验候选 ZIP 的版本、架构、运行库、AOT、许可证、源码身份与 PE 版本；不重新构建。
 [CmdletBinding()]
 param(
   [ValidateSet('x64', 'arm64')]
@@ -55,7 +55,7 @@ try {
   }
   $flutterDll = Join-Path $temporary 'flutter_windows.dll'
   if (-not (Test-Path $flutterDll)) { throw 'ZIP 缺少 flutter_windows.dll。' }
-  foreach ($dll in Get-ChildItem $temporary -Filter '*.dll') {
+  foreach ($dll in Get-ChildItem $temporary -Filter '*.dll' -Recurse) {
     Assert-PeArchitecture -Path $dll.FullName -Expected $expectedMachine
     if ($release.mode -ne 'debug') {
       Assert-NoDebugRuntime -Path $dll.FullName

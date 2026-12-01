@@ -7,6 +7,8 @@ analyzer:
     - '.tools/**'
     # QA 探针独立运行，依赖注入方式不参与应用包的依赖分析。
     - 'doc/windows/qa/**'
+    - 'doc/mocos/qa/**'
+    - 'doc/server/qa/**'
 
 linter:
   rules:

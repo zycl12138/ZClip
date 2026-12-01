@@ -1,4 +1,4 @@
-# 构建单架构 Windows 候选 ZIP；固定输出路径、写入 PE 版本与可复核源码身份。
+﻿# 构建单架构 Windows 候选 ZIP；固定输出路径、写入 PE 版本与可复核源码身份。
 [CmdletBinding()]
 param(
   [ValidateSet('x64', 'arm64')]
@@ -184,9 +184,11 @@ if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
 New-Item -ItemType Directory -Path $staging | Out-Null
 Copy-Item -Path (Join-Path $bundle '*') -Destination $staging -Recurse -Force
 Copy-Item (Join-Path $runtime '*.dll') -Destination $staging -Force
-foreach ($dll in Get-ChildItem $staging -Filter '*.dll') {
+foreach ($dll in Get-ChildItem $staging -Filter '*.dll' -Recurse) {
   Assert-PeArchitecture -Path $dll.FullName -Expected $expectedMachine
-  Assert-NoDebugRuntime -Path $dll.FullName
+  if ($Mode -ne 'debug') {
+    Assert-NoDebugRuntime -Path $dll.FullName
+  }
 }
 
 $licenseDir = Join-Path $staging 'licenses'

@@ -68,6 +68,7 @@ def should_skip(relative: str) -> bool:
     return len(parts) >= 3 and parts[0] == "doc" and parts[1] in {
         "windows",
         "mocos",
+        "server",
     } and "qa" in parts
 
 
