@@ -2,7 +2,7 @@
 
 ## 项目结构与模块组织
 
-ZClip 已建立工程骨架，`doc/architecture.md` 是设计基准，`doc/project-structure.md` 记录模块映射。四个独立 Flutter 应用位于 `clients/windows`、`clients/macos`、`clients/android`、`clients/ios`；共享核心、平台边界和 UI 位于 `packages`，Go 模块化服务位于 `server`。目前只有页面外壳及服务健康检查，具体业务尚未实现。测试和资源归属对应模块。
+ZClip 已建立完整多端工程结构，`doc/architecture.md` 是设计基准，`doc/project-structure.md` 记录模块映射。四个独立 Flutter 应用位于 `clients/windows`、`clients/macos`、`clients/android`、`clients/ios`；共享核心、平台边界、桌面运行时和 UI 位于 `packages`，Go 模块化服务位于 `server`。当前 macOS 与 Windows 已实现本机剪贴板历史、桌面集成与局域网端到端加密同步（仍待真实双机联调与多环境验收），Android/iOS 仍为页面外壳，Go 服务端仍为健康检查骨架。测试和资源归属对应模块。
 
 ## 构建、测试与开发命令
 

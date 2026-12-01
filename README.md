@@ -1,6 +1,6 @@
 # ZClip
 
-面向个人多设备的剪贴板工具。macOS 已接入本机历史、桌面集成和局域网加密同步实现；Windows 已写入本机功能、双引擎桌面运行时、原生服务和构建脚本，但尚未在 Windows 上编译与实机验收。设计入口分别为 [macOS 文档集](doc/mocos/README.md) 和 [Windows 实现基准](doc/windows/README.md)。共同原则见 [总体架构](doc/architecture.md)。
+面向个人多设备的剪贴板工具。macOS 已接入本机历史、桌面集成和局域网加密同步实现；Windows 已接入共享桌面运行时、原生服务、双引擎窗口、水滴外壳与通透度实现，并完成 2026-11-06 本机 x64 自动验收与后续 P0/P1 代码缺陷修复（仍待 Windows 真机复检、人工交互、真实 Mac 双机联调与 ARM64 实测）。设计入口分别为 [macOS 文档集](doc/mocos/README.md) 和 [Windows 实现基准](doc/windows/README.md)。共同原则见 [总体架构](doc/architecture.md)。
 
 ## 项目结构
 
@@ -28,7 +28,7 @@ doc/                   架构、原型及工程说明
 - 菜单栏、全局快捷键、关闭主窗口继续运行、独立快捷浮窗、固定与四边收起已接入原生能力。
 - 同步通过设备页手动配置，包含双端核对、管理授权、TLS 1.3、应用层加密、逐目标签名确认、离线补发及防回环。真实双机尚未验收，不能将代码级模拟当成双机通过。
 - 应用自行生成并保管本机私有密钥文件，自动解锁，**不访问本机钥匙串**。自动解锁的文件保护边界见详细设计。
-- Windows 已接入共享业务壳、真实控制器、原生私钥/ACL、加密 SQLite、变化通知剪贴板、WIC、mDNS/TLS 1.3、双 Flutter 引擎、托盘、快捷键事务和浮窗状态机。源码尚未在 Windows 编译，水滴外壳与逐窗背景通透度未完成，不能视为可运行产品；边界见 [Windows 验收状态](doc/windows/acceptance.md)。
+- Windows 已接入共享业务壳、真实控制器、原生私钥/ACL、加密 SQLite、变化通知剪贴板、WIC、mDNS/TLS 1.3、双 Flutter 引擎、托盘、快捷键事务、水滴外壳与逐窗通透度分层合成；已在 Win11 x64 完成本机自动验收并继续修复网络、窗口与多屏缺陷，但人工交互、真实 Mac 双向联调、Win10 与 ARM64 尚未验收，具体边界见 [Windows 验收状态](doc/windows/acceptance.md)。
 - Android、iOS 保留独立入口、共享页面骨架和主题；没有虚构的平台能力。
 - Go 服务能够启动、响应 `GET /healthz` 和优雅退出，健康检查仅表示进程可响应。
 - P2P、信令、密文中转、管理身份备份和移动分享尚未实现。
@@ -71,6 +71,7 @@ curl http://127.0.0.1:8080/healthz
 bash scripts/check.sh          # 客户端及服务端
 bash scripts/check.sh clients  # 格式、分析及按 Dart/Flutter 包类型执行测试
 bash scripts/check.sh server   # Go 格式检查、vet、测试及构建
+bash scripts/check.sh windows  # 非 Windows 宿主的 PowerShell/PE/MinGW 预检（需 pwsh 与 mingw-w64）
 bash scripts/check-macos-native.sh  # 原生纯内存测试
 bash scripts/build-macos.sh release # 生成本机运行签名的 ZClip.app
 ```

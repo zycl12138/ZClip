@@ -4,7 +4,7 @@
 
 ## 应用和依赖方向
 
-四个独立入口位于 clients/windows、clients/macos、clients/android、clients/ios。macOS 装配真实核心和原生能力；Windows 已写入真实控制器、原生服务、双引擎 Runner 与构建脚本，但尚未在 Windows 编译或实机验收；Android、iOS 继续使用无业务能力的页面骨架，不载入演示设备或历史。
+四个独立入口位于 clients/windows、clients/macos、clients/android、clients/ios。macOS 装配真实核心和原生能力；Windows 已装配真实控制器、原生服务、双引擎 Runner 与构建脚本，完成 2026-11-06 本机 x64 自动验收并持续修复网络与窗口缺陷（真实 Mac 联调、人工交互、Win10 与 ARM64 仍待验收）；Android、iOS 继续使用无业务能力的页面骨架，不载入演示设备或历史。
 
 | 目录 | 实际责任 |
 |---|---|
@@ -22,7 +22,7 @@
 
 应用入口注入平台实现，UI 依赖核心模型和控制器边界，具体平台能力实现核心契约。核心不依赖 Flutter、SQLite 或原生网络库。平台枚举不能授予管理员权限。客户端之间不互相依赖。
 
-根目录 Pub workspace 统一解析四个应用与三个共享包，仅保留根 pubspec.lock。原生依赖使用 Swift Package Manager 的 Package.resolved；TLS 证书采用固定 swift-certificates 1.21.0。项目 SDK、缓存和构建位于忽略目录 .tools 与各平台 build，不提交运行资料或密钥。
+根目录 Pub workspace 统一解析四个应用与四个共享包（`zclip_core`、`zclip_platform`、`zclip_ui`、`zclip_desktop`），仅保留根 pubspec.lock。原生依赖使用 Swift Package Manager 的 Package.resolved；TLS 证书采用固定 swift-certificates 1.21.0。项目 SDK、缓存和构建位于忽略目录 .tools 与各平台 build，不提交运行资料或密钥。
 
 ## 核心入口
 
@@ -61,7 +61,7 @@ toolchain.sh 选择项目 SDK、隔离缓存和完整 Xcode 的 DEVELOPER_DIR，
 
 ## 后续能力边界
 
-Windows、Android、iOS 的平台能力、移动分享和 iOS 扩展尚未接入。Go 的健康检查只表示服务可响应，认证、信令、P2P、中转、密文队列和服务存储仍为预留目录，没有业务表或虚构成功实现。
+Android、iOS 的平台能力、移动分享和 iOS 扩展尚未接入；Windows 已接入本机与局域网原生能力，但仍待真机人工交互、Win10/ARM64 及真实跨端验收。Go 的健康检查只表示服务可响应，认证、信令、P2P、中转、密文队列和服务存储仍为预留目录，没有业务表或虚构成功实现。
 
 后续所有内容路径均须保持应用层端到端加密。通道迁移保留事件身份和补发属性，服务器确认不能代替目标签名保存回执。当前 macOS 仅使用局域网，真实双机和多显示器验收尚需对应硬件；模拟测试不能替代这些验收。
 
