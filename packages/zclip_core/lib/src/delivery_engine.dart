@@ -108,9 +108,13 @@ extension DeliveryOperations on SyncEngine {
   /// 每个目标同时只发送一项，确认丢失时保持事件身份重传。
   Future<void> _pump() async {
     if (!enabled || _group == null) return;
+    // 无活跃已授权会话时直接跳过，避免空闲状态周期性跨通道查询时钟。
+    final authorized = _sessions.values
+        .where((s) => s['authorized'] == true)
+        .toList();
+    if (authorized.isEmpty) return;
     final tick = (await platform.clipboardClock())['tick'] as int;
-    for (final session
-        in _sessions.values.where((s) => s['authorized'] == true).toList()) {
+    for (final session in authorized) {
       if (session['offsetLow'] == null ||
           tick - (session['probeAt'] as int? ?? 0) > 30000) {
         if (session['probeTick'] == null ||
@@ -396,47 +400,65 @@ extension DeliveryOperations on SyncEngine {
         }),
       );
     }
-    var size = 0;
-    var count = 0;
+    // 先做单趟轻量扫描，历史未过期且未超限时跳过整表拷贝与排序。
+    final historyCutoff =
+        current - Duration(days: policy.historyDays).inMilliseconds;
+    var historyNeedsTrim = _history.length > policy.historyCount;
+    if (!historyNeedsTrim) {
+      var totalBytes = 0;
+      for (final record in _history) {
+        totalBytes += record['bytes'] as int;
+        if ((record['created'] as int) < historyCutoff ||
+            totalBytes > policy.historyBytes) {
+          historyNeedsTrim = true;
+          break;
+        }
+      }
+    }
     final removed = <String>{};
-    final sorted = _history.toList()
-      ..sort((a, b) => (b['created'] as int).compareTo(a['created'] as int));
-    for (final record in sorted) {
-      size += record['bytes'] as int;
-      count++;
-      if ((record['created'] as int) <
-              current - Duration(days: policy.historyDays).inMilliseconds ||
-          count > policy.historyCount ||
-          size > policy.historyBytes) {
-        removed.add(record['id'] as String);
-        mutations.add(StoreMutation('history', record['id'] as String, null));
+    if (historyNeedsTrim) {
+      var size = 0;
+      var count = 0;
+      final sorted = _history.toList()
+        ..sort((a, b) => (b['created'] as int).compareTo(a['created'] as int));
+      for (final record in sorted) {
+        size += record['bytes'] as int;
+        count++;
+        if ((record['created'] as int) < historyCutoff ||
+            count > policy.historyCount ||
+            size > policy.historyBytes) {
+          removed.add(record['id'] as String);
+          mutations.add(StoreMutation('history', record['id'] as String, null));
+        }
       }
     }
-    final retainedHistory = _history
-        .where((r) => !removed.contains(r['id']))
-        .map((r) => r['id'])
-        .toSet();
-    final retainedEnvelopes = _tasks
-        .where((t) => t['status'] == 'pending' && !expired.contains(t))
-        .map((t) => t['eventId'])
-        .toSet();
-    // 启动时恢复引用摘要，周期清理不再反复扫描解密数据库。
     final removedEnvelopes = <String>{};
-    for (final id in _envelopeIds) {
-      if (!retainedEnvelopes.contains(id)) {
-        mutations.add(StoreMutation('envelopes', id, null));
-        removedEnvelopes.add(id);
+    if (_envelopeIds.isNotEmpty) {
+      final retainedEnvelopes = _tasks
+          .where((t) => t['status'] == 'pending' && !expired.contains(t))
+          .map((t) => t['eventId'])
+          .toSet();
+      // 启动时恢复引用摘要，周期清理不再反复扫描解密数据库。
+      for (final id in _envelopeIds) {
+        if (!retainedEnvelopes.contains(id)) {
+          mutations.add(StoreMutation('envelopes', id, null));
+          removedEnvelopes.add(id);
+        }
       }
     }
-    final obsoleteTasks = _tasks
-        .where(
-          (t) =>
-              !retainedHistory.contains(t['eventId']) &&
-              (t['status'] != 'pending' || expired.contains(t)),
-        )
-        .toList();
-    for (final task in obsoleteTasks) {
-      mutations.add(StoreMutation('tasks', task['id'] as String, null));
+    final obsoleteTasks = <JsonMap>[];
+    if (_tasks.isNotEmpty) {
+      final retainedHistory = _history
+          .where((r) => !removed.contains(r['id']))
+          .map((r) => r['id'])
+          .toSet();
+      for (final task in _tasks) {
+        if (!retainedHistory.contains(task['eventId']) &&
+            (task['status'] != 'pending' || expired.contains(task))) {
+          obsoleteTasks.add(task);
+          mutations.add(StoreMutation('tasks', task['id'] as String, null));
+        }
+      }
     }
     final removedReceipts = <String>{};
     for (final receipt in _receiptExpiries.entries) {
@@ -445,7 +467,8 @@ extension DeliveryOperations on SyncEngine {
         removedReceipts.add(receipt.key);
       }
     }
-    if (mutations.isNotEmpty) await store.commit(mutations);
+    if (mutations.isEmpty) return;
+    await store.commit(mutations);
     _envelopeIds.removeAll(removedEnvelopes);
     _receiptExpiries.removeWhere((key, _) => removedReceipts.contains(key));
     for (final task in expired) {

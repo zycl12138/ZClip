@@ -31,6 +31,9 @@ class FakeStore implements LocalStore {
   /// 下一次提交模拟磁盘失败。
   bool failNext = false;
 
+  /// 已提交事务次数，供空闲巡检断言使用。
+  int commitCalls = 0;
+
   /// 读取独立对象副本。
   @override
   Future<JsonMap?> get(String collection, String id) async {
@@ -83,6 +86,7 @@ class FakeStore implements LocalStore {
       failNext = false;
       throw const ZClipException('storage', '模拟存储失败');
     }
+    commitCalls++;
     for (final change in mutations) {
       final key = '${change.collection}|${change.id}';
       if (change.value == null) {
@@ -259,13 +263,19 @@ class FakePlatform implements PlatformAdapter {
     return true;
   }
 
+  /// 读取单调时钟的次数，供空闲巡检断言使用。
+  int clockCalls = 0;
+
   /// 返回虚拟单调时间，不读取系统资源。
   @override
-  Future<JsonMap> clipboardClock() async => {
-    'tick': clock.tick,
-    'changeCount': changeCount,
-    'lastLocalTick': lastLocalTick,
-  };
+  Future<JsonMap> clipboardClock() async {
+    clockCalls++;
+    return {
+      'tick': clock.tick,
+      'changeCount': changeCount,
+      'lastLocalTick': lastLocalTick,
+    };
+  }
 }
 
 /// 完全内存的双向传输，不创建端口或访问网络。
@@ -376,7 +386,12 @@ class FakeTransport implements Transport {
 /// 一台不使用任何真实系统资源的测试设备。
 class TestNode {
   /// 装配手写测试替身。
-  TestNode(String id, FakeClock clock, Map<String, FakeTransport> network) {
+  TestNode(
+    String id,
+    FakeClock clock,
+    Map<String, FakeTransport> network, {
+    this.maintenanceInterval = const Duration(seconds: 5),
+  }) {
     store = FakeStore(clock);
     platform = FakePlatform(clock);
     transport = FakeTransport(id, clock, network);
@@ -386,8 +401,12 @@ class TestNode {
       transport: transport,
       platform: platform,
       now: clock.now,
+      maintenanceInterval: maintenanceInterval,
     );
   }
+
+  /// 巡检周期，默认与生产一致，可按用例缩短验证定时器行为。
+  final Duration maintenanceInterval;
 
   /// 使用同一内存持久资料模拟重启，不查询数据库。
   Future<void> restart() async {
@@ -399,6 +418,7 @@ class TestNode {
       transport: transport,
       platform: platform,
       now: previous.now,
+      maintenanceInterval: maintenanceInterval,
     );
     await engine.initialize();
     await settle();

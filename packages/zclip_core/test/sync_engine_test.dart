@@ -575,4 +575,38 @@ void main() {
     expect(b.engine.history, hasLength(1));
     expect(a.engine.members, hasLength(1));
   });
+
+  test('未配置名称时使用跨平台中性默认名', () {
+    expect(a.engine.identity['name'], '本机设备');
+  });
+
+  test('无活跃连接时空闲周期巡检不跨通道读取时钟且不写库', () async {
+    final idleNode = TestNode(
+      'idle',
+      clock,
+      <String, FakeTransport>{},
+      maintenanceInterval: const Duration(milliseconds: 10),
+    );
+    addTearDown(idleNode.engine.close);
+    await idleNode.engine.initialize();
+    await idleNode.engine.createGroup('空闲节点');
+    idleNode.platform.externalCopy('有效历史内容');
+    await settle(() => idleNode.engine.history.length == 1);
+    final clockBefore = idleNode.platform.clockCalls;
+    final commitsBefore = idleNode.store.commitCalls;
+    await Future<void>.delayed(const Duration(milliseconds: 55));
+    expect(idleNode.platform.clockCalls, clockBefore);
+    expect(idleNode.store.commitCalls, commitsBefore);
+  });
+
+  test('畸形消息触发安全阻断时保留受控安全提示', () async {
+    await pair(a, b);
+    await b.transport.send('a-b', {'type': 'content', 'delivery': 'malformed'});
+    await settle(
+      () => a.engine.connections.any(
+        (s) => s['peerId'] == 'b' && s['error'] != null,
+      ),
+    );
+    expect(a.engine.notice, '连接校验失败，已阻断对应设备');
+  });
 }

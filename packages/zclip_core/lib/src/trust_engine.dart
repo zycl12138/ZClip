@@ -365,6 +365,10 @@ extension TrustOperations on SyncEngine {
           _notice = '连接校验失败，已阻断对应设备';
         }
         await transport.disconnect(id);
+        if (securityFailure && error is! ZClipException) {
+          // 畸形消息触发的类型或格式异常转为受控安全错误，防止外层覆盖阻断提示。
+          throw const ZClipException('security', '连接校验失败，已阻断对应设备');
+        }
         rethrow;
       }
     } else if (type == 'error') {

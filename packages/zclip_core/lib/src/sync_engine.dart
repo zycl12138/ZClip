@@ -9,13 +9,14 @@ part 'delivery_engine.dart';
 
 /// 单一业务核心，串行处理外部事件并可靠保存进度。
 class SyncEngine {
-  /// 注入可替换的平台能力和时间，供实际应用与纯内存单元测试使用。
+  /// 注入可替换的平台能力、时间和巡检间隔，供实际应用与纯内存单元测试使用。
   SyncEngine({
     required this.store,
     required this.crypto,
     required this.transport,
     required this.platform,
     DateTime Function()? now,
+    this.maintenanceInterval = const Duration(seconds: 5),
   }) : now = now ?? DateTime.now;
 
   /// 受保护的事务存储。
@@ -32,6 +33,9 @@ class SyncEngine {
 
   /// 可替换的墙上时钟，仅用于保留期限。
   final DateTime Function() now;
+
+  /// 后台清理与补发巡检周期，默认 5 秒。
+  final Duration maintenanceInterval;
   final _updates = StreamController<void>.broadcast(sync: true);
   final _sessions = <String, JsonMap>{};
   final _history = <JsonMap>[];
@@ -73,7 +77,7 @@ class SyncEngine {
   String get notice => _notice;
 
   /// 本机公开身份与名称。
-  JsonMap get identity => {..._identity, 'name': _settings['name'] ?? '我的 Mac'};
+  JsonMap get identity => {..._identity, 'name': _settings['name'] ?? '本机设备'};
 
   /// 当前组的已验证签名资料。
   JsonMap? get group => _group;
@@ -216,7 +220,7 @@ class SyncEngine {
     );
     await _cleanup();
     _timer = Timer.periodic(
-      const Duration(seconds: 5),
+      maintenanceInterval,
       (_) => _enqueue(() async {
         if (_pairUntil > 0 && !pairingEnabled) {
           _pairUntil = 0;
