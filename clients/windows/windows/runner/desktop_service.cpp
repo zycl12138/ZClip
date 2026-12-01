@@ -7,10 +7,12 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cwchar>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <string>
 #include <utility>
@@ -45,6 +47,8 @@ constexpr UINT_PTR kTrackTimer = 0x9101;
 constexpr UINT_PTR kAnimationTimer = 0x9102;
 constexpr UINT_PTR kFeedbackTimer = 0x9103;
 constexpr UINT_PTR kReleaseTimer = 0x9104;
+constexpr UINT_PTR kFloatingViewSubclass = 0x5A01;
+constexpr UINT_PTR kMaximizeButtonSubclass = 0x5A02;
 constexpr int kQuickAction = 3001;
 constexpr int kMinimizeAction = 3002;
 constexpr int kMaximizeAction = 3003;
@@ -68,6 +72,9 @@ constexpr int kFloatingMaximumWidth = 560;
 constexpr int kFloatingMaximumHeight = 760;
 constexpr int kResizeBorder = 6;
 constexpr int kCornerRadius = 16;
+constexpr int kMainBarHeight = 48;
+constexpr int kFloatingBarHeight = 44;
+constexpr COLORREF kBarBackgroundKey = RGB(1, 2, 3);
 
 /// 高对比度或系统关闭透明效果。
 bool SystemReducesTransparency() {
@@ -151,37 +158,38 @@ double ToDip(HWND window, int value) {
   return static_cast<double>(value) * 96.0 / static_cast<double>(DpiOf(window));
 }
 
-/// 获取显示器工作区物理像素。
-RECT WorkArea(HWND window) {
+/// 获取窗口所在显示器的物理边界和工作区。
+MONITORINFO MonitorBounds(HWND window) {
   MONITORINFO info{sizeof(info)};
-  if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info)) {
-    return info.rcWork;
+  if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info)) {
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &info.rcWork, 0);
   }
-  RECT fallback{};
-  SystemParametersInfoW(SPI_GETWORKAREA, 0, &fallback, 0);
-  return fallback;
+  return info;
 }
 
-/// 将物理矩形转为 DIP 矩形。
-Rect ToDipRect(HWND window, const RECT& value) {
-  return Rect{ToDip(window, value.left), ToDip(window, value.top),
-              ToDip(window, value.right - value.left),
-              ToDip(window, value.bottom - value.top)};
+/// 以显示器左上角为原点，将同一显示器上的物理矩形转为 DIP。
+Rect ToDipRect(HWND window, const RECT& value, const RECT& monitor) {
+  const double scale = 96.0 / DpiOf(window);
+  return Rect{(value.left - monitor.left) * scale,
+              (value.top - monitor.top) * scale,
+              (value.right - value.left) * scale,
+              (value.bottom - value.top) * scale};
 }
 
-/// 将 DIP 矩形转为物理矩形。
+/// 将显示器局部 DIP 矩形转回桌面物理坐标，最后再舍入至像素。
 RECT ToPhysical(HWND window, const Rect& value) {
-  RECT result{};
-  result.left = Dip(window, static_cast<int>(std::lround(value.x)));
-  result.top = Dip(window, static_cast<int>(std::lround(value.y)));
-  result.right = Dip(window, static_cast<int>(std::lround(value.right())));
-  result.bottom = Dip(window, static_cast<int>(std::lround(value.bottom())));
-  return result;
+  const RECT monitor = MonitorBounds(window).rcMonitor;
+  const double scale = DpiOf(window) / 96.0;
+  return RECT{monitor.left + std::lround(value.left() * scale),
+              monitor.top + std::lround(value.top() * scale),
+              monitor.left + std::lround(value.right() * scale),
+              monitor.top + std::lround(value.bottom() * scale)};
 }
 
-/// 工作区 DIP。
+/// 返回与窗口坐标采用同一原点的工作区 DIP。
 Rect WorkAreaDip(HWND window) {
-  return ToDipRect(window, WorkArea(window));
+  const auto monitor = MonitorBounds(window);
+  return ToDipRect(window, monitor.rcWork, monitor.rcMonitor);
 }
 
 /// 应用强制 16 DIP 圆角；最大化时遵守系统边界。
@@ -192,12 +200,16 @@ void ApplyRoundedRegion(HWND window) {
     return;
   }
   RECT client{};
-  GetWindowRect(window, &client);
+  if (!GetWindowRect(window, &client)) return;
   const int width = client.right - client.left;
   const int height = client.bottom - client.top;
-  const int diameter = Dip(window, kCornerRadius) * 2;
+  if (width <= 0 || height <= 0) return;
+  const int diameter = std::min({Dip(window, kCornerRadius) * 2, width, height});
   HRGN region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
-  if (region != nullptr) SetWindowRgn(window, region, TRUE);
+  // 只有调用成功后，区域所有权才转移给系统。
+  if (region != nullptr && SetWindowRgn(window, region, TRUE) == 0) {
+    DeleteObject(region);
+  }
 }
 
 /// 应用贴边水滴外壳区域；只裁剪外轮廓，不改变正文和按钮布局。
@@ -225,7 +237,9 @@ void ApplyShellRegion(HWND window, Edge edge, double amount) {
   }
   HRGN region = CreatePolygonRgn(points.data(), static_cast<int>(points.size()),
                                  WINDING);
-  if (region != nullptr) SetWindowRgn(window, region, TRUE);
+  if (region != nullptr && SetWindowRgn(window, region, TRUE) == 0) {
+    DeleteObject(region);
+  }
 }
 
 /// 设置公开 DWM 系统材质；不支持时返回 false。
@@ -253,13 +267,13 @@ void SetWindowCorner(HWND window) {
   DwmSetWindowAttribute(window, 33, &corner, sizeof(corner));
 }
 
-/// 创建 Segoe UI 字体。
-HFONT CreateUiFont(HWND window, int dip_size, bool bold) {
+/// 创建适用于色键分层窗口的 Segoe UI 字体，避免字边混入色键颜色。
+HFONT CreateUiFont(HWND window, int dip_size) {
   LOGFONTW font{};
   font.lfHeight = -MulDiv(dip_size, static_cast<int>(DpiOf(window)), 72);
-  font.lfWeight = bold ? FW_SEMIBOLD : FW_NORMAL;
+  font.lfWeight = FW_NORMAL;
   font.lfCharSet = DEFAULT_CHARSET;
-  font.lfQuality = CLEARTYPE_QUALITY;
+  font.lfQuality = NONANTIALIASED_QUALITY;
   wcscpy_s(font.lfFaceName, L"Segoe UI");
   return CreateFontIndirectW(&font);
 }
@@ -323,11 +337,16 @@ class BackdropLayer {
 
   /// 更新主题遮罩颜色与背景 alpha。
   void Apply(COLORREF color, int alpha) {
-    color_ = color;
-    alpha_ = std::max(0, std::min(255, alpha));
-    if (hwnd_ != nullptr) {
-      SetLayeredWindowAttributes(hwnd_, 0, static_cast<BYTE>(alpha_), LWA_ALPHA);
-      InvalidateRect(hwnd_, nullptr, TRUE);
+    alpha = std::clamp(alpha, 0, 255);
+    if (alpha != alpha_) {
+      alpha_ = alpha;
+      if (hwnd_ != nullptr) {
+        SetLayeredWindowAttributes(hwnd_, 0, static_cast<BYTE>(alpha_), LWA_ALPHA);
+      }
+    }
+    if (color != color_) {
+      color_ = color;
+      if (hwnd_ != nullptr) InvalidateRect(hwnd_, nullptr, FALSE);
     }
   }
 
@@ -408,17 +427,15 @@ class ChromeBar {
 
   /// 创建子窗口与按钮。
   bool Create(HINSTANCE instance) {
-    // 完整玻璃客户区会使用像素 alpha；让 GDI 顶部栏独立合成为不透明层，保留文字和按钮。
-    hwnd_ = CreateWindowExW(WS_EX_LAYERED, kBarClass, L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0,
+    // 色键仅透出背景遮罩，文字和按钮以完整不透明度独立合成。
+    hwnd_ = CreateWindowExW(WS_EX_LAYERED, kBarClass, L"",
+                            WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, 0, 0,
                             parent_, nullptr, instance, this);
     if (hwnd_ == nullptr) return false;
-    if (!SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA)) {
+    if (!SetLayeredWindowAttributes(hwnd_, kBarBackgroundKey, 0, LWA_COLORKEY)) {
       DestroyWindow(hwnd_);
-      hwnd_ = nullptr;
       return false;
     }
-    font_ = CreateUiFont(hwnd_, 12, false);
-    font_dpi_ = DpiOf(hwnd_);
     if (floating_) {
       CreateButton(instance, kPinAction, L"固定");
       CreateButton(instance, kSettingsAction, L"设置");
@@ -428,6 +445,12 @@ class ChromeBar {
       CreateButton(instance, kMinimizeAction, L"—");
       CreateButton(instance, kMaximizeAction, L"□");
       CreateButton(instance, kCloseAction, L"✕");
+      const HWND maximize = FindButton(kMaximizeAction);
+      if (maximize == nullptr ||
+          !SetWindowSubclass(maximize, &MaximizeButtonProc,
+                             kMaximizeButtonSubclass, 0)) {
+        return false;
+      }
     }
     Layout();
     return true;
@@ -436,22 +459,23 @@ class ChromeBar {
   /// 返回栏窗口句柄。
   HWND hwnd() const { return hwnd_; }
 
-  /// 更新标题、主题和固定按钮文案。
-  void Apply(bool dark, const std::wstring& title, bool pinned) {
+  /// 更新主题材质、标题和固定按钮文案。
+  void Apply(bool dark, bool material_active, const std::wstring& title, bool pinned) {
+    const bool theme_changed = dark_ != dark || material_active_ != material_active;
+    const bool title_changed = title_ != title;
     dark_ = dark;
+    material_active_ = material_active;
     title_ = title;
-    pinned_ = pinned;
-    if (auto* pin = FindButton(kPinAction); pin != nullptr) {
-      SetWindowTextW(pin, pinned ? L"取消固定" : L"固定");
+    if (pinned_ != pinned) {
+      pinned_ = pinned;
+      if (HWND pin = FindButton(kPinAction); pin != nullptr) {
+        SetWindowTextW(pin, pinned ? L"取消固定" : L"固定");
+      }
     }
-    if (font_ != nullptr) DeleteObject(font_);
-    font_ = CreateUiFont(hwnd_, 12, false);
-    font_dpi_ = DpiOf(hwnd_);
-    for (HWND button : buttons_) {
-      SendMessageW(button, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+    if (theme_changed || title_changed) InvalidateRect(hwnd_, nullptr, FALSE);
+    if (theme_changed) {
+      for (HWND button : buttons_) InvalidateRect(button, nullptr, FALSE);
     }
-    InvalidateRect(hwnd_, nullptr, TRUE);
-    for (HWND button : buttons_) InvalidateRect(button, nullptr, TRUE);
   }
 
   /// 更新最大化按钮的恢复/最大化图形。
@@ -465,26 +489,25 @@ class ChromeBar {
   /// 设置栏高度和按钮位置。
   void Layout() {
     if (hwnd_ == nullptr) return;
-    if (font_dpi_ != DpiOf(hwnd_)) {
-      if (font_ != nullptr) DeleteObject(font_);
-      font_ = CreateUiFont(hwnd_, 12, false);
-      font_dpi_ = DpiOf(hwnd_);
+    const UINT dpi = DpiOf(parent_);
+    if (font_dpi_ != dpi) {
+      HFONT previous = font_;
+      font_ = CreateUiFont(parent_, 12);
+      font_dpi_ = dpi;
       for (HWND button : buttons_) {
         SendMessageW(button, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
       }
+      if (previous != nullptr) DeleteObject(previous);
     }
     RECT client{};
     GetClientRect(parent_, &client);
-    const int height = Dip(parent_, floating_ ? 44 : 48);
+    const int height = Dip(parent_, floating_ ? kFloatingBarHeight : kMainBarHeight);
     const int border = IsZoomed(parent_) ? 0 : Dip(parent_, kResizeBorder);
-    SetWindowPos(hwnd_, nullptr, border, border,
-                 std::max(0, static_cast<int>(client.right) - border * 2), height,
+    SetWindowPos(hwnd_, nullptr, 0, 0, client.right, height,
                  SWP_NOZORDER | SWP_NOACTIVATE);
-    RECT bar_client{};
-    GetClientRect(hwnd_, &bar_client);
-    int right = bar_client.right - Dip(parent_, 6);
-    const int button_height = height - Dip(parent_, 8);
-    const int y = (height - button_height) / 2;
+    int right = client.right - Dip(parent_, 6);
+    const int y = std::max(border, Dip(parent_, 4));
+    const int button_height = height - y - Dip(parent_, 4);
     if (floating_) {
       PositionButton(kFloatingCloseAction, right, y, Dip(parent_, 48), button_height);
       right -= Dip(parent_, 48);
@@ -499,6 +522,29 @@ class ChromeBar {
       PositionButton(kMinimizeAction, right, y, Dip(parent_, 44), button_height);
       right -= Dip(parent_, 52);
       PositionButton(kQuickAction, right, y, Dip(parent_, 88), button_height);
+    }
+  }
+
+  /// 用实际屏幕矩形识别标题区和按钮，供顶层窗口统一处理命中。
+  LRESULT HitTest(POINT point) const {
+    RECT rect{};
+    if (!IsWindowVisible(hwnd_) || !GetWindowRect(hwnd_, &rect) ||
+        !PtInRect(&rect, point)) {
+      return HTCLIENT;
+    }
+    for (size_t index = 0; index < buttons_.size(); ++index) {
+      if (GetWindowRect(buttons_[index], &rect) && PtInRect(&rect, point)) {
+        return button_ids_[index] == kMaximizeAction ? HTMAXBUTTON : HTCLIENT;
+      }
+    }
+    return HTCAPTION;
+  }
+
+  /// 把非客户区按下交给真实按钮，由原生按钮处理捕获和释放。
+  void PressMaximizeButton(POINT point) {
+    const HWND button = FindButton(kMaximizeAction);
+    if (button != nullptr && ScreenToClient(button, &point)) {
+      SendMessageW(button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(point.x, point.y));
     }
   }
 
@@ -523,6 +569,17 @@ class ChromeBar {
   }
 
  private:
+  /// 让顶层窗口接收最大化按钮的鼠标命中，保留按钮本身的键盘操作。
+  static LRESULT CALLBACK MaximizeButtonProc(HWND window, UINT message,
+                                            WPARAM wparam, LPARAM lparam,
+                                            UINT_PTR subclass_id, DWORD_PTR) {
+    if (message == WM_NCHITTEST) return HTTRANSPARENT;
+    if (message == WM_NCDESTROY) {
+      RemoveWindowSubclass(window, &MaximizeButtonProc, subclass_id);
+    }
+    return DefSubclassProc(window, message, wparam, lparam);
+  }
+
   /// 创建 owner-draw 按钮。
   void CreateButton(HINSTANCE instance, int id, const wchar_t* text) {
     HWND button = CreateWindowExW(
@@ -557,6 +614,8 @@ class ChromeBar {
   /// 处理栏窗口消息。
   LRESULT Handle(UINT message, WPARAM wparam, LPARAM lparam) {
     switch (message) {
+      case WM_NCHITTEST:
+        return HTTRANSPARENT;  // 空白栏和最大化按钮交给顶层命中判断。
       case WM_ERASEBKGND:
         return 1;
       case WM_PAINT: {
@@ -564,8 +623,9 @@ class ChromeBar {
         HDC dc = BeginPaint(hwnd_, &paint);
         RECT client{};
         GetClientRect(hwnd_, &client);
-        HBRUSH background =
-            CreateSolidBrush(dark_ ? RGB(22, 22, 23) : RGB(245, 245, 247));
+        HBRUSH background = CreateSolidBrush(
+            material_active_ ? kBarBackgroundKey
+                             : (dark_ ? RGB(22, 22, 23) : RGB(245, 245, 247)));
         FillRect(dc, &client, background);
         DeleteObject(background);
         RECT title = client;
@@ -575,29 +635,6 @@ class ChromeBar {
                   dark_ ? RGB(245, 245, 247) : RGB(29, 29, 31), font_,
                   DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
         EndPaint(hwnd_, &paint);
-        return 0;
-      }
-      case WM_LBUTTONDOWN: {
-        // 空白和品牌区拖动整个窗口。
-        POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-        HWND child = ChildWindowFromPointEx(hwnd_, point,
-                                            CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
-        if (child == hwnd_ || child == nullptr) {
-          ReleaseCapture();
-          SendMessageW(parent_, WM_NCLBUTTONDOWN, HTCAPTION, 0);
-        }
-        return 0;
-      }
-      case WM_LBUTTONDBLCLK:
-        if (!floating_) {
-          const bool maximized = IsZoomed(parent_) != 0;
-          ShowWindow(parent_, maximized ? SW_RESTORE : SW_MAXIMIZE);
-        }
-        return 0;
-      case WM_RBUTTONUP: {
-        POINT point{};
-        GetCursorPos(&point);
-        ShowSystemMenu(parent_, point.x, point.y);
         return 0;
       }
       case WM_COMMAND:
@@ -644,7 +681,9 @@ class ChromeBar {
     const bool focused = (item.itemState & ODS_FOCUS) != 0;
     const COLORREF background =
         selected ? (dark_ ? RGB(48, 48, 50) : RGB(234, 234, 237))
-                 : (dark_ ? RGB(22, 22, 23) : RGB(245, 245, 247));
+                 : (material_active_
+                        ? kBarBackgroundKey
+                        : (dark_ ? RGB(22, 22, 23) : RGB(245, 245, 247)));
     HBRUSH brush = CreateSolidBrush(background);
     FillRect(item.hDC, &area, brush);
     DeleteObject(brush);
@@ -664,6 +703,7 @@ class ChromeBar {
   HWND hwnd_ = nullptr;
   bool floating_ = false;
   bool dark_ = false;
+  bool material_active_ = false;
   bool pinned_ = false;
   std::wstring title_ = L"ZClip";
   HFONT font_ = nullptr;
@@ -679,6 +719,7 @@ struct DesktopService::Impl {
   Impl(HINSTANCE instance, Callbacks callbacks)
       : instance(instance), callbacks(std::move(callbacks)) {}
 
+  /// 释放仍由桌面服务持有的原生资源。
   ~Impl() { Shutdown(); }
 
   /// 创建窗口类和两个原生窗口。
@@ -724,9 +765,18 @@ struct DesktopService::Impl {
       return false;
     }
     supports_backdrop = SupportsSystemBackdrop();
+    reduce_transparency = SystemReducesTransparency();
+    frosted = !reduce_transparency;
+    dark = SystemUsesDarkTheme();
     CreateMainWindow();
+    if (main == nullptr) return false;
     CreateFloatingWindow();
-    if (main == nullptr || floating == nullptr) return false;
+    if (floating == nullptr) return false;
+    material_active = supports_backdrop && frosted;
+    translucency.SetSaved(saved_main_translucency, saved_floating_translucency,
+                          material_active);
+    ApplyBackdropTheme();
+    RefreshBars();
     AddTrayIcon();
     return true;
   }
@@ -758,19 +808,20 @@ struct DesktopService::Impl {
     main_bar = std::make_unique<ChromeBar>(main, false);
     if (!main_bar->Create(instance)) {
       main_bar.reset();
+      main_backdrop.reset();
       DestroyWindow(main);
       main = nullptr;
       return;
     }
     ApplyRoundedRegion(main);
     SetWindowCorner(main);
-    if (supports_backdrop) supports_backdrop = SetBackdrop(main, 2, dark);
-    if (!supports_backdrop) SetBackdrop(main, 0, dark);
+    if (supports_backdrop && frosted) supports_backdrop = SetBackdrop(main, 2, dark);
+    if (!supports_backdrop || !frosted) SetBackdrop(main, 0, dark);
   }
 
   /// 建立浮窗；初始尺寸按工作区限制。
   void CreateFloatingWindow() {
-    const UINT dpi = GetDpiForWindow(main == nullptr ? GetDesktopWindow() : main);
+    const UINT dpi = DpiOf(main);
     const int width = MulDiv(kFloatingWidth, dpi, 96);
     const int height = MulDiv(kFloatingHeight, dpi, 96);
     RECT work{};
@@ -792,15 +843,19 @@ struct DesktopService::Impl {
     floating_bar = std::make_unique<ChromeBar>(floating, true);
     if (!floating_bar->Create(instance)) {
       floating_bar.reset();
+      floating_backdrop.reset();
       DestroyWindow(floating);
       floating = nullptr;
       return;
     }
     ApplyRoundedRegion(floating);
     SetWindowCorner(floating);
-    SetBackdrop(floating, supports_backdrop ? 3 : 0, dark);
-    expanded_frame = ToDipRect(floating, RECT{x, y, x + width, y + height});
-    floating_bar->Apply(dark, L"ZClip  /  快捷列表", false);
+    if (supports_backdrop && frosted && !SetBackdrop(floating, 3, dark)) {
+      supports_backdrop = false;
+      SetBackdrop(main, 0, dark);
+    }
+    if (!supports_backdrop || !frosted) SetBackdrop(floating, 0, dark);
+    expanded_frame = FrameDip(floating);
   }
 
   /// 添加托盘图标。
@@ -813,7 +868,7 @@ struct DesktopService::Impl {
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = kTrayMessage;
     data.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APP_ICON));
-    wcscpy_s(data.szTip, device_name.c_str());
+    wcsncpy_s(data.szTip, std::size(data.szTip), device_name.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_ADD, &data);
     tray_added = true;
     taskbar_created =
@@ -835,10 +890,10 @@ struct DesktopService::Impl {
   void RefreshBars() {
     const std::wstring title = L"ZClip  /  " + device_name;
     if (main_bar && main_bar->hwnd() != nullptr) {
-      main_bar->Apply(dark, title, pinned);
+      main_bar->Apply(dark, material_active, title, pinned);
     }
     if (floating_bar && floating_bar->hwnd() != nullptr) {
-      floating_bar->Apply(dark, L"ZClip  /  快捷列表", pinned);
+      floating_bar->Apply(dark, material_active, L"ZClip  /  快捷列表", pinned);
     }
   }
 
@@ -859,7 +914,7 @@ struct DesktopService::Impl {
         main_bar->SetMaximized(maximized);
         main_bar->Layout();
       }
-      const int top = Dip(window, 48) + (maximized ? 0 : Dip(window, kResizeBorder));
+      const int top = Dip(window, kMainBarHeight);
       const int border = maximized ? 0 : Dip(window, kResizeBorder);
       if (main_view != nullptr) {
         SetWindowPos(main_view, nullptr, border, top, std::max(0, width - border * 2),
@@ -871,6 +926,7 @@ struct DesktopService::Impl {
         if (floating_view) ShowWindow(floating_view, SW_HIDE);
         if (floating_bar && floating_bar->hwnd()) ShowWindow(floating_bar->hwnd(), SW_HIDE);
         if (floating_backdrop) floating_backdrop->Show(false);
+        ApplyRoundedRegion(window);
         return;
       }
       if (floating_backdrop) {
@@ -882,7 +938,7 @@ struct DesktopService::Impl {
         if (floating_bar->hwnd()) ShowWindow(floating_bar->hwnd(), SW_SHOW);
       }
       const bool maximized = IsZoomed(window) != 0;
-      const int top = Dip(window, 44) + (maximized ? 0 : Dip(window, kResizeBorder));
+      const int top = Dip(window, kFloatingBarHeight);
       const int border = maximized ? 0 : Dip(window, kResizeBorder);
       if (floating_view != nullptr) {
         SetWindowPos(floating_view, nullptr, border, top,
@@ -902,7 +958,7 @@ struct DesktopService::Impl {
   Rect FrameDip(HWND window) const {
     RECT frame{};
     GetWindowRect(window, &frame);
-    return ToDipRect(window, frame);
+    return ToDipRect(window, frame, MonitorBounds(window).rcMonitor);
   }
 
   /// 当前浮窗工作区 DIP。
@@ -928,7 +984,7 @@ struct DesktopService::Impl {
 
   /// 显示主窗口并恢复最小化。
   void ShowMainWindow() {
-    if (main == nullptr) return;
+    if (main == nullptr || !alive->load()) return;
     if (IsIconic(main)) ShowWindow(main, SW_RESTORE);
     ShowWindow(main, SW_SHOW);
     SetForegroundWindow(main);
@@ -970,7 +1026,6 @@ struct DesktopService::Impl {
     state_modal = false;
     composing = false;
     dragging = false;
-    pin_busy = false;
     if (collapsed) {
       collapsed = false;
       Layout(floating);
@@ -1013,12 +1068,18 @@ struct DesktopService::Impl {
     RECT physical = ToPhysical(floating, frame);
     adjusting = true;
     collapsed = true;
-    ShowWindow(floating_bar ? floating_bar->hwnd() : nullptr, SW_HIDE);
-    if (floating_view) ShowWindow(floating_view, SW_HIDE);
-    SetWindowPos(floating, HWND_TOPMOST, physical.left, physical.top,
-                 physical.right - physical.left, physical.bottom - physical.top,
-                 SWP_NOACTIVATE);
+    const BOOL moved = SetWindowPos(
+        floating, HWND_TOPMOST, physical.left, physical.top,
+        physical.right - physical.left, physical.bottom - physical.top,
+        SWP_NOACTIVATE);
     adjusting = false;
+    if (!moved) {
+      collapsed = false;
+      floating_state.Reset(false);
+      UpdateTracking();
+      return;
+    }
+    Layout(floating);
     floating_state.Reset(true);
     ReportVisibility();
     InvalidateRect(floating, nullptr, TRUE);
@@ -1044,12 +1105,12 @@ struct DesktopService::Impl {
 
   /// 拖动结束后按 24/36 DIP 规则吸附并自动固定。
   void FinishMove() {
-    if (floating == nullptr || collapsed) return;
+    if (floating == nullptr || collapsed || pin_busy) return;
     CancelAnimation();
     Rect frame = ClampFloating(FrameDip(floating));
     const Rect work = FloatingWork();
     Edge candidate = Edge::kNone;
-    if (auto_edge && (pinned || !pinned)) {
+    if (auto_edge) {
       candidate = zclip::native::geometry::DockingEdge(frame, work, edge);
     }
     if (candidate == Edge::kNone) {
@@ -1059,24 +1120,26 @@ struct DesktopService::Impl {
       return;
     }
     if (!pinned) {
-      if (pin_busy) return;
       pin_busy = true;
       if (callbacks.request) {
         callbacks.request(
             "settings", Json{{"floatingPinned", true}},
-            [this, candidate, frame](std::optional<std::string> error) {
-              pin_busy = false;
+            [this, alive = alive, candidate, frame](std::optional<std::string> error) {
+              if (!alive->load()) return;
               if (error.has_value()) {
-                MessageBoxW(floating, zclip::native::WideFromUtf8(*error).c_str(),
-                            L"无法固定浮窗", MB_OK | MB_ICONWARNING);
+                // 模态消息循环可能重入桌面消息，提示关闭后才结束固定操作。
+                PinFailed(*error);
+                if (!alive->load()) return;
+                pin_busy = false;
                 edge = Edge::kNone;
                 UpdateTracking();
                 return;
               }
+              pin_busy = false;
               pinned = true;
               RefreshBars();
               EnsureMouseHook();
-              Attach(candidate, frame, true);
+              if (IsWindowVisible(floating)) Attach(candidate, frame, true);
             });
       } else {
         pin_busy = false;
@@ -1115,12 +1178,12 @@ struct DesktopService::Impl {
 
   /// 减少动态效果时只让背景遮罩短淡入，不形变外壳或正文。
   void StartReducedMotionFade() {
-    if (floating == nullptr || !material_active) return;
+    if (floating == nullptr || !material_active ||
+        SetTimer(floating, kAnimationTimer, 16, nullptr) == 0) return;
     fade_animating = true;
     fade_start = zclip::native::MonotonicMillis();
-    backdrop_opacity = zclip::native::ShellFade(0);
-    ApplyBackdropTheme();
-    SetTimer(floating, kAnimationTimer, 16, nullptr);
+    floating_fade_opacity = zclip::native::ShellFade(0);
+    ApplyFloatingBackdropTheme();
   }
 
   /// 推进 140ms 贴齐、260ms 外壳回弹以及减少动态效果时的短淡入。
@@ -1160,13 +1223,9 @@ struct DesktopService::Impl {
     }
     if (fade_animating) {
       const std::int64_t elapsed = now - fade_start;
-      backdrop_opacity = zclip::native::ShellFade(elapsed);
-      ApplyBackdropTheme();
-      if (elapsed >= 120) {
-        fade_animating = false;
-        backdrop_opacity = 1.0;
-        ApplyBackdropTheme();
-      }
+      floating_fade_opacity = zclip::native::ShellFade(elapsed);
+      fade_animating = floating_fade_opacity < 1.0;
+      ApplyFloatingBackdropTheme();
     }
     if (!position_animating && !fade_animating) {
       KillTimer(floating, kAnimationTimer);
@@ -1181,10 +1240,10 @@ struct DesktopService::Impl {
     fade_animating = false;
     shell_edge = Edge::kNone;
     shell_amount = 0;
-    const bool faded = backdrop_opacity != 1.0;
-    backdrop_opacity = 1.0;
+    const bool faded = floating_fade_opacity != 1.0;
+    floating_fade_opacity = 1.0;
     if (floating != nullptr) ApplyRoundedRegion(floating);
-    if (faded) ApplyBackdropTheme();
+    if (faded) ApplyFloatingBackdropTheme();
     floating_state.Reset(collapsed);
     UpdateTracking();
   }
@@ -1210,17 +1269,14 @@ struct DesktopService::Impl {
   void TrackPointer() {
     if (floating == nullptr || !IsWindowVisible(floating)) return;
     POINT cursor{};
-    GetCursorPos(&cursor);
+    if (!GetCursorPos(&cursor)) return;
     RECT window{};
-    GetWindowRect(floating, &window);
-    const Rect frame = ToDipRect(floating, window);
-    const Rect region =
-        collapsed ? zclip::native::geometry::HoverRegion(frame, edge, 16) : frame;
-    const double x = ToDip(floating, cursor.x);
-    const double y = ToDip(floating, cursor.y);
-    const bool inside =
-        x >= region.left() && x <= region.right() && y >= region.top() &&
-        y <= region.bottom();
+    if (!GetWindowRect(floating, &window)) return;
+    if (collapsed) {
+      const Rect frame = ToDipRect(floating, window, MonitorBounds(floating).rcMonitor);
+      window = ToPhysical(floating, zclip::native::geometry::HoverRegion(frame, edge, 16));
+    }
+    const bool inside = PtInRect(&window, cursor) != FALSE;
     floating_state.Advance(zclip::native::MonotonicMillis(), inside,
                            pinned && auto_edge && edge != Edge::kNone,
                            state_modal || composing || pin_busy ||
@@ -1281,8 +1337,9 @@ struct DesktopService::Impl {
     const bool pin_changed = next_pinned != pinned;
     const bool edge_changed = next_auto_edge != auto_edge;
     const bool material_changed = next_frosted != frosted || next_dark != dark ||
-                                  next_motion != reduce_motion;
-    if (pin_changed || edge_changed || next_motion || material_changed) {
+                                  next_motion != reduce_motion ||
+                                  next_transparency != reduce_transparency;
+    if (pin_changed || edge_changed || material_changed) {
       CancelAnimation();
     }
     pinned = next_pinned;
@@ -1294,7 +1351,8 @@ struct DesktopService::Impl {
     if (!pinned || !auto_edge) {
       edge = Edge::kNone;
       ExpandFloating();
-    } else if (floating != nullptr && IsWindowVisible(floating) && !collapsed) {
+    } else if (floating != nullptr && IsWindowVisible(floating) && !collapsed &&
+               !dragging) {
       expanded_frame = ClampFloating(FrameDip(floating));
       SetFloatingFrame(expanded_frame);
     }
@@ -1332,19 +1390,25 @@ struct DesktopService::Impl {
   void ApplyBackdropTheme() {
     const COLORREF color = ThemeColor();
     if (main_backdrop != nullptr) {
-      int alpha =
-          translucency.BackgroundAlpha(translucency.EffectiveMain());
-      if (material_active) alpha = static_cast<int>(std::lround(alpha * backdrop_opacity));
-      main_backdrop->Apply(color, alpha);
+      main_backdrop->Apply(color,
+                           translucency.BackgroundAlpha(translucency.EffectiveMain()));
     }
-    if (floating_backdrop != nullptr) {
-      int alpha =
-          translucency.BackgroundAlpha(translucency.EffectiveFloating());
-      if (material_active) alpha = static_cast<int>(std::lround(alpha * backdrop_opacity));
-      floating_backdrop->Apply(color, alpha);
-    }
+    ApplyFloatingBackdropTheme();
     if (main != nullptr) InvalidateRect(main, nullptr, TRUE);
     if (floating != nullptr) InvalidateRect(floating, nullptr, TRUE);
+  }
+
+  /// 更新浮窗的主题遮罩，默认通透度用短暂的主题色过渡。
+  void ApplyFloatingBackdropTheme() {
+    if (floating_backdrop == nullptr) return;
+    int alpha = translucency.BackgroundAlpha(translucency.EffectiveFloating());
+    if (material_active && floating_fade_opacity < 1.0) {
+      // 通透度为 100 时目标 alpha 为零，暂时加一层浅遮罩后准确回到零。
+      alpha = alpha == 0
+                  ? static_cast<int>(std::lround(160 * (1.0 - floating_fade_opacity)))
+                  : static_cast<int>(std::lround(alpha * floating_fade_opacity));
+    }
+    floating_backdrop->Apply(ThemeColor(), alpha);
   }
 
   /// 应用一帧预览；会话结束后迟到的帧会被拒绝并返回错误。
@@ -1448,6 +1512,7 @@ struct DesktopService::Impl {
       return;
     }
     if (current_hotkey_id != 0 && !UnregisterHotKey(main, current_hotkey_id)) {
+      Rollback(ticket);
       FailShortcut("无法释放旧快捷键");
     }
     current_hotkey_id = found->second.id;
@@ -1558,9 +1623,17 @@ struct DesktopService::Impl {
       SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
     }
     if (self == nullptr) return DefWindowProcW(window, message, wparam, lparam);
+    if (message == WM_NCDESTROY) SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+    if (!self->alive->load()) return DefWindowProcW(window, message, wparam, lparam);
     try {
       if (self->callbacks.message) {
         self->callbacks.message(window, message, wparam, lparam);
+      }
+      if (self->callbacks.top_level_message) {
+        if (const auto result =
+                self->callbacks.top_level_message(window, message, wparam, lparam)) {
+          return *result;
+        }
       }
       return self->HandleMessage(window, message, wparam, lparam);
     } catch (...) {
@@ -1575,57 +1648,55 @@ struct DesktopService::Impl {
         if (wparam == TRUE) return 0;
         break;
       case WM_NCHITTEST: {
-        if (IsZoomed(window) || IsIconic(window)) break;
-        POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-        RECT frame{};
-        GetWindowRect(window, &frame);
-        const int border = Dip(window, kResizeBorder);
-        const bool left = point.x < frame.left + border;
-        const bool right = point.x >= frame.right - border;
-        const bool top = point.y < frame.top + border;
-        const bool bottom = point.y >= frame.bottom - border;
-        if (left && top) return HTTOPLEFT;
-        if (right && top) return HTTOPRIGHT;
-        if (left && bottom) return HTBOTTOMLEFT;
-        if (right && bottom) return HTBOTTOMRIGHT;
-        if (left) return HTLEFT;
-        if (right) return HTRIGHT;
-        if (top) return HTTOP;
-        if (bottom) return HTBOTTOM;
-        if (window == main && !IsZoomed(window)) {
-          RECT client{};
-          GetClientRect(window, &client);
-          const int top_dip = Dip(window, 48);
-          POINT client_point{point.x, point.y};
-          ScreenToClient(window, &client_point);
-          if (client_point.y < top_dip) {
-            const int max_right = client.right - Dip(window, 6) -
-                                  Dip(window, 44);
-            const int max_left = max_right - Dip(window, 44);
-            if (client_point.x >= max_left && client_point.x < max_right) {
-              return HTMAXBUTTON;
-            }
-            return HTCAPTION;
+        if (IsIconic(window)) break;
+        const POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+        if (window == floating && (collapsed || pin_busy)) return HTCLIENT;
+        if (!IsZoomed(window)) {
+          RECT frame{};
+          if (GetWindowRect(window, &frame)) {
+            const int border = Dip(window, kResizeBorder);
+            const bool left = point.x < frame.left + border;
+            const bool right = point.x >= frame.right - border;
+            const bool top = point.y < frame.top + border;
+            const bool bottom = point.y >= frame.bottom - border;
+            if (left && top) return HTTOPLEFT;
+            if (right && top) return HTTOPRIGHT;
+            if (left && bottom) return HTBOTTOMLEFT;
+            if (right && bottom) return HTBOTTOMRIGHT;
+            if (left) return HTLEFT;
+            if (right) return HTRIGHT;
+            if (top) return HTTOP;
+            if (bottom) return HTBOTTOM;
           }
         }
-        break;
+        // 最大化与还原共用实际按钮命中区，将悬停交给系统的 Snap Layout。
+        const auto& bar = window == main ? main_bar : floating_bar;
+        return bar ? bar->HitTest(point) : HTCLIENT;
       }
+      case WM_NCLBUTTONDOWN:
+      case WM_NCLBUTTONDBLCLK:
+        if (window == main && main_bar && wparam == HTMAXBUTTON) {
+          main_bar->PressMaximizeButton(
+              POINT{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+          return 0;
+        }
+        break;
       case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+        const auto monitor = MonitorBounds(window);
+        const RECT& work = monitor.rcWork;
         if (window == main) {
-          const RECT work = WorkArea(window);
           info->ptMinTrackSize.x =
               std::min(Dip(window, kMinimumMainWidth),
                        static_cast<int>(work.right - work.left));
           info->ptMinTrackSize.y =
               std::min(Dip(window, kMinimumMainHeight),
                        static_cast<int>(work.bottom - work.top));
-          info->ptMaxPosition.x = work.left;
-          info->ptMaxPosition.y = work.top;
+          info->ptMaxPosition.x = work.left - monitor.rcMonitor.left;
+          info->ptMaxPosition.y = work.top - monitor.rcMonitor.top;
           info->ptMaxSize.x = work.right - work.left;
           info->ptMaxSize.y = work.bottom - work.top;
         } else {
-          const RECT work = WorkArea(window);
           const int work_width = work.right - work.left;
           const int work_height = work.bottom - work.top;
           info->ptMinTrackSize.x = std::min(Dip(window, kFloatingMinimum), work_width);
@@ -1638,7 +1709,7 @@ struct DesktopService::Impl {
         return 0;
       }
       case WM_SIZE:
-        Layout(window);
+        if (window != floating || !adjusting || !collapsed) Layout(window);
         return 0;
       case WM_HOTKEY:
         if (window == main && static_cast<int>(wparam) == current_hotkey_id) {
@@ -1652,7 +1723,8 @@ struct DesktopService::Impl {
                      suggested->right - suggested->left,
                      suggested->bottom - suggested->top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
-        if (window == floating) {
+        // 拖过 DPI 边界时采用系统建议矩形，到拖动结束再限制工作区。
+        if (window == floating && !dragging && !adjusting) {
           CancelAnimation();
           if (collapsed) ExpandFloating();
           expanded_frame = ClampFloating(FrameDip(floating));
@@ -1709,6 +1781,12 @@ struct DesktopService::Impl {
           CloseFloatingWindow();
         }
         return 0;
+      case WM_NCRBUTTONUP:
+        if (wparam == HTCAPTION) {
+          ShowSystemMenu(window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));
+          return 0;
+        }
+        break;
       case WM_SYSKEYDOWN:
         if (wparam == VK_SPACE && (GetKeyState(VK_MENU) & 0x8000) != 0) {
           RECT frame{};
@@ -1718,6 +1796,10 @@ struct DesktopService::Impl {
         }
         break;
       case WM_SYSCOMMAND:
+        if (window == floating && pin_busy &&
+            ((wparam & 0xFFF0) == SC_MOVE || (wparam & 0xFFF0) == SC_SIZE)) {
+          return 0;
+        }
         if ((wparam & 0xFFF0) == SC_CLOSE) {
           if (window == main) {
             HideMainWindow();
@@ -1804,13 +1886,13 @@ struct DesktopService::Impl {
           return 0;
         }
         if (message == kOutsideClickMessage) {
-          if (floating != nullptr && IsWindowVisible(floating) && !pinned &&
+          if (window == main && floating != nullptr && IsWindowVisible(floating) && !pinned &&
               !state_modal && !pin_busy) {
-            POINT cursor{};
-            GetCursorPos(&cursor);
+            const POINT cursor{static_cast<LONG>(wparam), static_cast<LONG>(lparam)};
             RECT frame{};
-            GetWindowRect(floating, &frame);
-            if (!PtInRect(&frame, cursor)) CloseFloatingWindow();
+            if (GetWindowRect(floating, &frame) && !PtInRect(&frame, cursor)) {
+              CloseFloatingWindow();
+            }
           }
           return 0;
         }
@@ -1886,21 +1968,21 @@ struct DesktopService::Impl {
   void RequestPin(bool value) {
     if (pin_busy) return;
     pin_busy = true;
-    const bool was_pinned = pinned;
     if (!callbacks.request) {
       pin_busy = false;
       return;
     }
     callbacks.request(
         "settings", Json{{"floatingPinned", value}},
-        [this, value, was_pinned](std::optional<std::string> error) {
-          pin_busy = false;
+        [this, alive = alive, value](std::optional<std::string> error) {
+          if (!alive->load()) return;
           if (error.has_value()) {
-            pin_busy = true;
             PinFailed(*error);
+            if (!alive->load()) return;
             pin_busy = false;
             return;
           }
+          pin_busy = false;
           pinned = value;
           RefreshBars();
           EnsureMouseHook();
@@ -1910,7 +1992,6 @@ struct DesktopService::Impl {
           } else {
             UpdateTracking();
           }
-          (void)was_pinned;
         });
   }
 
@@ -1974,7 +2055,7 @@ struct DesktopService::Impl {
       data.hWnd = main;
       data.uID = kTrayId;
       data.uFlags = NIF_TIP;
-      wcscpy_s(data.szTip, device_name.c_str());
+      wcsncpy_s(data.szTip, std::size(data.szTip), device_name.c_str(), _TRUNCATE);
       Shell_NotifyIconW(NIM_MODIFY, &data);
     }
   }
@@ -1983,8 +2064,12 @@ struct DesktopService::Impl {
   static LRESULT CALLBACK ViewSubclass(HWND window, UINT message, WPARAM wparam,
                                        LPARAM lparam, UINT_PTR subclass_id,
                                        DWORD_PTR ref_data) {
-    (void)subclass_id;
     auto* self = reinterpret_cast<Impl*>(ref_data);
+    if (message == WM_NCDESTROY) {
+      RemoveWindowSubclass(window, &ViewSubclass, subclass_id);
+      if (self->floating_view == window) self->floating_view = nullptr;
+      return DefSubclassProc(window, message, wparam, lparam);
+    }
     if (message == WM_KEYDOWN && wparam == VK_ESCAPE) {
       bool composing_text = false;
       HIMC context = ImmGetContext(window);
@@ -2005,15 +2090,29 @@ struct DesktopService::Impl {
     if (code == HC_ACTION &&
         (wparam == WM_LBUTTONDOWN || wparam == WM_RBUTTONDOWN) &&
         hook_owner != nullptr) {
-      PostMessageW(hook_owner->main, kOutsideClickMessage, 0, 0);
+      const POINT point = reinterpret_cast<const MSLLHOOKSTRUCT*>(lparam)->pt;
+      // 每个参数保存一个完整坐标，保留副屏的负坐标和大坐标。
+      PostMessageW(hook_owner->main, kOutsideClickMessage,
+                   static_cast<WPARAM>(point.x), static_cast<LPARAM>(point.y));
     }
     return CallNextHookEx(nullptr, code, wparam, lparam);
+  }
+
+  /// 在桥接和引擎释放之前使迟到回复失效，并解绑 Flutter 子视图。
+  void PrepareForShutdown() {
+    alive->store(false);
+    if (floating_view != nullptr) {
+      RemoveWindowSubclass(floating_view, &ViewSubclass, kFloatingViewSubclass);
+      floating_view = nullptr;
+    }
+    main_view = nullptr;
   }
 
   /// 释放所有原生资源。
   void Shutdown() {
     if (shutting_down) return;
     shutting_down = true;
+    PrepareForShutdown();
     if (hook != nullptr) {
       UnhookWindowsHookEx(hook);
       hook = nullptr;
@@ -2031,10 +2130,6 @@ struct DesktopService::Impl {
       KillTimer(floating, kAnimationTimer);
       KillTimer(floating, kFeedbackTimer);
       KillTimer(floating, kReleaseTimer);
-      if (floating_view != nullptr) {
-        RemoveWindowSubclass(floating_view, &Impl::ViewSubclass, 0x5A01);
-        floating_view = nullptr;
-      }
       floating_backdrop.reset();
       floating_bar.reset();
       DestroyWindow(floating);
@@ -2050,6 +2145,8 @@ struct DesktopService::Impl {
 
   HINSTANCE instance;
   Callbacks callbacks;
+  std::shared_ptr<std::atomic<bool>> alive =
+      std::make_shared<std::atomic<bool>>(true);
   HWND main = nullptr;
   HWND floating = nullptr;
   HWND main_view = nullptr;
@@ -2095,7 +2192,7 @@ struct DesktopService::Impl {
   Edge shell_edge = Edge::kNone;
   double shell_amount = 0;
   std::int64_t fade_start = 0;
-  double backdrop_opacity = 1.0;
+  double floating_fade_opacity = 1.0;
   std::string feedback_request;
   std::int64_t feedback_generation = 0;
   struct PendingShortcut {
@@ -2131,13 +2228,17 @@ void DesktopService::AttachMainView(HWND view) {
   impl_->Layout(impl_->main);
 }
 
+/// 挂载 Flutter 浮窗视图，并拦截可由桌面服务处理的 Esc。
 void DesktopService::AttachFloatingView(HWND view) {
   impl_->floating_view = view;
   SetParent(view, impl_->floating);
-  SetWindowSubclass(view, &Impl::ViewSubclass, 0x5A01,
+  SetWindowSubclass(view, &Impl::ViewSubclass, kFloatingViewSubclass,
                     reinterpret_cast<DWORD_PTR>(impl_.get()));
   impl_->Layout(impl_->floating);
 }
+
+/// 在 Flutter 引擎销毁前解绑子视图并停用异步回调。
+void DesktopService::PrepareForShutdown() { impl_->PrepareForShutdown(); }
 
 void DesktopService::UpdateSnapshot(const zclip::native::Json& snapshot) {
   impl_->UpdateSnapshot(snapshot);

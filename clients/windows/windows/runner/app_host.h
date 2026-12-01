@@ -35,6 +35,9 @@ class AppHost {
   /// 主引擎首帧后显示主窗口。
   void ShowMainWhenReady();
 
+  /// 停用窗口回调，按依赖顺序释放桥接、引擎和窗口。
+  void Shutdown();
+
   HINSTANCE instance_;
   std::unique_ptr<DesktopService> desktop_;
   std::unique_ptr<flutter::FlutterViewController> main_controller_;

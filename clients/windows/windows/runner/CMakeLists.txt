@@ -9,11 +9,9 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME} WIN32
   "app_host.cpp"
   "desktop_service.cpp"
-  "flutter_window.cpp"
   "main.cpp"
   "native_bridge.cpp"
   "utils.cpp"
-  "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
   "Runner.rc"
   "runner.exe.manifest"
@@ -32,9 +30,6 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_MAJOR=${FLUTT
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_MINOR=${FLUTTER_VERSION_MINOR}")
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_PATCH=${FLUTTER_VERSION_PATCH}")
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_BUILD=${FLUTTER_VERSION_BUILD}")
-
-# 禁用与 C++ 标准库函数冲突的 Windows 宏。
-target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 
 # 添加依赖库和头文件目录。应用专属的
 # 依赖也应在这里声明。

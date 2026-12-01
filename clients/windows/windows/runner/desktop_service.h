@@ -30,6 +30,9 @@ class DesktopService {
     std::function<void(bool)> visibility;
     /// 原生消息转发，用于剪贴板、计时器和事件队列。
     std::function<void(HWND, UINT, WPARAM, LPARAM)> message;
+    /// 将顶层消息交给对应的 Flutter 引擎和插件，可返回已处理的结果。
+    std::function<std::optional<LRESULT>(HWND, UINT, WPARAM, LPARAM)>
+        top_level_message;
   };
 
   /// 使用应用实例和回调创建桌面服务。
@@ -55,6 +58,9 @@ class DesktopService {
 
   /// 将副引擎 Flutter 视图挂到浮窗正文区。
   void AttachFloatingView(HWND view);
+
+  /// 在 Flutter 引擎销毁前解绑子视图并停用异步回调。
+  void PrepareForShutdown();
 
   /// 使用主引擎已提交快照更新设备名称和固定状态。
   void UpdateSnapshot(const zclip::native::Json& snapshot);

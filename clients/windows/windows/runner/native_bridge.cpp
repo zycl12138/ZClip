@@ -288,9 +288,10 @@ void NativeBridge::RequestMainCommand(
       std::move(forward));
 }
 
+/// 仅从主窗口接收剪贴板、主线程回复和退出消息。
 void NativeBridge::HandleWindowMessage(HWND window, UINT message, WPARAM wparam,
                                        LPARAM lparam) {
-  (void)window;
+  if (window != window_) return;
   (void)lparam;
   if (message == NativeBridge::kEventMessage) {
     FlushEvents();
@@ -565,56 +566,69 @@ void NativeBridge::HandleMainCall(
   }
 }
 
+/// 初始化私有存储，所有步骤成功后才接管排他目录锁与各项服务。
 Json NativeBridge::Initialize() {
   if (initialized_) return nullptr;
   const std::filesystem::path root = zclip::native::DefaultDataRoot();
   zclip::native::EnsurePrivateDirectory(root.parent_path());
   zclip::native::EnsurePrivateDirectory(root);
   const std::filesystem::path lock_path = root / L".lock";
-  data_lock_ = CreateFileW(
+  HANDLE handle = CreateFileW(
       lock_path.c_str(), GENERIC_READ | GENERIC_WRITE,
       FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
       FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-  if (data_lock_ == INVALID_HANDLE_VALUE) {
+  if (handle == INVALID_HANDLE_VALUE) {
     throw zclip::native::NativeError(zclip::native::ErrorCode::kStorage,
                                      "无法打开本机数据目录锁");
   }
-  zclip::native::SecurePrivateFile(lock_path);
   OVERLAPPED overlap{};
-  if (!LockFileEx(data_lock_, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
-                  0, 1, 0, &overlap)) {
-    CloseHandle(data_lock_);
-    data_lock_ = INVALID_HANDLE_VALUE;
+  bool locked = false;
+  // 初始化失败时先主动解锁，再关闭句柄，使下一次初始化能立即重试。
+  const auto close_lock = [&overlap, &locked](HANDLE file) {
+    if (locked) UnlockFileEx(file, 0, 1, 0, &overlap);
+    CloseHandle(file);
+  };
+  std::unique_ptr<void, decltype(close_lock)> lock_handle(handle, close_lock);
+  zclip::native::SecurePrivateFile(lock_path);
+  locked = LockFileEx(lock_handle.get(),
+                      LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                      0, 1, 0, &overlap) != FALSE;
+  if (!locked) {
     throw zclip::native::NativeError(
         zclip::native::ErrorCode::kStorage,
         "另一个 ZClip 实例正在使用本机数据目录");
   }
-  vault_ = std::make_unique<zclip::native::SecretVault>(
+  auto vault = std::make_unique<zclip::native::SecretVault>(
       std::make_unique<zclip::native::WindowsSecretFiles>(
           zclip::native::DefaultSecretsDirectory()));
-  crypto_ = std::make_unique<zclip::native::CryptoService>(*vault_);
+  auto crypto = std::make_unique<zclip::native::CryptoService>(*vault);
   const std::filesystem::path database = root / L"zclip.sqlite3";
   const bool existing = std::filesystem::exists(database);
   if (existing) {
-    crypto_->Material("device.sign", false);
-    crypto_->Material("device.exchange", false);
-    crypto_->Material("tls.key", false);
-    if (!vault_->Read("tls.certificate").has_value()) {
+    crypto->Material("device.sign", false);
+    crypto->Material("device.exchange", false);
+    crypto->Material("tls.key", false);
+    if (!vault->Read("tls.certificate").has_value()) {
       throw zclip::native::NativeError(
           zclip::native::ErrorCode::kSecurity,
           "既有数据库缺少 TLS 证书，已停止生成替代身份");
     }
   }
-  crypto_->Identity();
-  store_ = std::make_unique<zclip::native::EncryptedStore>(database, *crypto_);
-  network_ = std::make_unique<zclip::native::NetworkService>(
-      *crypto_, [this](Json event) { Emit(std::move(event)); });
-  if (const auto checkpoint = store_->Get("meta", "captureCheckpoint");
+  crypto->Identity();
+  auto store = std::make_unique<zclip::native::EncryptedStore>(database, *crypto);
+  auto network = std::make_unique<zclip::native::NetworkService>(
+      *crypto, [this](Json event) { Emit(std::move(event)); });
+  if (const auto checkpoint = store->Get("meta", "captureCheckpoint");
       checkpoint.has_value()) {
     std::lock_guard<std::mutex> lock(checkpoint_mutex_);
     capture_checkpoint_ = *checkpoint;
   }
+  vault_ = std::move(vault);
+  crypto_ = std::move(crypto);
+  store_ = std::move(store);
+  network_ = std::move(network);
   initialized_ = true;
+  data_lock_ = lock_handle.release();
   return nullptr;
 }
 

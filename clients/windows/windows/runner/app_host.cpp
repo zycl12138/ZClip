@@ -9,8 +9,10 @@
 
 AppHost::AppHost(HINSTANCE instance) : instance_(instance) {}
 
-AppHost::~AppHost() = default;
+/// 清理正常退出和初始化中途失败两种路径。
+AppHost::~AppHost() { Shutdown(); }
 
+/// 配置双窗口消息路由并启动各自的 Flutter 引擎。
 bool AppHost::Initialize() {
   DesktopService::Callbacks callbacks;
   callbacks.emit = [this](zclip::native::Json event) {
@@ -38,6 +40,22 @@ bool AppHost::Initialize() {
     if (bridge_ != nullptr) {
       bridge_->HandleWindowMessage(window, message, wparam, lparam);
     }
+  };
+  callbacks.top_level_message =
+      [this](HWND window, UINT message, WPARAM wparam,
+             LPARAM lparam) -> std::optional<LRESULT> {
+    flutter::FlutterViewController* controller = nullptr;
+    if (window == desktop_->main_window()) {
+      controller = main_controller_.get();
+    } else if (window == desktop_->floating_window()) {
+      controller = floating_controller_.get();
+    }
+    if (controller == nullptr || controller->engine() == nullptr) {
+      return std::nullopt;
+    }
+    // 字体变更始终通知所属引擎，插件仍可处理同一条顶层消息。
+    if (message == WM_FONTCHANGE) controller->engine()->ReloadSystemFonts();
+    return controller->HandleTopLevelWindowProc(window, message, wparam, lparam);
   };
   desktop_ = std::make_unique<DesktopService>(instance_, std::move(callbacks));
   if (!desktop_->Create()) return false;
@@ -80,16 +98,22 @@ void AppHost::ShowMainWhenReady() {
   main_controller_->ForceRedraw();
 }
 
+/// 分发原生消息，并在消息循环结束后清理宿主。
 int AppHost::Run() {
   MSG message{};
   while (GetMessageW(&message, nullptr, 0, 0) > 0) {
     TranslateMessage(&message);
     DispatchMessageW(&message);
   }
-  // 先停止依赖引擎的后台服务，再关闭两个引擎，最后销毁原生窗口。
+  Shutdown();
+  return static_cast<int>(message.wParam);
+}
+
+/// 在销毁引擎之前解绑 HWND 子类，并在窗口仍有效时关闭桥接。
+void AppHost::Shutdown() {
+  if (desktop_ != nullptr) desktop_->PrepareForShutdown();
   bridge_.reset();
   floating_controller_.reset();
   main_controller_.reset();
   desktop_.reset();
-  return static_cast<int>(message.wParam);
 }
