@@ -1,0 +1,12 @@
+{
+  "idle_observed_seconds": 597.3399999999999,
+  "cpu_one_core_percent": 0.806,
+  "cpu_machine_percent": 0.04,
+  "first_private_mb": 334.04,
+  "last_private_mb": 324.62,
+  "first_handles": 914,
+  "last_handles": 901,
+  "first_threads": 47,
+  "last_threads": 40,
+  "exited": true
+}

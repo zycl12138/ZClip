@@ -197,7 +197,7 @@ $licenseSources = [ordered]@{
 }
 foreach ($port in @('openssl', 'sqlite3', 'nlohmann-json')) {
   $licenseSources["$port-copyright.txt"] =
-    Join-Path $env:VCPKG_INSTALLED_DIR "share\$port\copyright"
+    Join-Path $env:VCPKG_INSTALLED_DIR "$triplet\share\$port\copyright"
 }
 foreach ($entry in $licenseSources.GetEnumerator()) {
   if (-not (Test-Path $entry.Value)) {

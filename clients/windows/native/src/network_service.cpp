@@ -40,6 +40,7 @@
 #include "mdns.h"
 #include "zclip/native/error.h"
 #include "zclip/native/frame_decoder.h"
+#include "zclip/native/network_address.h"
 #include "zclip/native/network_wait.h"
 #include "zclip/native/platform_util.h"
 
@@ -235,6 +236,9 @@ struct NetworkService::Impl {
     std::deque<Bytes> send_queue;
     std::size_t send_bytes = 0;
     std::int64_t handshake_deadline = 0;
+    TlsWait handshake_wait = TlsWait::kNone;
+    TlsWait read_wait = TlsWait::kNone;
+    TlsWait write_wait = TlsWait::kNone;
   };
 
   /// 已发现候选，仅用于建立连接。
@@ -335,6 +339,11 @@ struct NetworkService::Impl {
     inputs.last_purge = last_purge;
     for (const auto& retry : retries) inputs.deadlines.push_back(retry.due);
     for (const auto& item : sessions) {
+      // OpenSSL 可能已经解密了下一块，不能只等待底层套接字的新数据。
+      if (item.second && item.second->state == State::kReady &&
+          SSL_pending(item.second->ssl.get()) > 0) {
+        inputs.deadlines.push_back(now);
+      }
       if (item.second && item.second->state != State::kReady &&
           item.second->handshake_deadline > 0) {
         inputs.deadlines.push_back(item.second->handshake_deadline);
@@ -358,13 +367,13 @@ struct NetworkService::Impl {
       for (const auto& item : sessions) {
         if (!item.second) continue;
         Conn& session = *item.second;
-        FD_SET(session.socket, &readable);
         FD_SET(session.socket, &exceptional);
-        if (session.state == State::kConnecting ||
-            session.state == State::kHandshaking ||
-            (session.state == State::kReady && !session.send_queue.empty())) {
-          FD_SET(session.socket, &writable);
-        }
+        const auto interest = ComputeSessionInterest(
+            session.state == State::kConnecting,
+            session.state == State::kHandshaking, !session.send_queue.empty(),
+            session.handshake_wait, session.read_wait, session.write_wait);
+        if (interest.read) FD_SET(session.socket, &readable);
+        if (interest.write) FD_SET(session.socket, &writable);
       }
     }
 
@@ -603,6 +612,8 @@ struct NetworkService::Impl {
       Fail(ErrorCode::kNetwork, "局域网连接数量已达上限");
     }
     const Candidate& candidate = found->second;
+    const sockaddr_storage endpoint =
+        ServiceAddress(candidate.address, candidate.address_length, candidate.port);
     SOCKET client =
         socket(candidate.address.ss_family, SOCK_STREAM, IPPROTO_TCP);
     if (client == INVALID_SOCKET) {
@@ -623,7 +634,7 @@ struct NetworkService::Impl {
     session->state = State::kConnecting;
     session->handshake_deadline = MonotonicMillis() + 5000;
     const int result =
-        connect(client, reinterpret_cast<const sockaddr*>(&candidate.address),
+        connect(client, reinterpret_cast<const sockaddr*>(&endpoint),
                 candidate.address_length);
     if (result != 0 && WSAGetLastError() != WSAEWOULDBLOCK) {
       CloseSocket(client);
@@ -706,6 +717,8 @@ struct NetworkService::Impl {
         return;
       }
       const int error = SSL_get_error(session.ssl.get(), result);
+      session.handshake_wait = error == SSL_ERROR_WANT_WRITE
+                                   ? TlsWait::kWrite : TlsWait::kRead;
       if (error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) {
         const bool security = error == SSL_ERROR_SSL;
         Close(session.id, !security, security,
@@ -731,6 +744,7 @@ struct NetworkService::Impl {
       const int written =
           SSL_write(session.ssl.get(), chunk.data(), static_cast<int>(chunk.size()));
       if (written > 0) {
+        session.write_wait = TlsWait::kNone;
         global_send -= static_cast<std::size_t>(written);
         session.send_bytes -= static_cast<std::size_t>(written);
         if (static_cast<std::size_t>(written) == chunk.size()) {
@@ -741,6 +755,8 @@ struct NetworkService::Impl {
         continue;
       }
       const int error = SSL_get_error(session.ssl.get(), written);
+      session.write_wait = error == SSL_ERROR_WANT_READ
+                               ? TlsWait::kRead : TlsWait::kWrite;
       if (error == SSL_ERROR_WANT_WRITE || error == SSL_ERROR_WANT_READ) return;
       Close(session.id, true, false, nullptr);
       return;
@@ -755,6 +771,7 @@ struct NetworkService::Impl {
       const int received = SSL_read(session.ssl.get(), buffer.data(),
                                     static_cast<int>(buffer.size()));
       if (received > 0) {
+        session.read_wait = TlsWait::kNone;
         const std::size_t before = session.decoder.buffered();
         std::vector<Bytes> frames;
         try {
@@ -792,6 +809,8 @@ struct NetworkService::Impl {
         return;
       }
       const int error = SSL_get_error(session.ssl.get(), received);
+      session.read_wait = error == SSL_ERROR_WANT_WRITE
+                              ? TlsWait::kWrite : TlsWait::kRead;
       if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) return;
       Close(session.id, true, false, nullptr);
       return;
@@ -1501,6 +1520,7 @@ Json NetworkService::Statistics() {
         {"discover", impl_->discover},
         {"enabled", impl_->enabled},
         {"listener", impl_->listener != INVALID_SOCKET},
+        {"listen_port", impl_->listen_port},
         {"mdns_sockets", impl_->mdns_sockets.size()},
         {"sessions", impl_->sessions.size()},
         {"retries", impl_->retries.size()},

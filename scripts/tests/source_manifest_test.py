@@ -49,7 +49,7 @@ def write_file(root: Path, relative: str, content: str) -> Path:
     """在临时根目录下写入一个受跟踪文件，返回其绝对路径。"""
     path = root / relative
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    path.write_text(content, encoding="utf-8", newline="\n")
     return path
 
 
@@ -141,7 +141,7 @@ class ManifestInputSetTests(unittest.TestCase):
         target = write_file(self.root, "pubspec.yaml", "name: zclip\n")
         tracked = ["pubspec.yaml"]
         before = build(self.root, tracked)
-        target.write_text("name: zclip-changed\n", encoding="utf-8")
+        target.write_text("name: zclip-changed\n", encoding="utf-8", newline="\n")
         after = build(self.root, tracked)
         self.assertNotEqual(before["aggregate_sha256"], after["aggregate_sha256"])
         self.assertEqual(

@@ -1,0 +1,31 @@
+{
+  "status": "pass",
+  "text_link_capture_copy": true,
+  "text_id": "ad2d1c94c86834a0362e817f61e783f9",
+  "native_dib_capture": true,
+  "image_id": "2d432b8d0a512095b35201d7fda3b5ef",
+  "created_ids": [
+    "bfbd7b2e51f688dd8c13d4361e629cd8",
+    "ceab652ccc055ee547d9b835d9786168",
+    "94f049e71f2b18a39a6e59ed01cdc3bb",
+    "qa-image-1793973299058424",
+    "22e29c43d1b1baa8de6c9d291c3e6eaf",
+    "f95adb33b25b10f895b4622bb147cfcb",
+    "92642c9be46bf490043cc79c4b40618f",
+    "qa-image-1793973632919660",
+    "045a6b917bf760377d05585c1a873b45",
+    "7cf73a44914ba17e560a86896cfb8628",
+    "c0f321e70ae21c3dc1cc7ebbbb7f1a6b",
+    "qa-image-1793973872275644",
+    "ad2d1c94c86834a0362e817f61e783f9",
+    "c119487a636814f5977d7ae7999b2250",
+    "ebb9150c0d62280cc315ffd6f63a6a2c",
+    "2d432b8d0a512095b35201d7fda3b5ef"
+  ],
+  "image_copy_and_floating_cycles": 100,
+  "settings_and_appearance": true,
+  "search": true,
+  "rendered_window": true,
+  "paused_idle_seconds": 0,
+  "pause_resume": true
+}

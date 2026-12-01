@@ -1,0 +1,23 @@
+ok    release-ok
+ok    openssl-unknown-location
+ok    implib-release-ok
+ok    release-ok-config-independent
+ok    mapped-config-release
+ok    mapped-multi-skip-missing
+ok    mapped-config-independent
+ok    mapped-empty-overall
+ok    mapped-empty-leading
+ok    mapped-empty-middle
+ok    mapped-release-before-empty
+ok    release-missing
+ok    mapped-config-missing
+ok    mapped-release-to-debug
+ok    mapped-multi-first-available
+ok    implib-release-points-to-debug
+ok    deep-long-path-debug
+ok    triplet-mismatch
+ok    release-triplet-off-target
+ok    missing-target
+ok    驱动自检：错误标识不匹配判为未通过
+ok    驱动自检：零退出不当成预期拒绝
+汇总完成：22 个用例，失败 0 个。

@@ -12,6 +12,7 @@ import 'fakes.dart';
 Future<DesktopController> createController({
   FakeStore? store,
   FakeBridge? bridge,
+  Future<void> Function()? prepareBridge,
 }) async {
   final controller = DesktopController(
     store: store ?? FakeStore(),
@@ -20,6 +21,7 @@ Future<DesktopController> createController({
     platform: FakePlatform(),
     bridge: bridge ?? FakeBridge(),
     defaults: DesktopDefaults.windows(),
+    prepareBridge: prepareBridge,
   );
   await controller.initialize();
   addTearDown(() async {
@@ -52,6 +54,41 @@ class GatedPlatform extends FakePlatform {
 /// 检查 Windows 默认值、快捷键事务和浮窗代理的行为。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('原生通道就绪前不初始化服务，等待失败以受控错误展示', () async {
+    final gate = Completer<void>();
+    final bridge = FakeBridge();
+    final initializing = createController(
+      bridge: bridge,
+      prepareBridge: () => gate.future,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(bridge.calls, isEmpty);
+    gate.complete();
+    expect((await initializing).state['ready'], isTrue);
+    final failedBridge = FakeBridge();
+    final failed = await createController(
+      bridge: failedBridge,
+      prepareBridge: () async {
+        throw const ZClipException('native', '模拟通道未就绪');
+      },
+    );
+    expect(failed.state['ready'], isFalse);
+    expect(failed.state['error'], '模拟通道未就绪');
+    expect(failedBridge.calls, isEmpty);
+  });
+
+  test('副引擎等待失败时展示错误，不抛出未处理的通道异常', () async {
+    final floating = DesktopFloatingController(
+      prepareBridge: () async {
+        throw const ZClipException('native', '模拟副通道未就绪');
+      },
+    );
+    await floating.initialize();
+    expect(floating.state['ready'], isFalse);
+    expect(floating.state['error'], '模拟副通道未就绪');
+    floating.dispose();
+  });
 
   test('首次启动注入 Windows 默认名称与 Ctrl+Shift+V，已有设置不被覆盖', () async {
     final first = await createController();

@@ -1,0 +1,278 @@
+[
+  {
+    "path": "analysis_options.yaml",
+    "sha256": "dcedcfa1a76865c5533678fd6db2115d27e35f5eb04f79f6c2bf13be067cf4ab"
+  },
+  {
+    "path": "pubspec.yaml",
+    "sha256": "f018cf07a8a506928df36943b0f5c0cf86a4d2c99ef30680328432a936edd54b"
+  },
+  {
+    "path": "lib/main.dart",
+    "sha256": "73772885127225a548090d9d5188fec0cfaa82ad0523910a397c8e15e7c4cf70"
+  },
+  {
+    "path": "lib/runtime_preferences.dart",
+    "sha256": "c388ce3932804c1ac80ee67bb2ee01ef7af8ddf842895339a50cf7962e526c6f"
+  },
+  {
+    "path": "lib/platform/macos_services.dart",
+    "sha256": "a4d216fdddf7a45b2ca599f1601781220da0fb2d118f60bb8f4bf627be8207ad"
+  },
+  {
+    "path": "macos/Flutter/Flutter-Debug.xcconfig",
+    "sha256": "62290ad8e938bf410206d8c7e131262696b58a6df110d39faf3399396ffe61b1"
+  },
+  {
+    "path": "macos/Flutter/Flutter-Release.xcconfig",
+    "sha256": "62290ad8e938bf410206d8c7e131262696b58a6df110d39faf3399396ffe61b1"
+  },
+  {
+    "path": "macos/Flutter/GeneratedPluginRegistrant.swift",
+    "sha256": "9ebc54b4d21464b875d1289b3dd5e44cd7e68930dbd6e8c7f954e438eb6ad499"
+  },
+  {
+    "path": "macos/Runner/AppDelegate.swift",
+    "sha256": "df7774bb18d2acecdd8af09b8fb785bd6214d72c8e2e9fd5f9c36568e1dc061b"
+  },
+  {
+    "path": "macos/Runner/DebugProfile.entitlements",
+    "sha256": "09f1b565e4f8e5835de0c6712cd2d008c31498cdd91707b7c0250ff2a97b7f59"
+  },
+  {
+    "path": "macos/Runner/DesktopService.swift",
+    "sha256": "89f259fc480790496f936b329e1246bf9c068c7c06eb0b6381ba631af1fd3e1b"
+  },
+  {
+    "path": "macos/Runner/Info.plist",
+    "sha256": "289c8e39b63da4d7080dc7a09ee46909eaad2604f3473f0450622e4da1386280"
+  },
+  {
+    "path": "macos/Runner/MainFlutterWindow.swift",
+    "sha256": "7140aa5bf8dbcc658509eea3ba76757f2304bb0a37bc3e7a0226c99b26cb8c6d"
+  },
+  {
+    "path": "macos/Runner/NativeBridge.swift",
+    "sha256": "87c49444b68cb990c4991348f1b50901b3df9168bba38fd5e5cd9c8b5c543a89"
+  },
+  {
+    "path": "macos/Runner/Release.entitlements",
+    "sha256": "6d44e340879efe2eaf8c97a11bf1e5a5717f3d83ec343f8add9dc406d5bdf7f2"
+  },
+  {
+    "path": "macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png",
+    "sha256": "6232e5815af17e25e0268b2fec7aea9e068cc92ec709e9605c2b31df4ff2a313"
+  },
+  {
+    "path": "macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_128.png",
+    "sha256": "15591f03f31313af6fd644ed0512106cc04365130b8b73244f1cfa6dddfb4400"
+  },
+  {
+    "path": "macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_16.png",
+    "sha256": "cc6928b5adfc00dbf526192e2705dd9af641cdf20ab4c6c7ca7cd4936dca59f0"
+  },
+  {
+    "path": "macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_256.png",
+    "sha256": "416efd77cde932d42ef34168da24dd428a495b1f4f34bbbd125a18d2add186a2"
+  },
+  {
+    "path": "macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_32.png",
+    "sha256": "ae8c4458e41f1e28b1e851ed87d3268d4a0351ceea427fa2a84cc94ddfb6d4c5"
+  },
+  {
+    "path": "macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
+    "sha256": "0a91c6c1bf242e54ee179e34629e9ef3e8a6d286c0fce01e302280a8be9277e6"
+  },
+  {
+    "path": "macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_64.png",
+    "sha256": "6ad229623498e5f1277800db3ab7cb11faf85eb2569e1213f7d8e55003c07b42"
+  },
+  {
+    "path": "macos/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json",
+    "sha256": "bc6ba8105ca69651aeeb77358851590de295dca04681a1d58c0f449641c242f3"
+  },
+  {
+    "path": "macos/Runner/Base.lproj/MainMenu.xib",
+    "sha256": "be9e9ef8469d3262370e0f0b855ed163cbf9c8362c59e330b2ffe63b86fa42f4"
+  },
+  {
+    "path": "macos/Runner/Configs/AppInfo.xcconfig",
+    "sha256": "8488fb16788525947918ac78e19c750470b266ffe293ab32f17dfd0b4f55b96d"
+  },
+  {
+    "path": "macos/Runner/Configs/Debug.xcconfig",
+    "sha256": "8067d533ef6593760baad9a9855a786a7a77470fcc3f0925ec04fe43bc1ac4b0"
+  },
+  {
+    "path": "macos/Runner/Configs/Release.xcconfig",
+    "sha256": "7a6a4b4d973a23052fa0a0388dd261e32d311d7b66ba1bfc3b914b361808ac61"
+  },
+  {
+    "path": "macos/Runner/Configs/Warnings.xcconfig",
+    "sha256": "0e341a392b16ad302d12890aa3dac9257a6c10ece685437604259a85341645a3"
+  },
+  {
+    "path": "macos/Runner.xcodeproj/project.pbxproj",
+    "sha256": "bd8d265f96469f7d9f723981d5fdeb7c9a588f1ec037a887acc278a5ecfa2926"
+  },
+  {
+    "path": "macos/Runner.xcodeproj/project.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist",
+    "sha256": "dfa0f9bb85b95ccba9c6811adadf8cb407fb5d52088e89db83ebc308ec448542"
+  },
+  {
+    "path": "macos/Runner.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+    "sha256": "5a7fba209019fa45be67a1c9cae3b82dd58bd566ff3f4a23bf45d4dc6e4fd094"
+  },
+  {
+    "path": "macos/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme",
+    "sha256": "e0a45abe213afcefc835b298c1f8706b8a9f07dbf18adeb5d2edfdf2c70444a8"
+  },
+  {
+    "path": "macos/Runner.xcworkspace/contents.xcworkspacedata",
+    "sha256": "46c3c9702ff7c5584e11c954d943cfb6e07fb26e3fbd072ddbc0f388aa352de1"
+  },
+  {
+    "path": "macos/Runner.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist",
+    "sha256": "dfa0f9bb85b95ccba9c6811adadf8cb407fb5d52088e89db83ebc308ec448542"
+  },
+  {
+    "path": "macos/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+    "sha256": "5a7fba209019fa45be67a1c9cae3b82dd58bd566ff3f4a23bf45d4dc6e4fd094"
+  },
+  {
+    "path": "macos/RunnerTests/RunnerTests.swift",
+    "sha256": "1acfb34311b02cc8d7f70f191590feab02798523d495f3f0b9039dd99aa82410"
+  },
+  {
+    "path": "native/Package.resolved",
+    "sha256": "5891fac9a33cddb98cc55f4a95b487c25258823999ab3f58587c7f1e84913d29"
+  },
+  {
+    "path": "native/Package.swift",
+    "sha256": "a42d1d2bab917656c1f53eb16ff39c024f4fa1ef02be43dfb642027a5d5a8cfa"
+  },
+  {
+    "path": "native/Sources/CZClipTLS/CZClipTLS.c",
+    "sha256": "572be8f5207c89efa363ed968d718a3ff963151a9305e039478f3c3a71b07c7e"
+  },
+  {
+    "path": "native/Sources/CZClipTLS/include/CZClipTLS.h",
+    "sha256": "9d379985bd083e26a4e58c07063f222945682527eb5f7bdae145c2ce935ba18c"
+  },
+  {
+    "path": "native/Sources/ZClipNative/CaptureSnapshot.swift",
+    "sha256": "1aad20112b4dd58d6d9e59dbd3f0918e1e83dca9e8a3dbc6f9a09bf1a402e13b"
+  },
+  {
+    "path": "native/Sources/ZClipNative/ClipboardService.swift",
+    "sha256": "9b3f3e77dfe67343c1d5f834ccc227d1fdc3223b438618a8619e1c6c51b304e0"
+  },
+  {
+    "path": "native/Sources/ZClipNative/CopyFeedbackState.swift",
+    "sha256": "a2e9ee60c323c74e1b291c812a8271f69e5f40b9e9d1ce6bc9b28ac68c26022f"
+  },
+  {
+    "path": "native/Sources/ZClipNative/CryptoService.swift",
+    "sha256": "80693c2b347e1ca506fd78e0ce4c901407a242b58ca3823a6956bd59b931e570"
+  },
+  {
+    "path": "native/Sources/ZClipNative/DockingTransition.swift",
+    "sha256": "d1ad6362f549f0290445a83a14fb842511ba1f54c4d4d4913519f0fd5c011fce"
+  },
+  {
+    "path": "native/Sources/ZClipNative/EncryptedStore.swift",
+    "sha256": "f423099057433f023b610f61f1e5e6dd2f7f0eb0530bf385f517e1a5ca39c6f6"
+  },
+  {
+    "path": "native/Sources/ZClipNative/FileSecretVault.swift",
+    "sha256": "33a3678d4eeabcaa497dd24fbe18bf65ce02f23f1b8ec6637c59b1e217c58fb0"
+  },
+  {
+    "path": "native/Sources/ZClipNative/FloatingGeometry.swift",
+    "sha256": "b290b0b0f299db96e3202f27b6440117f7a9b1a17e4602ad498f442cba61b22d"
+  },
+  {
+    "path": "native/Sources/ZClipNative/FloatingState.swift",
+    "sha256": "4c5007e33c57c155f4e3cd880e4da95b5001b186907b8207c25cc480da3b8e10"
+  },
+  {
+    "path": "native/Sources/ZClipNative/LiquidDocking.swift",
+    "sha256": "68f15f7bce69ce5d900d6404aba7493bccfc880fa28f003d3aca9133052121da"
+  },
+  {
+    "path": "native/Sources/ZClipNative/NetworkService.swift",
+    "sha256": "503dcbe3ec827e959411e3e4ef37360a308c6c505b6834870713dee18e14bf0f"
+  },
+  {
+    "path": "native/Sources/ZClipNative/PassiveHint.swift",
+    "sha256": "2b09e903a08735bc78f19e26730e963ff8423cb37847ac70e7c8a5045bfe1722"
+  },
+  {
+    "path": "native/Sources/ZClipNative/QuickHeader.swift",
+    "sha256": "b83ff852d48527a24722cd90820390e60d2c8fa337a60d4bfef3027a6242433e"
+  },
+  {
+    "path": "native/Sources/ZClipNative/WindowPresentation.swift",
+    "sha256": "da5f3abf0a6f1627148d56653b5f76bcdc9ece06655191821cea832f5abde3f6"
+  },
+  {
+    "path": "native/Sources/ZClipNative/WindowSurface.swift",
+    "sha256": "1955e6613aa3337f483a670d198e31ae2a5fdf8fdcc9d8d786e9650a71fc2543"
+  },
+  {
+    "path": "native/Tests/ZClipNativeTests/ClipboardTests.swift",
+    "sha256": "e614faeb5e9fc73abdd0021a6e624fb48351d8b2e1f603458829460f36f981c6"
+  },
+  {
+    "path": "native/Tests/ZClipNativeTests/CopyFeedbackStateTests.swift",
+    "sha256": "84a6bf26d59494529260caed9af5436ad08b8dacfad68fc42c6e5c2eebfeebe8"
+  },
+  {
+    "path": "native/Tests/ZClipNativeTests/CryptoTests.swift",
+    "sha256": "736483cbb4e6de70d95377fc227ab34225f0b1feb861808657d8f8b090afbb0d"
+  },
+  {
+    "path": "native/Tests/ZClipNativeTests/FileVaultTests.swift",
+    "sha256": "e6dcf627bb6f4316cc26781ddcad7bdc52f4fe64fb174c1dc70949ad9180c3c3"
+  },
+  {
+    "path": "native/Tests/ZClipNativeTests/FloatingTests.swift",
+    "sha256": "f850deaac03024bd8cf384749d9c4116fb8e11c403a749c374b620faf26b994d"
+  },
+  {
+    "path": "native/Tests/ZClipNativeTests/FrameTests.swift",
+    "sha256": "77993501d69e5d96b7c139a308688cd1eb43c1d7eae0e65470329501090ba2a5"
+  },
+  {
+    "path": "native/Tests/ZClipNativeTests/HintAppearanceTests.swift",
+    "sha256": "0aba4dc7b839f6adbaec1ac37ae6a04a74296621862f0bb4f2dbb20a59a0a2dd"
+  },
+  {
+    "path": "native/Tests/ZClipNativeTests/HintLifecycleTests.swift",
+    "sha256": "7ebe0869a6cab2be805683b54f10bea70bcdb259d7b8ce99bf321d41e9aaa7c6"
+  },
+  {
+    "path": "native/Tests/ZClipNativeTests/WindowInteractionTests.swift",
+    "sha256": "8682bbfd25d5c9605b7f57240e84b39492c5625ef8653bd54d46053e6bc09d72"
+  },
+  {
+    "path": "native/Tests/ZClipNativeTests/WindowPresentationTests.swift",
+    "sha256": "63656e0ccbad28bb196317d44b61172a2206816a0f77552bec82a1f137030c47"
+  },
+  {
+    "path": "native/Tests/ZClipNativeTests/WindowStateTests.swift",
+    "sha256": "6c64b1a58bfcd1cc1c29fda7101f0beeff7a99bd7a5d5aa7d6d7c78b6c78365a"
+  },
+  {
+    "path": "test/copy_queue_test.dart",
+    "sha256": "44d248126928ef07b5c82e6ec2069b4df2c610178dfc4eaf01566a5dc13842f2"
+  },
+  {
+    "path": "test/floating_controller_test.dart",
+    "sha256": "4d098b349bbcd3549de820e5d78dd16b967261b3672524e4c04eaf74adefcd0e"
+  },
+  {
+    "path": "test/runtime_preferences_test.dart",
+    "sha256": "325ca6a5b75b33c5c1aab1eda696e835d22c49a0929c3dd36e17423558d75e2d"
+  }
+]

@@ -52,6 +52,11 @@ bool AppHost::Initialize() {
   RegisterPlugins(main_controller_->engine());
   desktop_->AttachMainView(main_controller_->view()->GetNativeWindow());
 
+  // 先注册主通道，再创建副引擎，避免副引擎初始化期间主入口请求落空。
+  bridge_ = std::make_unique<NativeBridge>(
+      desktop_.get(), desktop_->main_window(), main_controller_->engine(),
+      main_controller_->engine()->messenger());
+
   flutter::DartProject floating_project(L"data");
   floating_project.set_dart_entrypoint("floatingMain");
   floating_controller_ = std::make_unique<flutter::FlutterViewController>(
@@ -63,9 +68,6 @@ bool AppHost::Initialize() {
   RegisterPlugins(floating_controller_->engine());
   desktop_->AttachFloatingView(floating_controller_->view()->GetNativeWindow());
 
-  bridge_ = std::make_unique<NativeBridge>(
-      desktop_.get(), desktop_->main_window(), main_controller_->engine(),
-      main_controller_->engine()->messenger());
   bridge_->RegisterFloating(floating_controller_->engine()->messenger());
   ShowMainWhenReady();
   return true;

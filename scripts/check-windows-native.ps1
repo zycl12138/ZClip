@@ -45,6 +45,9 @@ $cmakeArgs = @(
   "-DVCPKG_OVERLAY_PORTS=$overlayPorts",
   '-DBUILD_TESTING=ON'
 )
+if ($env:VCPKG_INSTALLED_DIR) {
+  $cmakeArgs += "-DVCPKG_INSTALLED_DIR=$env:VCPKG_INSTALLED_DIR"
+}
 & cmake @cmakeArgs
 if ($LASTEXITCODE -ne 0) { throw '原生 CMake 配置失败。' }
 

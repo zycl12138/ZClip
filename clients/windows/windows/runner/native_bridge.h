@@ -26,6 +26,7 @@
 
 #include "desktop_service.h"
 #include "zclip/native/json_util.h"
+#include "zclip/native/main_thread_tasks.h"
 
 namespace zclip::native {
 class SecretVault;
@@ -115,6 +116,9 @@ class NativeBridge {
   /// 主线程发送已排队事件。
   void FlushEvents();
 
+  /// 用窗口消息投递原生回复，队列独占回调所有权。
+  void PostMain(std::function<void()> task);
+
   /// 启动退出等待超时。
   void StartQuitWatchdog();
 
@@ -139,6 +143,7 @@ class NativeBridge {
   bool worker_stopping_ = false;
 
   std::mutex event_mutex_;
+  zclip::native::MainThreadTasks main_replies_;
   std::deque<zclip::native::Json> queued_events_;
   std::deque<zclip::native::Json> pending_events_;
 

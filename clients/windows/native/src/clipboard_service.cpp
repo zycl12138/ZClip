@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "zclip/native/error.h"
+#include "zclip/native/clipboard_formats.h"
 #include "zclip/native/platform_identity.h"
 #include "zclip/native/platform_util.h"
 
@@ -80,18 +81,21 @@ std::optional<Bytes> BytesFromClipboard(UINT format) {
 }
 
 /// 从剪贴板读取 Unicode 文本。
-std::optional<std::wstring> TextFromClipboard() {
+std::optional<std::wstring> TextFromClipboard(std::size_t limit) {
   HANDLE handle = GetClipboardData(CF_UNICODETEXT);
   if (handle == nullptr) return std::nullopt;
   const SIZE_T size = GlobalSize(handle);
   if (size < sizeof(wchar_t)) return std::nullopt;
   const void* data = GlobalLock(handle);
   if (data == nullptr) return std::nullopt;
-  const auto* text = static_cast<const wchar_t*>(data);
-  std::wstring value(text, size / sizeof(wchar_t));
-  GlobalUnlock(handle);
-  while (!value.empty() && value.back() == L'\0') value.pop_back();
-  return value;
+  try {
+    const auto value = DecodeClipboardText(static_cast<const wchar_t*>(data), size, limit);
+    GlobalUnlock(handle);
+    return value;
+  } catch (...) {
+    GlobalUnlock(handle);
+    throw;
+  }
 }
 
 /// 判断并裁剪首尾空白。
@@ -101,26 +105,6 @@ std::wstring Trim(const std::wstring& value) {
   while (begin < end && iswspace(value[begin])) ++begin;
   while (end > begin && iswspace(value[end - 1])) --end;
   return value.substr(begin, end - begin);
-}
-
-/// 判断完整 HTTP/HTTPS 链接。
-bool LooksLikeLink(const std::wstring& value) {
-  for (const wchar_t character : value) {
-    if (iswspace(character) || iswcntrl(character)) return false;
-  }
-  auto lower = value;
-  std::transform(lower.begin(), lower.end(), lower.begin(),
-                 [](wchar_t character) { return std::towlower(character); });
-  std::size_t prefix = 0;
-  if (lower.rfind(L"https://", 0) == 0) {
-    prefix = 8;
-  } else if (lower.rfind(L"http://", 0) == 0) {
-    prefix = 7;
-  } else {
-    return false;
-  }
-  const std::size_t end = lower.find_first_of(L"/?#", prefix);
-  return end != prefix;
 }
 
 /// 校验图片尺寸，阻断解码资源失控。
@@ -172,7 +156,25 @@ ComPtr<IWICBitmapSource> DecodeContainer(IWICImagingFactory* factory,
   return source;
 }
 
-/// 将 DIB 转换为 WIC 位图源。
+/// 校验颜色掩码非空、连续且未超出像素位宽。
+bool ValidColorMask(DWORD mask, UINT bits) {
+  if (mask == 0 || (bits == 16 && (mask >> 16) != 0)) return false;
+  while ((mask & 1) == 0) mask >>= 1;
+  return (static_cast<std::uint64_t>(mask) &
+          (static_cast<std::uint64_t>(mask) + 1)) == 0;
+}
+
+/// 将连续位掩码表示的颜色分量缩放到八位，兼容非标准 BGRA 掩码。
+BYTE DibChannel(DWORD pixel, DWORD mask) {
+  while ((mask & 1) == 0) {
+    pixel >>= 1;
+    mask >>= 1;
+  }
+  return static_cast<BYTE>((static_cast<std::uint64_t>(pixel & mask) * 255 +
+                            mask / 2) / mask);
+}
+
+/// 将 DIB 转换为 WIC 位图源，并保留明确声明的透明通道。
 ComPtr<IWICBitmapSource> DecodeDib(IWICImagingFactory* factory,
                                    const Bytes& dib) {
   if (dib.size() < sizeof(BITMAPINFOHEADER)) {
@@ -180,17 +182,26 @@ ComPtr<IWICBitmapSource> DecodeDib(IWICImagingFactory* factory,
   }
   const auto* header = reinterpret_cast<const BITMAPINFOHEADER*>(dib.data());
   if (header->biSize < sizeof(BITMAPINFOHEADER) || header->biSize > dib.size() ||
-      header->biWidth <= 0 || header->biHeight == 0 ||
+      header->biWidth <= 0 || header->biHeight == 0 || header->biPlanes != 1 ||
+      (header->biCompression != BI_RGB && header->biCompression != BI_BITFIELDS) ||
       (header->biBitCount != 1 && header->biBitCount != 4 &&
        header->biBitCount != 8 && header->biBitCount != 16 &&
        header->biBitCount != 24 && header->biBitCount != 32)) {
     Fail(ErrorCode::kInvalid, "DIB 头无效");
   }
+  // 先用宽整数处理负高度，再检查资源限制，避免 INT_MIN 取绝对值溢出。
+  const auto height = static_cast<UINT>(header->biHeight < 0
+      ? -static_cast<std::int64_t>(header->biHeight) : header->biHeight);
+  const auto width = static_cast<UINT>(header->biWidth);
+  ValidateSize(width, height);
   std::size_t palette = 0;
   if (header->biBitCount <= 8) {
     const DWORD colors = header->biClrUsed == 0
                              ? (1u << header->biBitCount)
                              : header->biClrUsed;
+    if (colors > (1u << header->biBitCount)) {
+      Fail(ErrorCode::kInvalid, "DIB 调色板无效");
+    }
     palette = static_cast<std::size_t>(colors) * 4;
   } else if (header->biCompression == BI_BITFIELDS &&
              header->biSize == sizeof(BITMAPINFOHEADER)) {
@@ -200,9 +211,57 @@ ComPtr<IWICBitmapSource> DecodeDib(IWICImagingFactory* factory,
   const std::size_t row =
       ((static_cast<std::size_t>(header->biWidth) * header->biBitCount + 31) / 32) *
       4;
-  const std::size_t pixels = row * std::abs(header->biHeight);
+  const std::size_t pixels = row * height;
   if (offset > dib.size() || pixels > dib.size() - offset) {
     Fail(ErrorCode::kInvalid, "DIB 像素数据不完整");
+  }
+  // 显式声明透明掩码的 V4/V5 图片直接交给 WIC，避免 GDI 转换丢弃透明通道。
+  if (header->biSize >= sizeof(BITMAPV4HEADER) &&
+      (header->biBitCount == 16 || header->biBitCount == 32)) {
+    const auto* v4 = reinterpret_cast<const BITMAPV4HEADER*>(dib.data());
+    if (v4->bV4AlphaMask != 0) {
+      DWORD used = 0;
+      for (const DWORD mask : {v4->bV4RedMask, v4->bV4GreenMask,
+                               v4->bV4BlueMask, v4->bV4AlphaMask}) {
+        if (!ValidColorMask(mask, header->biBitCount) || (used & mask) != 0) {
+          Fail(ErrorCode::kInvalid, "DIB 颜色掩码无效");
+        }
+        used |= mask;
+      }
+      const UINT stride = width * 4;
+      const UINT buffer_size = stride * height;
+      Bytes top_down(buffer_size);
+      for (UINT y = 0; y < height; ++y) {
+        const UINT source_y = header->biHeight > 0 ? height - 1 - y : y;
+        const auto* source = dib.data() + offset + source_y * row;
+        if (header->biBitCount == 32 && v4->bV4RedMask == 0x00FF0000 &&
+            v4->bV4GreenMask == 0x0000FF00 && v4->bV4BlueMask == 0x000000FF &&
+            v4->bV4AlphaMask == 0xFF000000) {
+          std::memcpy(top_down.data() + y * stride, source, stride);
+          continue;
+        }
+        for (UINT x = 0; x < width; ++x) {
+          DWORD pixel = 0;
+          std::memcpy(&pixel, source + x * (header->biBitCount / 8),
+                      header->biBitCount / 8);
+          auto* target = top_down.data() + y * stride + x * 4;
+          target[0] = DibChannel(pixel, v4->bV4BlueMask);
+          target[1] = DibChannel(pixel, v4->bV4GreenMask);
+          target[2] = DibChannel(pixel, v4->bV4RedMask);
+          target[3] = DibChannel(pixel, v4->bV4AlphaMask);
+        }
+      }
+      ComPtr<IWICBitmap> bitmap;
+      if (FAILED(factory->CreateBitmapFromMemory(
+              width, height, GUID_WICPixelFormat32bppBGRA,
+              stride, buffer_size,
+              top_down.data(), &bitmap))) {
+        Fail(ErrorCode::kInvalid, "DIB 透明图片转换失败");
+      }
+      ComPtr<IWICBitmapSource> result;
+      if (FAILED(bitmap.As(&result))) Fail(ErrorCode::kInvalid, "DIB 转换失败");
+      return result;
+    }
   }
   HDC screen = GetDC(nullptr);
   if (screen == nullptr) Fail(ErrorCode::kInvalid, "无法读取 DIB");
@@ -251,7 +310,11 @@ Bytes EncodePng(IWICImagingFactory* factory, IWICBitmapSource* source,
   if (FAILED(GetHGlobalFromStream(stream.Get(), &memory)) || memory == nullptr) {
     Fail(ErrorCode::kStorage, "无法读取 PNG 输出");
   }
-  const SIZE_T size = GlobalSize(memory);
+  STATSTG statistics{};
+  if (FAILED(stream->Stat(&statistics, STATFLAG_NONAME))) {
+    Fail(ErrorCode::kStorage, "无法读取 PNG 长度");
+  }
+  const auto size = statistics.cbSize.QuadPart;
   if (size == 0 || size > limit) {
     Fail(ErrorCode::kInvalid, "图片超过当前大小限制");
   }
@@ -523,7 +586,7 @@ struct ClipboardService::Impl {
         return;
       }
       if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
-        const auto text = TextFromClipboard();
+        const auto text = TextFromClipboard(text_limit.load());
         if (!text.has_value()) {
           CloseClipboard();
           pending_read.reset();
@@ -582,7 +645,7 @@ struct ClipboardService::Impl {
          {{"boot", boot}, {"count", static_cast<std::int64_t>(request.count)}}},
         {"reason", request.reason},
         {"content",
-         {{"kind", LooksLikeLink(trimmed) ? "link" : "text"}, {"text", utf8}}},
+         {{"kind", IsHttpLink(trimmed) ? "link" : "text"}, {"text", utf8}}},
     });
   }
 
@@ -1085,9 +1148,11 @@ Bytes ClipboardService::NormalizePng(const Bytes& encoded, bool is_png,
   const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   const bool uninitialize = SUCCEEDED(com);
   try {
-    const auto factory = CreateWicFactory();
-    const Bytes result = NormalizeWithFactory(factory.Get(), encoded, is_png, limit,
-                                              container);
+    Bytes result;
+    {
+      const auto factory = CreateWicFactory();
+      result = NormalizeWithFactory(factory.Get(), encoded, is_png, limit, container);
+    }
     if (uninitialize) CoUninitialize();
     return result;
   } catch (...) {

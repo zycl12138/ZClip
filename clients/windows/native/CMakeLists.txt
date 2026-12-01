@@ -24,6 +24,7 @@ target_include_directories(zclip_mdns PUBLIC
 # 原生服务保持 C++17，静态链接密码、SQLite 与 JSON 依赖。
 add_library(zclip_native STATIC
   "src/clipboard_service.cpp"
+  "src/clipboard_formats.cpp"
   "src/copy_feedback_state.cpp"
   "src/crypto_service.cpp"
   "src/encrypted_store.cpp"
@@ -31,7 +32,9 @@ add_library(zclip_native STATIC
   "src/frame_decoder.cpp"
   "src/json_util.cpp"
   "src/liquid_shell.cpp"
+  "src/main_thread_tasks.cpp"
   "src/network_service.cpp"
+  "src/network_address.cpp"
   "src/network_wait.cpp"
   "src/platform_identity.cpp"
   "src/platform_util.cpp"
@@ -93,6 +96,7 @@ target_link_libraries(zclip_native PUBLIC
   wbemuuid
   shlwapi
   windowscodecs
+  winhttp
   imm32
   comctl32
   shell32
@@ -108,7 +112,11 @@ if(BUILD_TESTING)
     "tests/crypto_service_test.cpp"
     "tests/secret_vault_test.cpp"
     "tests/liquid_shell_test.cpp"
+    "tests/main_thread_tasks_test.cpp"
     "tests/network_wait_test.cpp"
+    "tests/network_address_test.cpp"
+    "tests/clipboard_formats_test.cpp"
+    "tests/clipboard_image_test.cpp"
     "tests/translucency_preview_test.cpp"
   )
   target_compile_features(zclip_native_tests PRIVATE cxx_std_17)
@@ -135,4 +143,11 @@ if(BUILD_TESTING)
     _HAS_EXCEPTIONS=1
   )
   target_link_libraries(zclip_network_idle_probe PRIVATE zclip_native)
+
+  # 显式运行的集成探针使用真实回环网络；不作为不绑定端口的单元测试执行。
+  add_executable(zclip_network_integration_probe "tests/network_integration_probe.cpp")
+  target_compile_features(zclip_network_integration_probe PRIVATE cxx_std_17)
+  target_compile_options(zclip_network_integration_probe PRIVATE /W4 /utf-8 /EHsc)
+  target_compile_definitions(zclip_network_integration_probe PRIVATE NOMINMAX _WIN32_WINNT=0x0A00)
+  target_link_libraries(zclip_network_integration_probe PRIVATE zclip_native)
 endif()

@@ -174,6 +174,9 @@ NativeBridge::~NativeBridge() {
     worker_condition_.notify_all();
     worker_.join();
   }
+  main_replies_.Stop();
+  // 引擎仍然有效，先完成已接纳回复，再释放通道及服务。
+  main_replies_.Drain();
   clipboard_.reset();
   network_.reset();
   store_.reset();
@@ -328,6 +331,7 @@ void NativeBridge::StartQuitWatchdog() {
 }
 
 void NativeBridge::FlushEvents() {
+  main_replies_.Drain();
   std::deque<Json> pending;
   {
     std::lock_guard<std::mutex> lock(event_mutex_);
@@ -349,6 +353,12 @@ void NativeBridge::FlushEvents() {
       continue;
     }
     pending_events_.push_back(std::move(event));
+  }
+}
+
+void NativeBridge::PostMain(std::function<void()> task) {
+  if (main_replies_.Post(std::move(task))) {
+    PostMessageW(window_, NativeBridge::kEventMessage, 0, 0);
   }
 }
 
@@ -409,28 +419,15 @@ void NativeBridge::HandleNativeCall(
   Post([this, method, args, shared]() {
     try {
       const Json value = BackgroundCall(method, args);
-      if (engine_ == nullptr) {
-        ReplySuccess(shared, value);
-        return;
-      }
-      engine_->PostPlatformThreadTask(
+      PostMain(
           [this, shared, value]() { ReplySuccess(shared, value); });
     } catch (const zclip::native::NativeError& error) {
       const std::string code = zclip::native::ErrorCodeName(error.code());
       const std::string message = error.what();
-      if (engine_ == nullptr) {
-        ReplyError(shared, code, message);
-        return;
-      }
-      engine_->PostPlatformThreadTask(
+      PostMain(
           [this, shared, code, message]() { ReplyError(shared, code, message); });
     } catch (const std::exception&) {
-      if (engine_ == nullptr) {
-        ReplyError(shared, "security",
-                   "安全校验或密钥访问失败，已停止对应操作");
-        return;
-      }
-      engine_->PostPlatformThreadTask([this, shared]() {
+      PostMain([this, shared]() {
         ReplyError(shared, "security", "安全校验或密钥访问失败，已停止对应操作");
       });
     }
@@ -441,6 +438,10 @@ void NativeBridge::HandleMainCall(
     const std::string& method, const Json& args,
     std::shared_ptr<flutter::MethodResult<EncodableValue>> result) {
   try {
+    if (method == "desktop.ready") {
+      ReplySuccess(result, Json(true));
+      return;
+    }
     if (method == "clipboard.capture") {
       if (clipboard_ == nullptr) {
         throw zclip::native::NativeError(zclip::native::ErrorCode::kStorage,

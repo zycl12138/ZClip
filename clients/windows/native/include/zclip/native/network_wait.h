@@ -8,6 +8,20 @@
 
 namespace zclip::native {
 
+/// TLS 操作下一次需要的套接字事件；未等待时允许首次尝试。
+enum class TlsWait { kNone, kRead, kWrite };
+
+/// 一个会话实际需要订阅的套接字读写事件。
+struct SessionInterest {
+  bool read = false;
+  bool write = false;
+};
+
+/// 根据 TLS 背压方向选择事件，避免握手等待读取时被可写事件反复唤醒。
+SessionInterest ComputeSessionInterest(bool connecting, bool handshaking,
+                                       bool pending_write, TlsWait handshake,
+                                       TlsWait reading, TlsWait writing);
+
 /// 网络线程本轮等待所需的纯状态输入，时间统一为单调毫秒。
 struct NetworkWaitInputs {
   /// 是否启用发现和发布。
@@ -39,7 +53,7 @@ struct NetworkWaitDecision {
 };
 
 /// 计算无固定轮询的最近等待截止时间；空闲时返回 active=false。
-NetworkWaitDecision ComputeNetworkWait(const NetworkWaitInputs& inputs,
+NetworkWaitDecision ComputeNetworkWait(const NetworkWaitInputs &inputs,
                                        std::int64_t now);
 
 }  // namespace zclip::native

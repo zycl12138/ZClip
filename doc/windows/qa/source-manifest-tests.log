@@ -1,0 +1,42 @@
+test_absolute_output_path_is_honored (__main__.ManifestContractTests.test_absolute_output_path_is_honored)
+校验器重算时传入 TEMP 下的绝对路径，必须原样写出。 ... ok
+test_aggregate_matches_verifier_recomputation (__main__.ManifestContractTests.test_aggregate_matches_verifier_recomputation)
+聚合摘要必须能被校验器用同样规则重算出来。 ... ok
+test_output_has_no_local_absolute_path_or_timestamp (__main__.ManifestContractTests.test_output_has_no_local_absolute_path_or_timestamp)
+清单不得写入本机绝对路径、用户名或时间字段。 ... ok
+test_paths_use_posix_and_ordinal_order (__main__.ManifestContractTests.test_paths_use_posix_and_ordinal_order)
+路径为相对 POSIX 形式，并按码点严格递增排列。 ... ok
+test_schema_and_identity_fields_preserved (__main__.ManifestContractTests.test_schema_and_identity_fields_preserved)
+schema_version、身份字段与算法名保持不变。 ... ok
+test_empty_tracked_set_raises_without_rglob_fallback (__main__.ManifestFailureTests.test_empty_tracked_set_raises_without_rglob_fallback)
+受跟踪集合为空时直接失败，而不是改用 rglob 遍历工作区。 ... ok
+test_git_missing_raises (__main__.ManifestFailureTests.test_git_missing_raises)
+找不到 git 可执行文件时抛出 ManifestError。 ... ok
+test_git_nonzero_exit_raises (__main__.ManifestFailureTests.test_git_nonzero_exit_raises)
+git 以非零码退出时抛出 ManifestError。 ... ok
+test_main_returns_nonzero_on_git_failure (__main__.ManifestFailureTests.test_main_returns_nonzero_on_git_failure)
+main 把失败转成非零退出码，供 PowerShell 的 LASTEXITCODE 判定。 ... 源码清单生成失败：git ls-files 失败（退出码 128）：fatal: bad object
+ok
+test_build_artifacts_still_excluded (__main__.ManifestInputSetTests.test_build_artifacts_still_excluded)
+即使被跟踪，构建产物、缓存与证据文件也不进入源码身份。 ... ok
+test_ignored_and_untracked_files_have_no_effect (__main__.ManifestInputSetTests.test_ignored_and_untracked_files_have_no_effect)
+被忽略的本机说明与未跟踪输出不得改变清单。 ... ok
+test_missing_tracked_input_fails (__main__.ManifestInputSetTests.test_missing_tracked_input_fails)
+受跟踪文件在工作区缺失时明确报错，不静默省略。 ... ok
+test_repeated_generation_is_stable (__main__.ManifestInputSetTests.test_repeated_generation_is_stable)
+同一输入重复生成，摘要与字节序列都必须一致。 ... ok
+test_tracked_build_inputs_are_included (__main__.ManifestInputSetTests.test_tracked_build_inputs_are_included)
+受跟踪的构建脚本、测试、依赖锁和许可证必须纳入。 ... ok
+test_tracked_content_change_changes_digest (__main__.ManifestInputSetTests.test_tracked_content_change_changes_digest)
+受跟踪文件内容变化必须改变摘要，文件集合保持不变。 ... ok
+test_unicode_and_space_paths_are_preserved (__main__.ManifestInputSetTests.test_unicode_and_space_paths_are_preserved)
+中文与空格路径按原样进入清单，不被转义或按空格拆分。 ... ok
+test_missing_git_repository_raises (__main__.RealGitListingContractTests.test_missing_git_repository_raises)
+非 Git 目录下 git 查询失败，必须报错而不是回退遍历。 ... ok
+test_tracked_set_excludes_ignored_files_and_keeps_unicode_paths (__main__.RealGitListingContractTests.test_tracked_set_excludes_ignored_files_and_keeps_unicode_paths)
+忽略文件不进入受跟踪集合，中文与空格路径按原始 UTF-8 输出。 ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 0.555s
+
+OK

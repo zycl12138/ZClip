@@ -3,6 +3,9 @@ cmake_minimum_required(VERSION 3.20)
 
 # 使用仓库脚本准备的 vcpkg 静态依赖；未设置时不修改开发者环境。
 if(DEFINED ENV{VCPKG_ROOT})
+  if(DEFINED ENV{VCPKG_INSTALLED_DIR} AND NOT DEFINED VCPKG_INSTALLED_DIR)
+    set(VCPKG_INSTALLED_DIR "$ENV{VCPKG_INSTALLED_DIR}" CACHE PATH "vcpkg 安装根目录")
+  endif()
   if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE
       "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"

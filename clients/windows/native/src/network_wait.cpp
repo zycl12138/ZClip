@@ -4,7 +4,20 @@
 
 namespace zclip::native {
 
-NetworkWaitDecision ComputeNetworkWait(const NetworkWaitInputs& inputs,
+SessionInterest ComputeSessionInterest(bool connecting, bool handshaking,
+                                       bool pending_write, TlsWait handshake,
+                                       TlsWait reading, TlsWait writing) {
+  if (connecting) return {false, true};
+  if (handshaking) {
+    return {handshake == TlsWait::kRead, handshake != TlsWait::kRead};
+  }
+  return {reading != TlsWait::kWrite ||
+              (pending_write && writing == TlsWait::kRead),
+          reading == TlsWait::kWrite ||
+              (pending_write && writing != TlsWait::kRead)};
+}
+
+NetworkWaitDecision ComputeNetworkWait(const NetworkWaitInputs &inputs,
                                        std::int64_t now) {
   const bool active = inputs.discover || inputs.has_listener ||
                       inputs.mdns_sockets > 0 || inputs.sessions > 0 ||

@@ -16,7 +16,8 @@ $triplet = "$arch-windows-static-md"
 $vcpkgBaseline = '817892b0ecbc6af994dd6df999c73faf795adbf2'
 $overlayPorts = Join-Path $workspace 'clients\windows\vcpkg-ports'
 $toolsDir = Join-Path $workspace '.tools'
-$installedDir = Join-Path $toolsDir "vcpkg_installed\$triplet"
+# vcpkg 会在安装根目录下自动追加 triplet，不能在这里重复追加。
+$installedDir = Join-Path $toolsDir 'vcpkg_installed'
 $envFile = Join-Path $toolsDir 'windows-env.ps1'
 
 if (-not (Test-Path $toolsDir)) {

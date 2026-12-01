@@ -1,0 +1,17 @@
+{
+  "local_automatic_validation": "pass",
+  "user_interaction_and_real_mac_validation": "not_completed",
+  "known_black_background_fixed": true,
+  "native_caption_buttons_visible": true,
+  "macos_unchanged_files": 69,
+  "flutter_tests": 127,
+  "native_tests_per_configuration": 59,
+  "native_configurations": [
+    "Debug",
+    "Release"
+  ],
+  "render_fixture_tests": 9,
+  "release_zip_sha256": "7f592b2348002ced70d2ac82989db1da4781815678db8fc3bf148b02d74c9421",
+  "screenshot": "smoke-x64.png",
+  "resources": "resources.json"
+}

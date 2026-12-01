@@ -234,8 +234,10 @@ bool SetBackdrop(HWND window, int type, bool dark) {
   DwmSetWindowAttribute(window, 20, &dark_mode, sizeof(dark_mode));
   const int corner = 1;  // DWMWCP_DONOTROUND：由窗口区域提供 16 DIP 圆角。
   DwmSetWindowAttribute(window, 33, &corner, sizeof(corner));
-  const MARGINS margins{1, 1, 1, 1};
-  DwmExtendFrameIntoClientArea(window, &margins);
+  // Flutter 透明场景需要整片客户区玻璃；仅扩展一像素会让其余区域合成为黑底。
+  const MARGINS margins = type == 0 ? MARGINS{1, 1, 1, 1}
+                                   : MARGINS{-1, -1, -1, -1};
+  if (FAILED(DwmExtendFrameIntoClientArea(window, &margins))) return false;
   if (type == 0) {
     const int none = 1;  // DWMSBT_NONE
     const HRESULT result = DwmSetWindowAttribute(window, 38, &none, sizeof(none));
@@ -294,7 +296,10 @@ class BackdropLayer {
 
   /// 释放遮罩窗口。
   ~BackdropLayer() {
-    if (hwnd_ != nullptr) DestroyWindow(hwnd_);
+    if (hwnd_ != nullptr) {
+      SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
+      DestroyWindow(hwnd_);
+    }
   }
 
   /// 创建分层子窗口并置于兄弟窗口底部。
@@ -353,6 +358,10 @@ class BackdropLayer {
     }
     if (layer == nullptr) return DefWindowProcW(window, message, wparam, lparam);
     switch (message) {
+      case WM_NCDESTROY:
+        SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+        layer->hwnd_ = nullptr;
+        return DefWindowProcW(window, message, wparam, lparam);
       case WM_NCHITTEST:
         return HTTRANSPARENT;
       case WM_ERASEBKGND:
@@ -388,17 +397,26 @@ class ChromeBar {
 
   /// 释放字体和子按钮。
   ~ChromeBar() {
-    if (font_ != nullptr) DeleteObject(font_);
-    for (HWND button : buttons_) {
-      if (button != nullptr) DestroyWindow(button);
+    // 父窗口稍后才销毁；必须先解绑并销毁栏窗口，防止它回调已经释放的对象。
+    if (hwnd_ != nullptr) {
+      SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
+      DestroyWindow(hwnd_);
+      hwnd_ = nullptr;
     }
+    if (font_ != nullptr) DeleteObject(font_);
   }
 
   /// 创建子窗口与按钮。
   bool Create(HINSTANCE instance) {
-    hwnd_ = CreateWindowExW(0, kBarClass, L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0,
+    // 完整玻璃客户区会使用像素 alpha；让 GDI 顶部栏独立合成为不透明层，保留文字和按钮。
+    hwnd_ = CreateWindowExW(WS_EX_LAYERED, kBarClass, L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0,
                             parent_, nullptr, instance, this);
     if (hwnd_ == nullptr) return false;
+    if (!SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA)) {
+      DestroyWindow(hwnd_);
+      hwnd_ = nullptr;
+      return false;
+    }
     font_ = CreateUiFont(hwnd_, 12, false);
     font_dpi_ = DpiOf(hwnd_);
     if (floating_) {
@@ -468,23 +486,19 @@ class ChromeBar {
     const int button_height = height - Dip(parent_, 8);
     const int y = (height - button_height) / 2;
     if (floating_) {
-      PositionButton(kFloatingCloseAction, right, y, Dip(parent_, 48), button_height,
-                     right);
+      PositionButton(kFloatingCloseAction, right, y, Dip(parent_, 48), button_height);
       right -= Dip(parent_, 48);
-      PositionButton(kSettingsAction, right, y, Dip(parent_, 48), button_height,
-                     right);
+      PositionButton(kSettingsAction, right, y, Dip(parent_, 48), button_height);
       right -= Dip(parent_, 48);
-      PositionButton(kPinAction, right, y, Dip(parent_, 68), button_height, right);
+      PositionButton(kPinAction, right, y, Dip(parent_, 68), button_height);
     } else {
-      PositionButton(kCloseAction, right, y, Dip(parent_, 44), button_height, right);
+      PositionButton(kCloseAction, right, y, Dip(parent_, 44), button_height);
       right -= Dip(parent_, 44);
-      PositionButton(kMaximizeAction, right, y, Dip(parent_, 44), button_height,
-                     right);
+      PositionButton(kMaximizeAction, right, y, Dip(parent_, 44), button_height);
       right -= Dip(parent_, 44);
-      PositionButton(kMinimizeAction, right, y, Dip(parent_, 44), button_height,
-                     right);
+      PositionButton(kMinimizeAction, right, y, Dip(parent_, 44), button_height);
       right -= Dip(parent_, 52);
-      PositionButton(kQuickAction, right, y, Dip(parent_, 88), button_height, right);
+      PositionButton(kQuickAction, right, y, Dip(parent_, 88), button_height);
     }
   }
 
@@ -498,6 +512,11 @@ class ChromeBar {
       bar = static_cast<ChromeBar*>(create->lpCreateParams);
       SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(bar));
       bar->hwnd_ = window;
+    }
+    if (bar != nullptr && message == WM_NCDESTROY) {
+      SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+      bar->hwnd_ = nullptr;
+      return DefWindowProcW(window, message, wparam, lparam);
     }
     if (bar != nullptr) return bar->Handle(message, wparam, lparam);
     return DefWindowProcW(window, message, wparam, lparam);
@@ -526,12 +545,11 @@ class ChromeBar {
     return nullptr;
   }
 
-  /// 定位按钮。
-  void PositionButton(int id, int x, int y, int width, int height, int right) {
-    (void)right;
+  /// 按给定右边界定位按钮，避免最右侧关闭按钮落到栏窗口之外。
+  void PositionButton(int id, int right, int y, int width, int height) {
     HWND button = FindButton(id);
     if (button != nullptr) {
-      SetWindowPos(button, nullptr, x, y, width, height,
+      SetWindowPos(button, nullptr, right - width, y, width, height,
                    SWP_NOZORDER | SWP_NOACTIVATE);
     }
   }

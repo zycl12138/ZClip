@@ -1,0 +1,15 @@
+ok    pe-machine
+ok    assert-architecture-pass
+ok    assert-architecture-rejects-mismatch
+ok    import-names-nonempty
+ok    import-kernel32
+ok    debug-runtime-detected
+ok    release-runtime-not-flagged
+ok    assert-no-debug-runtime-pass
+ok    rejects-non-pe
+{
+  "schema_version": 1,
+  "fixture": "vswhere.exe",
+  "total": 9,
+  "failed": 0
+}

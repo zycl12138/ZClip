@@ -25,6 +25,7 @@ class DesktopController extends ZClipController {
     required this.defaults,
     this.copyCapacity = 128,
     this.uiChannelName = 'zclip/ui',
+    this.prepareBridge,
   }) {
     engine = SyncEngine(
       store: store,
@@ -59,6 +60,9 @@ class DesktopController extends ZClipController {
   /// 主副窗口通道名称。
   final String uiChannelName;
 
+  /// 平台可选的通道就绪等待，在订阅事件前完成；缺省不改变原有启动行为。
+  final Future<void> Function()? prepareBridge;
+
   /// 唯一业务核心。
   late final SyncEngine engine;
   late final CopyRequestQueue _copies;
@@ -76,26 +80,27 @@ class DesktopController extends ZClipController {
 
   /// 恢复数据并建立主副窗口状态同步。
   Future<void> initialize() async {
-    _ui.setMethodCallHandler((call) async {
-      if (call.method == 'command') {
-        final args = Map<String, dynamic>.from(call.arguments as Map);
-        return command(
-          args['name'] as String,
-          Map<String, dynamic>.from(args['arguments'] as Map? ?? {}),
-        );
-      }
-      return null;
-    });
-    _changes = engine.changes.listen((_) => _publish());
-    _desktopEvents = platform.events.listen((event) {
-      if (event['type'] == 'desktopCommand') {
-        final name = event['name'];
-        if (name is String && name.isNotEmpty) {
-          unawaited(command(name).catchError((Object _) => null));
-        }
-      }
-    });
     try {
+      await prepareBridge?.call();
+      _ui.setMethodCallHandler((call) async {
+        if (call.method == 'command') {
+          final args = Map<String, dynamic>.from(call.arguments as Map);
+          return command(
+            args['name'] as String,
+            Map<String, dynamic>.from(args['arguments'] as Map? ?? {}),
+          );
+        }
+        return null;
+      });
+      _changes = engine.changes.listen((_) => _publish());
+      _desktopEvents = platform.events.listen((event) {
+        if (event['type'] == 'desktopCommand') {
+          final name = event['name'];
+          if (name is String && name.isNotEmpty) {
+            unawaited(command(name).catchError((Object _) => null));
+          }
+        }
+      });
       await bridge.call('initialize');
       await seedDesktopSettings(store, defaults);
       await engine.initialize();
@@ -309,7 +314,13 @@ class DesktopController extends ZClipController {
 /// 独立浮窗控制器，只代理主引擎快照与用户命令。
 class DesktopFloatingController extends ZClipController {
   /// 使用默认主副窗口通道创建代理。
-  DesktopFloatingController({this.uiChannelName = 'zclip/ui'});
+  DesktopFloatingController({
+    this.uiChannelName = 'zclip/ui',
+    this.prepareBridge,
+  });
+
+  /// 平台可选的副引擎通道就绪等待。
+  final Future<void> Function()? prepareBridge;
 
   /// 主副窗口通道名称。
   final String uiChannelName;
@@ -318,21 +329,30 @@ class DesktopFloatingController extends ZClipController {
 
   /// 获取主引擎快照并订阅后续变化。
   Future<void> initialize() async {
-    _ui.setMethodCallHandler((call) async {
-      if (call.method == 'state') {
-        _state = Map<String, dynamic>.from(call.arguments as Map);
-        notifyListeners();
-      } else if (call.method == 'focus') {
-        _state = {..._state, 'focusGeneration': newId()};
-        notifyListeners();
-      } else if (call.method == 'visibility') {
-        _state = {..._state, 'floatingVisible': call.arguments == true};
-        notifyListeners();
-      }
-      return null;
-    });
-    final snapshot = await _ui.invokeMethod<dynamic>('snapshot');
-    if (snapshot is Map) _state = Map<String, dynamic>.from(snapshot);
+    try {
+      await prepareBridge?.call();
+      _ui.setMethodCallHandler((call) async {
+        if (call.method == 'state') {
+          _state = Map<String, dynamic>.from(call.arguments as Map);
+          notifyListeners();
+        } else if (call.method == 'focus') {
+          _state = {..._state, 'focusGeneration': newId()};
+          notifyListeners();
+        } else if (call.method == 'visibility') {
+          _state = {..._state, 'floatingVisible': call.arguments == true};
+          notifyListeners();
+        }
+        return null;
+      });
+      final snapshot = await _ui.invokeMethod<dynamic>('snapshot');
+      if (snapshot is Map) _state = Map<String, dynamic>.from(snapshot);
+    } catch (error) {
+      _state = {
+        'ready': false,
+        'floatingVisible': false,
+        'error': error is ZClipException ? error.message : '浮窗通道尚未就绪，请重新唤出',
+      };
+    }
     notifyListeners();
   }
 

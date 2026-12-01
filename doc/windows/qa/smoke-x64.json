@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "architecture": "x64",
+  "host": "x64-windows",
+  "zip": "ZClip-local-x64-0.1.0+1.zip",
+  "zip_sha256": "7f592b2348002ced70d2ac82989db1da4781815678db8fc3bf148b02d74c9421",
+  "process_started": true,
+  "window_handle": 16059074,
+  "window_visible": true,
+  "window_rect": [
+    320,
+    156,
+    1600,
+    876
+  ],
+  "window_title": "ZClip",
+  "render_sample_ratio": 0.9173,
+  "render_colors": 524,
+  "background_theme_consistent": true,
+  "background_brightness": 0.9608,
+  "screenshot": "smoke-x64.png",
+  "working_set_mb": 243.8,
+  "private_bytes_mb": 276.9,
+  "thread_count": 46,
+  "handle_count": 844,
+  "exited_early": false,
+  "exit_code": null,
+  "shutdown": "force-kill",
+  "status": "pass",
+  "notes": ""
+}

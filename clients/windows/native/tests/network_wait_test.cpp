@@ -1,12 +1,57 @@
+#include "zclip/native/network_wait.h"
+
 #include <gtest/gtest.h>
 
 #include <cstdint>
 #include <vector>
 
-#include "zclip/native/network_wait.h"
-
 using zclip::native::ComputeNetworkWait;
+using zclip::native::ComputeSessionInterest;
 using zclip::native::NetworkWaitInputs;
+using zclip::native::TlsWait;
+
+/// 握手等待读取时不再订阅持续就绪的可写事件。
+TEST(NetworkWaitTest, HandshakeWantsReadWithoutWritableWakeups) {
+  const auto interest = ComputeSessionInterest(
+      false, true, false, TlsWait::kRead, TlsWait::kNone, TlsWait::kNone);
+  EXPECT_TRUE(interest.read);
+  EXPECT_FALSE(interest.write);
+}
+
+/// 握手等待写入和首次发起握手均可由可写事件推进。
+TEST(NetworkWaitTest, HandshakeWantsWriteAndInitialConnect) {
+  for (const auto waiting : {TlsWait::kNone, TlsWait::kWrite}) {
+    const auto interest = ComputeSessionInterest(
+        false, true, false, waiting, TlsWait::kNone, TlsWait::kNone);
+    EXPECT_FALSE(interest.read);
+    EXPECT_TRUE(interest.write);
+  }
+  const auto interest = ComputeSessionInterest(
+      true, false, false, TlsWait::kNone, TlsWait::kNone, TlsWait::kNone);
+  EXPECT_TRUE(interest.write);
+}
+
+/// 写入等待读取时必须停止监听可写，读取等待写入时必须保留可写事件。
+TEST(NetworkWaitTest, FollowsTlsReadWriteBackpressure) {
+  const auto writing = ComputeSessionInterest(
+      false, false, true, TlsWait::kNone, TlsWait::kRead, TlsWait::kRead);
+  EXPECT_TRUE(writing.read);
+  EXPECT_FALSE(writing.write);
+  const auto reading = ComputeSessionInterest(
+      false, false, false, TlsWait::kNone, TlsWait::kWrite, TlsWait::kNone);
+  EXPECT_FALSE(reading.read);
+  EXPECT_TRUE(reading.write);
+}
+
+/// 待发送消息立即监听写入，正常空闲连接只监听读取。
+TEST(NetworkWaitTest, WatchesWritableOnlyWhenNeeded) {
+  for (const bool queued : {false, true}) {
+    const auto interest = ComputeSessionInterest(
+        false, false, queued, TlsWait::kNone, TlsWait::kRead, TlsWait::kNone);
+    EXPECT_TRUE(interest.read);
+    EXPECT_EQ(interest.write, queued);
+  }
+}
 
 /// 无组、无监听、无连接时不安排任何网络唤醒。
 TEST(NetworkWaitTest, IdleHasNoDeadline) {

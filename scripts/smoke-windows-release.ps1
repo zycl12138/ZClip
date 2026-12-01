@@ -5,6 +5,8 @@ param(
   [ValidateSet('x64', 'arm64')]
   [string]$Architecture = 'x64',
   [string]$ZipPath = '',
+  [ValidateSet('any', 'light', 'dark')]
+  [string]$ExpectedTheme = 'any',
   [int]$WaitSeconds = 25,
   [string]$OutputDirectory = ''
 )
@@ -62,6 +64,8 @@ $result = [ordered]@{
   window_title = ''
   render_sample_ratio = 0.0
   render_colors = 0
+  background_theme_consistent = $false
+  background_brightness = 0.0
   screenshot = ''
   working_set_mb = 0
   private_bytes_mb = 0
@@ -74,25 +78,38 @@ $result = [ordered]@{
   notes = ''
 }
 
-function Get-RenderSample([System.Drawing.Bitmap]$Bitmap) {
-  # 采样统计：与左上角不同的像素比例 + 不同颜色数量，用来判断窗口不是纯色空白。
+# 统计偏离主色的采样比例，避免圆角的少数边缘像素让全黑首帧误判为成功。
+function Get-RenderSample([System.Drawing.Bitmap]$Bitmap, [string]$ExpectedTheme = 'any') {
   $step = 7
-  $baseline = $Bitmap.GetPixel(0, 0)
   $total = 0
-  $different = 0
-  $colors = New-Object 'System.Collections.Generic.HashSet[string]'
+  $largest = 0
+  $colors = @{}
+  $dominant = ''
   for ($y = 0; $y -lt $Bitmap.Height; $y += $step) {
     for ($x = 0; $x -lt $Bitmap.Width; $x += $step) {
       $pixel = $Bitmap.GetPixel($x, $y)
       $total++
-      [void]$colors.Add(('{0}|{1}|{2}' -f $pixel.R, $pixel.G, $pixel.B))
-      if ($pixel.R -ne $baseline.R -or $pixel.G -ne $baseline.G -or $pixel.B -ne $baseline.B) {
-        $different++
+      $key = '{0}|{1}|{2}' -f $pixel.R, $pixel.G, $pixel.B
+      $colors[$key] = 1 + $colors[$key]
+      if ($colors[$key] -gt $largest) {
+        $largest = $colors[$key]
+        $dominant = $key
       }
     }
   }
-  $ratio = if ($total -gt 0) { [math]::Round($different / $total, 4) } else { 0.0 }
-  return [pscustomobject]@{ Ratio = $ratio; Colors = $colors.Count }
+  $ratio = if ($total -gt 0) { [math]::Round(1 - $largest / $total, 4) } else { 0.0 }
+  $rgb = $dominant.Split('|')
+  $brightness = [System.Drawing.Color]::FromArgb([int]$rgb[0], [int]$rgb[1], [int]$rgb[2]).GetBrightness()
+  # 文字和导航已经出现仍不足以判定成功，背景必须与指定主题一致。
+  $consistent = switch ($ExpectedTheme) {
+    'light' { $brightness -ge 0.5 }
+    'dark' { $brightness -le 0.5 }
+    default { $true }
+  }
+  return [pscustomobject]@{
+    Ratio = $ratio; Colors = $colors.Count
+    ThemeConsistent = $consistent; Brightness = [math]::Round($brightness, 4)
+  }
 }
 
 function Get-WindowCapture([IntPtr]$Handle, [int]$Width, [int]$Height) {
@@ -113,7 +130,10 @@ function Get-WindowCapture([IntPtr]$Handle, [int]$Width, [int]$Height) {
     $bitmap.Dispose()
     return $null
   }
-  return [pscustomobject]@{ Bitmap = $bitmap; Sample = Get-RenderSample -Bitmap $bitmap }
+  return [pscustomobject]@{
+    Bitmap = $bitmap
+    Sample = Get-RenderSample -Bitmap $bitmap -ExpectedTheme $ExpectedTheme
+  }
 }
 
 $process = $null
@@ -136,6 +156,8 @@ try {
   if (-not $process.HasExited) { $result.window_title = $process.MainWindowTitle }
   $result.window_visible = [bool]($handle -ne [IntPtr]::Zero -and
     [ZclipWin32Probe]::IsWindowVisible($handle))
+  # 首帧可能只含启动进度，留出服务初始化和业务页面绘制时间后再采样。
+  if ($result.window_visible) { Start-Sleep -Seconds 3 }
 
   $captured = $false
   if ($handle -ne [IntPtr]::Zero -and -not $process.HasExited) {
@@ -159,12 +181,14 @@ try {
       $captured = $true
       $result.render_sample_ratio = $capture.Sample.Ratio
       $result.render_colors = $capture.Sample.Colors
+      $result.background_theme_consistent = $capture.Sample.ThemeConsistent
+      $result.background_brightness = $capture.Sample.Brightness
       # 每轮覆盖同名截图，证据里始终保留最后一次采集到的画面，空白帧同样留证。
       $shotPath = Join-Path $outDir "smoke-$Architecture.png"
       $capture.Bitmap.Save($shotPath, [System.Drawing.Imaging.ImageFormat]::Png)
       $result.screenshot = (Split-Path $shotPath -Leaf)
       $capture.Bitmap.Dispose()
-      if ($result.render_sample_ratio -ge 0.01) { break }
+      if ($result.render_sample_ratio -ge 0.01 -and $result.background_theme_consistent) { break }
       Start-Sleep -Milliseconds 1000
     } while ((Get-Date) -lt $captureDeadline)
   }
@@ -177,8 +201,11 @@ try {
   if ($result.render_sample_ratio -lt 0.01) {
     $result.notes += '窗口未渲染出非纯色内容，判定为空白。'
   }
+  if (-not $result.background_theme_consistent) {
+    $result.notes += '页面背景与指定主题不一致，可能存在透明区域黑底或主题合成错误。'
+  }
   $result.status = if ($captured -and $result.window_visible -and
-    $result.render_sample_ratio -ge 0.01) { 'pass' } else { 'fail' }
+    $result.render_sample_ratio -ge 0.01 -and $result.background_theme_consistent) { 'pass' } else { 'fail' }
   if ($result.exited_early) { $result.notes += "进程提前退出，退出码 $($result.exit_code)；" }
 } catch {
   $result.notes += "异常：$($_.Exception.Message)"

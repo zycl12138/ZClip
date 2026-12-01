@@ -1,0 +1,12 @@
+{
+  "authorized_reconnect": true,
+  "bidirectional_encrypted_png": true,
+  "cancel_handshake_stop_millis": 0,
+  "discovery_and_srv_connect": true,
+  "handshake_timeout_closes_socket": true,
+  "pairing_and_bidirectional_encryption": true,
+  "stalled_handshake_socket_events": 7,
+  "status": "pass",
+  "stop_releases_sessions": true,
+  "unknown_certificate_blocked": true
+}
