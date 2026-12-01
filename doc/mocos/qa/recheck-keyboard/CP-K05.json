@@ -1,0 +1,58 @@
+{
+  "checkpoint": "CP-K05",
+  "status": "blocked",
+  "depends_on": ["CP-K04"],
+  "candidate": {
+    "version": "0.1.2+7",
+    "zip_sha256": "95f0ebac9c2766d4bb8fd955464576343d16258c1484854f599a04b0555b88f6"
+  },
+  "native_cases": [
+    {
+      "case_id": "N-keyboard-main",
+      "candidate_version": "0.1.2+7",
+      "status": "blocked",
+      "expected": "方向键连续调节数值连续响应，停止后可靠保存，重启后恢复",
+      "observed": "当前执行环境不能操作图形界面（无屏幕/辅助功能自动化能力）",
+      "simulated_coverage": "K01-main（真实 Slider 键盘事件 + 内存替身）通过",
+      "evidence": []
+    },
+    {
+      "case_id": "N-keyboard-floating",
+      "candidate_version": "0.1.2+7",
+      "status": "blocked",
+      "expected": "同上（快捷列表滑杆）",
+      "observed": "同上",
+      "simulated_coverage": "K01-floating 通过",
+      "evidence": []
+    },
+    {
+      "case_id": "N-mouse-hold-drag",
+      "candidate_version": "0.1.2+7",
+      "status": "blocked",
+      "expected": "按住停留后继续拖动再松开，无提前提交、无禁用或跳值",
+      "observed": "同上",
+      "simulated_coverage": "K03-mouse-hold-250ms 通过",
+      "evidence": []
+    },
+    {
+      "case_id": "N-regression-bundle",
+      "candidate_version": "0.1.2+7",
+      "status": "blocked",
+      "expected": "复制反馈、预览、Esc、导航折叠、透明度、浮窗搜索状态与提示跟随实机复核",
+      "observed": "同上；构建 6 的实机事实不迁移到构建 7",
+      "simulated_coverage": "既有 136 项正式测试全部通过",
+      "evidence": []
+    }
+  ],
+  "process_sampling": {
+    "status": "pass",
+    "scope": "空闲进程采样（非交互、非压力）",
+    "tool": "ps（系统进程列表）",
+    "process": "PID 81018，构建 7 冷启动，8 次采样跨约 26 秒",
+    "result": "CPU 折算单核 0.0–0.2%，RSS 稳定 194–201MiB，osascript quit 干净退出",
+    "limitations": "短时空闲样本；不含浮窗开关、预览与透明度调节后的重复操作采样（需 GUI 操作，blocked）；不以模拟计数冒充本数据",
+    "raw_evidence": ["process-sampling-build7.txt"]
+  },
+  "blockers": ["缺少原生 GUI 操作能力：键盘/鼠标调节滑杆、浮窗开关、预览与提示跟随的实机记录需验收方继续"],
+  "evidence": ["process-sampling-build7.txt"]
+}

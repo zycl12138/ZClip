@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "checkpoint": "W00",
+  "status": "pass",
+  "source_manifest_sha256": "8fecde75508da9722138862f39b80102bc482587cc67cad5151a28cda01efee5",
+  "depends_on": [],
+  "targets": [],
+  "commands": [
+    {
+      "cwd": "/Users/zhaoyu/develop/zyProject/ZClip",
+      "command": "bash scripts/check.sh clients",
+      "exit_code": 0,
+      "log": "W00/baseline-check.log"
+    },
+    {
+      "cwd": "/Users/zhaoyu/develop/zyProject/ZClip",
+      "command": "python3 scripts/source-manifest.py --output doc/windows/qa/20261025-133554-windows-build1/source-manifest.json",
+      "exit_code": 0,
+      "log": null
+    }
+  ],
+  "details": {
+    "requirements": {
+      "file": "requirements.csv",
+      "rows": 45,
+      "sources": "F-01..F-45",
+      "missing_sources": []
+    },
+    "protocol": {
+      "file": "protocol-contract.md",
+      "source": "现有 Dart 核心与 macOS 原生实现逐项提取",
+      "version": 1
+    },
+    "source_manifest": {
+      "file": "source-manifest.json",
+      "file_count": 324,
+      "aggregate_sha256": "8fecde75508da9722138862f39b80102bc482587cc67cad5151a28cda01efee5",
+      "excludes": [
+        ".tools",
+        "build",
+        ".dart_tool",
+        "dist",
+        "doc/**/qa",
+        "source-manifest.json"
+      ]
+    },
+    "baseline": {
+      "dart_format": "36 files, 0 changed",
+      "flutter_analyze": "no issues",
+      "tests": {
+        "clients/macos": 6,
+        "packages/zclip_core": 33,
+        "packages/zclip_ui": 68,
+        "total": 107
+      },
+      "windows_native": "未执行：本机仅检测到已停止的 Windows ARM64 UTM 虚拟机；无可用 Windows x64 环境且虚拟机无远程构建入口"
+    },
+    "scope_override": {
+      "decision": "用户明确要求现有 macOS 实现不得修改；本轮 W02 不迁移 clients/macos 源码，Windows 使用新增 zclip_desktop 运行时。",
+      "impact": "不进行 macOS 抽取回归；共享 UI 仅做向后兼容的平台参数扩展。"
+    }
+  },
+  "unverified": [
+    "Windows 原生窗口、剪贴板、ACL、SQLite WAL、TLS 与跨端互通",
+    "Windows x64 与 ARM64 构建产物"
+  ],
+  "next_allowed": [
+    "W01"
+  ]
+}

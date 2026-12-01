@@ -1,0 +1,38 @@
+{
+  "checkpoint": "CP-K03",
+  "status": "pass",
+  "depends_on": ["CP-K02"],
+  "mapping": [
+    {
+      "requirement": "键盘停止后合并保存一次（约 200ms）",
+      "implementation": "_TranslucencyGroupState._changed 防抖 + _pointerDragging 判定",
+      "tests": ["K01-main", "K01-floating", "K02-switch-slider"],
+      "prototype_checked": true,
+      "prototype_detail": "keydown 方向键 200ms 防抖合并 localStorage 写入；change 仅在指针拖动结束立即持久化",
+      "documentation_checked": true
+    },
+    {
+      "requirement": "鼠标拖动按住只预览、松开保存一次",
+      "implementation": "Listener onPointerDown/onChangeEnd/_pointerDragging",
+      "tests": ["K03-mouse-hold-250ms", "复检：同一帧松开滑杆…×2", "复检：连续调节二十次…"],
+      "prototype_checked": true,
+      "documentation_checked": true
+    },
+    {
+      "requirement": "取消/离开页面/失败恢复",
+      "implementation": "onPointerCancel→_revertPreview；didUpdateWidget 取消防抖；失败 finally 结束会话",
+      "tests": ["K04-leave-page-during-debounce", "K05-failure-once"],
+      "prototype_checked": true,
+      "documentation_checked": true
+    }
+  ],
+  "doc_changes": [
+    "doc/macos/design.md：补记 Slider 键盘序列与真实指针生命周期识别方式",
+    "doc/macos/usage.md：补记方向键停止约 0.2 秒合并保存",
+    "doc/prototype/README.md：补记原型方向键合并保存",
+    "doc/macos/acceptance.md：新增本轮返修章节（旧记录保留）",
+    "doc/architecture.md：核对为抽象表述（即时预览与可靠提交分离、连续输入合并保存），无需修改"
+  ],
+  "prototype_single_file": true,
+  "evidence": ["green-keyboard.log"]
+}

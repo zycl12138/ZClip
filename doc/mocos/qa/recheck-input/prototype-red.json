@@ -1,0 +1,114 @@
+{
+  "generated_at": "2026-10-25T02:45:50.211Z",
+  "tool": "Google Chrome headless + CDP",
+  "page": "http://127.0.0.1:52783/doc/prototype/macos.html",
+  "chrome_version": "Chrome/156.0.8078.48",
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "cases": [
+    {
+      "case_id": "main-then-floating-within-200ms",
+      "expected": {
+        "beforeReload": [
+          99,
+          99
+        ],
+        "afterReload": [
+          99,
+          99
+        ]
+      },
+      "observed": {
+        "beforeReload": [
+          99,
+          99
+        ],
+        "afterReload": [
+          100,
+          99
+        ],
+        "stored": [
+          null,
+          "99"
+        ]
+      },
+      "status": "fail"
+    },
+    {
+      "case_id": "floating-then-main-within-200ms",
+      "expected": {
+        "beforeReload": [
+          99,
+          99
+        ],
+        "afterReload": [
+          99,
+          99
+        ]
+      },
+      "observed": {
+        "beforeReload": [
+          99,
+          99
+        ],
+        "afterReload": [
+          99,
+          100
+        ],
+        "stored": [
+          "99",
+          null
+        ]
+      },
+      "status": "fail"
+    },
+    {
+      "case_id": "same-field-repeated-keys",
+      "expected": {
+        "main": 97,
+        "storedMain": "97"
+      },
+      "observed": {
+        "main": 97,
+        "storedMain": "97",
+        "floating": 100,
+        "storedFloating": null
+      },
+      "status": "pass"
+    },
+    {
+      "case_id": "mouse-then-keyboard-debounce",
+      "expected": {
+        "storedImmediatelyAfterKey": "67",
+        "storedAfterDebounce": "66"
+      },
+      "observed": {
+        "afterMouseMain": 67,
+        "duringDebounceStored": "66",
+        "afterDebounceStored": "66"
+      },
+      "status": "fail"
+    },
+    {
+      "case_id": "secondary-button-then-keyboard-debounce",
+      "expected": {
+        "storedAt90ms": null,
+        "storedAfterDebounce": "99"
+      },
+      "observed": {
+        "storedAt90ms": "99",
+        "storedAfterDebounce": "99",
+        "value": 99
+      },
+      "status": "fail"
+    }
+  ],
+  "status": "fail"
+}

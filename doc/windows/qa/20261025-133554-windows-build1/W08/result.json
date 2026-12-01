@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "checkpoint": "W08",
+  "status": "fail",
+  "source_manifest_sha256": "ba5233940d7dd3560199a98c63ecd325c7fcb0c84b9bcf3c8dd8c3683b42bb8b",
+  "depends_on": [
+    {
+      "checkpoint": "W06",
+      "target": "report-present",
+      "gate": "report-exists",
+      "evidence_sha256": "eadadef7f753c17762e44a2b9f70cd32add3a66fc18df1b10352359d1254ecbd"
+    },
+    {
+      "checkpoint": "W07",
+      "target": "report-present",
+      "gate": "report-exists",
+      "evidence_sha256": "816867aadd05e683bbcab9ed3ed94ffd1b4cbcf0c93ac5a3eaa344e34b1fb421"
+    }
+  ],
+  "targets": [
+    {
+      "id": "windows-x64",
+      "os_build": "not-run",
+      "environment": "physical",
+      "status": "fail",
+      "required_cases": [
+        "liquid-shell-only",
+        "temporary-copy-close"
+      ],
+      "cases": [
+        {
+          "id": "liquid-shell-only",
+          "level": "native-system",
+          "expected": "水滴只改变外壳",
+          "actual": "未实现",
+          "status": "fail",
+          "evidence": []
+        },
+        {
+          "id": "temporary-copy-close",
+          "level": "native-system",
+          "expected": "临时复制约600ms关闭",
+          "actual": "未验证",
+          "status": "unverified",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "windows-arm64",
+      "os_build": "not-run",
+      "environment": "virtual-machine",
+      "status": "fail",
+      "required_cases": [
+        "liquid-shell-only"
+      ],
+      "cases": [
+        {
+          "id": "liquid-shell-only",
+          "level": "native-system",
+          "expected": "水滴只改变外壳",
+          "actual": "未实现",
+          "status": "fail",
+          "evidence": []
+        }
+      ]
+    }
+  ],
+  "commands": [],
+  "details": {
+    "implemented": [
+      "dual engine",
+      "floatingMain proxy",
+      "native quick header",
+      "copy feedback state",
+      "edge/collapse state machine",
+      "Esc/IME check",
+      "outside click hook"
+    ],
+    "missing": [
+      "liquid shell neck/shoulder/rebound animation"
+    ],
+    "real_validation": "not executed",
+    "edge_matrix": "not executed",
+    "known_failure": "水滴外壳轮廓动画未实现，W08 不能通过。"
+  },
+  "unverified": [
+    "four-edge drag",
+    "600ms/1.2s feedback",
+    "Esc/IME",
+    "water shell",
+    "multi-monitor cancel"
+  ],
+  "next_allowed": []
+}

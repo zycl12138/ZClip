@@ -1,0 +1,33 @@
+{
+  "checkpoint": "CP-03",
+  "status": "pass",
+  "depends_on": ["CP-01"],
+  "fix": [
+    "列表 onPreview 打开弹窗前调用 _invalidateCopyFeedback（新预览代表切换展示）",
+    "_controllerChanged 中 focusGeneration 变化即失效旧反馈（含已可见时再次显式唤回），失败重试弹窗由 _copy 内部打开不经该路径",
+    "_previewDialog 复制成功后仅当自身 ModalRoute.isCurrent 时 pop，不关闭后来打开的其他弹窗",
+    "CopyFeedbackState.pinnedHoldInterval 提升至 1.2s 并由 DesktopService scheduleFeedbackRelease 引用，固定浮窗保护完整 1200ms 展示期",
+    "临时浮窗延迟关闭到期仍按代次+请求+固定状态复核（CopyFeedbackState.delayedCloseMatches）"
+  ],
+  "cases": {
+    "R03": {
+      "preview_B_still_open": true,
+      "accepted_stale_success": 0,
+      "stale_close_count": 0
+    },
+    "R04": {
+      "accepted_stale_success": 0,
+      "new_presentation_unchanged": true
+    },
+    "N03": {
+      "pinned_hold_interval_s": 1.2,
+      "test": "testN03PinnedHoldCoversFullUiFeedbackWindow 通过"
+    }
+  },
+  "behavior_notes": [
+    "取消反馈资格不取消已接纳的系统复制：旧操作可完成，但不更新新展示、不触发原生命令",
+    "当前预览自己的成功复制经 ModalRoute.isCurrent 校验后正常返回列表；临时浮窗保留 600ms 关闭资格",
+    "原生 46 项含 CopyFeedbackState 8 项请求绑定测试全部通过"
+  ],
+  "evidence": ["copy-tests.log", "red-native.log 对应修复后运行见 CP-05 native.log"]
+}

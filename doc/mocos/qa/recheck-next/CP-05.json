@@ -1,0 +1,46 @@
+{
+  "checkpoint": "CP-05",
+  "status": "pass",
+  "depends_on": ["CP-02", "CP-03", "CP-04"],
+  "commands": [
+    {"command": "bash scripts/check.sh clients", "exit": 0},
+    {"command": "bash scripts/check-macos-native.sh", "exit": 0}
+  ],
+  "previous_acceptance": {"passed": 9, "failed": 0, "source": "/tmp/zclip_audit_r2_previous_test.dart 本轮复跑"},
+  "required_cases": {
+    "R01": "pass",
+    "R02": "pass",
+    "R03": "pass",
+    "R04": "pass",
+    "R05": "pass",
+    "N01": "pass",
+    "N02": "pass",
+    "N03": "pass"
+  },
+  "actual_test_counts": {
+    "macos_assembly": 6,
+    "zclip_core": 33,
+    "zclip_ui": 45,
+    "native_swift": 46,
+    "total": 130,
+    "change_from_previous": "界面 39→45（新增复检场景 6 项：同一帧松开会话×2、连续二十次与双字段、R03 预览切换、R04 显式唤回、R05 提示边界）；原生 43→46（新增 HintLifecycleTests 3 项：N01/N02/N03）；未删除任何既有用例"
+  },
+  "case_to_test_mapping": {
+    "R01": "zclip_ui/business_test.dart 复检：同一帧松开滑杆后会话必须结束，保存失败=false",
+    "R02": "zclip_ui/business_test.dart 复检：同一帧松开滑杆后会话必须结束，保存失败=true",
+    "R02b_二十次": "zclip_ui/business_test.dart 复检：连续调节二十次与双窗口字段，最终无活动会话（含 end 后无同会话 preview、双字段不被覆盖断言）",
+    "R03": "zclip_ui/business_test.dart 复检：复制 A 未完成时打开 B 预览，A 不得再触发成功关闭（stale succeeded=0、预览仍开）",
+    "R04": "zclip_ui/business_test.dart 复检：已显示浮窗再次显式唤回后，旧复制反馈必须失效",
+    "R05": "zclip_ui/business_test.dart 复检：长悬停说明实际边界仍应保留八像素间距（渲染矩形四边断言）",
+    "N01": "native/HintLifecycleTests.testN01HeaderHintMoveUpdatesAfterDisplay（显示后移动两次更新两次位置）",
+    "N02": "native/HintLifecycleTests.testN02HeaderHintAnchorsAtInjectedScreenPointer（锚点=注入屏幕坐标）",
+    "N03": "native/HintLifecycleTests.testN03PinnedHoldCoversFullUiFeedbackWindow（1.2s ≥ 界面 1200ms）"
+  },
+  "prototype": {
+    "js_syntax": "node --check 通过",
+    "browser_recheck": "失败路径保留手动弹窗且浮窗不关；closeFloat/openQuick 展示代次递增；慢复制（挂起剪贴板替身）关闭重开后旧回调未关闭新浮窗",
+    "note": "原型未读取浏览器剪贴板成功路径之外的任何用户数据；失败不伪报成功"
+  },
+  "test_hygiene": "全部使用内存替身与注入闭包，无业务数据库、真实网络或系统剪贴板依赖；平台变量无遗留（复检场景未修改平台变量）",
+  "evidence": ["clients.log", "native.log", "previous-acceptance.log", "preview-tests.log", "copy-tests.log", "hint-tests.log"]
+}

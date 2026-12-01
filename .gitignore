@@ -30,10 +30,12 @@ __pycache__/
 *.pyc
 *.pyo
 
-# 原型、设计、验收证据和 GitHub 工作流不进入业务仓库。
-/doc/
+# GitHub 工作流沿用现有管理策略。
 /.github/
-README.md
+
+# 手写文档、原型与验收资料随源码管理，不得按非业务文件排除。
+# 仅允许文档验收目录中的证据日志纳入版本管理，其他运行日志仍忽略。
+!/doc/**/qa/**/*.log
 
 # Flutter、Dart 的依赖缓存、构建输出和生成文档。
 # pubspec.lock 与各模块 pubspec.yaml 需要纳入版本管理。
@@ -110,4 +112,3 @@ vcpkg_installed/
 *.mobileprovision
 *.provisionprofile
 
-AGENTS.md

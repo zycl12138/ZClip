@@ -1,0 +1,1102 @@
+﻿2026-10-25T07:45:59.4290096Z Current runner version: '2.338.0'
+2026-10-25T07:45:59.4319466Z ##[group]Runner Image Provisioner
+2026-10-25T07:45:59.4320226Z Hosted Compute Agent
+2026-10-25T07:45:59.4320686Z Version: 20261021.618
+2026-10-25T07:45:59.4321182Z Commit: 21505ad2541d5be6135ed84fc33697146cf75b8e
+2026-10-25T07:45:59.4321765Z Build Date: 2026-10-21T00:45:21Z
+2026-10-25T07:45:59.4322313Z Worker ID: {19efa393-5367-4ef7-af04-a53ace85ac73}
+2026-10-25T07:45:59.4322887Z Region: northcentralus
+2026-10-25T07:45:59.4323334Z Cloud: Azure
+2026-10-25T07:45:59.4323749Z ##[endgroup]
+2026-10-25T07:45:59.4325318Z ##[group]Operating System
+2026-10-25T07:45:59.4325840Z Microsoft Windows 11
+2026-10-25T07:45:59.4326279Z 10.0.26200
+2026-10-25T07:45:59.4326679Z Enterprise
+2026-10-25T07:45:59.4327084Z ##[endgroup]
+2026-10-25T07:45:59.4327499Z ##[group]Runner Image
+2026-10-25T07:45:59.4327963Z Image: windows-11-vs2026-arm64
+2026-10-25T07:45:59.4328453Z Version: 20261022.194.1
+2026-10-25T07:45:59.4330117Z Included Software: https://github.com/actions/runner-images/blob/win11-vs2026-arm64/20261022.194/images/windows/Windows11-VS2026-Arm64-Readme.md
+2026-10-25T07:45:59.4331642Z Image Release: https://github.com/actions/runner-images/releases/tag/win11-vs2026-arm64%2F20261022.194
+2026-10-25T07:45:59.4332479Z ##[endgroup]
+2026-10-25T07:45:59.4333449Z ##[group]GITHUB_TOKEN Permissions
+2026-10-25T07:45:59.4336313Z Contents: read
+2026-10-25T07:45:59.4336796Z Metadata: read
+2026-10-25T07:45:59.4337219Z ##[endgroup]
+2026-10-25T07:45:59.4339497Z Secret source: Actions
+2026-10-25T07:45:59.4340254Z Cache mode: write
+2026-10-25T07:45:59.4340855Z Prepare workflow directory
+2026-10-25T07:45:59.4836223Z Prepare all required actions
+2026-10-25T07:45:59.4886577Z Getting action download info
+2026-10-25T07:45:59.6837036Z Download action repository 'actions/checkout@v6' (SHA:d23441a48e516b6c34aea4fa41551a30e30af803)
+2026-10-25T07:46:00.1989135Z Download action repository 'subosito/flutter-action@v2' (SHA:1a449444c387b1966244ae4d4f8c696479add0b2)
+2026-10-25T07:46:00.4637690Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+2026-10-25T07:46:01.3930276Z Getting action download info
+2026-10-25T07:46:01.4778882Z Download action repository 'actions/cache@v5' (SHA:caa296126883cff596d87d8935842f9db880ef25)
+2026-10-25T07:46:01.8105493Z Complete job name: Windows arm64
+2026-10-25T07:46:02.1247484Z ##[group]Run actions/checkout@v6
+2026-10-25T07:46:02.1248872Z with:
+2026-10-25T07:46:02.1249420Z   repository: zycl12138/ZClip
+2026-10-25T07:46:02.1254411Z   token: ***
+2026-10-25T07:46:02.1254927Z   ssh-strict: true
+2026-10-25T07:46:02.1255540Z   ssh-user: git
+2026-10-25T07:46:02.1256084Z   persist-credentials: true
+2026-10-25T07:46:02.1256682Z   clean: true
+2026-10-25T07:46:02.1257214Z   sparse-checkout-cone-mode: true
+2026-10-25T07:46:02.1257850Z   fetch-depth: 1
+2026-10-25T07:46:02.1258377Z   fetch-tags: false
+2026-10-25T07:46:02.1258921Z   show-progress: true
+2026-10-25T07:46:02.1259458Z   lfs: false
+2026-10-25T07:46:02.1259999Z   submodules: false
+2026-10-25T07:46:02.1260537Z   set-safe-directory: true
+2026-10-25T07:46:02.1261160Z   allow-unsafe-pr-checkout: false
+2026-10-25T07:46:02.1262187Z ##[endgroup]
+2026-10-25T07:46:02.7100595Z Syncing repository: zycl12138/ZClip
+2026-10-25T07:46:02.7102232Z ##[group]Getting Git version info
+2026-10-25T07:46:02.7102669Z Working directory is 'C:\a\ZClip\ZClip'
+2026-10-25T07:46:02.7103258Z [command]"C:\Program Files\Git\bin\git.exe" version
+2026-10-25T07:46:02.8669643Z git version 2.56.0.windows.3
+2026-10-25T07:46:02.8755435Z ##[endgroup]
+2026-10-25T07:46:02.8802159Z Temporarily overriding HOME='C:\a\_temp\99a21b41-5866-4166-9d2b-e6cbed7ffb21' before making global git config changes
+2026-10-25T07:46:02.8803307Z Adding repository directory to the temporary git global config as a safe directory
+2026-10-25T07:46:02.8813411Z [command]"C:\Program Files\Git\bin\git.exe" config --global --add safe.directory C:\a\ZClip\ZClip
+2026-10-25T07:46:02.9689396Z Deleting the contents of 'C:\a\ZClip\ZClip'
+2026-10-25T07:46:02.9698787Z ##[group]Determining repository object format
+2026-10-25T07:46:02.9701736Z ##[endgroup]
+2026-10-25T07:46:02.9705872Z ##[group]Initializing the repository
+2026-10-25T07:46:02.9711790Z [command]"C:\Program Files\Git\bin\git.exe" init C:\a\ZClip\ZClip
+2026-10-25T07:46:03.1278817Z Initialized empty Git repository in C:/a/ZClip/ZClip/.git/
+2026-10-25T07:46:03.1340076Z [command]"C:\Program Files\Git\bin\git.exe" remote add origin https://github.com/zycl12138/ZClip
+2026-10-25T07:46:03.2041951Z ##[endgroup]
+2026-10-25T07:46:03.2042662Z ##[group]Disabling automatic garbage collection
+2026-10-25T07:46:03.2052406Z [command]"C:\Program Files\Git\bin\git.exe" config --local gc.auto 0
+2026-10-25T07:46:03.2671301Z ##[endgroup]
+2026-10-25T07:46:03.2692685Z ##[group]Setting up auth
+2026-10-25T07:46:03.2713917Z Removing SSH command configuration
+2026-10-25T07:46:03.2732296Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp core\.sshCommand
+2026-10-25T07:46:03.3262973Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\""
+2026-10-25T07:46:05.5548582Z Removing HTTP extra header
+2026-10-25T07:46:05.5576055Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-10-25T07:46:05.6096609Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :\""
+2026-10-25T07:46:06.8467163Z Removing includeIf entries pointing to credentials config files
+2026-10-25T07:46:06.8469056Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-10-25T07:46:06.8993856Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "git config --local --show-origin --name-only --get-regexp remote.origin.url"
+2026-10-25T07:46:08.1456050Z [command]"C:\Program Files\Git\bin\git.exe" config --file C:\a\_temp\git-credentials-f32bfbf6-806b-480f-a58f-99097365e0ed.config http.https://github.com/.extraheader "AUTHORIZATION: basic ***"
+2026-10-25T07:46:08.2052655Z [command]"C:\Program Files\Git\bin\git.exe" config --local includeIf.gitdir:C:/a/ZClip/ZClip/.git.path C:\a\_temp\git-credentials-f32bfbf6-806b-480f-a58f-99097365e0ed.config
+2026-10-25T07:46:08.2653570Z [command]"C:\Program Files\Git\bin\git.exe" config --local includeIf.gitdir:C:/a/ZClip/ZClip/.git/worktrees/*.path C:\a\_temp\git-credentials-f32bfbf6-806b-480f-a58f-99097365e0ed.config
+2026-10-25T07:46:08.3216351Z [command]"C:\Program Files\Git\bin\git.exe" config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-f32bfbf6-806b-480f-a58f-99097365e0ed.config
+2026-10-25T07:46:08.3820337Z [command]"C:\Program Files\Git\bin\git.exe" config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-f32bfbf6-806b-480f-a58f-99097365e0ed.config
+2026-10-25T07:46:08.4393040Z ##[endgroup]
+2026-10-25T07:46:08.4393581Z ##[group]Fetching the repository
+2026-10-25T07:46:08.4411704Z [command]"C:\Program Files\Git\bin\git.exe" -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +b7cca246c3cdd5733d90f11e928c1aec22477b20:refs/remotes/origin/main
+2026-10-25T07:46:09.5440505Z From https://github.com/zycl12138/ZClip
+2026-10-25T07:46:09.5441625Z  * [new ref]         b7cca246c3cdd5733d90f11e928c1aec22477b20 -> origin/main
+2026-10-25T07:46:09.5507167Z [command]"C:\Program Files\Git\bin\git.exe" branch --list --remote origin/main
+2026-10-25T07:46:09.6070731Z   origin/main
+2026-10-25T07:46:09.6125138Z [command]"C:\Program Files\Git\bin\git.exe" rev-parse refs/remotes/origin/main
+2026-10-25T07:46:09.6678270Z b7cca246c3cdd5733d90f11e928c1aec22477b20
+2026-10-25T07:46:09.6724080Z ##[endgroup]
+2026-10-25T07:46:09.6724561Z ##[group]Determining the checkout info
+2026-10-25T07:46:09.6725534Z ##[endgroup]
+2026-10-25T07:46:09.6735689Z [command]"C:\Program Files\Git\bin\git.exe" sparse-checkout disable
+2026-10-25T07:46:09.7414863Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset-all extensions.worktreeConfig
+2026-10-25T07:46:09.7987430Z ##[group]Checking out the ref
+2026-10-25T07:46:09.7991023Z [command]"C:\Program Files\Git\bin\git.exe" checkout --progress --force -B main refs/remotes/origin/main
+2026-10-25T07:46:10.3319635Z Switched to a new branch 'main'
+2026-10-25T07:46:10.3352281Z branch 'main' set up to track 'origin/main'.
+2026-10-25T07:46:10.3416050Z ##[endgroup]
+2026-10-25T07:46:10.4076760Z [command]"C:\Program Files\Git\bin\git.exe" log -1 --format=%H
+2026-10-25T07:46:10.4589546Z b7cca246c3cdd5733d90f11e928c1aec22477b20
+2026-10-25T07:46:10.5293546Z ##[group]Run actions/checkout@v6
+2026-10-25T07:46:10.5293939Z with:
+2026-10-25T07:46:10.5294122Z   repository: flutter/flutter
+2026-10-25T07:46:10.5294338Z   ref: 3.47.7
+2026-10-25T07:46:10.5294500Z   path: .tools/flutter
+2026-10-25T07:46:10.5294702Z   persist-credentials: false
+2026-10-25T07:46:10.5297036Z   token: ***
+2026-10-25T07:46:10.5297203Z   ssh-strict: true
+2026-10-25T07:46:10.5297371Z   ssh-user: git
+2026-10-25T07:46:10.5297531Z   clean: true
+2026-10-25T07:46:10.5297708Z   sparse-checkout-cone-mode: true
+2026-10-25T07:46:10.5297926Z   fetch-depth: 1
+2026-10-25T07:46:10.5298096Z   fetch-tags: false
+2026-10-25T07:46:10.5298274Z   show-progress: true
+2026-10-25T07:46:10.5298450Z   lfs: false
+2026-10-25T07:46:10.5298606Z   submodules: false
+2026-10-25T07:46:10.5298786Z   set-safe-directory: true
+2026-10-25T07:46:10.5298999Z   allow-unsafe-pr-checkout: false
+2026-10-25T07:46:10.5299217Z ##[endgroup]
+2026-10-25T07:46:10.7219148Z Syncing repository: flutter/flutter
+2026-10-25T07:46:10.7236815Z ##[group]Getting Git version info
+2026-10-25T07:46:10.7237356Z Working directory is 'C:\a\ZClip\ZClip\.tools\flutter'
+2026-10-25T07:46:10.8163041Z [command]"C:\Program Files\Git\bin\git.exe" version
+2026-10-25T07:46:10.8697285Z git version 2.56.0.windows.3
+2026-10-25T07:46:10.8766033Z ##[endgroup]
+2026-10-25T07:46:10.8781726Z Temporarily overriding HOME='C:\a\_temp\b94dc86b-3b66-40f3-98a8-22a123ef4da0' before making global git config changes
+2026-10-25T07:46:10.8782592Z Adding repository directory to the temporary git global config as a safe directory
+2026-10-25T07:46:10.8792603Z [command]"C:\Program Files\Git\bin\git.exe" config --global --add safe.directory C:\a\ZClip\ZClip\.tools\flutter
+2026-10-25T07:46:10.9359702Z ##[group]Determining repository object format
+2026-10-25T07:46:11.2071700Z ##[endgroup]
+2026-10-25T07:46:11.2109644Z ##[group]Initializing the repository
+2026-10-25T07:46:11.2122947Z [command]"C:\Program Files\Git\bin\git.exe" init C:\a\ZClip\ZClip\.tools\flutter
+2026-10-25T07:46:11.2796960Z Initialized empty Git repository in C:/a/ZClip/ZClip/.tools/flutter/.git/
+2026-10-25T07:46:11.2938091Z [command]"C:\Program Files\Git\bin\git.exe" remote add origin https://github.com/flutter/flutter
+2026-10-25T07:46:11.3518557Z ##[endgroup]
+2026-10-25T07:46:11.3519028Z ##[group]Disabling automatic garbage collection
+2026-10-25T07:46:11.3529050Z [command]"C:\Program Files\Git\bin\git.exe" config --local gc.auto 0
+2026-10-25T07:46:11.4116131Z ##[endgroup]
+2026-10-25T07:46:11.4139586Z ##[group]Setting up auth
+2026-10-25T07:46:11.4160594Z Removing SSH command configuration
+2026-10-25T07:46:11.4181489Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp core\.sshCommand
+2026-10-25T07:46:11.4694771Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\""
+2026-10-25T07:46:12.7802895Z Removing HTTP extra header
+2026-10-25T07:46:12.7813847Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-10-25T07:46:12.8385617Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :\""
+2026-10-25T07:46:14.1000419Z Removing includeIf entries pointing to credentials config files
+2026-10-25T07:46:14.1010501Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-10-25T07:46:14.1591129Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "git config --local --show-origin --name-only --get-regexp remote.origin.url"
+2026-10-25T07:46:15.4327068Z [command]"C:\Program Files\Git\bin\git.exe" config --file C:\a\_temp\git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config http.https://github.com/.extraheader "AUTHORIZATION: basic ***"
+2026-10-25T07:46:15.4932403Z [command]"C:\Program Files\Git\bin\git.exe" config --local includeIf.gitdir:C:/a/ZClip/ZClip/.tools/flutter/.git.path C:\a\_temp\git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:46:15.5520315Z [command]"C:\Program Files\Git\bin\git.exe" config --local includeIf.gitdir:C:/a/ZClip/ZClip/.tools/flutter/.git/worktrees/*.path C:\a\_temp\git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:46:15.6132298Z [command]"C:\Program Files\Git\bin\git.exe" config --local includeIf.gitdir:/github/workspace/.tools/flutter/.git.path /github/runner_temp/git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:46:15.6764488Z [command]"C:\Program Files\Git\bin\git.exe" config --local includeIf.gitdir:/github/workspace/.tools/flutter/.git/worktrees/*.path /github/runner_temp/git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:46:15.7374109Z ##[endgroup]
+2026-10-25T07:46:15.7374550Z ##[group]Fetching the repository
+2026-10-25T07:46:15.7388761Z [command]"C:\Program Files\Git\bin\git.exe" -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +refs/heads/3.47.7*:refs/remotes/origin/3.47.7* +refs/tags/3.47.7*:refs/tags/3.47.7*
+2026-10-25T07:46:22.1112522Z From https://github.com/flutter/flutter
+2026-10-25T07:46:22.1113173Z  * [new tag]           3.47.7     -> 3.47.7
+2026-10-25T07:46:22.1168794Z ##[endgroup]
+2026-10-25T07:46:22.1169326Z ##[group]Determining the checkout info
+2026-10-25T07:46:22.1185371Z [command]"C:\Program Files\Git\bin\git.exe" branch --list --remote origin/3.47.7
+2026-10-25T07:46:22.1779090Z [command]"C:\Program Files\Git\bin\git.exe" tag --list 3.47.7
+2026-10-25T07:46:22.2363912Z 3.47.7
+2026-10-25T07:46:22.2411777Z ##[endgroup]
+2026-10-25T07:46:22.2422223Z [command]"C:\Program Files\Git\bin\git.exe" sparse-checkout disable
+2026-10-25T07:46:22.3080326Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset-all extensions.worktreeConfig
+2026-10-25T07:46:22.3683572Z ##[group]Checking out the ref
+2026-10-25T07:46:22.3694170Z [command]"C:\Program Files\Git\bin\git.exe" checkout --progress --force refs/tags/3.47.7
+2026-10-25T07:46:24.5775779Z Updating files:   3% (638/16076)
+2026-10-25T07:46:24.7819422Z Updating files:   4% (644/16076)
+2026-10-25T07:46:25.0203155Z Updating files:   5% (804/16076)
+2026-10-25T07:46:25.4171079Z Updating files:   6% (965/16076)
+2026-10-25T07:46:25.4823857Z Updating files:   7% (1126/16076)
+2026-10-25T07:46:25.7310898Z Updating files:   7% (1162/16076)
+2026-10-25T07:46:25.9081608Z Updating files:   8% (1287/16076)
+2026-10-25T07:46:26.1055314Z Updating files:   9% (1447/16076)
+2026-10-25T07:46:26.3798672Z Updating files:  10% (1608/16076)
+2026-10-25T07:46:26.5208766Z Updating files:  11% (1769/16076)
+2026-10-25T07:46:27.4754557Z Updating files:  11% (1850/16076)
+2026-10-25T07:46:27.5080183Z Updating files:  12% (1930/16076)
+2026-10-25T07:46:28.5167319Z Updating files:  12% (1954/16076)
+2026-10-25T07:46:28.5650399Z Updating files:  12% (2073/16076)
+2026-10-25T07:46:28.9787480Z Updating files:  13% (2090/16076)
+2026-10-25T07:46:29.1991175Z Updating files:  14% (2251/16076)
+2026-10-25T07:46:29.5173789Z Updating files:  15% (2412/16076)
+2026-10-25T07:46:29.5516409Z Updating files:  15% (2537/16076)
+2026-10-25T07:46:29.6817209Z Updating files:  16% (2573/16076)
+2026-10-25T07:46:29.8300035Z Updating files:  17% (2733/16076)
+2026-10-25T07:46:29.9753610Z Updating files:  18% (2894/16076)
+2026-10-25T07:46:30.1173246Z Updating files:  19% (3055/16076)
+2026-10-25T07:46:30.2560152Z Updating files:  20% (3216/16076)
+2026-10-25T07:46:30.4067554Z Updating files:  21% (3376/16076)
+2026-10-25T07:46:30.5186739Z Updating files:  22% (3537/16076)
+2026-10-25T07:46:30.5480081Z Updating files:  22% (3661/16076)
+2026-10-25T07:46:31.3350025Z Updating files:  23% (3698/16076)
+2026-10-25T07:46:31.4924568Z Updating files:  24% (3859/16076)
+2026-10-25T07:46:31.5347644Z Updating files:  25% (4019/16076)
+2026-10-25T07:46:31.6034757Z Updating files:  25% (4075/16076)
+2026-10-25T07:46:31.7295868Z Updating files:  26% (4180/16076)
+2026-10-25T07:46:31.8369947Z Updating files:  27% (4341/16076)
+2026-10-25T07:46:32.6572823Z Updating files:  28% (4502/16076)
+2026-10-25T07:46:32.6573078Z Updating files:  29% (4663/16076)
+2026-10-25T07:46:32.6573301Z Updating files:  29% (4787/16076)
+2026-10-25T07:46:33.1655131Z Updating files:  30% (4823/16076)
+2026-10-25T07:46:33.1656428Z Updating files:  31% (4984/16076)
+2026-10-25T07:46:33.1657054Z Updating files:  32% (5145/16076)
+2026-10-25T07:46:33.1657624Z Updating files:  33% (5306/16076)
+2026-10-25T07:46:33.1658155Z Updating files:  34% (5466/16076)
+2026-10-25T07:46:33.6752053Z Updating files:  35% (5627/16076)
+2026-10-25T07:46:34.2763680Z Updating files:  35% (5768/16076)
+2026-10-25T07:46:34.4341212Z Updating files:  36% (5788/16076)
+2026-10-25T07:46:34.5727512Z Updating files:  37% (5949/16076)
+2026-10-25T07:46:34.5967048Z Updating files:  37% (6064/16076)
+2026-10-25T07:46:34.9796404Z Updating files:  38% (6109/16076)
+2026-10-25T07:46:35.0971533Z Updating files:  39% (6270/16076)
+2026-10-25T07:46:35.2260609Z Updating files:  40% (6431/16076)
+2026-10-25T07:46:35.3692236Z Updating files:  41% (6592/16076)
+2026-10-25T07:46:35.5013085Z Updating files:  42% (6752/16076)
+2026-10-25T07:46:35.5906488Z Updating files:  43% (6913/16076)
+2026-10-25T07:46:35.6259679Z Updating files:  43% (7034/16076)
+2026-10-25T07:46:35.7367717Z Updating files:  44% (7074/16076)
+2026-10-25T07:46:35.8741377Z Updating files:  45% (7235/16076)
+2026-10-25T07:46:36.0081714Z Updating files:  46% (7395/16076)
+2026-10-25T07:46:36.2411498Z Updating files:  47% (7556/16076)
+2026-10-25T07:46:36.3512437Z Updating files:  48% (7717/16076)
+2026-10-25T07:46:36.4644540Z Updating files:  49% (7878/16076)
+2026-10-25T07:46:36.5958865Z Updating files:  50% (8038/16076)
+2026-10-25T07:46:36.6026420Z Updating files:  51% (8199/16076)
+2026-10-25T07:46:36.7279495Z Updating files:  51% (8208/16076)
+2026-10-25T07:46:36.8443871Z Updating files:  52% (8360/16076)
+2026-10-25T07:46:36.9399519Z Updating files:  53% (8521/16076)
+2026-10-25T07:46:37.0994712Z Updating files:  54% (8682/16076)
+2026-10-25T07:46:37.2229880Z Updating files:  55% (8842/16076)
+2026-10-25T07:46:37.3628760Z Updating files:  56% (9003/16076)
+2026-10-25T07:46:37.5800176Z Updating files:  57% (9164/16076)
+2026-10-25T07:46:37.6140782Z Updating files:  58% (9325/16076)
+2026-10-25T07:46:37.7027246Z Updating files:  58% (9359/16076)
+2026-10-25T07:46:37.8345429Z Updating files:  59% (9485/16076)
+2026-10-25T07:46:37.9655108Z Updating files:  60% (9646/16076)
+2026-10-25T07:46:38.0840688Z Updating files:  61% (9807/16076)
+2026-10-25T07:46:38.2430398Z Updating files:  62% (9968/16076)
+2026-10-25T07:46:38.3979645Z Updating files:  63% (10128/16076)
+2026-10-25T07:46:38.5614127Z Updating files:  64% (10289/16076)
+2026-10-25T07:46:38.6267541Z Updating files:  65% (10450/16076)
+2026-10-25T07:46:38.7238063Z Updating files:  65% (10513/16076)
+2026-10-25T07:46:39.0498865Z Updating files:  66% (10611/16076)
+2026-10-25T07:46:39.2137573Z Updating files:  67% (10771/16076)
+2026-10-25T07:46:39.3799241Z Updating files:  68% (10932/16076)
+2026-10-25T07:46:39.5348710Z Updating files:  69% (11093/16076)
+2026-10-25T07:46:39.6411532Z Updating files:  70% (11254/16076)
+2026-10-25T07:46:39.6817751Z Updating files:  70% (11369/16076)
+2026-10-25T07:46:39.8198322Z Updating files:  71% (11414/16076)
+2026-10-25T07:46:39.9737967Z Updating files:  72% (11575/16076)
+2026-10-25T07:46:40.1252132Z Updating files:  73% (11736/16076)
+2026-10-25T07:46:40.3395936Z Updating files:  74% (11897/16076)
+2026-10-25T07:46:40.4711706Z Updating files:  75% (12057/16076)
+2026-10-25T07:46:40.6077420Z Updating files:  76% (12218/16076)
+2026-10-25T07:46:40.6536855Z Updating files:  77% (12379/16076)
+2026-10-25T07:46:40.7462532Z Updating files:  77% (12435/16076)
+2026-10-25T07:46:40.8896430Z Updating files:  78% (12540/16076)
+2026-10-25T07:46:41.0159712Z Updating files:  79% (12701/16076)
+2026-10-25T07:46:41.1560528Z Updating files:  80% (12861/16076)
+2026-10-25T07:46:41.2779155Z Updating files:  81% (13022/16076)
+2026-10-25T07:46:41.3979079Z Updating files:  82% (13183/16076)
+2026-10-25T07:46:41.5268366Z Updating files:  83% (13344/16076)
+2026-10-25T07:46:41.8391972Z Updating files:  84% (13504/16076)
+2026-10-25T07:46:41.9116554Z Updating files:  84% (13535/16076)
+2026-10-25T07:46:42.0144497Z Updating files:  85% (13665/16076)
+2026-10-25T07:46:42.1455800Z Updating files:  86% (13826/16076)
+2026-10-25T07:46:42.2467536Z Updating files:  87% (13987/16076)
+2026-10-25T07:46:42.3277836Z Updating files:  88% (14147/16076)
+2026-10-25T07:46:42.4670928Z Updating files:  89% (14308/16076)
+2026-10-25T07:46:44.1689051Z Updating files:  90% (14469/16076)
+2026-10-25T07:46:44.7386994Z Updating files:  90% (14491/16076)
+2026-10-25T07:46:44.8484712Z Updating files:  90% (14508/16076)
+2026-10-25T07:46:44.9722652Z Updating files:  91% (14630/16076)
+2026-10-25T07:46:45.1174916Z Updating files:  92% (14790/16076)
+2026-10-25T07:46:45.2795059Z Updating files:  93% (14951/16076)
+2026-10-25T07:46:45.4374235Z Updating files:  94% (15112/16076)
+2026-10-25T07:46:45.5861307Z Updating files:  95% (15273/16076)
+2026-10-25T07:46:45.9758038Z Updating files:  96% (15433/16076)
+2026-10-25T07:46:46.0791704Z Updating files:  96% (15487/16076)
+2026-10-25T07:46:46.2156935Z Updating files:  97% (15594/16076)
+2026-10-25T07:46:46.3427826Z Updating files:  98% (15755/16076)
+2026-10-25T07:46:46.4878495Z Updating files:  99% (15916/16076)
+2026-10-25T07:46:46.4879099Z Updating files: 100% (16076/16076)
+2026-10-25T07:46:46.4879347Z Updating files: 100% (16076/16076), done.
+2026-10-25T07:46:46.5205644Z Note: switching to 'refs/tags/3.47.7'.
+2026-10-25T07:46:46.5206334Z 
+2026-10-25T07:46:46.5206667Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-10-25T07:46:46.5207246Z changes and commit them, and you can discard any commits you make in this
+2026-10-25T07:46:46.5208221Z state without impacting any branches by switching back to a branch.
+2026-10-25T07:46:46.5208776Z 
+2026-10-25T07:46:46.5209085Z If you want to create a new branch to retain commits you create, you may
+2026-10-25T07:46:46.5209587Z do so (now or later) by using -c with the switch command. Example:
+2026-10-25T07:46:46.5209913Z 
+2026-10-25T07:46:46.5210123Z   git switch -c <new-branch-name>
+2026-10-25T07:46:46.5210388Z 
+2026-10-25T07:46:46.5210569Z Or undo this operation with:
+2026-10-25T07:46:46.5210801Z 
+2026-10-25T07:46:46.5210958Z   git switch -
+2026-10-25T07:46:46.5211146Z 
+2026-10-25T07:46:46.5211420Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-10-25T07:46:46.5212203Z 
+2026-10-25T07:46:46.5212846Z HEAD is now at abaf9c52 [flutter-3.47-candidate.0] Sync engine.version to deb287481e3ce9468f3434937ced4240a70539ca (#193957)
+2026-10-25T07:46:46.5363876Z ##[endgroup]
+2026-10-25T07:46:46.5989585Z [command]"C:\Program Files\Git\bin\git.exe" log -1 --format=%H
+2026-10-25T07:46:46.6528571Z abaf9c523780a608bd46686fd5e53740a07077f8
+2026-10-25T07:46:46.6606732Z ##[group]Removing auth
+2026-10-25T07:46:46.6607178Z Removing SSH command configuration
+2026-10-25T07:46:46.6607797Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp core\.sshCommand
+2026-10-25T07:46:46.7156175Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\""
+2026-10-25T07:46:48.0371977Z Removing HTTP extra header
+2026-10-25T07:46:48.0381215Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-10-25T07:46:48.0965581Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :\""
+2026-10-25T07:46:49.3849671Z Removing includeIf entries pointing to credentials config files
+2026-10-25T07:46:49.3862914Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-10-25T07:46:49.4364201Z includeif.gitdir:C:/a/ZClip/ZClip/.tools/flutter/.git.path
+2026-10-25T07:46:49.4365405Z includeif.gitdir:C:/a/ZClip/ZClip/.tools/flutter/.git/worktrees/*.path
+2026-10-25T07:46:49.4366042Z includeif.gitdir:/github/workspace/.tools/flutter/.git.path
+2026-10-25T07:46:49.4366836Z includeif.gitdir:/github/workspace/.tools/flutter/.git/worktrees/*.path
+2026-10-25T07:46:49.4424566Z [command]"C:\Program Files\Git\bin\git.exe" config --local --get-all includeif.gitdir:C:/a/ZClip/ZClip/.tools/flutter/.git.path
+2026-10-25T07:46:49.4943040Z C:\a\_temp\git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:46:49.5005973Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset includeif.gitdir:C:/a/ZClip/ZClip/.tools/flutter/.git.path C:\a\_temp\git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:46:49.5610406Z [command]"C:\Program Files\Git\bin\git.exe" config --local --get-all includeif.gitdir:C:/a/ZClip/ZClip/.tools/flutter/.git/worktrees/*.path
+2026-10-25T07:46:49.6167179Z C:\a\_temp\git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:46:49.6229249Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset includeif.gitdir:C:/a/ZClip/ZClip/.tools/flutter/.git/worktrees/*.path C:\a\_temp\git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:46:49.6827648Z [command]"C:\Program Files\Git\bin\git.exe" config --local --get-all includeif.gitdir:/github/workspace/.tools/flutter/.git.path
+2026-10-25T07:46:49.7382921Z /github/runner_temp/git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:46:49.7444697Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset includeif.gitdir:/github/workspace/.tools/flutter/.git.path /github/runner_temp/git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:46:50.0381642Z [command]"C:\Program Files\Git\bin\git.exe" config --local --get-all includeif.gitdir:/github/workspace/.tools/flutter/.git/worktrees/*.path
+2026-10-25T07:46:50.0912723Z /github/runner_temp/git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:46:50.0968993Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset includeif.gitdir:/github/workspace/.tools/flutter/.git/worktrees/*.path /github/runner_temp/git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:46:50.1566718Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "git config --local --show-origin --name-only --get-regexp remote.origin.url"
+2026-10-25T07:46:51.4125624Z Removing credentials config 'C:\a\_temp\git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config'
+2026-10-25T07:46:51.4147364Z ##[endgroup]
+2026-10-25T07:46:51.5711325Z ##[group]Run $flutterBin = Join-Path $env:GITHUB_WORKSPACE '.tools/flutter/bin'
+2026-10-25T07:46:51.5712397Z [36;1m$flutterBin = Join-Path $env:GITHUB_WORKSPACE '.tools/flutter/bin'[0m
+2026-10-25T07:46:51.5712835Z [36;1m& (Join-Path $flutterBin 'flutter.bat') --version[0m
+2026-10-25T07:46:51.5713196Z [36;1mif ($LASTEXITCODE -ne 0) { throw 'Flutter ARM64 自举失败。' }[0m
+2026-10-25T07:46:51.5713587Z [36;1m$probe = Join-Path $env:RUNNER_TEMP 'zclip-check-abi.dart'[0m
+2026-10-25T07:46:51.5713891Z [36;1m@'[0m
+2026-10-25T07:46:51.5714061Z [36;1mimport 'dart:ffi';[0m
+2026-10-25T07:46:51.5714547Z [36;1m/// 只接受原生 ARM64 Dart，禁止回退到 x64 仿真后误报通过。[0m
+2026-10-25T07:46:51.5714805Z [36;1mvoid main() {[0m
+2026-10-25T07:46:51.5715032Z [36;1m  if (Abi.current() != Abi.windowsArm64) {[0m
+2026-10-25T07:46:51.5715340Z [36;1m    throw StateError('需要原生 Windows ARM64 Dart');[0m
+2026-10-25T07:46:51.5715610Z [36;1m  }[0m
+2026-10-25T07:46:51.5715862Z [36;1m  print(Abi.current());[0m
+2026-10-25T07:46:51.5716071Z [36;1m}[0m
+2026-10-25T07:46:51.5716271Z [36;1m'@ | Set-Content $probe -Encoding utf8[0m
+2026-10-25T07:46:51.5716566Z [36;1m& (Join-Path $flutterBin 'dart.bat') $probe[0m
+2026-10-25T07:46:51.5716914Z [36;1mif ($LASTEXITCODE -ne 0) { throw '当前固定版本无法提供原生 ARM64 Dart。' }[0m
+2026-10-25T07:46:51.5717271Z [36;1m$flutterBin | Add-Content $env:GITHUB_PATH[0m
+2026-10-25T07:46:51.5776420Z shell: C:\Program Files\PowerShell\7\pwsh.EXE -command ". '{0}'"
+2026-10-25T07:46:51.5776755Z ##[endgroup]
+2026-10-25T07:46:53.3122625Z Checking Dart SDK version... 
+2026-10-25T07:46:53.3144295Z Downloading Dart SDK from Flutter engine ... 
+2026-10-25T07:47:00.8204048Z Expanding downloaded archive with 7z...
+2026-10-25T07:47:11.3066698Z Building flutter tool... 
+2026-10-25T07:47:11.3095285Z Running pub upgrade... 
+2026-10-25T07:47:11.3792234Z Resolving dependencies...
+2026-10-25T07:47:12.2569220Z Downloading packages...
+2026-10-25T07:47:23.3712616Z Got dependencies.
+2026-10-25T07:47:55.7996758Z Flutter 3.47.7 • channel [user-branch] • https://github.com/flutter/flutter
+2026-10-25T07:47:55.8017451Z Framework • revision abaf9c5237 (2 weeks ago) • 2026-10-08 09:51:21 -0700
+2026-10-25T07:47:55.8018961Z Engine • hash d8a2d6c768c334d53e16277f837970ffa1e2de81 (revision deb287481e) (17 days ago) • 2026-10-07 17:09:12.000Z
+2026-10-25T07:47:55.8019809Z Tools • Dart 3.13.5 • DevTools 2.60.0
+2026-10-25T07:47:57.3967685Z windows_arm64
+2026-10-25T07:47:57.4931418Z ##[group]Run flutter --version
+2026-10-25T07:47:57.4931848Z [36;1mflutter --version[0m
+2026-10-25T07:47:57.4932069Z [36;1mflutter doctor -v[0m
+2026-10-25T07:47:57.4932407Z [36;1mWrite-Output "PROCESSOR_ARCHITECTURE=$env:PROCESSOR_ARCHITECTURE"[0m
+2026-10-25T07:47:57.4932765Z [36;1mgit rev-parse HEAD[0m
+2026-10-25T07:47:57.4987751Z shell: C:\Program Files\PowerShell\7\pwsh.EXE -command ". '{0}'"
+2026-10-25T07:47:57.4988078Z ##[endgroup]
+2026-10-25T07:47:58.9985562Z Flutter 3.47.7 • channel [user-branch] • https://github.com/flutter/flutter
+2026-10-25T07:47:58.9986485Z Framework • revision abaf9c5237 (2 weeks ago) • 2026-10-08 09:51:21 -0700
+2026-10-25T07:47:58.9987467Z Engine • hash d8a2d6c768c334d53e16277f837970ffa1e2de81 (revision deb287481e) (17 days ago) • 2026-10-07 17:09:12.000Z
+2026-10-25T07:47:58.9990076Z Tools • Dart 3.13.5 • DevTools 2.60.0
+2026-10-25T07:48:00.5103832Z [1/10] Material Fonts                                              325ms
+2026-10-25T07:48:00.5805840Z [2/10] Gradle Wrapper                                               10ms
+2026-10-25T07:48:00.6140565Z [3/10] Flutter SDK
+2026-10-25T07:48:00.7173635Z   ├─ [1/5] sky_engine                                              101ms
+2026-10-25T07:48:01.0220771Z   ├─ [2/5] flutter_gpu                                              11ms
+2026-10-25T07:48:01.3030559Z   ├─ [3/5] flutter_patched_sdk                                     235ms
+2026-10-25T07:48:01.5806507Z   ├─ [4/5] flutter_patched_sdk_product                             221ms
+2026-10-25T07:48:03.1654940Z   └─ [5/5] windows-arm64                                         1,521ms
+2026-10-25T07:48:04.3135644Z [10/10] windows-arm64/font-subset                                  109ms
+2026-10-25T07:48:06.1356424Z [!] Flutter (Channel [user-branch], 3.47.7, on Microsoft Windows [Version 10.0.26200.9711], locale en-US) [1,692ms]
+2026-10-25T07:48:06.1359824Z     ! Flutter version 3.47.7 on channel [user-branch] at C:\a\ZClip\ZClip\.tools\flutter
+2026-10-25T07:48:06.1505626Z       Currently on an unknown channel. Run `flutter channel` to switch to an official channel.
+2026-10-25T07:48:06.1547120Z       If that doesn't fix the issue, try deleting the 'bin/cache/flutter.version.json' file in your Flutter SDK directory and then reinstall Flutter by following instructions at https://flutter.dev/setup.
+2026-10-25T07:48:06.1611443Z     • Upstream repository https://github.com/flutter/flutter
+2026-10-25T07:48:06.1614457Z     • Framework revision abaf9c5237 (2 weeks ago), 2026-10-08 09:51:21 -0700
+2026-10-25T07:48:06.1616210Z     • Engine revision deb287481e
+2026-10-25T07:48:06.1688662Z     • Dart version 3.13.5
+2026-10-25T07:48:06.1734422Z     • DevTools version 2.60.0
+2026-10-25T07:48:06.1746568Z     • Feature flags: enable-web, enable-linux-desktop, enable-macos-desktop, enable-windows-desktop, enable-android, enable-ios, cli-animations, enable-native-assets, enable-record-use, enable-swift-package-manager, omit-legacy-version-file, enable-lldb-debugging, enable-uiscene-migration, enable-riscv64
+2026-10-25T07:48:06.1804700Z     • If those were intentional, you can disregard the above warnings; however it is recommended to use "git" directly to perform update checks and upgrades.
+2026-10-25T07:48:06.1809164Z 
+2026-10-25T07:48:14.1507065Z [√] Windows Version (Windows 11 or higher, 25H2, 2009) [9.4s]
+2026-10-25T07:48:14.1507643Z 
+2026-10-25T07:48:14.1516124Z [X] Android toolchain - develop for Android devices [1,325ms]
+2026-10-25T07:48:14.1521348Z     X Unable to locate Android SDK.
+2026-10-25T07:48:14.1521881Z       Install Android Studio from: https://developer.android.com/studio/index.html
+2026-10-25T07:48:14.1522516Z       On first launch it will assist you in installing the Android SDK components.
+2026-10-25T07:48:14.1523323Z       (or visit https://flutter.dev/to/windows-android-setup for detailed instructions).
+2026-10-25T07:48:14.1523926Z       If the Android SDK has been installed to a custom location, please use
+2026-10-25T07:48:14.1529362Z       `flutter config --android-sdk` to update to that location.
+2026-10-25T07:48:14.1529770Z 
+2026-10-25T07:48:14.1529976Z 
+2026-10-25T07:48:14.1530429Z [√] Chrome - develop for the web [1,289ms]
+2026-10-25T07:48:14.1531004Z     • Chrome at C:\Program Files\Google\Chrome\Application\chrome.exe
+2026-10-25T07:48:14.1531362Z 
+2026-10-25T07:48:14.1531850Z [√] Visual Studio - develop Windows apps (Visual Studio Enterprise 2026 18.11.1) [1,287ms]
+2026-10-25T07:48:14.1532683Z     • Visual Studio at C:\Program Files\Microsoft Visual Studio\18\Enterprise
+2026-10-25T07:48:14.1533276Z     • Visual Studio Enterprise 2026 version 18.11.12315.225
+2026-10-25T07:48:14.1533785Z     • Windows 10 SDK version 10.0.26100.0
+2026-10-25T07:48:14.1534052Z 
+2026-10-25T07:48:14.1534354Z [√] Connected device (2 available) [260ms]
+2026-10-25T07:48:14.1534954Z     • Windows (desktop) • windows • windows-arm64  • Microsoft Windows [Version 10.0.26200.9711]
+2026-10-25T07:48:14.1535605Z     • Chrome (web)      • chrome  • web-javascript • unknown
+2026-10-25T07:48:14.1535923Z 
+2026-10-25T07:48:14.1536213Z [√] Network resources [252ms]
+2026-10-25T07:48:14.1536665Z     • All expected network resources are available.
+2026-10-25T07:48:14.1536962Z 
+2026-10-25T07:48:14.1537178Z ! Doctor found issues in 2 categories.
+2026-10-25T07:48:14.2727551Z PROCESSOR_ARCHITECTURE=ARM64
+2026-10-25T07:48:14.3254816Z b7cca246c3cdd5733d90f11e928c1aec22477b20
+2026-10-25T07:48:14.4104689Z ##[group]Run ./scripts/bootstrap-windows.ps1 -VcpkgRoot "$env:GITHUB_WORKSPACE/.tools/vcpkg"
+2026-10-25T07:48:14.4105469Z [36;1m./scripts/bootstrap-windows.ps1 -VcpkgRoot "$env:GITHUB_WORKSPACE/.tools/vcpkg"[0m
+2026-10-25T07:48:14.4161410Z shell: C:\Program Files\PowerShell\7\pwsh.EXE -command ". '{0}'"
+2026-10-25T07:48:14.4161735Z ##[endgroup]
+2026-10-25T07:48:14.9354372Z Visual Studio: C:\Program Files\Microsoft Visual Studio\18\Enterprise
+2026-10-25T07:48:14.9952024Z Cloning into 'C:\a\ZClip\ZClip/.tools/vcpkg'...
+2026-10-25T07:48:31.2180980Z Updating files:   8% (1271/14398)
+2026-10-25T07:48:32.2304754Z Updating files:   9% (1296/14398)
+2026-10-25T07:48:32.3419727Z Updating files:   9% (1311/14398)
+2026-10-25T07:48:32.4719104Z Updating files:  10% (1440/14398)
+2026-10-25T07:48:32.7555628Z Updating files:  11% (1584/14398)
+2026-10-25T07:48:32.8856197Z Updating files:  12% (1728/14398)
+2026-10-25T07:48:32.9924871Z Updating files:  13% (1872/14398)
+2026-10-25T07:48:33.1100713Z Updating files:  14% (2016/14398)
+2026-10-25T07:48:33.2254917Z Updating files:  15% (2160/14398)
+2026-10-25T07:48:34.4317262Z Updating files:  16% (2304/14398)
+2026-10-25T07:48:34.5241186Z Updating files:  16% (2329/14398)
+2026-10-25T07:48:34.6495172Z Updating files:  17% (2448/14398)
+2026-10-25T07:48:34.7546247Z Updating files:  18% (2592/14398)
+2026-10-25T07:48:34.8736258Z Updating files:  19% (2736/14398)
+2026-10-25T07:48:35.0093979Z Updating files:  20% (2880/14398)
+2026-10-25T07:48:35.1336638Z Updating files:  21% (3024/14398)
+2026-10-25T07:48:35.2548784Z Updating files:  22% (3168/14398)
+2026-10-25T07:48:35.2722101Z Updating files:  22% (3288/14398)
+2026-10-25T07:48:35.7854814Z Updating files:  23% (3312/14398)
+2026-10-25T07:48:35.9037018Z Updating files:  24% (3456/14398)
+2026-10-25T07:48:36.0110271Z Updating files:  25% (3600/14398)
+2026-10-25T07:48:36.1313041Z Updating files:  26% (3744/14398)
+2026-10-25T07:48:36.2527371Z Updating files:  27% (3888/14398)
+2026-10-25T07:48:36.2672122Z Updating files:  28% (4032/14398)
+2026-10-25T07:48:36.3889525Z Updating files:  28% (4050/14398)
+2026-10-25T07:48:36.5175661Z Updating files:  29% (4176/14398)
+2026-10-25T07:48:36.6506340Z Updating files:  30% (4320/14398)
+2026-10-25T07:48:37.2132333Z Updating files:  31% (4464/14398)
+2026-10-25T07:48:37.2842992Z Updating files:  32% (4608/14398)
+2026-10-25T07:48:37.3475333Z Updating files:  32% (4685/14398)
+2026-10-25T07:48:37.4710494Z Updating files:  33% (4752/14398)
+2026-10-25T07:48:37.5976507Z Updating files:  34% (4896/14398)
+2026-10-25T07:48:37.7203874Z Updating files:  35% (5040/14398)
+2026-10-25T07:48:37.8524669Z Updating files:  36% (5184/14398)
+2026-10-25T07:48:37.9674530Z Updating files:  37% (5328/14398)
+2026-10-25T07:48:38.4665494Z Updating files:  38% (5472/14398)
+2026-10-25T07:48:38.5304283Z Updating files:  38% (5551/14398)
+2026-10-25T07:48:38.6364493Z Updating files:  39% (5616/14398)
+2026-10-25T07:48:38.7578625Z Updating files:  40% (5760/14398)
+2026-10-25T07:48:38.8823292Z Updating files:  41% (5904/14398)
+2026-10-25T07:48:38.9922493Z Updating files:  42% (6048/14398)
+2026-10-25T07:48:39.1012095Z Updating files:  43% (6192/14398)
+2026-10-25T07:48:39.2142895Z Updating files:  44% (6336/14398)
+2026-10-25T07:48:39.3055117Z Updating files:  45% (6480/14398)
+2026-10-25T07:48:39.3443905Z Updating files:  45% (6582/14398)
+2026-10-25T07:48:39.8804611Z Updating files:  46% (6624/14398)
+2026-10-25T07:48:40.0134018Z Updating files:  47% (6768/14398)
+2026-10-25T07:48:40.1303077Z Updating files:  48% (6912/14398)
+2026-10-25T07:48:40.2371757Z Updating files:  49% (7056/14398)
+2026-10-25T07:48:40.3152926Z Updating files:  50% (7199/14398)
+2026-10-25T07:48:40.3487638Z Updating files:  50% (7302/14398)
+2026-10-25T07:48:40.4583377Z Updating files:  51% (7343/14398)
+2026-10-25T07:48:40.5674258Z Updating files:  52% (7487/14398)
+2026-10-25T07:48:40.6868896Z Updating files:  53% (7631/14398)
+2026-10-25T07:48:41.2566838Z Updating files:  54% (7775/14398)
+2026-10-25T07:48:41.3271425Z Updating files:  55% (7919/14398)
+2026-10-25T07:48:41.9228446Z Updating files:  55% (8014/14398)
+2026-10-25T07:48:42.0385655Z Updating files:  56% (8063/14398)
+2026-10-25T07:48:42.3370114Z Updating files:  57% (8207/14398)
+2026-10-25T07:48:42.3450280Z Updating files:  57% (8339/14398)
+2026-10-25T07:48:42.4614135Z Updating files:  58% (8351/14398)
+2026-10-25T07:48:42.5904236Z Updating files:  59% (8495/14398)
+2026-10-25T07:48:42.7098737Z Updating files:  60% (8639/14398)
+2026-10-25T07:48:42.8384060Z Updating files:  61% (8783/14398)
+2026-10-25T07:48:42.9628904Z Updating files:  62% (8927/14398)
+2026-10-25T07:48:43.0927942Z Updating files:  63% (9071/14398)
+2026-10-25T07:48:43.2051658Z Updating files:  64% (9215/14398)
+2026-10-25T07:48:43.3225521Z Updating files:  65% (9359/14398)
+2026-10-25T07:48:43.3405861Z Updating files:  66% (9503/14398)
+2026-10-25T07:48:43.4481533Z Updating files:  66% (9521/14398)
+2026-10-25T07:48:44.0465300Z Updating files:  67% (9647/14398)
+2026-10-25T07:48:44.1527126Z Updating files:  68% (9791/14398)
+2026-10-25T07:48:44.2669049Z Updating files:  69% (9935/14398)
+2026-10-25T07:48:44.3570497Z Updating files:  70% (10079/14398)
+2026-10-25T07:48:44.4090565Z Updating files:  70% (10159/14398)
+2026-10-25T07:48:44.5344649Z Updating files:  71% (10223/14398)
+2026-10-25T07:48:44.6342325Z Updating files:  72% (10367/14398)
+2026-10-25T07:48:44.7421519Z Updating files:  73% (10511/14398)
+2026-10-25T07:48:44.8510480Z Updating files:  74% (10655/14398)
+2026-10-25T07:48:45.2950627Z Updating files:  75% (10799/14398)
+2026-10-25T07:48:45.3656459Z Updating files:  76% (10943/14398)
+2026-10-25T07:48:45.3753531Z Updating files:  76% (11067/14398)
+2026-10-25T07:48:45.4766007Z Updating files:  77% (11087/14398)
+2026-10-25T07:48:45.5769764Z Updating files:  78% (11231/14398)
+2026-10-25T07:48:45.6648213Z Updating files:  79% (11375/14398)
+2026-10-25T07:48:45.7474131Z Updating files:  80% (11519/14398)
+2026-10-25T07:48:45.8333480Z Updating files:  81% (11663/14398)
+2026-10-25T07:48:45.9187923Z Updating files:  82% (11807/14398)
+2026-10-25T07:48:46.0196198Z Updating files:  83% (11951/14398)
+2026-10-25T07:48:46.1211088Z Updating files:  84% (12095/14398)
+2026-10-25T07:48:46.2086717Z Updating files:  85% (12239/14398)
+2026-10-25T07:48:46.7950140Z Updating files:  86% (12383/14398)
+2026-10-25T07:48:46.8758874Z Updating files:  86% (12406/14398)
+2026-10-25T07:48:46.9700389Z Updating files:  87% (12527/14398)
+2026-10-25T07:48:47.0416457Z Updating files:  88% (12671/14398)
+2026-10-25T07:48:47.1123002Z Updating files:  89% (12815/14398)
+2026-10-25T07:48:47.2030097Z Updating files:  90% (12959/14398)
+2026-10-25T07:48:47.2908093Z Updating files:  91% (13103/14398)
+2026-10-25T07:48:47.3916864Z Updating files:  92% (13247/14398)
+2026-10-25T07:48:47.3924674Z Updating files:  92% (13386/14398)
+2026-10-25T07:48:47.4855490Z Updating files:  93% (13391/14398)
+2026-10-25T07:48:48.1373359Z Updating files:  94% (13535/14398)
+2026-10-25T07:48:48.2344129Z Updating files:  95% (13679/14398)
+2026-10-25T07:48:48.3077363Z Updating files:  96% (13823/14398)
+2026-10-25T07:48:48.3955694Z Updating files:  97% (13967/14398)
+2026-10-25T07:48:48.4067262Z Updating files:  98% (14111/14398)
+2026-10-25T07:48:48.4941997Z Updating files:  98% (14121/14398)
+2026-10-25T07:48:48.5905163Z Updating files:  99% (14255/14398)
+2026-10-25T07:48:48.5905700Z Updating files: 100% (14398/14398)
+2026-10-25T07:48:48.5906209Z Updating files: 100% (14398/14398), done.
+2026-10-25T07:48:48.8824116Z Note: switching to '817892b0ecbc6af994dd6df999c73faf795adbf2'.
+2026-10-25T07:48:48.8824645Z 
+2026-10-25T07:48:48.8824968Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-10-25T07:48:48.8825502Z changes and commit them, and you can discard any commits you make in this
+2026-10-25T07:48:48.8826021Z state without impacting any branches by switching back to a branch.
+2026-10-25T07:48:48.8826360Z 
+2026-10-25T07:48:48.8827755Z If you want to create a new branch to retain commits you create, you may
+2026-10-25T07:48:48.8828679Z do so (now or later) by using -c with the switch command. Example:
+2026-10-25T07:48:48.8829027Z 
+2026-10-25T07:48:48.8829212Z   git switch -c <new-branch-name>
+2026-10-25T07:48:48.8829968Z 
+2026-10-25T07:48:48.8830149Z Or undo this operation with:
+2026-10-25T07:48:48.8830388Z 
+2026-10-25T07:48:48.8830551Z   git switch -
+2026-10-25T07:48:48.8830741Z 
+2026-10-25T07:48:48.8831015Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-10-25T07:48:48.8831374Z 
+2026-10-25T07:48:48.8831694Z HEAD is now at 817892b0ec [aws-c-sdkutils] Update to 1.0.1 (#54637)
+2026-10-25T07:48:51.3147678Z Downloading https://github.com/microsoft/vcpkg-tool/releases/download/2026-09-26/vcpkg-arm64.exe -> C:\a\ZClip\ZClip\.tools\vcpkg\vcpkg.exe... done.
+2026-10-25T07:48:51.4283086Z Validating signature... done.
+2026-10-25T07:48:51.4488569Z 
+2026-10-25T07:48:51.5481997Z vcpkg package management program version 2026-09-26-51bf87ca6e9bf3e622d84ff323bd202ab1ca0c0b
+2026-10-25T07:48:51.5482537Z 
+2026-10-25T07:48:51.5482989Z See LICENSE.txt for license information.
+2026-10-25T07:48:52.4070081Z error: no version database entry for openssl at 3.5.9.
+2026-10-25T07:48:52.4070745Z Available versions:
+2026-10-25T07:48:52.4071061Z   3.6.5#2
+2026-10-25T07:48:52.4071315Z   3.6.5#1
+2026-10-25T07:48:52.4071557Z   3.6.5
+2026-10-25T07:48:52.4071799Z   3.6.4#1
+2026-10-25T07:48:52.4073455Z   3.6.4
+2026-10-25T07:48:52.4074496Z   3.6.3
+2026-10-25T07:48:52.4074913Z   3.6.2
+2026-10-25T07:48:52.4075195Z   3.6.1#3
+2026-10-25T07:48:52.4075718Z   3.6.1#2
+2026-10-25T07:48:52.4075981Z   3.6.1#1
+2026-10-25T07:48:52.4077365Z   3.6.1
+2026-10-25T07:48:52.4078506Z   3.6.0#3
+2026-10-25T07:48:52.4079308Z   3.6.0#2
+2026-10-25T07:48:52.4079600Z   3.6.0#1
+2026-10-25T07:48:52.4079839Z   3.6.0
+2026-10-25T07:48:52.4080075Z   3.5.4
+2026-10-25T07:48:52.4080304Z   3.5.3
+2026-10-25T07:48:52.4080534Z   3.5.2
+2026-10-25T07:48:52.4087347Z   3.5.1#1
+2026-10-25T07:48:52.4087652Z   3.5.1
+2026-10-25T07:48:52.4087911Z   3.5.0#1
+2026-10-25T07:48:52.4088152Z   3.5.0
+2026-10-25T07:48:52.4088383Z   3.4.1
+2026-10-25T07:48:52.4088614Z   3.4.0#2
+2026-10-25T07:48:52.4088850Z   3.4.0#1
+2026-10-25T07:48:52.4089094Z   3.4.0
+2026-10-25T07:48:52.4089319Z   3.3.2#1
+2026-10-25T07:48:52.4089552Z   3.3.2
+2026-10-25T07:48:52.4089788Z   3.3.1#1
+2026-10-25T07:48:52.4090021Z   3.3.1
+2026-10-25T07:48:52.4094088Z   3.3.0#1
+2026-10-25T07:48:52.4096619Z   3.3.0
+2026-10-25T07:48:52.4097414Z   3.2.1#2
+2026-10-25T07:48:52.4097968Z   3.2.1#1
+2026-10-25T07:48:52.4098366Z   3.2.1
+2026-10-25T07:48:52.4101701Z   3.2.0#2
+2026-10-25T07:48:52.4102087Z   3.2.0#1
+2026-10-25T07:48:52.4102342Z   3.2.0
+2026-10-25T07:48:52.4102580Z   3.1.4#1
+2026-10-25T07:48:52.4102818Z   3.1.4
+2026-10-25T07:48:52.4103049Z   3.1.3
+2026-10-25T07:48:52.4103278Z   3.1.2#3
+2026-10-25T07:48:52.4103511Z   3.1.2#2
+2026-10-25T07:48:52.4103741Z   3.1.2#1
+2026-10-25T07:48:52.4103979Z   3.1.2
+2026-10-25T07:48:52.4104209Z   3.1.1#1
+2026-10-25T07:48:52.4104487Z   3.1.1
+2026-10-25T07:48:52.4104739Z   3.1.0#4
+2026-10-25T07:48:52.4104985Z   3.1.0#3
+2026-10-25T07:48:52.4105221Z   3.1.0#2
+2026-10-25T07:48:52.4105470Z   3.1.0#1
+2026-10-25T07:48:52.4105736Z   3.1.0
+2026-10-25T07:48:52.4105964Z   3.0.8#2
+2026-10-25T07:48:52.4108325Z   3.0.8#1
+2026-10-25T07:48:52.4108698Z   3.0.8
+2026-10-25T07:48:52.4108968Z   3.0.7#2
+2026-10-25T07:48:52.4109206Z   3.0.7#1
+2026-10-25T07:48:52.4109444Z   3.0.7
+2026-10-25T07:48:52.4109681Z   3.0.5#5
+2026-10-25T07:48:52.4109917Z   3.0.5#4
+2026-10-25T07:48:52.4110148Z   3.0.5#3
+2026-10-25T07:48:52.4110571Z   3.0.5#2
+2026-10-25T07:48:52.4110834Z   3.0.5#1
+2026-10-25T07:48:52.4111074Z   3.0.5
+2026-10-25T07:48:52.4111303Z   3.0.4
+2026-10-25T07:48:52.4111534Z   3.0.3#2
+2026-10-25T07:48:52.4111769Z   3.0.3#1
+2026-10-25T07:48:52.4111998Z   3.0.3
+2026-10-25T07:48:52.4112225Z   3.0.2#3
+2026-10-25T07:48:52.4112470Z   3.0.2#2
+2026-10-25T07:48:52.4112703Z   3.0.2#1
+2026-10-25T07:48:52.4112961Z   3.0.2
+2026-10-25T07:48:52.4130635Z   1.1.1n#1
+2026-10-25T07:48:52.4131364Z   1.1.1n
+2026-10-25T07:48:52.4131769Z   1.1.1m#2
+2026-10-25T07:48:52.4132126Z   1.1.1m#1
+2026-10-25T07:48:52.4132547Z   1.1.1m
+2026-10-25T07:48:52.4133218Z   1.1.1l#4
+2026-10-25T07:48:52.4133611Z   1.1.1l#3
+2026-10-25T07:48:52.4133988Z   1.1.1l#2
+2026-10-25T07:48:52.4134350Z   1.1.1l#1
+2026-10-25T07:48:52.4134702Z   1.1.1l
+2026-10-25T07:48:52.4135050Z   1.1.1k#8
+2026-10-25T07:48:52.4135454Z   1.1.1k#7
+2026-10-25T07:48:52.4135823Z   1.1.1k#6
+2026-10-25T07:48:52.4136176Z   1.1.1k#5
+2026-10-25T07:48:52.4136528Z   1.1.1k#4
+2026-10-25T07:48:52.4136900Z   1.1.1k#3
+2026-10-25T07:48:52.4137258Z   1.1.1k#2
+2026-10-25T07:48:52.4137629Z   1.1.1k#1
+2026-10-25T07:48:52.4138005Z   1.1.1k
+2026-10-25T07:48:52.4138353Z   1.1.1j#2
+2026-10-25T07:48:52.4138701Z   1.1.1j#1
+2026-10-25T07:48:52.4139052Z   1.1.1j
+2026-10-25T07:48:52.4139403Z   1.1.1i
+2026-10-25T07:48:52.4139867Z   1.1.1h#5
+2026-10-25T07:48:52.4140238Z   1.1.1h#4
+2026-10-25T07:48:52.4140645Z   1.1.1h#3
+2026-10-25T07:48:52.4140922Z   1.1.1h#2
+2026-10-25T07:48:52.4147712Z   1.1.1h#1
+2026-10-25T07:48:52.4147997Z   1.1.1g#1
+2026-10-25T07:48:52.4148237Z   1.1.1g
+2026-10-25T07:48:52.4148486Z   1.1.1d
+2026-10-25T07:48:52.4148719Z   1
+2026-10-25T07:48:52.4148941Z   0
+2026-10-25T07:48:52.4149175Z   1.0.2o-3
+2026-10-25T07:48:52.4149402Z   1.0.2o-2
+2026-10-25T07:48:52.4149633Z   1.0.2o-1
+2026-10-25T07:48:52.4149863Z   1.0.2o
+2026-10-25T07:48:52.4150088Z   1.0.2n-3
+2026-10-25T07:48:52.4150332Z   1.0.2n-2
+2026-10-25T07:48:52.4150775Z   1.0.2n-1
+2026-10-25T07:48:52.4151042Z   1.0.2n
+2026-10-25T07:48:52.4151274Z   1.0.2m
+2026-10-25T07:48:52.4151506Z   1.0.2l-3
+2026-10-25T07:48:52.4151735Z   1.0.2l-2
+2026-10-25T07:48:52.4151980Z   1.0.2l-1
+2026-10-25T07:48:52.4152220Z   1.0.21-1
+2026-10-25T07:48:52.4152449Z   1.0.2k-5
+2026-10-25T07:48:52.4152679Z   1.0.2k-4
+2026-10-25T07:48:52.4152907Z   1.0.2k-3
+2026-10-25T07:48:52.4153139Z   1.0.2k-2
+2026-10-25T07:48:52.4153376Z   1.0.2k-1
+2026-10-25T07:48:52.4153626Z   1.0.2j-2
+2026-10-25T07:48:52.4153858Z   1.0.2j-1
+2026-10-25T07:48:52.4154091Z   1.0.2j
+2026-10-25T07:48:52.4154320Z   1.0.2h-1
+2026-10-25T07:48:52.4154549Z   1.0.2j
+2026-10-25T07:48:52.4154785Z   1.0.2h-1
+2026-10-25T07:48:52.4155017Z   1.0.2h
+2026-10-25T07:48:52.4155601Z See `vcpkg help versioning` or https://learn.microsoft.com/vcpkg/users/versioning?WT.mc_id=vcpkg_inproduct_cli for more information.
+2026-10-25T07:48:52.4156510Z See https://learn.microsoft.com/vcpkg/users/versioning-troubleshooting?WT.mc_id=vcpkg_inproduct_cli for more information.
+2026-10-25T07:48:52.4157118Z note: while loading openssl@3.5.9
+2026-10-25T07:48:52.4157560Z 
+2026-10-25T07:48:53.7371727Z Resolving dependencies...
+2026-10-25T07:48:54.3951764Z Downloading packages...
+2026-10-25T07:48:59.3298364Z   _fe_analyzer_shared 103.0.0 (110.0.0 available)
+2026-10-25T07:48:59.3299056Z   analyzer 13.3.0 (14.6.0 available)
+2026-10-25T07:48:59.3299503Z   material_color_utilities 0.13.0 (0.13.1 available)
+2026-10-25T07:48:59.3299897Z   package_config 2.2.0 (3.0.0 available)
+2026-10-25T07:48:59.3300220Z   test 1.31.1 (1.33.0 available)
+2026-10-25T07:48:59.3300518Z   test_api 0.7.12 (0.7.15 available)
+2026-10-25T07:48:59.3300843Z   test_core 0.6.18 (0.6.21 available)
+2026-10-25T07:48:59.3301146Z   web 1.1.1 (1.1.2 available)
+2026-10-25T07:48:59.3301443Z Got dependencies!
+2026-10-25T07:48:59.3301863Z 8 packages have newer versions incompatible with dependency constraints.
+2026-10-25T07:48:59.3302584Z Try `flutter pub outdated` for more information.
+2026-10-25T07:48:59.6284752Z Windows 工具链已准备：arch=arm64 triplet=arm64-windows-static-md
+2026-10-25T07:48:59.6289806Z 后续 PowerShell 会话请先执行：. C:\a\ZClip\ZClip\.tools\windows-env.ps1
+2026-10-25T07:48:59.6836015Z ##[group]Run ./scripts/check-windows.ps1
+2026-10-25T07:48:59.6836459Z [36;1m./scripts/check-windows.ps1[0m
+2026-10-25T07:48:59.6889144Z shell: C:\Program Files\PowerShell\7\pwsh.EXE -command ". '{0}'"
+2026-10-25T07:48:59.6889482Z ##[endgroup]
+2026-10-25T07:49:01.1792166Z Formatted 47 files (0 changed) in 0.33 seconds.
+2026-10-25T07:49:15.4528477Z Analyzing ZClip...                                              
+2026-10-25T07:49:15.4542164Z No issues found! (ran in 12.0s)
+2026-10-25T07:49:17.3607293Z 
+2026-10-25T07:49:26.1733617Z ##[group]✅ Passing tests
+2026-10-25T07:49:26.1734533Z ✅ 存储、密码、剪贴板参数与返回类型符合既有契约
+2026-10-25T07:49:26.1896552Z ✅ 签名验证与加解密使用 Base64 和稳定头字节
+2026-10-25T07:49:26.2019084Z ✅ 原生受控错误转换为 ZClipException，不泄露底部异常
+2026-10-25T07:49:26.3499568Z ##[endgroup]
+2026-10-25T07:49:26.3499788Z 
+2026-10-25T07:49:26.3505100Z 🎉 3 tests passed.
+2026-10-25T07:49:28.2451637Z 
+2026-10-25T07:49:38.7674603Z ##[group]✅ Passing tests
+2026-10-25T07:49:38.7677349Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/app_test.dart: windows 默认进入剪贴板并支持导航和全部主题
+2026-10-25T07:49:39.1845760Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/app_test.dart: macos 默认进入剪贴板并支持导航和全部主题
+2026-10-25T07:49:39.6216042Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/app_test.dart: android 默认进入剪贴板并支持导航和全部主题
+2026-10-25T07:49:39.9987077Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/app_test.dart: ios 默认进入剪贴板并支持导航和全部主题
+2026-10-25T07:49:40.1769412Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/app_test.dart: 窄屏设置页能滚动到全部主题且无布局溢出
+2026-10-25T07:49:42.5544994Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 隐藏浮窗停用动画和焦点，展开后保留搜索及控件状态
+2026-10-25T07:49:43.4399914Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 详情重建复用图片字节和缓存键，缩略图按可见范围保留比例
+2026-10-25T07:49:44.0732021Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 图片发送表单重建不反复解码，提交仍包含完整图片
+2026-10-25T07:49:44.3078619Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 未建组首次启动直接显示历史，主题为 light
+2026-10-25T07:49:44.5817798Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 未建组首次启动直接显示历史，主题为 dark
+2026-10-25T07:49:44.8075640Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 未建组首次启动直接显示历史，主题为 system
+2026-10-25T07:49:44.8808704Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 未建组快捷浮窗仍显示历史和搜索
+2026-10-25T07:49:45.0354232Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 窄窗口列表同时保留部分成功、等待和异常
+2026-10-25T07:49:45.1696066Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 浮窗默认毛玻璃，关闭偏好及减少透明度立即恢复不透明
+2026-10-25T07:49:45.2897633Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 最窄主窗口不重复绘制原生顶部栏，说明使用跟随鼠标提示区域
+2026-10-25T07:49:45.4256822Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 搜索焦点不启动输入保护，真实文字变化才通知原生
+2026-10-25T07:49:45.8460673Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 主窗口和浮窗共用毛玻璃开关且不丢失浮窗搜索
+2026-10-25T07:49:46.1210097Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 主窗口单击记录即复制，等待真实结果后显示已复制
+2026-10-25T07:49:46.3430807Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复制失败不伪报成功，保留手动取用弹窗
+2026-10-25T07:49:46.7344845Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 预览、删除、拖动和滚动不触发复制；窄窗单击不再自动打开预览
+2026-10-25T07:49:46.8308855Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 浮窗单击复制经原生反馈：开始与成功阶段成对提交
+2026-10-25T07:49:46.9962154Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 底部信息带包含来源、时间与投递状态，最窄窗口不溢出
+2026-10-25T07:49:47.3025530Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 预览弹窗只有一个纵向滚动区域，复制按钮固定可见
+2026-10-25T07:49:47.5798732Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 悬停说明延迟五百毫秒显示，目标内跟随鼠标并随滚动关闭
+2026-10-25T07:49:47.8678189Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 切换悬停目标不残留旧提示，点击立即关闭
+2026-10-25T07:49:48.2655940Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 导航栏手动展开收起：保存成功后变更，失败回滚
+2026-10-25T07:49:48.3691542Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 重启恢复收起导航偏好
+2026-10-25T07:49:48.6308874Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 通透度滑杆实时预览、防抖保存一次，失败回滚显示错误
+2026-10-25T07:49:49.1298805Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 毛玻璃关闭时滑杆禁用但保留数值；离开设置页撤销未提交预览
+2026-10-25T07:49:49.2390210Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：固定浮窗已复制反馈在 1200ms 后恢复预览入口
+2026-10-25T07:49:49.3602784Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：浮窗隐藏再打开后旧复制不能显示成功反馈
+2026-10-25T07:49:49.6520374Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：复制失败弹窗关闭后仍保留预览和删除入口
+2026-10-25T07:49:49.8705128Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：预览按钮可获得键盘焦点并通过 Enter 预览
+2026-10-25T07:49:49.9671920Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：折叠导航栏的设备图标仍有悬停说明与语义名称
+2026-10-25T07:49:50.1749505Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：滑杆预览请求必须携带原生要求的 sessionId
+2026-10-25T07:49:50.4133100Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：鼠标仍按住滑杆时不能提前持久化，松开后仅保存一次
+2026-10-25T07:49:50.5510506Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：真实 macOS 平台的长正文预览只生成一条滚动条
+2026-10-25T07:49:50.5809949Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：非原点提示区域仍以全局鼠标坐标加偏移定位
+2026-10-25T07:49:50.7129198Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：导航折叠的页面入口在展开时同样提供悬停说明
+2026-10-25T07:49:51.0140331Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检：同一帧松开滑杆后会话必须结束，保存失败=false
+2026-10-25T07:49:51.2225936Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检：同一帧松开滑杆后会话必须结束，保存失败=true
+2026-10-25T07:49:51.6750950Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检：连续调节二十次与双窗口字段，最终无活动会话
+2026-10-25T07:49:51.8244081Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检：复制 A 未完成时打开 B 预览，A 不得再触发成功关闭
+2026-10-25T07:49:51.9244993Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检：已显示浮窗再次显式唤回后，旧复制反馈必须失效
+2026-10-25T07:49:51.9472214Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检：长悬停说明实际边界仍应保留八像素间距
+2026-10-25T07:49:52.2177581Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检键盘：主窗口通透度连续方向键只合并保存一次
+2026-10-25T07:49:52.4975728Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检键盘：快捷列表通透度连续方向键只合并保存一次
+2026-10-25T07:49:52.7343230Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检键盘：防抖窗口内切换两条滑杆，两字段最终参数均正确
+2026-10-25T07:49:52.9539430Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检键盘：鼠标按住超过 250ms 不保存，松开只保存一次
+2026-10-25T07:49:53.1858860Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检键盘：键盘防抖未结束就离开设置页，不发生迟到保存
+2026-10-25T07:49:53.3738856Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检键盘：键盘调节保存失败只处理一次并恢复显示与外观
+2026-10-25T07:49:55.0306168Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/hint_appearance_test.dart: 帮助标签随 Brightness.dark 外观显示，小字对比度保持充足
+2026-10-25T07:49:55.0724670Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/hint_appearance_test.dart: 帮助标签随 Brightness.light 外观显示，小字对比度保持充足
+2026-10-25T07:49:55.1126569Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/hint_appearance_test.dart: 紧凑帮助标签的描边与阴影不改变长说明的避让边界
+2026-10-25T07:49:57.9486006Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：主窗口滑杆右键松开后连续方向键只保存一次
+2026-10-25T07:49:58.4084216Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：快捷列表滑杆右键松开后连续方向键只保存一次
+2026-10-25T07:49:58.8150405Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：中键松开后连续方向键只保存一次
+2026-10-25T07:49:59.2960422Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：主按钮拖动期间只预览，松开只保存一次
+2026-10-25T07:49:59.6722573Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：指针取消后恢复已保存值并继续键盘调节
+2026-10-25T07:50:00.1600428Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：拖动中离开设置页再返回，数值恢复且键盘只保存一次
+2026-10-25T07:50:00.4575404Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：同帧移动并松开只保存一次
+2026-10-25T07:50:00.8341146Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：主窗口滑杆跨帧保存成功后继续方向键到 98
+2026-10-25T07:50:01.1782283Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：快捷列表滑杆跨帧保存成功后继续方向键到 98
+2026-10-25T07:50:01.4803742Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：跨帧保存失败后恢复 100 并可继续调到 99
+2026-10-25T07:50:01.7523711Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：保存等待期间继续调节，最终值进入下一轮串行保存
+2026-10-25T07:50:02.0241446Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：保存等待时用户切换控件，完成后不得抢回焦点
+2026-10-25T07:50:02.5650692Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：保存等待时离开设置页，完成后不得抢回旧焦点
+2026-10-25T07:50:02.7711923Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：保存等待时释放 Widget，完成后无释放后回调错误
+2026-10-25T07:50:05.6212304Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/windows_adaptation_test.dart: Windows 导航展开 206 DIP、快捷键显示 Ctrl+Shift+V
+2026-10-25T07:50:05.8667109Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/windows_adaptation_test.dart: 未建组时设备页使用已保存的 Windows 设备名称
+2026-10-25T07:50:06.0188249Z ✅ C:/a/ZClip/ZClip/packages/zclip_ui/test/windows_adaptation_test.dart: 材质不可用时使用不透明主题，滑杆仍保留数值
+2026-10-25T07:50:06.0530759Z ##[endgroup]
+2026-10-25T07:50:06.0531177Z 
+2026-10-25T07:50:06.0536062Z 🎉 71 tests passed.
+2026-10-25T07:50:07.9880811Z 
+2026-10-25T07:50:16.7286511Z ##[group]✅ Passing tests
+2026-10-25T07:50:16.7288119Z ✅ 首次启动注入 Windows 默认名称与 Ctrl+Shift+V，已有设置不被覆盖
+2026-10-25T07:50:16.7383201Z ✅ 快捷键先准备、保存成功后提交，并应用桌面能力
+2026-10-25T07:50:16.7502939Z ✅ 保存设置失败时撤销新注册并继续使用旧组合
+2026-10-25T07:50:16.7560421Z ✅ 新组合准备失败时不保存设置，也不提交或回滚
+2026-10-25T07:50:16.7693421Z ✅ 复制请求按顺序执行，容量为 128 时受控拒绝第 129 项
+2026-10-25T07:50:16.7731320Z ✅ 复制单次失败返回 false 但不阻断后续，awaitIdle 等待全部落定
+2026-10-25T07:50:16.7776735Z ✅ 图片缓存预算每次配置保持 24MiB 与 64 项
+2026-10-25T07:50:16.7847700Z ✅ 浮窗代理接收快照、可见性与焦点，销毁后不保留状态
+2026-10-25T07:50:16.8164220Z ##[endgroup]
+2026-10-25T07:50:16.8164719Z 
+2026-10-25T07:50:16.8169454Z 🎉 8 tests passed.
+2026-10-25T07:50:22.0835293Z 
+2026-10-25T07:50:23.2672524Z ##[group]✅ Passing tests
+2026-10-25T07:50:23.2673342Z ✅ test\sync_engine_test.dart: 窗口偏好可靠保存后不重新配置网络或采集
+2026-10-25T07:50:23.2748498Z ✅ test\sync_engine_test.dart: 通透度缺省 100%，非法类型或范围返回受控错误且不落盘
+2026-10-25T07:50:25.1985529Z ✅ test\sync_engine_test.dart: 窗口毛玻璃继承旧关闭偏好并迁移到同一加密设置记录
+2026-10-25T07:50:29.0396156Z ✅ test\sync_engine_test.dart: 窗口毛玻璃新值优先，缺省材质及吸附触感开启
+2026-10-25T07:50:36.7447203Z ✅ test\sync_engine_test.dart: 启动导入当前内容，反复重启去重，相同正文再次复制仍是新操作
+2026-10-25T07:50:38.7010343Z ✅ test\sync_engine_test.dart: 在线连接中的启动事件也永久仅历史，不自动写入
+2026-10-25T07:50:40.6216544Z ✅ test\sync_engine_test.dart: 恢复同步存储失败保持暂停，重启后仍不读取暂停正文
+2026-10-25T07:50:44.4892041Z ✅ test\sync_engine_test.dart: 启动发送的所有任务永久仅历史，连接后也不写入目标
+2026-10-25T07:50:50.2723149Z ✅ test\sync_engine_test.dart: 暂停启动和恢复均不补采暂停内容，恢复基线跨重启保留
+2026-10-25T07:50:54.1275999Z ✅ test\sync_engine_test.dart: 自身写入的来源标记在重启后仍抑制启动采集
+2026-10-25T07:50:57.9759029Z ✅ test\sync_engine_test.dart: 启动保存失败不提交操作检查点，下次启动可以重新接纳
+2026-10-25T07:51:03.7452415Z ✅ test\sync_engine_test.dart: 系统启动代次变化后相同编号不会被误去重，毛玻璃缺省开启
+2026-10-25T07:51:03.7620841Z ✅ test\sync_engine_test.dart: 首次启动无需建组即可采集、搜索和复制本机历史
+2026-10-25T07:51:03.7764851Z ✅ test\sync_engine_test.dart: 手动搜索才开启首次发现，解除同步关系仍继续本机采集
+2026-10-25T07:51:05.7336697Z ✅ test\sync_engine_test.dart: 双端核对后管理签名授权，普通成员不能撤销
+2026-10-25T07:51:07.6596087Z ✅ test\sync_engine_test.dart: 暂停停止采集与新发送，恢复不补采
+2026-10-25T07:51:09.6358613Z ✅ test\sync_engine_test.dart: 历史复制只取用本机，相同正文再次主动发送是新事件
+2026-10-25T07:51:13.5197095Z ✅ test\sync_engine_test.dart: 重复投递不增加历史，不再次写入剪贴板
+2026-10-25T07:51:15.4672836Z ✅ test\sync_engine_test.dart: 存储事务失败不能发布历史或发送业务内容
+2026-10-25T07:51:17.4224181Z ✅ test\sync_engine_test.dart: 历史清理保留尚未确认的密文任务
+2026-10-25T07:51:21.3220695Z ✅ test\sync_engine_test.dart: 伪造确认不能推进接收状态
+2026-10-25T07:51:23.2950515Z ✅ test\sync_engine_test.dart: 超过实时窗口的事件只进入历史
+2026-10-25T07:51:27.1648189Z ✅ test\sync_engine_test.dart: 容量满时保留旧任务，新内容显示投递未接纳
+2026-10-25T07:51:27.1670267Z ✅ test\sync_engine_test.dart: 不允许无效链接、空白正文或无界容量
+2026-10-25T07:51:29.1409021Z ✅ test\sync_engine_test.dart: 已认证实时内容可靠保存后才写入并返回真实成功结果
+2026-10-25T07:51:31.1244395Z ✅ test\sync_engine_test.dart: 目标拒绝剪贴板写入仍保留历史并反馈失败
+2026-10-25T07:51:33.1147126Z ✅ test\sync_engine_test.dart: 离线任务重新连接后只保存历史，不重新取得实时资格
+2026-10-25T07:51:35.1091821Z ✅ test\sync_engine_test.dart: 来源重启恢复原事件，接收方清理历史后仍不会重复接纳
+2026-10-25T07:51:38.9938365Z ✅ test\sync_engine_test.dart: 到期停止重试，降低队列容量不删除已接纳任务
+2026-10-25T07:51:40.9748863Z ✅ test\sync_engine_test.dart: 撤销目标终止未完成任务且保留本机历史
+2026-10-25T07:51:42.9455011Z ✅ test\sync_engine_test.dart: 任务提交后遇到断网仍返回已创建，保留原事件等待补发
+2026-10-25T07:51:46.8822828Z ✅ test\sync_engine_test.dart: 多目标部分成功保留独立结果，撤销不影响已成功目标
+2026-10-25T07:51:48.8330038Z ✅ test\sync_engine_test.dart: 拒绝或过期的配对不能获得成员授权，本机采集继续可用
+2026-10-25T07:51:48.8418842Z ##[endgroup]
+2026-10-25T07:51:48.8419213Z 
+2026-10-25T07:51:48.8423906Z 🎉 33 tests passed.
+2026-10-25T07:51:48.9440319Z Windows Dart/Flutter 检查通过。
+2026-10-25T07:51:48.9951887Z ##[group]Run ./scripts/check-windows-native.ps1
+2026-10-25T07:51:48.9952343Z [36;1m./scripts/check-windows-native.ps1[0m
+2026-10-25T07:51:49.0006255Z shell: C:\Program Files\PowerShell\7\pwsh.EXE -command ". '{0}'"
+2026-10-25T07:51:49.0006591Z ##[endgroup]
+2026-10-25T07:51:50.2667369Z -- Running vcpkg install
+2026-10-25T07:51:50.2994599Z error: Invalid triplet name. Triplet names are all lowercase alphanumeric+hyphens.
+2026-10-25T07:51:50.2995301Z   on expression: $triplet
+2026-10-25T07:51:50.2995619Z                  ^
+2026-10-25T07:51:50.2995893Z Built-in Triplets:
+2026-10-25T07:51:50.2997566Z   arm-neon-android
+2026-10-25T07:51:50.2998718Z   arm64-android
+2026-10-25T07:51:50.2999083Z   arm64-linux
+2026-10-25T07:51:50.2999907Z   arm64-osx
+2026-10-25T07:51:50.3001306Z   arm64-windows-static-md
+2026-10-25T07:51:50.3001758Z   arm64-windows
+2026-10-25T07:51:50.3002026Z   x64-android
+2026-10-25T07:51:50.3002276Z   x64-linux
+2026-10-25T07:51:50.3002619Z   x64-windows-release
+2026-10-25T07:51:50.3002917Z   x64-windows-static-md
+2026-10-25T07:51:50.3003198Z   x64-windows-static
+2026-10-25T07:51:50.3003463Z   x64-windows
+2026-10-25T07:51:50.3003713Z   x86-windows
+2026-10-25T07:51:50.3003966Z Community Triplets:
+2026-10-25T07:51:50.3004232Z   arm-android
+2026-10-25T07:51:50.3004479Z   arm-ios
+2026-10-25T07:51:50.3004721Z   arm-linux-release
+2026-10-25T07:51:50.3004985Z   arm-linux
+2026-10-25T07:51:50.3005229Z   arm-mingw-dynamic
+2026-10-25T07:51:50.3005509Z   arm-mingw-static
+2026-10-25T07:51:50.3005771Z   arm-ohos
+2026-10-25T07:51:50.3006015Z   arm-uwp-static-md
+2026-10-25T07:51:50.3006272Z   arm-uwp
+2026-10-25T07:51:50.3006509Z   arm-watchos
+2026-10-25T07:51:50.3006762Z   arm-windows-static
+2026-10-25T07:51:50.3007032Z   arm-windows
+2026-10-25T07:51:50.3007290Z   arm64-android-release
+2026-10-25T07:51:50.3007562Z   arm64-freebsd
+2026-10-25T07:51:50.3007820Z   arm64-ios-release
+2026-10-25T07:51:50.3008092Z   arm64-ios-simulator-release
+2026-10-25T07:51:50.3008398Z   arm64-ios-simulator
+2026-10-25T07:51:50.3008662Z   arm64-ios
+2026-10-25T07:51:50.3008913Z   arm64-linux-dynamic
+2026-10-25T07:51:50.3009183Z   arm64-linux-release
+2026-10-25T07:51:50.3009459Z   arm64-mingw-dynamic
+2026-10-25T07:51:50.3009730Z   arm64-mingw-static
+2026-10-25T07:51:50.3009995Z   arm64-ohos
+2026-10-25T07:51:50.3010244Z   arm64-osx-dynamic
+2026-10-25T07:51:50.3010511Z   arm64-osx-release
+2026-10-25T07:51:50.3010777Z   arm64-tvos-simulator
+2026-10-25T07:51:50.3011498Z   arm64-tvos
+2026-10-25T07:51:50.3011753Z   arm64-uwp-static-md
+2026-10-25T07:51:50.3012026Z   arm64-uwp
+2026-10-25T07:51:50.3012906Z   arm64-visionos
+2026-10-25T07:51:50.3013257Z   arm64-watchos-simulator
+2026-10-25T07:51:50.3013550Z   arm64-watchos
+2026-10-25T07:51:50.3013826Z   arm64-windows-static-release
+2026-10-25T07:51:50.3014649Z   arm64-windows-static
+2026-10-25T07:51:50.3014853Z   arm6432-watchos
+2026-10-25T07:51:50.3015024Z   arm64ec-windows
+2026-10-25T07:51:50.3015192Z   armv6-android
+2026-10-25T07:51:50.3015386Z   loongarch32-linux-release
+2026-10-25T07:51:50.3015593Z   loongarch32-linux
+2026-10-25T07:51:50.3015778Z   loongarch64-linux-release
+2026-10-25T07:51:50.3015978Z   loongarch64-linux
+2026-10-25T07:51:50.3016152Z   mips64-linux
+2026-10-25T07:51:50.3016333Z   ppc64le-linux-release
+2026-10-25T07:51:50.3016520Z   ppc64le-linux
+2026-10-25T07:51:50.3016693Z   riscv32-linux-release
+2026-10-25T07:51:50.3016876Z   riscv32-linux
+2026-10-25T07:51:50.3017057Z   riscv64-linux-release
+2026-10-25T07:51:50.3017242Z   riscv64-linux
+2026-10-25T07:51:50.3017412Z   s390x-linux-release
+2026-10-25T07:51:50.3017585Z   s390x-linux
+2026-10-25T07:51:50.3025068Z   wasm32-emscripten
+2026-10-25T07:51:50.3025350Z   x64-freebsd-dynamic
+2026-10-25T07:51:50.3026087Z   x64-freebsd-release
+2026-10-25T07:51:50.3026389Z   x64-freebsd
+2026-10-25T07:51:50.3026549Z   x64-ios
+2026-10-25T07:51:50.3026703Z   x64-linux-dynamic
+2026-10-25T07:51:50.3026877Z   x64-linux-release
+2026-10-25T07:51:50.3029594Z   x64-mingw-dynamic-release
+2026-10-25T07:51:50.3029919Z   x64-mingw-dynamic
+2026-10-25T07:51:50.3030108Z   x64-mingw-static-release
+2026-10-25T07:51:50.3030312Z   x64-mingw-static
+2026-10-25T07:51:50.3030476Z   x64-netbsd
+2026-10-25T07:51:50.3030629Z   x64-ohos
+2026-10-25T07:51:50.3030778Z   x64-openbsd
+2026-10-25T07:51:50.3030937Z   x64-osx-dynamic
+2026-10-25T07:51:50.3031108Z   x64-osx-release
+2026-10-25T07:51:50.3031266Z   x64-osx
+2026-10-25T07:51:50.3031423Z   x64-solaris
+2026-10-25T07:51:50.3031579Z   x64-tvos-simulator
+2026-10-25T07:51:50.3031751Z   x64-uwp-static-md
+2026-10-25T07:51:50.3031914Z   x64-uwp
+2026-10-25T07:51:50.3032066Z   x64-watchos-simulator
+2026-10-25T07:51:50.3032268Z   x64-windows-static-md-release
+2026-10-25T07:51:50.3032488Z   x64-windows-static-release
+2026-10-25T07:51:50.3032697Z   x64-xbox-scarlett-static
+2026-10-25T07:51:50.3032885Z   x64-xbox-scarlett
+2026-10-25T07:51:50.3033059Z   x64-xbox-xboxone-static
+2026-10-25T07:51:50.3033245Z   x64-xbox-xboxone
+2026-10-25T07:51:50.3033411Z   x86-android
+2026-10-25T07:51:50.3033564Z   x86-freebsd
+2026-10-25T07:51:50.3033715Z   x86-ios
+2026-10-25T07:51:50.3033859Z   x86-linux
+2026-10-25T07:51:50.3034021Z   x86-mingw-dynamic-release
+2026-10-25T07:51:50.3034218Z   x86-mingw-dynamic
+2026-10-25T07:51:50.3034398Z   x86-mingw-static-release
+2026-10-25T07:51:50.3034589Z   x86-mingw-static
+2026-10-25T07:51:50.3034760Z   x86-uwp-static-md
+2026-10-25T07:51:50.3034926Z   x86-uwp
+2026-10-25T07:51:50.3035089Z   x86-windows-static-md
+2026-10-25T07:51:50.3035277Z   x86-windows-static
+2026-10-25T07:51:50.3035451Z   x86-windows-v120
+2026-10-25T07:51:50.3035853Z See https://learn.microsoft.com/vcpkg/users/triplets?WT.mc_id=vcpkg_inproduct_cli for more information.
+2026-10-25T07:51:50.3036231Z 
+2026-10-25T07:51:50.3077060Z -- Running vcpkg install - failed
+2026-10-25T07:51:50.3176601Z CMake Error at C:/a/ZClip/ZClip/.tools/vcpkg/scripts/buildsystems/vcpkg.cmake:984 (message):
+2026-10-25T07:51:50.3177224Z   vcpkg install failed.  See logs for more information:
+2026-10-25T07:51:50.3177789Z   C:\a\ZClip\ZClip\build\windows-native-arm64-windows-static-md\vcpkg-manifest-install.log
+2026-10-25T07:51:50.3178306Z Call Stack (most recent call first):
+2026-10-25T07:51:50.3178777Z   C:/Program Files/CMake/share/cmake-4.4/Modules/CMakeDetermineSystem.cmake:152 (include)
+2026-10-25T07:51:50.3179267Z   CMakeLists.txt:8 (project)
+2026-10-25T07:51:50.3179777Z 
+2026-10-25T07:51:50.3179971Z 
+2026-10-25T07:51:50.3418739Z CMake Error at CMakeLists.txt:8 (project):
+2026-10-25T07:51:50.3419068Z   Generator
+2026-10-25T07:51:50.3419164Z 
+2026-10-25T07:51:50.3419237Z     Visual Studio 17 2022
+2026-10-25T07:51:50.3419372Z 
+2026-10-25T07:51:50.3419473Z   could not find any instance of Visual Studio.
+2026-10-25T07:51:50.3419662Z 
+2026-10-25T07:51:50.3419665Z 
+2026-10-25T07:51:50.3419668Z 
+2026-10-25T07:51:50.3428570Z -- Configuring incomplete, errors occurred!
+2026-10-25T07:51:50.6890897Z [31;1mException: [0mC:\a\ZClip\ZClip\scripts\check-windows-native.ps1:25[0m
+2026-10-25T07:51:50.6891866Z [31;1m[0m[36;1mLine |[0m
+2026-10-25T07:51:50.6892740Z [31;1m[0m[36;1m[36;1m  25 | [0m if ($LASTEXITCODE -ne 0) { [36;1mthrow '原生 CMake 配置失败。'[0m }[0m
+2026-10-25T07:51:50.6893403Z [31;1m[0m[36;1m[36;1m[0m[36;1m[0m[36;1m     | [31;1m                            ~~~~~~~~~~~~~~~~~~~~~~[0m
+2026-10-25T07:51:50.6893971Z [31;1m[0m[36;1m[36;1m[0m[36;1m[0m[36;1m[31;1m[31;1m[36;1m     | [31;1m原生 CMake 配置失败。[0m
+2026-10-25T07:51:50.7452391Z ##[error]Process completed with exit code 1.
+2026-10-25T07:51:50.7806437Z ##[group]Run actions/upload-artifact@v4
+2026-10-25T07:51:50.7806820Z with:
+2026-10-25T07:51:50.7807070Z   name: windows-arm64-b7cca246c3cdd5733d90f11e928c1aec22477b20
+2026-10-25T07:51:50.7807387Z   if-no-files-found: warn
+2026-10-25T07:51:50.7807589Z   retention-days: 7
+2026-10-25T07:51:50.7808156Z   path: dist/windows/
+build/windows-native-*/Testing/Temporary/
+build/windows-native-*/CMakeFiles/CMakeConfigureLog.yaml
+.tools/vcpkg/buildtrees/*/*.log
+
+2026-10-25T07:51:50.7808778Z   compression-level: 6
+2026-10-25T07:51:50.7808966Z   overwrite: false
+2026-10-25T07:51:50.7809149Z   include-hidden-files: false
+2026-10-25T07:51:50.7809357Z ##[endgroup]
+2026-10-25T07:51:51.0701957Z (node:7352) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-10-25T07:51:51.0702766Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-10-25T07:51:51.0931576Z Multiple search paths detected. Calculating the least common ancestor of all paths
+2026-10-25T07:51:51.0933479Z The least common ancestor is C:\a\ZClip\ZClip. This will be the root directory of the artifact
+2026-10-25T07:51:51.0948632Z ##[warning]No files were found with the provided path: dist/windows/
+build/windows-native-*/Testing/Temporary/
+build/windows-native-*/CMakeFiles/CMakeConfigureLog.yaml
+.tools/vcpkg/buildtrees/*/*.log. No artifacts will be uploaded.
+2026-10-25T07:51:51.1324894Z ##[group]Run @'
+2026-10-25T07:51:51.1325256Z [36;1m@'[0m
+2026-10-25T07:51:51.1325465Z [36;1m构建及原生测试只代表本次提交在对应 Actions 宿主上的结果。[0m
+2026-10-25T07:51:51.1325794Z [36;1m本工作流不证明 Windows 10 1809、真实双机互通、桌面视觉、IME、休眠、多显示器及长期资源验收通过。[0m
+2026-10-25T07:51:51.1326126Z [36;1m'@ | Add-Content $env:GITHUB_STEP_SUMMARY[0m
+2026-10-25T07:51:51.1379875Z shell: C:\Program Files\PowerShell\7\pwsh.EXE -command ". '{0}'"
+2026-10-25T07:51:51.1380206Z ##[endgroup]
+2026-10-25T07:51:51.5761882Z Post job cleanup.
+2026-10-25T07:51:51.8619597Z [command]"C:\Program Files\Git\bin\git.exe" version
+2026-10-25T07:51:51.9161845Z git version 2.56.0.windows.3
+2026-10-25T07:51:51.9248030Z Temporarily overriding HOME='C:\a\_temp\20113abd-dc0a-484c-a73b-d516a3b78b7b' before making global git config changes
+2026-10-25T07:51:51.9248795Z Adding repository directory to the temporary git global config as a safe directory
+2026-10-25T07:51:51.9254968Z [command]"C:\Program Files\Git\bin\git.exe" config --global --add safe.directory C:\a\ZClip\ZClip\.tools\flutter
+2026-10-25T07:51:51.9837040Z Removing SSH command configuration
+2026-10-25T07:51:51.9850601Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp core\.sshCommand
+2026-10-25T07:51:52.0428528Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\""
+2026-10-25T07:51:53.3189369Z Removing HTTP extra header
+2026-10-25T07:51:53.3202773Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-10-25T07:51:53.3810827Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :\""
+2026-10-25T07:51:54.6977802Z Removing includeIf entries pointing to credentials config files
+2026-10-25T07:51:54.6993181Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-10-25T07:51:54.7517034Z includeif.gitdir:C:/a/ZClip/ZClip/.tools/flutter/.git.path
+2026-10-25T07:51:54.7518580Z includeif.gitdir:C:/a/ZClip/ZClip/.tools/flutter/.git/worktrees/*.path
+2026-10-25T07:51:54.7581020Z [command]"C:\Program Files\Git\bin\git.exe" config --local --get-all includeif.gitdir:C:/a/ZClip/ZClip/.tools/flutter/.git.path
+2026-10-25T07:51:54.8106638Z C:\a\_temp\git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:51:54.8173629Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset includeif.gitdir:C:/a/ZClip/ZClip/.tools/flutter/.git.path C:\a\_temp\git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:51:54.8775860Z [command]"C:\Program Files\Git\bin\git.exe" config --local --get-all includeif.gitdir:C:/a/ZClip/ZClip/.tools/flutter/.git/worktrees/*.path
+2026-10-25T07:51:54.9312392Z C:\a\_temp\git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:51:54.9370204Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset includeif.gitdir:C:/a/ZClip/ZClip/.tools/flutter/.git/worktrees/*.path C:\a\_temp\git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config
+2026-10-25T07:51:54.9964550Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "git config --local --show-origin --name-only --get-regexp remote.origin.url"
+2026-10-25T07:51:56.2727880Z Removing credentials config 'C:\a\_temp\git-credentials-08551f07-bc51-4ed3-95a6-4cd1897fcd71.config'
+2026-10-25T07:51:56.3159571Z Post job cleanup.
+2026-10-25T07:51:56.6109422Z [command]"C:\Program Files\Git\bin\git.exe" version
+2026-10-25T07:51:56.6667732Z git version 2.56.0.windows.3
+2026-10-25T07:51:56.6766611Z Temporarily overriding HOME='C:\a\_temp\b3833dae-d1f5-41be-9a8f-89acb3d27464' before making global git config changes
+2026-10-25T07:51:56.6767377Z Adding repository directory to the temporary git global config as a safe directory
+2026-10-25T07:51:56.6773415Z [command]"C:\Program Files\Git\bin\git.exe" config --global --add safe.directory C:\a\ZClip\ZClip
+2026-10-25T07:51:56.7361096Z Removing SSH command configuration
+2026-10-25T07:51:56.7374439Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp core\.sshCommand
+2026-10-25T07:51:56.7980365Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\""
+2026-10-25T07:51:58.0760219Z Removing HTTP extra header
+2026-10-25T07:51:58.0773121Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-10-25T07:51:58.1364700Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :\""
+2026-10-25T07:51:59.4186219Z Removing includeIf entries pointing to credentials config files
+2026-10-25T07:51:59.4200080Z [command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-10-25T07:51:59.4704810Z includeif.gitdir:C:/a/ZClip/ZClip/.git.path
+2026-10-25T07:51:59.4705439Z includeif.gitdir:C:/a/ZClip/ZClip/.git/worktrees/*.path
+2026-10-25T07:51:59.4707054Z includeif.gitdir:/github/workspace/.git.path
+2026-10-25T07:51:59.4707852Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-10-25T07:51:59.4761995Z [command]"C:\Program Files\Git\bin\git.exe" config --local --get-all includeif.gitdir:C:/a/ZClip/ZClip/.git.path
+2026-10-25T07:51:59.5298115Z C:\a\_temp\git-credentials-f32bfbf6-806b-480f-a58f-99097365e0ed.config
+2026-10-25T07:51:59.5361854Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset includeif.gitdir:C:/a/ZClip/ZClip/.git.path C:\a\_temp\git-credentials-f32bfbf6-806b-480f-a58f-99097365e0ed.config
+2026-10-25T07:51:59.5943877Z [command]"C:\Program Files\Git\bin\git.exe" config --local --get-all includeif.gitdir:C:/a/ZClip/ZClip/.git/worktrees/*.path
+2026-10-25T07:51:59.6477361Z C:\a\_temp\git-credentials-f32bfbf6-806b-480f-a58f-99097365e0ed.config
+2026-10-25T07:51:59.6545263Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset includeif.gitdir:C:/a/ZClip/ZClip/.git/worktrees/*.path C:\a\_temp\git-credentials-f32bfbf6-806b-480f-a58f-99097365e0ed.config
+2026-10-25T07:51:59.7122260Z [command]"C:\Program Files\Git\bin\git.exe" config --local --get-all includeif.gitdir:/github/workspace/.git.path
+2026-10-25T07:51:59.7647376Z /github/runner_temp/git-credentials-f32bfbf6-806b-480f-a58f-99097365e0ed.config
+2026-10-25T07:51:59.7703194Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset includeif.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-f32bfbf6-806b-480f-a58f-99097365e0ed.config
+2026-10-25T07:51:59.8333854Z [command]"C:\Program Files\Git\bin\git.exe" config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-10-25T07:51:59.8847213Z /github/runner_temp/git-credentials-f32bfbf6-806b-480f-a58f-99097365e0ed.config
+2026-10-25T07:51:59.8907580Z [command]"C:\Program Files\Git\bin\git.exe" config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-f32bfbf6-806b-480f-a58f-99097365e0ed.config
+2026-10-25T07:51:59.9520242Z [command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "git config --local --show-origin --name-only --get-regexp remote.origin.url"
+2026-10-25T07:52:01.1900277Z Removing credentials config 'C:\a\_temp\git-credentials-f32bfbf6-806b-480f-a58f-99097365e0ed.config'
+2026-10-25T07:52:01.2140431Z Cleaning up orphan processes
+2026-10-25T07:52:01.2411808Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+

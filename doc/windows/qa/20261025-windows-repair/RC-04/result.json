@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "checkpoint": "RC-04",
+  "status": "pass",
+  "commit": "159590e1e02fad106cb6b06542f1e938e47dbb3f",
+  "depends_on": [
+    {
+      "checkpoint": "RC-00",
+      "target": "failure-map",
+      "result_sha256": "fc717059e66ad973dc7efe3be71d60b48b3736c48dd2416b751fa71dd81f917a"
+    }
+  ],
+  "target": {
+    "os_build": "macOS 25.6.0 (Dart mock host)",
+    "architecture": "arm64",
+    "environment": "local"
+  },
+  "cases": [
+    {
+      "id": "quit-rejects-late-copy",
+      "level": "unit-mock",
+      "expected": "quit 开始后新复制返回受控错误且不进入队列",
+      "actual": "包内回归用例断言错误码 quitting；独立探针断言 lateRejected=true",
+      "status": "pass",
+      "evidence": ["desktop-package-tests.txt", "independent-probe-green.txt"]
+    },
+    {
+      "id": "accepted-copy-completes",
+      "level": "unit-mock",
+      "expected": "退出前已接纳的复制完成一次写入后才关闭核心",
+      "actual": "门闩释放后 first 完成，writes=1，随后 quit 完成",
+      "status": "pass",
+      "evidence": ["desktop-package-tests.txt", "independent-probe-green.txt"]
+    },
+    {
+      "id": "duplicate-quit-merged",
+      "level": "unit-mock",
+      "expected": "重复 quit 共享同一 Future，只执行一次原生清理",
+      "actual": "包内用例断言 desktop.quit 只调用一次",
+      "status": "pass",
+      "evidence": ["desktop-package-tests.txt"]
+    },
+    {
+      "id": "red-to-green",
+      "level": "unit-mock",
+      "expected": "独立验收购建红灯保留，并由同一探针复测为绿灯",
+      "actual": "历史 quit-probe.txt 失败；本轮独立探针通过",
+      "status": "pass",
+      "evidence": [
+        "../../20261025-independent-acceptance/quit-probe.txt",
+        "independent-probe-green.txt"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "command": "flutter test --no-pub (packages/zclip_desktop)",
+      "exit_code": 0,
+      "log": "desktop-package-tests.txt"
+    },
+    {
+      "command": "flutter test --no-pub doc/windows/qa/20261025-independent-acceptance/quit_probe_test.dart",
+      "exit_code": 0,
+      "log": "independent-probe-green.txt"
+    }
+  ],
+  "details": {
+    "scenario": "copy-A -> quit -> copy-B",
+    "expected": {
+      "accepted_before_quit": 1,
+      "accepted_after_quit": 0,
+      "writes": 1,
+      "native_quit_after_idle": true
+    },
+    "observed": {
+      "accepted_before_quit": 1,
+      "accepted_after_quit": 0,
+      "writes": 1,
+      "native_quit_after_idle": "not exercised by Dart mock"
+    },
+    "implementation": "DesktopController 同步进入 _quitting，合并 _quitFuture，先 awaitIdle 再 close 与 bridge desktop.quit",
+    "evidence_sha256": {
+      "desktop-package-tests.txt": "987ee2ec76e9b1a140307b109e96898316924d5eaf51d905b33b0283cd4e412e",
+      "independent-probe-green.txt": "552f39218a57cf6c7c92ef5a26b9d90ffafb92ff1a2c35e86b5109c94fad8024",
+      "../../20261025-independent-acceptance/quit-probe.txt": "9506efcc4a8370d331a228d0629fd7f40b1969965f9bf9a1fdcd48ecbda95f7f"
+    }
+  },
+  "unverified": [
+    "Windows 原生窗口在后端清理后实际退出",
+    "15 秒退出超时提示的真实桌面表现",
+    "真实剪贴板写入与退出顺序"
+  ]
+}

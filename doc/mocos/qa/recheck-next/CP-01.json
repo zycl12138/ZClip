@@ -1,0 +1,26 @@
+{
+  "checkpoint": "CP-01",
+  "status": "pass",
+  "note": "pass 表示正确复现缺陷（产品状态为红），不表示产品验收通过",
+  "depends_on": ["CP-00"],
+  "product_state": "red",
+  "reproduced": ["R01", "R02", "R03", "R04", "R05"],
+  "native_cases": ["N01", "N02", "N03"],
+  "injection_points": [
+    "CopyFeedbackState.pinnedHoldInterval 常量（初值 0.6 复刻现状）",
+    "QuickHeader.pointerLocation 闭包（默认 NSEvent.mouseLocation）",
+    "QuickHeader.handleHover(at:) 内部钩子（行为保持重构，mouseEntered/mouseMoved 仍走事件路径）"
+  ],
+  "ui_red": {
+    "R01_R02": "复检：同一帧松开滑杆后会话必须结束，保存失败=false/true（事件顺序 end → preview，会话被重新创建）",
+    "R03": "复检：复制 A 未完成时打开 B 预览，A 不得再触发成功关闭（stale succeeded=1）",
+    "R04": "复检：已显示浮窗再次显式唤回后，旧复制反馈必须失效（stale succeeded=1）",
+    "R05": "复检：长悬停说明实际边界仍应保留八像素间距（实际 bottom=294 > 292）"
+  },
+  "native_red": {
+    "N01": "testN01HeaderHintMoveUpdatesAfterDisplay（显示后同目标移动更新次数=0，应≥3）",
+    "N02": "testN02HeaderHintAnchorsAtInjectedScreenPointer（无窗口时提示未显示/锚点依赖窗口转换）",
+    "N03": "testN03PinnedHoldCoversFullUiFeedbackWindow（0.6 < 1.2）"
+  },
+  "evidence": ["red-ui.log", "red-native.log"]
+}

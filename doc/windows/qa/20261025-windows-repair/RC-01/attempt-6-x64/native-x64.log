@@ -1,0 +1,368 @@
+-- Running vcpkg install
+warning: attempting to set builtin-baseline in vcpkg.json while overriding the default-registry in vcpkg-configuration.json.
+the default-registry from vcpkg-configuration.json will be used.
+Detecting compiler hash for triplet x64-windows...
+Compiler found: C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe
+Detecting compiler hash for triplet x64-windows-static-md...
+Compiler found: C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe
+The following packages will be built and installed:
+    gtest:x64-windows-static-md@1.18.0
+    nlohmann-json:x64-windows-static-md@3.12.0#2
+    openssl:x64-windows-static-md@3.5.9 -- D:\a\ZClip\ZClip\clients\windows\vcpkg-ports\openssl
+    sqlite3[core,json1]:x64-windows-static-md@3.54.1
+  * vcpkg-cmake:x64-windows@2025-08-07
+  * vcpkg-cmake-config:x64-windows@2026-07-21
+  * vcpkg-cmake-get-vars:x64-windows@2025-05-29
+Additional packages (*) will be modified to complete this operation.
+Restored 7 package(s) from C:\Users\runneradmin\AppData\Local\vcpkg\archives in 1.2 s. Use --debug to see more details.
+Installing 1/7 vcpkg-cmake-config:x64-windows@2026-07-21...
+vcpkg-cmake-config:x64-windows@2026-07-21 package ABI: 3f0e06982b5f2696bae04acd8a5ef7e21cf7b52f99c8a91049806e0dd156490b
+Elapsed time to handle vcpkg-cmake-config:x64-windows: 2.35 ms
+Installing 2/7 vcpkg-cmake:x64-windows@2025-08-07...
+vcpkg-cmake:x64-windows@2025-08-07 package ABI: 1dea2faa63c511d31faaa9d4be41cbe755061f2065699a232a3c22b24e0e6623
+Elapsed time to handle vcpkg-cmake:x64-windows: 2.78 ms
+Installing 3/7 gtest:x64-windows-static-md@1.18.0...
+gtest:x64-windows-static-md@1.18.0 package ABI: 57728402af0ec920a5dfe7795cc9b2af206e1285ed668572956e3ccc187fc5fe
+Elapsed time to handle gtest:x64-windows-static-md: 12.3 ms
+Installing 4/7 nlohmann-json:x64-windows-static-md@3.12.0#2...
+nlohmann-json:x64-windows-static-md@3.12.0#2 package ABI: 92898e37b08bad097059f3dd22de99c4937711c7475459ce45f5370ba0f126fb
+Elapsed time to handle nlohmann-json:x64-windows-static-md: 9.54 ms
+Installing 5/7 vcpkg-cmake-get-vars:x64-windows@2025-05-29...
+vcpkg-cmake-get-vars:x64-windows@2025-05-29 package ABI: 64392a8e8ed1be9054ee222da8feaffe6a89be4cd44e135bc813b975985688e8
+Elapsed time to handle vcpkg-cmake-get-vars:x64-windows: 3.01 ms
+Installing 6/7 openssl:x64-windows-static-md@3.5.9...
+openssl:x64-windows-static-md@3.5.9 package ABI: 53286ed1e46c39c9c2147b9c3a9a593a779b2251ec0ecf25af4629f174f88fb2
+Elapsed time to handle openssl:x64-windows-static-md: 25.8 ms
+Installing 7/7 sqlite3[core,json1]:x64-windows-static-md@3.54.1...
+sqlite3[core,json1]:x64-windows-static-md@3.54.1 package ABI: 55fb355a29c682185a716883fe27e44b4b26f6e7d4c24a239cf4373f714dd01e
+Elapsed time to handle sqlite3:x64-windows-static-md: 5.24 ms
+Installed contents are licensed to you by owners. Microsoft is not responsible for, nor does it grant any licenses to, third-party packages.
+Packages installed in this vcpkg installation declare the following licenses:
+Apache-2.0
+BSD-3-Clause
+MIT
+blessing
+The package gtest is compatible with built-in CMake targets:
+
+    enable_testing()
+    
+    find_package(GTest CONFIG REQUIRED)
+    target_link_libraries(main PRIVATE GTest::gtest GTest::gtest_main GTest::gmock GTest::gmock_main)
+    
+    add_test(AllTestsInMain main)
+
+The package nlohmann-json provides CMake targets:
+
+    find_package(nlohmann_json CONFIG REQUIRED)
+    target_link_libraries(main PRIVATE nlohmann_json::nlohmann_json)
+
+The package nlohmann-json can be configured to not provide implicit conversions via a custom triplet file:
+
+    set(nlohmann-json_IMPLICIT_CONVERSIONS OFF)
+
+For more information, see the docs here:
+    
+    https://json.nlohmann.me/api/macros/json_use_implicit_conversions/
+
+openssl is compatible with built-in CMake targets:
+
+  find_package(OpenSSL REQUIRED)
+  target_link_libraries(main PRIVATE OpenSSL::SSL)
+  target_link_libraries(main PRIVATE OpenSSL::Crypto)
+
+sqlite3 provides pkgconfig bindings.
+sqlite3 provides CMake targets:
+
+    find_package(unofficial-sqlite3 CONFIG REQUIRED)
+    target_link_libraries(main PRIVATE unofficial::sqlite3::sqlite3)
+
+All requested installations completed successfully in: 63.1 ms
+-- Running vcpkg install - done
+-- Selecting Windows SDK version 10.0.26100.0 to target Windows 10.0.20348.
+-- The CXX compiler identification is MSVC 19.44.35229.0
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- The C compiler identification is MSVC 19.44.35229.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Found OpenSSL: optimized;D:/a/ZClip/ZClip/build/windows-native-x64-windows-static-md/vcpkg_installed/x64-windows-static-md/lib/libcrypto.lib;debug;D:/a/ZClip/ZClip/build/windows-native-x64-windows-static-md/vcpkg_installed/x64-windows-static-md/debug/lib/libcrypto.lib (found suitable version "3.5.9", minimum required is "3.5")
+-- Found SQLite3: D:/a/ZClip/ZClip/build/windows-native-x64-windows-static-md/vcpkg_installed/x64-windows-static-md/include (found version "3.54.1")
+-- Found nlohmann_json: D:/a/ZClip/ZClip/build/windows-native-x64-windows-static-md/vcpkg_installed/x64-windows-static-md/share/nlohmann_json/nlohmann_jsonConfig.cmake (found version "3.12.0")
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Failed
+-- Looking for pthread_create in pthreads
+-- Looking for pthread_create in pthreads - not found
+-- Looking for pthread_create in pthread
+-- Looking for pthread_create in pthread - not found
+-- Found Threads: TRUE
+-- Configuring done (17.7s)
+-- Generating done (0.1s)
+-- Build files have been written to: D:/a/ZClip/ZClip/build/windows-native-x64-windows-static-md
+MSBuild version 17.14.60+43b635718 for .NET Framework
+
+  1>Checking Build System
+  Building Custom Rule D:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt
+  mdns.c
+  zclip_mdns.vcxproj -> D:\a\ZClip\ZClip\build\windows-native-x64-windows-static-md\Debug\zclip_mdns.lib
+  Building Custom Rule D:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt
+  clipboard_service.cpp
+  copy_feedback_state.cpp
+  crypto_service.cpp
+  encrypted_store.cpp
+  floating_state.cpp
+  frame_decoder.cpp
+  json_util.cpp
+  liquid_shell.cpp
+  network_service.cpp
+D:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1116,36): warning C4244: 'argument': conversion from 'const mdns_record_type_t' to 'uint16_t', possible loss of data [D:\a\ZClip\ZClip\build\windows-native-x64-windows-static-md\zclip_native.vcxproj]
+  (compiling source file '../../clients/windows/native/src/network_service.cpp')
+  
+D:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1205,26): warning C4244: 'argument': conversion from 'mdns_record_type_t' to 'uint16_t', possible loss of data [D:\a\ZClip\ZClip\build\windows-native-x64-windows-static-md\zclip_native.vcxproj]
+  (compiling source file '../../clients/windows/native/src/network_service.cpp')
+  
+D:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1221,32): warning C4244: 'argument': conversion from 'mdns_record_type_t' to 'uint16_t', possible loss of data [D:\a\ZClip\ZClip\build\windows-native-x64-windows-static-md\zclip_native.vcxproj]
+  (compiling source file '../../clients/windows/native/src/network_service.cpp')
+  
+  network_wait.cpp
+  platform_identity.cpp
+  platform_util.cpp
+  secret_vault.cpp
+  translucency_preview.cpp
+  Generating Code...
+  zclip_native.vcxproj -> D:\a\ZClip\ZClip\build\windows-native-x64-windows-static-md\Debug\zclip_native.lib
+  Building Custom Rule D:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt
+  frame_decoder_test.cpp
+  floating_state_test.cpp
+  copy_feedback_test.cpp
+  crypto_service_test.cpp
+  secret_vault_test.cpp
+  liquid_shell_test.cpp
+  network_wait_test.cpp
+  translucency_preview_test.cpp
+  Generating Code...
+  zclip_native_tests.vcxproj -> D:\a\ZClip\ZClip\build\windows-native-x64-windows-static-md\Debug\zclip_native_tests.exe
+Internal ctest changing into directory: D:/a/ZClip/ZClip/build/windows-native-x64-windows-static-md
+Test project D:/a/ZClip/ZClip/build/windows-native-x64-windows-static-md
+      Start  1: FrameDecoderTest.DecodesFramesAcrossChunks
+ 1/41 Test  #1: FrameDecoderTest.DecodesFramesAcrossChunks ..........................   Passed    0.02 sec
+      Start  2: FrameDecoderTest.RejectsInvalidLengths
+ 2/41 Test  #2: FrameDecoderTest.RejectsInvalidLengths ..............................   Passed    0.01 sec
+      Start  3: FrameDecoderTest.RejectsInvalidEncoding
+ 3/41 Test  #3: FrameDecoderTest.RejectsInvalidEncoding .............................   Passed    0.02 sec
+      Start  4: FloatingStateTest.CollapsesAfterDelayAndExpandsOnHover
+ 4/41 Test  #4: FloatingStateTest.CollapsesAfterDelayAndExpandsOnHover ..............   Passed    0.02 sec
+      Start  5: FloatingStateTest.ProtectsRecentInput
+ 5/41 Test  #5: FloatingStateTest.ProtectsRecentInput ...............................   Passed    0.01 sec
+      Start  6: FloatingStateTest.DragAndSnapBlockCollapseAndPolling
+ 6/41 Test  #6: FloatingStateTest.DragAndSnapBlockCollapseAndPolling ................   Passed    0.01 sec
+      Start  7: FloatingGeometryTest.SnapsWithinThresholdAndReleasesPastThreshold
+ 7/41 Test  #7: FloatingGeometryTest.SnapsWithinThresholdAndReleasesPastThreshold ...   Passed    0.02 sec
+      Start  8: FloatingGeometryTest.ClampsSizeAndNegativeCoordinates
+ 8/41 Test  #8: FloatingGeometryTest.ClampsSizeAndNegativeCoordinates ...............   Passed    0.01 sec
+      Start  9: FloatingGeometryTest.BuildsCollapsedHandleAtEdge
+ 9/41 Test  #9: FloatingGeometryTest.BuildsCollapsedHandleAtEdge ....................   Passed    0.01 sec
+      Start 10: CopyFeedbackStateTest.TemporaryClosesAndPinnedHolds
+10/41 Test #10: CopyFeedbackStateTest.TemporaryClosesAndPinnedHolds .................   Passed    0.01 sec
+      Start 11: CopyFeedbackStateTest.RejectsStaleRequests
+11/41 Test #11: CopyFeedbackStateTest.RejectsStaleRequests ..........................   Passed    0.01 sec
+      Start 12: CopyFeedbackStateTest.InvalidateCancelsDelayedClose
+12/41 Test #12: CopyFeedbackStateTest.InvalidateCancelsDelayedClose .................   Passed    0.02 sec
+      Start 13: CopyFeedbackStateTest.PinnedChangeDuringDelayKeepsWindow
+13/41 Test #13: CopyFeedbackStateTest.PinnedChangeDuringDelayKeepsWindow ............   Passed    0.02 sec
+      Start 14: CryptoServiceTest.MatchesRfc8032SignatureVector
+14/41 Test #14: CryptoServiceTest.MatchesRfc8032SignatureVector .....................   Passed    0.06 sec
+      Start 15: CryptoServiceTest.IdentityAndCertificateAreStable
+15/41 Test #15: CryptoServiceTest.IdentityAndCertificateAreStable ...................   Passed    0.05 sec
+      Start 16: CryptoServiceTest.SealsForTargetAndRejectsTampering
+16/41 Test #16: CryptoServiceTest.SealsForTargetAndRejectsTampering .................   Passed    0.05 sec
+      Start 17: CryptoServiceTest.LocalEncryptionRoundTripAndTamper
+17/41 Test #17: CryptoServiceTest.LocalEncryptionRoundTripAndTamper .................   Passed    0.03 sec
+      Start 18: CryptoServiceTest.CreatesIndependentAdminKey
+18/41 Test #18: CryptoServiceTest.CreatesIndependentAdminKey ........................   Passed    0.04 sec
+      Start 19: SecretVaultTest.WritesVersionedMaterialAndRejectsOverwrite
+19/41 Test #19: SecretVaultTest.WritesVersionedMaterialAndRejectsOverwrite ..........   Passed    0.03 sec
+      Start 20: SecretVaultTest.RejectsPurposeMismatch
+20/41 Test #20: SecretVaultTest.RejectsPurposeMismatch ..............................   Passed    0.03 sec
+      Start 21: SecretVaultTest.RejectsCorruptMaterial
+21/41 Test #21: SecretVaultTest.RejectsCorruptMaterial ..............................   Passed    0.03 sec
+      Start 22: SecretVaultTest.RejectsInvalidBase64
+22/41 Test #22: SecretVaultTest.RejectsInvalidBase64 ................................   Passed    0.03 sec
+      Start 23: LiquidShellTest.FourEdgesStayInsideWindowBounds
+23/41 Test #23: LiquidShellTest.FourEdgesStayInsideWindowBounds .....................   Passed    0.02 sec
+      Start 24: LiquidShellTest.NeckTouchesEdgeAndShouldersRetract
+24/41 Test #24: LiquidShellTest.NeckTouchesEdgeAndShouldersRetract ..................   Passed    0.02 sec
+      Start 25: LiquidShellTest.OppositeEdgesAreMirrored
+25/41 Test #25: LiquidShellTest.OppositeEdgesAreMirrored ............................   Passed    0.02 sec
+      Start 26: LiquidShellTest.AnimationKeyframesReboundAndRest
+26/41 Test #26: LiquidShellTest.AnimationKeyframesReboundAndRest ....................   Passed    0.02 sec
+      Start 27: LiquidShellTest.ReducedMotionFadeIsShortAndMonotonic
+27/41 Test #27: LiquidShellTest.ReducedMotionFadeIsShortAndMonotonic ................   Passed    0.02 sec
+      Start 28: LiquidShellTest.InvalidInputFallsBack
+28/41 Test #28: LiquidShellTest.InvalidInputFallsBack ...............................   Passed    0.02 sec
+      Start 29: NetworkWaitTest.IdleHasNoDeadline
+29/41 Test #29: NetworkWaitTest.IdleHasNoDeadline ...................................   Passed    0.02 sec
+      Start 30: NetworkWaitTest.PausedWithoutSessionsStaysIdle
+30/41 Test #30: NetworkWaitTest.PausedWithoutSessionsStaysIdle ......................   Passed    0.02 sec
+      Start 31: NetworkWaitTest.UsesLastQueryDeadline
+31/41 Test #31: NetworkWaitTest.UsesLastQueryDeadline ...............................   Passed    0.02 sec
+      Start 32: NetworkWaitTest.UsesEarliestExplicitDeadline
+32/41 Test #32: NetworkWaitTest.UsesEarliestExplicitDeadline ........................   Passed    0.02 sec
+      Start 33: NetworkWaitTest.ConnectedSessionWaitsForSocketEvents
+33/41 Test #33: NetworkWaitTest.ConnectedSessionWaitsForSocketEvents ................   Passed    0.02 sec
+      Start 34: TranslucencyPreviewTest.IndependentFieldsAndFallback
+34/41 Test #34: TranslucencyPreviewTest.IndependentFieldsAndFallback ................   Passed    0.01 sec
+      Start 35: TranslucencyPreviewTest.LatePreviewAfterEndIsRejected
+35/41 Test #35: TranslucencyPreviewTest.LatePreviewAfterEndIsRejected ...............   Passed    0.01 sec
+      Start 36: TranslucencyPreviewTest.FailedSaveKeepsCommittedValue
+36/41 Test #36: TranslucencyPreviewTest.FailedSaveKeepsCommittedValue ...............   Passed    0.01 sec
+      Start 37: TranslucencyPreviewTest.MapsTranslucencyToMaskAlpha
+37/41 Test #37: TranslucencyPreviewTest.MapsTranslucencyToMaskAlpha .................   Passed    0.01 sec
+      Start 38: TranslucencyPreviewTest.PartialFrameKeepsOtherWindow
+38/41 Test #38: TranslucencyPreviewTest.PartialFrameKeepsOtherWindow ................   Passed    0.01 sec
+      Start 39: TranslucencyPreviewTest.SavedCommitBeforeEndBecomesFallback
+39/41 Test #39: TranslucencyPreviewTest.SavedCommitBeforeEndBecomesFallback .........   Passed    0.01 sec
+      Start 40: TranslucencyPreviewTest.RejectsEmptySession
+40/41 Test #40: TranslucencyPreviewTest.RejectsEmptySession .........................   Passed    0.01 sec
+      Start 41: TranslucencyPreviewTest.NewerSessionWinsThenFallsBack
+41/41 Test #41: TranslucencyPreviewTest.NewerSessionWinsThenFallsBack ...............   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 41
+
+Total Test time (real) =   0.95 sec
+MSBuild version 17.14.60+43b635718 for .NET Framework
+
+  1>Checking Build System
+  Building Custom Rule D:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt
+  mdns.c
+  zclip_mdns.vcxproj -> D:\a\ZClip\ZClip\build\windows-native-x64-windows-static-md\Release\zclip_mdns.lib
+  Building Custom Rule D:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt
+  clipboard_service.cpp
+  copy_feedback_state.cpp
+  crypto_service.cpp
+  encrypted_store.cpp
+  floating_state.cpp
+  frame_decoder.cpp
+  json_util.cpp
+  liquid_shell.cpp
+  network_service.cpp
+D:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1116,36): warning C4244: 'argument': conversion from 'const mdns_record_type_t' to 'uint16_t', possible loss of data [D:\a\ZClip\ZClip\build\windows-native-x64-windows-static-md\zclip_native.vcxproj]
+  (compiling source file '../../clients/windows/native/src/network_service.cpp')
+  
+D:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1205,26): warning C4244: 'argument': conversion from 'mdns_record_type_t' to 'uint16_t', possible loss of data [D:\a\ZClip\ZClip\build\windows-native-x64-windows-static-md\zclip_native.vcxproj]
+  (compiling source file '../../clients/windows/native/src/network_service.cpp')
+  
+D:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1221,32): warning C4244: 'argument': conversion from 'mdns_record_type_t' to 'uint16_t', possible loss of data [D:\a\ZClip\ZClip\build\windows-native-x64-windows-static-md\zclip_native.vcxproj]
+  (compiling source file '../../clients/windows/native/src/network_service.cpp')
+  
+  network_wait.cpp
+  platform_identity.cpp
+  platform_util.cpp
+  secret_vault.cpp
+  translucency_preview.cpp
+  Generating Code...
+  zclip_native.vcxproj -> D:\a\ZClip\ZClip\build\windows-native-x64-windows-static-md\Release\zclip_native.lib
+  Building Custom Rule D:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt
+  frame_decoder_test.cpp
+  floating_state_test.cpp
+  copy_feedback_test.cpp
+  crypto_service_test.cpp
+  secret_vault_test.cpp
+  liquid_shell_test.cpp
+  network_wait_test.cpp
+  translucency_preview_test.cpp
+  Generating Code...
+  zclip_native_tests.vcxproj -> D:\a\ZClip\ZClip\build\windows-native-x64-windows-static-md\Release\zclip_native_tests.exe
+Internal ctest changing into directory: D:/a/ZClip/ZClip/build/windows-native-x64-windows-static-md
+Test project D:/a/ZClip/ZClip/build/windows-native-x64-windows-static-md
+      Start  1: FrameDecoderTest.DecodesFramesAcrossChunks
+ 1/41 Test  #1: FrameDecoderTest.DecodesFramesAcrossChunks ..........................   Passed    0.01 sec
+      Start  2: FrameDecoderTest.RejectsInvalidLengths
+ 2/41 Test  #2: FrameDecoderTest.RejectsInvalidLengths ..............................   Passed    0.01 sec
+      Start  3: FrameDecoderTest.RejectsInvalidEncoding
+ 3/41 Test  #3: FrameDecoderTest.RejectsInvalidEncoding .............................   Passed    0.02 sec
+      Start  4: FloatingStateTest.CollapsesAfterDelayAndExpandsOnHover
+ 4/41 Test  #4: FloatingStateTest.CollapsesAfterDelayAndExpandsOnHover ..............   Passed    0.01 sec
+      Start  5: FloatingStateTest.ProtectsRecentInput
+ 5/41 Test  #5: FloatingStateTest.ProtectsRecentInput ...............................   Passed    0.01 sec
+      Start  6: FloatingStateTest.DragAndSnapBlockCollapseAndPolling
+ 6/41 Test  #6: FloatingStateTest.DragAndSnapBlockCollapseAndPolling ................   Passed    0.01 sec
+      Start  7: FloatingGeometryTest.SnapsWithinThresholdAndReleasesPastThreshold
+ 7/41 Test  #7: FloatingGeometryTest.SnapsWithinThresholdAndReleasesPastThreshold ...   Passed    0.01 sec
+      Start  8: FloatingGeometryTest.ClampsSizeAndNegativeCoordinates
+ 8/41 Test  #8: FloatingGeometryTest.ClampsSizeAndNegativeCoordinates ...............   Passed    0.01 sec
+      Start  9: FloatingGeometryTest.BuildsCollapsedHandleAtEdge
+ 9/41 Test  #9: FloatingGeometryTest.BuildsCollapsedHandleAtEdge ....................   Passed    0.01 sec
+      Start 10: CopyFeedbackStateTest.TemporaryClosesAndPinnedHolds
+10/41 Test #10: CopyFeedbackStateTest.TemporaryClosesAndPinnedHolds .................   Passed    0.01 sec
+      Start 11: CopyFeedbackStateTest.RejectsStaleRequests
+11/41 Test #11: CopyFeedbackStateTest.RejectsStaleRequests ..........................   Passed    0.01 sec
+      Start 12: CopyFeedbackStateTest.InvalidateCancelsDelayedClose
+12/41 Test #12: CopyFeedbackStateTest.InvalidateCancelsDelayedClose .................   Passed    0.01 sec
+      Start 13: CopyFeedbackStateTest.PinnedChangeDuringDelayKeepsWindow
+13/41 Test #13: CopyFeedbackStateTest.PinnedChangeDuringDelayKeepsWindow ............   Passed    0.01 sec
+      Start 14: CryptoServiceTest.MatchesRfc8032SignatureVector
+14/41 Test #14: CryptoServiceTest.MatchesRfc8032SignatureVector .....................   Passed    0.02 sec
+      Start 15: CryptoServiceTest.IdentityAndCertificateAreStable
+15/41 Test #15: CryptoServiceTest.IdentityAndCertificateAreStable ...................   Passed    0.02 sec
+      Start 16: CryptoServiceTest.SealsForTargetAndRejectsTampering
+16/41 Test #16: CryptoServiceTest.SealsForTargetAndRejectsTampering .................   Passed    0.02 sec
+      Start 17: CryptoServiceTest.LocalEncryptionRoundTripAndTamper
+17/41 Test #17: CryptoServiceTest.LocalEncryptionRoundTripAndTamper .................   Passed    0.02 sec
+      Start 18: CryptoServiceTest.CreatesIndependentAdminKey
+18/41 Test #18: CryptoServiceTest.CreatesIndependentAdminKey ........................   Passed    0.03 sec
+      Start 19: SecretVaultTest.WritesVersionedMaterialAndRejectsOverwrite
+19/41 Test #19: SecretVaultTest.WritesVersionedMaterialAndRejectsOverwrite ..........   Passed    0.02 sec
+      Start 20: SecretVaultTest.RejectsPurposeMismatch
+20/41 Test #20: SecretVaultTest.RejectsPurposeMismatch ..............................   Passed    0.02 sec
+      Start 21: SecretVaultTest.RejectsCorruptMaterial
+21/41 Test #21: SecretVaultTest.RejectsCorruptMaterial ..............................   Passed    0.02 sec
+      Start 22: SecretVaultTest.RejectsInvalidBase64
+22/41 Test #22: SecretVaultTest.RejectsInvalidBase64 ................................   Passed    0.02 sec
+      Start 23: LiquidShellTest.FourEdgesStayInsideWindowBounds
+23/41 Test #23: LiquidShellTest.FourEdgesStayInsideWindowBounds .....................   Passed    0.02 sec
+      Start 24: LiquidShellTest.NeckTouchesEdgeAndShouldersRetract
+24/41 Test #24: LiquidShellTest.NeckTouchesEdgeAndShouldersRetract ..................   Passed    0.02 sec
+      Start 25: LiquidShellTest.OppositeEdgesAreMirrored
+25/41 Test #25: LiquidShellTest.OppositeEdgesAreMirrored ............................   Passed    0.02 sec
+      Start 26: LiquidShellTest.AnimationKeyframesReboundAndRest
+26/41 Test #26: LiquidShellTest.AnimationKeyframesReboundAndRest ....................   Passed    0.01 sec
+      Start 27: LiquidShellTest.ReducedMotionFadeIsShortAndMonotonic
+27/41 Test #27: LiquidShellTest.ReducedMotionFadeIsShortAndMonotonic ................   Passed    0.01 sec
+      Start 28: LiquidShellTest.InvalidInputFallsBack
+28/41 Test #28: LiquidShellTest.InvalidInputFallsBack ...............................   Passed    0.01 sec
+      Start 29: NetworkWaitTest.IdleHasNoDeadline
+29/41 Test #29: NetworkWaitTest.IdleHasNoDeadline ...................................   Passed    0.01 sec
+      Start 30: NetworkWaitTest.PausedWithoutSessionsStaysIdle
+30/41 Test #30: NetworkWaitTest.PausedWithoutSessionsStaysIdle ......................   Passed    0.01 sec
+      Start 31: NetworkWaitTest.UsesLastQueryDeadline
+31/41 Test #31: NetworkWaitTest.UsesLastQueryDeadline ...............................   Passed    0.01 sec
+      Start 32: NetworkWaitTest.UsesEarliestExplicitDeadline
+32/41 Test #32: NetworkWaitTest.UsesEarliestExplicitDeadline ........................   Passed    0.01 sec
+      Start 33: NetworkWaitTest.ConnectedSessionWaitsForSocketEvents
+33/41 Test #33: NetworkWaitTest.ConnectedSessionWaitsForSocketEvents ................   Passed    0.01 sec
+      Start 34: TranslucencyPreviewTest.IndependentFieldsAndFallback
+34/41 Test #34: TranslucencyPreviewTest.IndependentFieldsAndFallback ................   Passed    0.01 sec
+      Start 35: TranslucencyPreviewTest.LatePreviewAfterEndIsRejected
+35/41 Test #35: TranslucencyPreviewTest.LatePreviewAfterEndIsRejected ...............   Passed    0.01 sec
+      Start 36: TranslucencyPreviewTest.FailedSaveKeepsCommittedValue
+36/41 Test #36: TranslucencyPreviewTest.FailedSaveKeepsCommittedValue ...............   Passed    0.01 sec
+      Start 37: TranslucencyPreviewTest.MapsTranslucencyToMaskAlpha
+37/41 Test #37: TranslucencyPreviewTest.MapsTranslucencyToMaskAlpha .................   Passed    0.01 sec
+      Start 38: TranslucencyPreviewTest.PartialFrameKeepsOtherWindow
+38/41 Test #38: TranslucencyPreviewTest.PartialFrameKeepsOtherWindow ................   Passed    0.01 sec
+      Start 39: TranslucencyPreviewTest.SavedCommitBeforeEndBecomesFallback
+39/41 Test #39: TranslucencyPreviewTest.SavedCommitBeforeEndBecomesFallback .........   Passed    0.01 sec
+      Start 40: TranslucencyPreviewTest.RejectsEmptySession
+40/41 Test #40: TranslucencyPreviewTest.RejectsEmptySession .........................   Passed    0.01 sec
+      Start 41: TranslucencyPreviewTest.NewerSessionWinsThenFallsBack
+41/41 Test #41: TranslucencyPreviewTest.NewerSessionWinsThenFallsBack ...............   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 41
+
+Total Test time (real) =   0.55 sec

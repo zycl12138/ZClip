@@ -1,0 +1,54 @@
+{
+  "checkpoint": "CP-A00",
+  "status": "pass",
+  "depends_on": [],
+  "version": "0.1.2+7",
+  "zip_sha256": "95f0ebac9c2766d4bb8fd955464576343d16258c1484854f599a04b0555b88f6",
+  "checks": {
+    "sha256sums_exit": 0,
+    "zip_integrity_exit": 0,
+    "signature_dist_exit": 0,
+    "signature_build_exit": 0,
+    "no_keychain_exit": 0,
+    "architectures": ["x86_64", "arm64"]
+  },
+  "source_fingerprints": {
+    "packages/zclip_ui/lib/src/business/desktop_app.dart": "7bee3c95fc176112adef2e670c2621bb7e6a767f05105f2296fb9495c6cde96b",
+    "doc/prototype/macos.html": "604f21f33e36279a21e8147ad8fda8035d60425b7a2831f62fa6169a95e72ee5",
+    "packages/zclip_ui/test/business_test.dart": "06a9d3f1ef902cfbea027198933be20d5df6151a5704f4701fd5c990165c9840",
+    "clients/macos/pubspec.yaml": "907ec3b36a6d18a10b72bf9fa5298d6b29e6f92d1a75eef2579619e4aa4f5b81",
+    "doc/macos/design.md": "6db4c167e9a0a8579723a3b1998d46576ee7333452efc7bf02ed3a7efa0f798a",
+    "doc/macos/usage.md": "95151457afeea18632051f044d85dad084abfabab545cb1ffb6708bcd164d8bf",
+    "doc/macos/acceptance.md": "556b97db1edd099a55c21bcb6f541f8cfe437eef2394d7766fd20688be316323",
+    "doc/prototype/README.md": "322cb5a631478f6a2c950a8c413fb7506dc9cc331b43712b0d34b15b15b92cd9"
+  },
+  "scope": ["F-A", "F-B", "F-C"],
+  "baseline_records": {
+    "CP-K00": "pass",
+    "CP-K01": "pass",
+    "CP-K02": "pass",
+    "CP-K03": "pass",
+    "CP-K04": "pass",
+    "CP-K05": "blocked",
+    "note": "既有记录保持原样，未覆盖；构建 7 的实机事实不迁移到本轮新候选包。"
+  },
+  "audit_reproductions": {
+    "F-A": "/tmp/zclip_audit_r4_secondary_test.dart -> /tmp/zclip-audit-r4-secondary.log",
+    "F-B": "/tmp/zclip_audit_r4_focus_test.dart -> /tmp/zclip-audit-r4-focus.log",
+    "F-C": "/tmp/zclip-audit-r4-prototype.json"
+  },
+  "expected": {
+    "version": "0.1.2+7",
+    "zip_sha256": "95f0ebac9c2766d4bb8fd955464576343d16258c1484854f599a04b0555b88f6",
+    "scope": ["F-A", "F-B", "F-C"]
+  },
+  "observed": {
+    "version": "0.1.2+7",
+    "zip_sha256": "95f0ebac9c2766d4bb8fd955464576343d16258c1484854f599a04b0555b88f6",
+    "zip_integrity": "无错误",
+    "signature": "dist 与构建产物均通过 codesign --verify --deep --strict",
+    "no_keychain": "自维护源码未发现系统钥匙串访问调用"
+  },
+  "evidence": ["baseline.log", "../../../../dist/ZClip-macos.zip", "../../../../dist/SHA256SUMS"],
+  "blockers": []
+}

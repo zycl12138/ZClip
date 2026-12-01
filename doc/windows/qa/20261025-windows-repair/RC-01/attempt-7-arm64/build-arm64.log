@@ -1,0 +1,300 @@
+build-start 2026-10-25T03:36:31.7295288-07:00
+[1/1] Windows SDK
+  ├─ [1/4] windows-arm64-debug/windows-arm64-flutter                3.7s
+  ├─ [2/4] windows-arm64/flutter-cpp-client-wrapper                 12ms
+  ├─ [3/4] windows-arm64-profile/windows-arm64-flutter           2,746ms
+  └─ [4/4] windows-arm64-release/windows-arm64-flutter           2,661ms
+Resolving dependencies in `C:\a\ZClip\ZClip`...
+Downloading packages...
+  _fe_analyzer_shared 103.0.0 (110.0.0 available)
+  analyzer 13.3.0 (14.6.0 available)
+  material_color_utilities 0.13.0 (0.13.1 available)
+  package_config 2.2.0 (3.0.0 available)
+  test 1.31.1 (1.33.0 available)
+  test_api 0.7.12 (0.7.15 available)
+  test_core 0.6.18 (0.6.21 available)
+  web 1.1.1 (1.1.2 available)
+Got dependencies in `C:\a\ZClip\ZClip`!
+8 packages have newer versions incompatible with dependency constraints.
+Try `flutter pub outdated` for more information.
+Building Windows application...                                 
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at C:/a/ZClip/ZClip/clients/windows/native/CMakeLists.txt:62 (target_link_libraries):
+  The library that is being linked to, SQLite::SQLite3, is marked as being
+  deprecated by the owner.  The message provided by the developer is:
+
+  The target name SQLite::SQLite3 is deprecated.  Please use SQLite3::SQLite3
+  instead.
+
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+C:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1116,36): warning C4244: 'argument': conversion from 'const mdns_record_type_t' to 'uint16_t', possible loss of data [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\zclip_native\zclip_native.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1205,26): warning C4244: 'argument': conversion from 'mdns_record_type_t' to 'uint16_t', possible loss of data [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\zclip_native\zclip_native.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\native\third_party\mdns\mdns.h(1221,32): warning C4244: 'argument': conversion from 'mdns_record_type_t' to 'uint16_t', possible loss of data [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\zclip_native\zclip_native.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(305,47): warning C4244: 'argument': conversion from 'int' to 'BYTE', possible loss of data [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(461,23): error C2672: 'std::max': no matching overloaded function found [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(460,5): error C2660: 'SetWindowPos': function does not take 6 arguments [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(2039,23): error C3646: 'translucency': unknown override specifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(2039,3): error C4430: missing type specifier - int assumed. Note: C++ does not support default-int [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1295,5): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1300,7): error C2352: 'DesktopService::ApplyShortcutIfNeeded': a call of a non-static member function requires an object [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1316,11): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1316,40): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1322,11): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1322,40): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1346,10): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1352,36): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1353,40): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1366,5): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1369,36): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1370,40): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1394,36): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1395,40): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1397,10): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1397,39): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1399,10): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1399,39): error C2065: 'translucency': undeclared identifier [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1598,20): error C2672: 'std::min': no matching overloaded function found [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+C:\a\ZClip\ZClip\clients\windows\windows\runner\desktop_service.cpp(1600,20): error C2672: 'std::min': no matching overloaded function found [C:\a\ZClip\ZClip\clients\windows\build\windows\arm64\runner\zclip_windows.vcxproj]
+Building Windows application...                                   168.2s
+Build process failed.
+Exception: C:\a\ZClip\ZClip\scripts\build-windows.ps1:88
+Line |
+  88 |    if ($LASTEXITCODE -ne 0) { throw 'Flutter Windows 构建失败。' }
+     |                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     | Flutter Windows 构建失败。
+
+

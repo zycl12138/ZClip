@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "checkpoint": "RC-03",
+  "status": "unverified",
+  "commit": "159590e1e02fad106cb6b06542f1e938e47dbb3f",
+  "depends_on": [
+    {
+      "checkpoint": "RC-00",
+      "target": "failure-map",
+      "result_sha256": "fc717059e66ad973dc7efe3be71d60b48b3736c48dd2416b751fa71dd81f917a"
+    }
+  ],
+  "target": {
+    "os_build": "macOS 25.6.0 (pure geometry host)",
+    "architecture": "arm64",
+    "environment": "local"
+  },
+  "cases": [
+    {
+      "id": "liquid-shell-four-edges",
+      "level": "unit-mock",
+      "expected": "四边均生成闭合轮廓，包围盒不扩大，正文布局无需改变",
+      "actual": "四边轮廓 79 点，min/max 与窗口边界一致",
+      "status": "pass",
+      "evidence": ["liquid-shell-harness.txt"]
+    },
+    {
+      "id": "neck-shoulder-retract",
+      "level": "unit-mock",
+      "expected": "贴边中部保持接触，肩部向内收拢，中心正文区域仍在轮廓内",
+      "actual": "左边缘中部 (0.5,255) 在轮廓内，(0.5,20) 在肩部裁剪外",
+      "status": "pass",
+      "evidence": ["liquid-shell-harness.txt"]
+    },
+    {
+      "id": "rebound-keyframes",
+      "level": "unit-mock",
+      "expected": "140ms 达到最大内收，208ms 回弹 18%，260ms 复位",
+      "actual": "ShellAmount 断言通过",
+      "status": "pass",
+      "evidence": ["liquid-shell-harness.txt"]
+    },
+    {
+      "id": "reduced-motion-fade",
+      "level": "unit-mock",
+      "expected": "减少动态效果时 120ms 背景遮罩从 70% 淡入，不形变外壳",
+      "actual": "ShellFade 单调 0.7→1.0；runner 以 backdrop opacity 应用",
+      "status": "pass",
+      "evidence": ["liquid-shell-harness.txt"]
+    },
+    {
+      "id": "windows-host-shell-geometry",
+      "level": "native-test",
+      "expected": "四边外壳几何与回弹关键帧在 MSVC/Release + 真实 Windows 主机编译并通过",
+      "actual": "运行 40184113710：LiquidShellTest 6 项在 x64 与 ARM64 均通过；NetworkWaitTest 5 项同轮通过（RC-05）；ctest 无失败",
+      "status": "pass",
+      "evidence": [
+        "../RC-01/attempt-7-x64/ctest-last.log",
+        "../RC-01/attempt-7-arm64/ctest-last.log",
+        "../RC-01/attempt-7-arm64/native-check.json"
+      ]
+    },
+    {
+      "id": "four-edge-native-shell",
+      "level": "native-system",
+      "expected": "四边实际贴齐可观察到窗口区域变化，正文与按钮布局不变",
+      "actual": null,
+      "status": "unverified",
+      "evidence": []
+    },
+    {
+      "id": "cancel-no-residue",
+      "level": "native-system",
+      "expected": "新拖动、关闭、重显、DPI/显示器/辅助外观变化取消旧动画，无迟到位置回调或残留遮罩",
+      "actual": null,
+      "status": "unverified",
+      "evidence": []
+    },
+    {
+      "id": "decorative-click-through",
+      "level": "native-system",
+      "expected": "外壳装饰不接收鼠标，不遮挡其他应用",
+      "actual": null,
+      "status": "unverified",
+      "evidence": []
+    }
+  ],
+  "commands": [
+    {
+      "command": "clang++ -std=c++17 <shell_harness.cpp> src/liquid_shell.cpp && ./harness",
+      "exit_code": 0,
+      "log": "liquid-shell-harness.txt"
+    },
+    {
+      "command": "ctest -C Release (zclip_native_tests, Windows x64/arm64)",
+      "exit_code": 0,
+      "log": "../RC-01/attempt-7-x64/ctest-last.log"
+    }
+  ],
+  "details": {
+    "edge": "left",
+    "expected": {
+      "shell_deforms": true,
+      "content_transform": "identity",
+      "decorative_hit_test": false,
+      "cancelled_callbacks": 0
+    },
+    "observed": {
+      "shell_deforms": "geometry verified; native region not yet observed",
+      "content_transform": "Layout 未改动，仅 SetWindowRgn",
+      "decorative_hit_test": "WM_NCHITTEST/区域裁剪设计；实机未验证",
+      "cancelled_callbacks": "CancelAnimation 清理计时器与区域；实机未验证"
+    },
+    "implementation": "liquid_shell 按 macOS 已验收几何生成四边贝塞尔轮廓；runner 用 CreatePolygonRgn/SetWindowRgn 将 260ms 关键帧应用到顶层窗口，位置动画 140ms；减少动态效果改为背景遮罩 120ms 淡入",
+    "evidence_sha256": {
+      "liquid-shell-harness.txt": "df80a07d337e2ea4e3df37f2dfa2a733eba8e29da444da298023d9753de43703",
+      "edge-matrix.csv": "f8292db74204becf6bf2a8c8a60546335aeb37c97d5783ead4a3a1e35b000043"
+    }
+  },
+  "unverified": [
+    "Windows 四边实机外壳轮廓、回弹与录屏",
+    "取消后无残留遮罩/迟到回调的实机观察",
+    "装饰区域点击穿透",
+    "收起/展开 8 DIP 把手与 16 DIP 感应的实机组合"
+  ]
+}

@@ -1,0 +1,2039 @@
+{
+  "restored_on": "2026-11-07",
+  "source_commit": "9bc9754615e1764169b174f341a0d63cbff84daf",
+  "deletion_commit": "0e4b24a028661bd6989a56d31bbb72ddc8d0ee69",
+  "restored_count": 334,
+  "preserved_existing_baseline_paths": [
+    "doc/windows/acceptance.md"
+  ],
+  "preserved_existing_document_files": 33,
+  "restored_files": [
+    {
+      "path": "README.md",
+      "git_mode": "100644",
+      "git_blob": "310bdc97c71f6971885ae1b7a56abae56548667e",
+      "sha256": "9596080406bb233c0f0ef1fc26de0bd97dcd7035b8bc4bf800c241479ce7de67"
+    },
+    {
+      "path": "clients/android/README.md",
+      "git_mode": "100644",
+      "git_blob": "8efa46382b4f2242fea0e7271af1092483a8f5ca",
+      "sha256": "4806e66e89eb49901f5d2527abdd7dd0ad712369307dc79e52fb8504a2783178"
+    },
+    {
+      "path": "clients/android/lib/platform/README.md",
+      "git_mode": "100644",
+      "git_blob": "da40879536f61dc0b3eda9bc244f125243f094f3",
+      "sha256": "ffbb8026345e521eff68478948e4eaf66843a7c016096bf91e289f35be639822"
+    },
+    {
+      "path": "clients/ios/README.md",
+      "git_mode": "100644",
+      "git_blob": "49d5b398b0dbb535a82a689b18f1b0c8ea51d14f",
+      "sha256": "0e39b634d9688d88b757201ad0b22302377c8ed95f26c90ba398e258a813f410"
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md",
+      "git_mode": "100644",
+      "git_blob": "ad879fae9e50f88ba316045c5f69b5569ebb921c",
+      "sha256": "bca9603b2f8c05a16d5439216cf27e608421f24c73c1962205ebbb0d22e291a1"
+    },
+    {
+      "path": "clients/ios/lib/platform/README.md",
+      "git_mode": "100644",
+      "git_blob": "e3bff572641b35d7ec6297aa5cc3aea4ce9a2ddc",
+      "sha256": "24a282e11aeff09905d09b20ede03fcb77a8f8bcffc56b0bbfb2c81806f8a7c1"
+    },
+    {
+      "path": "clients/macos/README.md",
+      "git_mode": "100644",
+      "git_blob": "9c0558423d07e34254a46e6f1da547ae3f902faa",
+      "sha256": "d0d98cdc91f2968d918660f228e8fba33c4aa3cb09f48d168aa677144a62ac39"
+    },
+    {
+      "path": "clients/macos/lib/platform/README.md",
+      "git_mode": "100644",
+      "git_blob": "1c0b832a00b44a423da589b1a063594e04456d09",
+      "sha256": "88e5994a390f9aeedf909f32df2bb8804af6cd53b557da4aa2e902e2e6ba302d"
+    },
+    {
+      "path": "clients/windows/README.md",
+      "git_mode": "100644",
+      "git_blob": "f719609a61c5c8948653947269f5ae226c49251e",
+      "sha256": "568e91d08e6f784b6a1b683c5312cf86e0bd2a30bfba780ecf03fb4dbcff4508"
+    },
+    {
+      "path": "clients/windows/lib/platform/README.md",
+      "git_mode": "100644",
+      "git_blob": "029abf346a6aaedfeef4eed5d2076ee69e564ffe",
+      "sha256": "cfb5d8cdcb4d5c0a001846573b378a88bb0498ff4c144936ff000bc69042526c"
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/README.md",
+      "git_mode": "100644",
+      "git_blob": "99f77dbf55100102e152cce3236448b42e4e5d94",
+      "sha256": "8d4febad3fea90c1f451ad6540c39a5d5a52b54496ea3564871eb4b108919227"
+    },
+    {
+      "path": "doc/architecture.md",
+      "git_mode": "100644",
+      "git_blob": "8c2dfc47a23d2014ab7d99fcf2035d0d07ac33d3",
+      "sha256": "78c9522be266501bacd16eb83ca149ee94f5bac1acbea04121bed6f350d2e383"
+    },
+    {
+      "path": "doc/macos",
+      "git_mode": "120000",
+      "git_blob": "e2559e9a5821197fc5a6805dd9d9b89d536b5d83",
+      "sha256": "3a1801089eda2f8966f56ef1141471eeb15c7721d4b13023acd7d309defe62bb"
+    },
+    {
+      "path": "doc/mocos/README.md",
+      "git_mode": "100644",
+      "git_blob": "7633aeeee718911cf8bae81ff848e4d95db6dc95",
+      "sha256": "71341c93f9cc748be88ea47b1507701541c343d740881e15542d443671252404"
+    },
+    {
+      "path": "doc/mocos/acceptance-history.md",
+      "git_mode": "100644",
+      "git_blob": "9aefde802701f9e6ec08a80b37e368e4d5eb724a",
+      "sha256": "f76673aa27c814c15f48ed627f982c9b1fe6171c71a0f28ef283e4ae777c883c"
+    },
+    {
+      "path": "doc/mocos/acceptance.md",
+      "git_mode": "100644",
+      "git_blob": "911e1f738592a7be288a34f5bbe8d4f0a7d700f8",
+      "sha256": "7931ddf52b63ca56fed81de8dbabce905e588fd2ab857fae06bc1e8aa74ea5b8"
+    },
+    {
+      "path": "doc/mocos/archive/2026-10-25-design.md",
+      "git_mode": "100644",
+      "git_blob": "b96eff42a0a03f475eef833be6340f568892c89c",
+      "sha256": "0fa50a3696f4e3ca44a3f1f0c6d2409fd926589947e69daf193c8a6d398c994e"
+    },
+    {
+      "path": "doc/mocos/archive/2026-10-25-prototype-readme.md",
+      "git_mode": "100644",
+      "git_blob": "245824fa7f502652639a146d09ba799a1f28bb3a",
+      "sha256": "b564311ce9ea58c6c743fa4743337c875536ab98b183876fdac90c9c610b9505"
+    },
+    {
+      "path": "doc/mocos/archive/2026-10-25-usage.md",
+      "git_mode": "100644",
+      "git_blob": "97055fb81b9e56b7d7789118dba4d8fe55dfd7ec",
+      "sha256": "e87250d52c8640d29f6fff34003c40936b4d0c88ae3580e2d96dfbd4fa01682a"
+    },
+    {
+      "path": "doc/mocos/archive/README.md",
+      "git_mode": "100644",
+      "git_blob": "c7e0c22404152e7447207f88b64f048ffd4dedaa",
+      "sha256": "1cbb9c642a4455313e7ef973d29e4e5499926a9378b533c2d9f6b4d78be0f5f7"
+    },
+    {
+      "path": "doc/mocos/archive/migration-source-sha256.json",
+      "git_mode": "100644",
+      "git_blob": "34319882dac5d154172c5db1ff5d3035afa62770",
+      "sha256": "3c9aa2ba5732f8ac544ca0de4883ab2b11b859c3f07c05ba5349a567dbf9e61b"
+    },
+    {
+      "path": "doc/mocos/baseline-manifest.json",
+      "git_mode": "100644",
+      "git_blob": "645470d12161ced3bd22257ba3721994b266fd17",
+      "sha256": "6be89a9f2b21f706b30c94f149c9fa955fe39478fccd7a67de237ff9210bb528"
+    },
+    {
+      "path": "doc/mocos/decisions.md",
+      "git_mode": "100644",
+      "git_blob": "a48892e2d8a3c481c6417bf660d5f652aadf4e55",
+      "sha256": "1b427510ae191d92d057a802d51fae8da7b948bc4af250583483d9672fc16bd8"
+    },
+    {
+      "path": "doc/mocos/design.md",
+      "git_mode": "100644",
+      "git_blob": "eeee12c3936b7d74045f7a4faa568d78b69d6414",
+      "sha256": "800485dc393586c3f548e1e0050a3fe31b56aa611d761aeb32899cf906b08977"
+    },
+    {
+      "path": "doc/mocos/final-spec.md",
+      "git_mode": "100644",
+      "git_blob": "8a0e925c26c2a44ebdbfaff609dea5f94effb816",
+      "sha256": "931aa587e321f3f0936310926e4cfd0e00e3d729890bafa6b455cf4000567f32"
+    },
+    {
+      "path": "doc/mocos/implementation-checkpoints.md",
+      "git_mode": "100644",
+      "git_blob": "a2e08d8a96197eb915aa7c39f419dff3d1256d56",
+      "sha256": "af060253471f799d8ef4418c3b97cb40f43bfbb5a1f53ecff881428f342230ad"
+    },
+    {
+      "path": "doc/mocos/prototype.html",
+      "git_mode": "100644",
+      "git_blob": "5ac0e0179ce51bb46635c82c9fe9c645e330f5f0",
+      "sha256": "1c1f26b8288e7e69210b36a0e15635c47cbc4536bf55b2bc4087492525c88a45"
+    },
+    {
+      "path": "doc/mocos/qa/documentation-baseline/reader-review.md",
+      "git_mode": "100644",
+      "git_blob": "ecc27093e4373c3b2f84d4eb5d1527b72c3f86a6",
+      "sha256": "c25c349c744e37ac40ecc07dfc6fac914177f58154f6ef1ede5472122212910b"
+    },
+    {
+      "path": "doc/mocos/qa/documentation-baseline/validate.py",
+      "git_mode": "100644",
+      "git_blob": "9b3d0127a32d19aebda51f396892271331b1a500",
+      "sha256": "a911d6c697ac5e6bdda4f91ba0afb32c27975c14250e005502ff94a7e19491d8"
+    },
+    {
+      "path": "doc/mocos/qa/documentation-baseline/validation.json",
+      "git_mode": "100644",
+      "git_blob": "242fdccaf0ffb73ecc02ff373b9f14b2ea750d40",
+      "sha256": "1d8830123caf59930e6f83486ee3337c7f8c6b4d98523f4133ae89909ac02d81"
+    },
+    {
+      "path": "doc/mocos/qa/documentation-baseline/validation.md",
+      "git_mode": "100644",
+      "git_blob": "f3fa85292d45dc475adb0633102ad83a635f4225",
+      "sha256": "616f371c966f0e6a0d45accb20763152ffc9703a82f487aae1078612d96e0b27"
+    },
+    {
+      "path": "doc/mocos/qa/hint-appearance-build9/README.md",
+      "git_mode": "100644",
+      "git_blob": "dfeee30c19976bc5153219b299814990fbf8c14d",
+      "sha256": "d370061e2c24bd3988e6c9f78ef67aef48030d099f3cbe75ca52f804be919166"
+    },
+    {
+      "path": "doc/mocos/qa/hint-appearance-build9/preview.png",
+      "git_mode": "100644",
+      "git_blob": "a57e0e675746decd4c64297114525c5486da0518",
+      "sha256": "28c1f0e76b7b177723cbc80ffa50924ae992b2d3fcc8f8e4851d081731ee4ed8"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A00.json",
+      "git_mode": "100644",
+      "git_blob": "e87a3c047a5d207f838340fbb66319c88aca3c43",
+      "sha256": "39f43ba64e926c14001fbeae3a0c19b0d8f3c26a24ca92016c6edbd4e526d7ed"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A01.json",
+      "git_mode": "100644",
+      "git_blob": "06a48f58f65f0766b9d93b330e323ea3b2f49fb0",
+      "sha256": "97f4f5ddc0bb9fd93e021c10ebce7d8fdea2872117ac1075b8bc5c9e0a857144"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A02.json",
+      "git_mode": "100644",
+      "git_blob": "8c602b6021f328b56231adccecb6d8751f3cd74d",
+      "sha256": "11045a36021c6f9da1ef5705cbfcb59ff57f6bed64172800ec603cc032c7353c"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A03.json",
+      "git_mode": "100644",
+      "git_blob": "0f8e2fe8e568f0456e1c39ccc71acf0940e275f1",
+      "sha256": "699e26155d37f9d88da55bb858a62b60df81432a9423c4edceeccc39048a3f8d"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A04.json",
+      "git_mode": "100644",
+      "git_blob": "fa5341be5f411afd4fd6783d202ec28fdc2271d8",
+      "sha256": "281dd062b68ab2f18eafc2100d93770c0f1e7064db2cd4a442000e4b45ec32e9"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A05.json",
+      "git_mode": "100644",
+      "git_blob": "7fbf24dd58e2e08ccc019e01713d2a1c4e863746",
+      "sha256": "5b4a6f7da7ece1dbf36896121bea284a6a9f25cc0723bee09c48f7b22c380f49"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A06.json",
+      "git_mode": "100644",
+      "git_blob": "49e5a7c44901520637266a35699b29fa317673e9",
+      "sha256": "bb2f885ab2f102090745adc8d23c6f254d7f44a4023d7d1687acee89733948d0"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/independent-acceptance-build8.md",
+      "git_mode": "100644",
+      "git_blob": "d822e6b5387c464cb65b5a59ac9942f2af00668f",
+      "sha256": "ef9d4bb3a6a2122f9fe69e343e50573340fe6f047f224c71abd375744aca1968"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/prototype-green.json",
+      "git_mode": "100644",
+      "git_blob": "0daf1690d0b00076f0aff609690bc94d5d0241da",
+      "sha256": "5f54b71c6fec95449841c7be31d9a406c7c890e2d201deef1364773111bcc1db"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/prototype-red.json",
+      "git_mode": "100644",
+      "git_blob": "f607a20e0ce6d9d9fe8368779b226778ec2ad399",
+      "sha256": "94a2d54168cf430a6a07c60eaa211ec4434b47c4a10ee5a3a6c7be0add13f589"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/prototype_slider_test.mjs",
+      "git_mode": "100644",
+      "git_blob": "40019a86e43125c4de7cd40eca9fa593f6e2a584",
+      "sha256": "08101bbce8a88552f9d5277d67e2ae7a7dd759d958c1bef3d7cf3a4929fbd10d"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K00.json",
+      "git_mode": "100644",
+      "git_blob": "ee0789ddf25c69222c142a77219da760bebe17cd",
+      "sha256": "18994aacfe3d3391fe851cf1c11b2ad9e4edee0f421678f2662038d0213ff69e"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K01.json",
+      "git_mode": "100644",
+      "git_blob": "4495367ad0236dfcef96c32b78f8e5627735124e",
+      "sha256": "d5f1f02e7bae845feee8fc8fb7d6f7c7efd5ebbd7c882c03277c7badc38c4101"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K02.json",
+      "git_mode": "100644",
+      "git_blob": "f6f8b3d707bbb4c72c3a5b61ac730e42e25d742d",
+      "sha256": "5a7a0781896a50ec01888b0f3384e42739eed3b1170f019d69f10e02baaaf8ff"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K03.json",
+      "git_mode": "100644",
+      "git_blob": "cad9f422508ea4d76ffefe47da5696b6603d1330",
+      "sha256": "6c253aaa694dd64915dfc10d20724dda4ce450f303c71a1b44611a88f727f215"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K04.json",
+      "git_mode": "100644",
+      "git_blob": "efd2ec4c1f0a79c1d9c428a0ffdbba2596d63027",
+      "sha256": "659ea4407e6605aec767bb3bc362c4be412bbc57974be2fff137a1a607269b4d"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K05.json",
+      "git_mode": "100644",
+      "git_blob": "e49d1378fa01f073027d5670c76485c6a0bf9289",
+      "sha256": "695012d701022b867fe23069eddbf74a5038b753426917bda07b1da3b7a933f0"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/process-sampling-build7.txt",
+      "git_mode": "100644",
+      "git_blob": "fc54036d04621a57eee92592ec42249eb01b90af",
+      "sha256": "d62863c18e6939e6067756b1fc433bf7c1f76b3144ca89bb23630d184473f97f"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-00.json",
+      "git_mode": "100644",
+      "git_blob": "13db317d8df41d8c6a3fad35a41c8f359551cbeb",
+      "sha256": "c523a9725477c42181801f6d1505f41a903f05acaeb537a5b04c3edec485ce11"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-01.json",
+      "git_mode": "100644",
+      "git_blob": "5ff265fa64f7753eff7bc7c48031610994896538",
+      "sha256": "ce9dfc69924cd409b339b02256a8159886d1912479399c62f3c4c7519576c7ce"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-02.json",
+      "git_mode": "100644",
+      "git_blob": "084d584fffdaf9e3a89a675be63736dad0a93c3c",
+      "sha256": "bec62fa0e5ea310f3ca8c63b4b5e2f12cdb71edf862221667b905d80ba031854"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-03.json",
+      "git_mode": "100644",
+      "git_blob": "26ee9b7237ca73257fa776c1eb4e88d4b6e789b7",
+      "sha256": "ed42e88fcd526546fd468bf3d5ed5a7b9b7b8291993c6ec4f36763aa2e2ce742"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-04.json",
+      "git_mode": "100644",
+      "git_blob": "2c9fdca592614692c2c0418bb41ce68a855e625a",
+      "sha256": "c9a2a05f4f610bfad24474b21afb3a62988b63077ef3aad73763ee2e76bdf390"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-05.json",
+      "git_mode": "100644",
+      "git_blob": "baff3f16e4e45ec85e7bd0c8ef88372cde10f3e0",
+      "sha256": "1d393172244d724d51590d4e1635b1c451aa58de7c0faa9b6267a800cdb0dd68"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-06.json",
+      "git_mode": "100644",
+      "git_blob": "2a2b6a3abb6f1899f72e0390453afebb925eaaa1",
+      "sha256": "87b398bf4144c0b4a370970c44b2e8c5d6ce721a45b7b52063e59c09acb4c7f5"
+    },
+    {
+      "path": "doc/mocos/screenshots/README.md",
+      "git_mode": "100644",
+      "git_blob": "fe3451b426c3cf0d3b387212f1eef562131134af",
+      "sha256": "4f0f696745f68fd8cdefc1a09c7bdb8e2989133a477633262e750306bbd57deb"
+    },
+    {
+      "path": "doc/mocos/screenshots/cards-infoband-dark-v5.png",
+      "git_mode": "100644",
+      "git_blob": "7eb86d6a5e719bb863eb15e632e9017401e11e22",
+      "sha256": "8663dab7e2b155128635684acd509098e59454ff48d112c7fcb44fd80927f513"
+    },
+    {
+      "path": "doc/mocos/screenshots/cards-infoband-light-v5.png",
+      "git_mode": "100644",
+      "git_blob": "29ab273b430060b4306eb84f90a2578caa149112",
+      "sha256": "97b29a8fc4313f90df158f61e1c91f77b1a05ebc77581507327c6885ef99b670"
+    },
+    {
+      "path": "doc/mocos/screenshots/devices.png",
+      "git_mode": "100644",
+      "git_blob": "7f9bbd7abf7e94b966a6ec69a0cb42a2eb13d96f",
+      "sha256": "ee5bb07f35041e9cf5a749878238aaa2e8f841e27433c98f3ec305f533bdcda6"
+    },
+    {
+      "path": "doc/mocos/screenshots/external-display-v3.jpg",
+      "git_mode": "100644",
+      "git_blob": "af7116651fc44826cf3111cb7eee7f7c88f39858",
+      "sha256": "25e278ddb932a703f12296b5dd257181f18cd4fd6ef0a79bb5ae753cd2b9f3bf"
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-final-v4.jpg",
+      "git_mode": "100644",
+      "git_blob": "dad416010dd9c9f23bada80f04be25d4608d59fc",
+      "sha256": "a326789b430a6ccbd4e339e5ddbf2ebdbf5ccb8c677a890926220a3d5d421ea7"
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-frosted-dark-v2.png",
+      "git_mode": "100644",
+      "git_blob": "1cfecd286df3584fa0384d39c2cd3fd73edae62f",
+      "sha256": "707838d6cbeb681f71f507a207bac0036642b07ab66d6a278afa96f26469cfe0"
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-frosted-unlocked-v3.jpg",
+      "git_mode": "100644",
+      "git_blob": "942f21d22fec9932129e97c76b95f808f34e5e36",
+      "sha256": "529df717d05b17f044bbbd8155624e06505601b11b5053cd5afbd5edb6e77b14"
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-opaque-v2.png",
+      "git_mode": "100644",
+      "git_blob": "7ad26a4799266283b430785adb1a1765001400a0",
+      "sha256": "73a649344f7a2846134564083c85cbfea844d857fcbc58401ee24fac98f46899"
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-opaque-v3.jpg",
+      "git_mode": "100644",
+      "git_blob": "d69e780812e000e24e7c74c6efe635599bb5374c",
+      "sha256": "f7796457ffe9dd715a4e2a72d3220f10fe6d28720f61e90127002d1fe6c11bb4"
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-release.png",
+      "git_mode": "100644",
+      "git_blob": "7cdd7da7b6a1fe903d11e23cb7f7616397249b0d",
+      "sha256": "34f4f58d212dae395c974164beb5fc5a6bb956d5628f36a13fff10761099a203"
+    },
+    {
+      "path": "doc/mocos/screenshots/fullscreen-v3.jpg",
+      "git_mode": "100644",
+      "git_blob": "3cba741ff1a2fdb12014c0670d2e2b643ad1c26b",
+      "sha256": "80d509dbcbd18d9aa23f7bf89038b35afc2b760f6f3f111d6a8babc335262b8f"
+    },
+    {
+      "path": "doc/mocos/screenshots/history-dark.png",
+      "git_mode": "100644",
+      "git_blob": "2d9df53c3d5cbb0e1b41794291f0c1144f5eed4d",
+      "sha256": "f1102a58e6efba28170c6089b71aee17192cab51fc01fad0ab09dee0a305b6e2"
+    },
+    {
+      "path": "doc/mocos/screenshots/history-release.png",
+      "git_mode": "100644",
+      "git_blob": "eac750841b2487b54b33867601b3a9af7b85c255",
+      "sha256": "3ab94442995816afd959a94e711b20a82c1fd09312b7951e52c79e61b4704783"
+    },
+    {
+      "path": "doc/mocos/screenshots/left-handle-v3.jpg",
+      "git_mode": "100644",
+      "git_blob": "22896e6b32cece1fec0a9b72e3cfebac899064b7",
+      "sha256": "9d76915cb7b9f2252065fd0b353cbe7887e4570d05e76e7a512d7a443c713260"
+    },
+    {
+      "path": "doc/mocos/screenshots/preview-single-scroll-light-v5.png",
+      "git_mode": "100644",
+      "git_blob": "a95a94e6c498c4d903235dd1c1ab0179b4a0d940",
+      "sha256": "fda167aa59b99613aea834ffcb091256a725dd414e1303193b0a878dce5dd530"
+    },
+    {
+      "path": "doc/mocos/screenshots/prototype-final-v4.jpg",
+      "git_mode": "100644",
+      "git_blob": "2a4a4911c5e990bf24218a8c6ba7d1c04ac4b8eb",
+      "sha256": "df725b08d5e52b4917b6b951a9d7a127154ad7a0f880469ed393aed791e26b21"
+    },
+    {
+      "path": "doc/mocos/screenshots/prototype-unlocked-v3.jpg",
+      "git_mode": "100644",
+      "git_blob": "6306afb649054b73f66e7970a881882f9e210c88",
+      "sha256": "64a69d6a2c46c213042cb627ea67e90a84219bc6bdc043611faef3ad1d0cb9d6"
+    },
+    {
+      "path": "doc/mocos/screenshots/prototype-v2.png",
+      "git_mode": "100644",
+      "git_blob": "ee6b09d483e69e3f73d345ae9ef18f247bfa71fd",
+      "sha256": "15e217ecb7fb872a9246981ac8ad19ada8b11c04ef4949cc8a075895f09cab71"
+    },
+    {
+      "path": "doc/mocos/screenshots/prototype-v3.jpg",
+      "git_mode": "100644",
+      "git_blob": "5943645efa95725a011aa796d3d62fc150dfcdfa",
+      "sha256": "e848a567edc9366bb30d9201a3c1c08222524733f202e10c8dca9e2ae4179690"
+    },
+    {
+      "path": "doc/mocos/screenshots/settings-dark-unlocked-v3.jpg",
+      "git_mode": "100644",
+      "git_blob": "63414e22f1bf0ac4b8a74878e4b2459a846dd72d",
+      "sha256": "8124b22f329ae22876d258ca517af147616b8db3e14ff20b04287035f31ed114"
+    },
+    {
+      "path": "doc/mocos/screenshots/settings-dark-v2.png",
+      "git_mode": "100644",
+      "git_blob": "7f179773f1830dbd5c15f05fbadf4943ed3b8f7d",
+      "sha256": "769adf0e4fb9ef077a9916610764a84f2252abb4d2fa8403d04612d3c6babbfd"
+    },
+    {
+      "path": "doc/mocos/screenshots/settings-light-unlocked-v3.jpg",
+      "git_mode": "100644",
+      "git_blob": "9b00ce52f1a437316c2aa756ed85ee108f27c18e",
+      "sha256": "4d9b17d1859a13e55ef3e083a31dc761d45aba45682143845436c224686bbc22"
+    },
+    {
+      "path": "doc/mocos/screenshots/settings-light.png",
+      "git_mode": "100644",
+      "git_blob": "139c496fc80b345ab26eefeba88039c1e89e9581",
+      "sha256": "fa7eae43f1d056b36e6f3bd0de4489cb921a9cb719082a2a6d353baa37a2e80d"
+    },
+    {
+      "path": "doc/mocos/screenshots/sidebar-collapsed-light-v5.png",
+      "git_mode": "100644",
+      "git_blob": "efe4075445a766c2f0f8aa5d3f4d3d6f626d7f0e",
+      "sha256": "a40cd3921769fcc65a6a57afe7cb0be3b1ed16bb07ca2b6112a81c58b516fb80"
+    },
+    {
+      "path": "doc/mocos/screenshots/translucency-sliders-light-v5.png",
+      "git_mode": "100644",
+      "git_blob": "c9a42aa4bb91755e6572a551893a20db946442bf",
+      "sha256": "46e2d451672ec8fa3d882ed35f116e8bf49796749b679a7fe5fffbabfe4ee39f"
+    },
+    {
+      "path": "doc/mocos/screenshots/window-light-v2.png",
+      "git_mode": "100644",
+      "git_blob": "9a38855c426279a69656f791c85e3252d6581406",
+      "sha256": "d026995be315f006faf2cc323888ea9e93a127fbead254e0cc8af96ef874eac5"
+    },
+    {
+      "path": "doc/mocos/usage.md",
+      "git_mode": "100644",
+      "git_blob": "426cc6b85f64a9e02f599e71d100f3f5c4e35a0a",
+      "sha256": "a0a999d4f37fcd15b1eaa9c1256e906399735151356662e33489d8ce8d8bb699"
+    },
+    {
+      "path": "doc/project-structure.md",
+      "git_mode": "100644",
+      "git_blob": "f83a0d0d732db078646cfe3a77f65c1fdee13b7b",
+      "sha256": "43428b7cf1b513ba1460395c2c2e27bd8837c0e23cd0316f118cb74c4a8f64a2"
+    },
+    {
+      "path": "doc/prototype/README.md",
+      "git_mode": "100644",
+      "git_blob": "c40772174f73af5a8b1296e57f1445971f4e14d7",
+      "sha256": "495838811233d3fdbb11dcc7ea0fd5bb85c8c9c9960f3bd9555bbffad0be48d5"
+    },
+    {
+      "path": "doc/prototype/android.html",
+      "git_mode": "100644",
+      "git_blob": "8e661ac5baeee89962ef1a16ec80a9c3b42e20b0",
+      "sha256": "d8b2897cbe45bd8e812d0e38a558aada14531f37596e4993454333430ac4cbc5"
+    },
+    {
+      "path": "doc/prototype/ios.html",
+      "git_mode": "100644",
+      "git_blob": "18345f57735b5206e3ba65e543ea6a071b30d0b2",
+      "sha256": "806bcd3b5aeccd954d70f692f75ecd1f0d21c7251c1ddfedcd0e04510ea5caae"
+    },
+    {
+      "path": "doc/prototype/macos.html",
+      "git_mode": "120000",
+      "git_blob": "c6a66fbad144bef435187714348a3615cb7137c4",
+      "sha256": "a73424356eb9c2f318a49171efab3df4b887fbc2e75dc1b56c9901b22525a2e8"
+    },
+    {
+      "path": "doc/prototype/windows.html",
+      "git_mode": "100644",
+      "git_blob": "99adb9b3749df549178d33101c7b3327c239d3cc",
+      "sha256": "a5ce9d125775f025b41f005388fa1b6b4b1b802e560868226cde660e5e89d09f"
+    },
+    {
+      "path": "doc/windows/README.md",
+      "git_mode": "100644",
+      "git_blob": "188e59f66ca681e507215852752cd5a27ee1f54a",
+      "sha256": "86dc698bf7677379adb8a224d4e6f7f8f9f8d66895d970e063f985763287cf07"
+    },
+    {
+      "path": "doc/windows/design.md",
+      "git_mode": "100644",
+      "git_blob": "bd4374479b52d93692069859c1fcd2cbb1c8e6a0",
+      "sha256": "2d5305594e36f9dcb2744d45395b5727e97de4b70dbaae233ca0b0328e9932d2"
+    },
+    {
+      "path": "doc/windows/final-spec.md",
+      "git_mode": "100644",
+      "git_blob": "4cabf7ac1485529e898ae8a49c6dcd9107ce007a",
+      "sha256": "9f719a5c35decece407f3ff7860de1855931008256f05fcc9ef6321fecb6dd08"
+    },
+    {
+      "path": "doc/windows/handoff.md",
+      "git_mode": "100644",
+      "git_blob": "51726b529fdf7f6e816ab8e7fdcb6dac63aa7a5b",
+      "sha256": "885a33c523533b09c191e8a88793e8331fb902dfd5d572996fc71bb6874b7c42"
+    },
+    {
+      "path": "doc/windows/implementation-checkpoints.md",
+      "git_mode": "100644",
+      "git_blob": "351416ae849c345a8dda8436c6ee41134ca5cb9c",
+      "sha256": "e7b754e669f800d54db8af1ef38ce81cf15cb494d5cf52ba8693f021d2e03af6"
+    },
+    {
+      "path": "doc/windows/protocol-contract.md",
+      "git_mode": "100644",
+      "git_blob": "84703b35a295ba953f76a0b33986b13bf94c2706",
+      "sha256": "023d113e4e075124709301cb70ce728fe42119e3d7817e6b412376767340fe61"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W00/protocol-contract.md",
+      "git_mode": "100644",
+      "git_blob": "84703b35a295ba953f76a0b33986b13bf94c2706",
+      "sha256": "023d113e4e075124709301cb70ce728fe42119e3d7817e6b412376767340fe61"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W00/requirements.csv",
+      "git_mode": "100644",
+      "git_blob": "e9e02fdd8656854cf4ed972b1488411f3d8f3f2c",
+      "sha256": "6138372c866e85aca3eb9ee08bf3d8150d0081691f2dfcc23d3227101210cddd"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W00/result.json",
+      "git_mode": "100644",
+      "git_blob": "3a5023907d9eae6d6f3f3400aee11b4c5ae8915f",
+      "sha256": "e116a1262c31f51e75b9ef9d0907fa74949733b330e76670c6e9624f6abce459"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W00/source-manifest.json",
+      "git_mode": "100644",
+      "git_blob": "62a24dccc27f022b991948f6d0d4e97646c99bd6",
+      "sha256": "969166b1f8017a900e57e515ccec2682fbc517e3da3c3e26467a75472681a513"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W01/result.json",
+      "git_mode": "100644",
+      "git_blob": "130e3abc829e11a179723b855e2b7ab96d6ce9f7",
+      "sha256": "0b753f4e1bb92bb1e4c5a195c3d804825b24bebab16c716bf47edee2db956267"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W02/result.json",
+      "git_mode": "100644",
+      "git_blob": "50f8e594b360688a7e640ea345a932fd9294360c",
+      "sha256": "fbb87a40e369708f20e58523a5522c6b8994c1713406b326642c99b7f723a927"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W03/result.json",
+      "git_mode": "100644",
+      "git_blob": "933e0ba79a96f304db9966ab310322403b56905b",
+      "sha256": "0a899194dea9daaf615032612c3c2af666c8d0fa7cd95432fd225c1838cf11a4"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W04/result.json",
+      "git_mode": "100644",
+      "git_blob": "94d523ddcd843624376f27f90dc77060509b8546",
+      "sha256": "89178a84c8baacb17e1c9eda74fd4ddca361d5e7460b4be65197b405b6087112"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W05/result.json",
+      "git_mode": "100644",
+      "git_blob": "cce652dd378bf482470c7bfb9799a113007e06b4",
+      "sha256": "e33d6e565fd36943b719d41e93ef30be63e99d3c82ffd19276f7450d2fdef08a"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W06/result.json",
+      "git_mode": "100644",
+      "git_blob": "ca88e31a64725520dcaabf1c4cd04a5046760844",
+      "sha256": "eadadef7f753c17762e44a2b9f70cd32add3a66fc18df1b10352359d1254ecbd"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W07/result.json",
+      "git_mode": "100644",
+      "git_blob": "25f0e7398dbb86a52694a8f3e7803702b8f3db80",
+      "sha256": "816867aadd05e683bbcab9ed3ed94ffd1b4cbcf0c93ac5a3eaa344e34b1fb421"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W08/result.json",
+      "git_mode": "100644",
+      "git_blob": "54bbbe2d63e34bf82e1543036883079a8ebf33da",
+      "sha256": "d893520c1923cae2109a2951c8533b05ba2cdd67971034b31117baa47bae2280"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W09/result.json",
+      "git_mode": "100644",
+      "git_blob": "5eec8d29ec3d3340dac28de7b7e268cc0029527f",
+      "sha256": "793ec53b413a3bb340682229f9acf6ada27535b9beb96690714f281bc9479f92"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W10/result.json",
+      "git_mode": "100644",
+      "git_blob": "9077c2624090e7488a10e7e435128c1ddc119fe2",
+      "sha256": "457853a05cb7e2f4388c0a73ad93d51fcb0653469959db26f04f7cc8d2ba42c9"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W11/result.json",
+      "git_mode": "100644",
+      "git_blob": "e3565f5bde7656bd14cb840ed63d8372b81a3b93",
+      "sha256": "2f0eaa3a42637b11f82ad2200ca28ab83fc6fdbc646e3e71742cd294971c1250"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W12/result.json",
+      "git_mode": "100644",
+      "git_blob": "eec6c911dcaee86d168c96217686fc9e7858a8d2",
+      "sha256": "aa8faf8b2e53d3e3dc234b432cb586105e73f7ebb2161fe45595cb4f65c53893"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W13/result.json",
+      "git_mode": "100644",
+      "git_blob": "1c43363c9f3536acef8d0ee22252406d197f07bb",
+      "sha256": "b3402aa86dc8e1d49cc8374cd0edeabbdb007646ba41d9883b83d6e30ff27e6d"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W14/result.json",
+      "git_mode": "100644",
+      "git_blob": "fd8ebb20d5a71e0b8e0b7858a25b6ee35d4ac078",
+      "sha256": "cc4a8b4b92ef9ba0a8737c8f4c1e0f5ea5d8b6a9c365a4f3c5b498a46db5fcf9"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W15/acceptance-summary.json",
+      "git_mode": "100644",
+      "git_blob": "d534631b3634c401a3d73b2e60cc53968972bb01",
+      "sha256": "d6099ca412b75b8c4539ed13bdb82b87c3ebdbf18a8f6598e93820cd2f14011c"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W15/result.json",
+      "git_mode": "100644",
+      "git_blob": "43347d0072ef2707aad4666006af2087073d384f",
+      "sha256": "108e79ff8d5cf15920df899dba5e98e49922198731985be3ab94cd627855e8b6"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/source-manifest-final.json",
+      "git_mode": "100644",
+      "git_blob": "6ebc894f6737a83026fdb3fdbf20679ac9afcbaf",
+      "sha256": "4c330a3b9745009d8b8f3bf20c020ea40db1f28d3a06823632d6686e9b9eb747"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/source-manifest.json",
+      "git_mode": "100644",
+      "git_blob": "62a24dccc27f022b991948f6d0d4e97646c99bd6",
+      "sha256": "969166b1f8017a900e57e515ccec2682fbc517e3da3c3e26467a75472681a513"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/README.md",
+      "git_mode": "100644",
+      "git_blob": "eb1f7b3e961d6277d327d3ba58acdfad57946e70",
+      "sha256": "631ab9bf907f90c267fb7cef95113d9a122c18119cd1e6b168e7b881bd94cf51"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/actions-windows-arm64.txt",
+      "git_mode": "100644",
+      "git_blob": "85a75f869b1723e48962a9379772a4a71b0dee4b",
+      "sha256": "37f6cf3ecc55b978e5f3fe07e01bdc546cfd3ed24a652971e344f0ce4970d0a1"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/actions-windows-x64.txt",
+      "git_mode": "100644",
+      "git_blob": "b0dcdf348cdead87f936072fb0311bb25070929d",
+      "sha256": "3960a5d97cb2c9e7156d77fb1e1c2e2d4d95506db81aa61d7c51ca6c57efd6fc"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/macos-native.txt",
+      "git_mode": "100644",
+      "git_blob": "9ab2fb98d80545fb3ee33bd20785ee15db3371ba",
+      "sha256": "4a70dc7aac5becefd35fe91be8ef912563549b8e48a1b0082028b4df919c1e18"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/quit-probe.txt",
+      "git_mode": "100644",
+      "git_blob": "b56999676d2d7e797015c0652119e1c075bf0df1",
+      "sha256": "9506efcc4a8370d331a228d0629fd7f40b1969965f9bf9a1fdcd48ecbda95f7f"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/quit_probe_test.dart",
+      "git_mode": "100644",
+      "git_blob": "09c6d540be760518f9b31145e6e9d7041b152125",
+      "sha256": "8d8d764476c5abea1e84264b4600221dfc40037771c378e0f62490268fd82d98"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/repair-instructions.md",
+      "git_mode": "100644",
+      "git_blob": "b05f538d9204160a5a9ffbadaffc0fbbd14efea7",
+      "sha256": "f4fbd64c8687c0d0dd0321fc1db34dfababdcdc53695ea015425f8e6d97c703d"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/result.json",
+      "git_mode": "100644",
+      "git_blob": "ba076073a4f4029d3474dfe691df92a5a556143d",
+      "sha256": "719d6671c114fffa145ca26aa6f17ed4515fe87d52307411ea3b11ac10087481"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/review-coverage.json",
+      "git_mode": "100644",
+      "git_blob": "3c932036420093934a6bd329d617aeef681b94a8",
+      "sha256": "40af18a4c467a165afb8efacb31b7d308b5cbcadc7e13b5eb3009d317bbe4bcb"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-00/environment.json",
+      "git_mode": "100644",
+      "git_blob": "0f194730e5f25d638f1f25d2b01e2cb8284fb984",
+      "sha256": "168077d3ff4bdfe37d6d5cf28675aad64284712cc79bfeda367727baf807a98e"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-00/failure-map.csv",
+      "git_mode": "100644",
+      "git_blob": "0d91a26319b8a6b8e7fcd31d697c55f7929b7005",
+      "sha256": "d936ae9c6b3fc3ca98692cd951f4825a49d95ca05ffcb86116e5b53c3eccdb7f"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-00/result.json",
+      "git_mode": "100644",
+      "git_blob": "798607353e42a6bddebd3acf489b454981e37091",
+      "sha256": "fc717059e66ad973dc7efe3be71d60b48b3736c48dd2416b751fa71dd81f917a"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/README.md",
+      "git_mode": "100644",
+      "git_blob": "8c5f3f6c69a240a69429e9879b54adc1c0e7b6ab",
+      "sha256": "60b8700dc1a00de7e0f23a3c84e856f93faeb748e314887fda1753a2062dc657"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "9288afbf162648cfb8713ed2410b06c4eecdd707",
+      "sha256": "49f44c6c0f290f6adf68db3c5030d2bf3e72b8cd5101a388d3b1fbec381f5ac7"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/environment-arm64.txt",
+      "git_mode": "100644",
+      "git_blob": "2169faeb7edb44b3e4216067a96960f6b6ca87b6",
+      "sha256": "46265547f02af698940fa8b54094df9270e9859ac06452db6f2152d47629673e"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/status.json",
+      "git_mode": "100644",
+      "git_blob": "cfea17c53a40db14a25b3dd3b626e4679c38c7b1",
+      "sha256": "ae4b4364153b0c06928b2c06986a760b7dbd85a3fe9ceada9c4b4bdaf280bef9"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "bdfae99d1165e10efb09d7bfdc1d6b78db1ffd34",
+      "sha256": "2304dfd2c2074aa7a119e96719ee4b8f0ef92d7b457fcb30600b67790c497de9"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/README.md",
+      "git_mode": "100644",
+      "git_blob": "e72a6efb4689d73ffc1cf94f3f27c619ad10d639",
+      "sha256": "9fbfe8f518d7212502e84a13bc4833a4fe26f8bdeb46ad064aa2660860a6fbed"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "8fda1798d0dd7e2dffa8a162c0fb77d0579a6889",
+      "sha256": "b89af4c3bedd167e4683ec0373496b7b5e2bfb58b963727ef3f4db73fbe0565c"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/environment-x64.txt",
+      "git_mode": "100644",
+      "git_blob": "510a900e4333927e3a265e9240044019066937fa",
+      "sha256": "c9a4a080026bd8464c9c80e22a1363f31c869e079ebf353e4f2e31fe6fb73a4c"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/status.json",
+      "git_mode": "100644",
+      "git_blob": "6ad9d0f3baf6b4d471a668b4147cb79236287a01",
+      "sha256": "701c7a73f50ba312a435d029f72d69dc5f60917a38d2e9add4123051e8dbebb2"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "57ae7103de77dfd1dc9491a931f6a318c17411f2",
+      "sha256": "8cd325a0855573898b50f880b7a9c8a2140855dc26a60809a599cf1ceb8607e8"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/README.md",
+      "git_mode": "100644",
+      "git_blob": "316835ed40c2577bd11c8579ad20428e13c5b399",
+      "sha256": "83552f04ed0c6f2760796b10671d814a2fe7f70c0d0f168d58478558c53b055e"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/bootstrap-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "c813dce687067450fb3f1be588680a8f36e99e22",
+      "sha256": "46c60217d026005b53bd273e10cf50dc6563b596b4ebdc491b95d7d4fe3465f6"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/check-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "0011a7b49f7135f9b93a669273edbe5310312b30",
+      "sha256": "56a11a96891d181a22a8c72dff6258dbf4c8cd91ab9678659baf280b55c0fec2"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "9288afbf162648cfb8713ed2410b06c4eecdd707",
+      "sha256": "49f44c6c0f290f6adf68db3c5030d2bf3e72b8cd5101a388d3b1fbec381f5ac7"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/environment-arm64.txt",
+      "git_mode": "100644",
+      "git_blob": "0e43419780d78e871a5862e0d99a1c50618a7560",
+      "sha256": "1f611102d1639c7b8aa081ec7e37119a40e0fd7e148f4b79ec300a668bd9a0bc"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/native-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "a024b3669d18da7f0bfec75f208d835abd5d2c23",
+      "sha256": "65efa1cd1a7b44448235149d5fd6fcd2a6359f05b98c80a06681199e5352281e"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/status.json",
+      "git_mode": "100644",
+      "git_blob": "889f161eb4dea95316474914ee3e441b01d5ccfa",
+      "sha256": "150b604e370e159ab3ae5e5727cdb07a902e6c362811d2b8d5a10cb076f4b7e9"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "bdfae99d1165e10efb09d7bfdc1d6b78db1ffd34",
+      "sha256": "2304dfd2c2074aa7a119e96719ee4b8f0ef92d7b457fcb30600b67790c497de9"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/README.md",
+      "git_mode": "100644",
+      "git_blob": "ff31d5d0b5a17ec267c0714416f030a3e8fae576",
+      "sha256": "32eb0e42a94ccc52cab04f71664d838e9e0935ff4a718c58329d019cf5a26c21"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/bootstrap-x64.log",
+      "git_mode": "100644",
+      "git_blob": "07c399070927ed3a7ef6dda9cfc4b61e905fb792",
+      "sha256": "f8cbf9362a92145b0570138b6bfeceb17b3ba7564b70d86002db85a42ff4112a"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/check-x64.log",
+      "git_mode": "100644",
+      "git_blob": "0b53bf3b41255a3d0b213e9510e61241b65deff8",
+      "sha256": "acc4562bffd68a571434b03e3fded04a20658153a6e3abd6b80ccbd3cc7ce09b"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "8fda1798d0dd7e2dffa8a162c0fb77d0579a6889",
+      "sha256": "b89af4c3bedd167e4683ec0373496b7b5e2bfb58b963727ef3f4db73fbe0565c"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/environment-x64.txt",
+      "git_mode": "100644",
+      "git_blob": "dbbdb8ed7abeed23a84034f42636ba898c190e39",
+      "sha256": "5b9087c9eee548698d3b28708693b45e64fd13d37e8cae4a08de57da242ba97b"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/native-x64.log",
+      "git_mode": "100644",
+      "git_blob": "f0c276a22a65fa57870d716a85013da5b7d8cf42",
+      "sha256": "d1bd90454cac8f24b91ee3cbdfe8f52b5e17f2cd533afadd5ef74580f452712a"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/status.json",
+      "git_mode": "100644",
+      "git_blob": "826d354df407fe89721551e613d00ac2e31178e0",
+      "sha256": "a8f3971f1bf10422fee1d4818a192213ec356748e7d3894538979d191d7effc4"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "57ae7103de77dfd1dc9491a931f6a318c17411f2",
+      "sha256": "8cd325a0855573898b50f880b7a9c8a2140855dc26a60809a599cf1ceb8607e8"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/README.md",
+      "git_mode": "100644",
+      "git_blob": "7df412de3e8f7a96ab6e4e9d589caf46c7070ac5",
+      "sha256": "6b3d70167352be3b38ee221a88a0428c28ae5c1f8c7bb7972f0c0602a3cef369"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/bootstrap-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "a1c59f1f1bfc296d121aa776b429e887f8b0dadf",
+      "sha256": "1b8204cda2fb79dd83ea728ff7684808f48f05500241116859c323ba5339cf8b"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/check-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "362f2a6778fda58dce4a510a2fcbf77013bc0b3b",
+      "sha256": "2aa74eb281d410c6b0f9592df37b1c9bb837833cddfffb695a15e33cc7d95f02"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "9288afbf162648cfb8713ed2410b06c4eecdd707",
+      "sha256": "49f44c6c0f290f6adf68db3c5030d2bf3e72b8cd5101a388d3b1fbec381f5ac7"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/environment-arm64.txt",
+      "git_mode": "100644",
+      "git_blob": "80b4634eecb7ca53087dcb94e3a76f6b9dc91323",
+      "sha256": "7abf8b07d3a88f4ba46ea2edb21d3e2ec7face452830e2699635c19b82f4fbd8"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/native-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "e802237234d9d73b25dd019bbba93c6469dd83c5",
+      "sha256": "be89eb1464f4d3a42f1b3d4161e11ab61a8202a8f3eefa8c2a0b8c38f9c30f23"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/status.json",
+      "git_mode": "100644",
+      "git_blob": "1822961c50458e1c18b7feea93cf46fbe198efbf",
+      "sha256": "31096f2be1bd05147fffe4606ad420c7eaa686024b6e0e825ca1b60d67dfb064"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "bdfae99d1165e10efb09d7bfdc1d6b78db1ffd34",
+      "sha256": "2304dfd2c2074aa7a119e96719ee4b8f0ef92d7b457fcb30600b67790c497de9"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/README.md",
+      "git_mode": "100644",
+      "git_blob": "7593f310ceb1f0e7de98506676abed7a10ea0415",
+      "sha256": "79350eec436ed7672dc3074058874b91d405cc1027c14df97e0c6ef570994801"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/bootstrap-x64.log",
+      "git_mode": "100644",
+      "git_blob": "da7e10b919967c2179a691e6343a8bbfb726393d",
+      "sha256": "7f1576e0e434e81e105bc55a0cfa2b60f20b1819a6742d18b31ff115d703abd8"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/check-x64.log",
+      "git_mode": "100644",
+      "git_blob": "0d68ef68d341d85eba81632a5613faf9b25c522a",
+      "sha256": "8efc1d158847bd85a4a4eda0d13c3531c73a1c623822bf613c36d106574a4bf1"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "8fda1798d0dd7e2dffa8a162c0fb77d0579a6889",
+      "sha256": "b89af4c3bedd167e4683ec0373496b7b5e2bfb58b963727ef3f4db73fbe0565c"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/environment-x64.txt",
+      "git_mode": "100644",
+      "git_blob": "bba7aea6280900d64a1ad01a36d363acf2bea6a7",
+      "sha256": "9f432cf418703dd994f08fa2686acbdb912cdb8375bfb9406f79fe211dcbb337"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/native-x64.log",
+      "git_mode": "100644",
+      "git_blob": "33f7844d3020940e49e44ad4afbd607c92493595",
+      "sha256": "d2536dc5b5be794f41625ded0057d99a25aef6d0bc25b1a69742df05c830233b"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/status.json",
+      "git_mode": "100644",
+      "git_blob": "d9dc49459e321058b5145cbc1f4b83000c1a574a",
+      "sha256": "71daed6f476a75fba37ee34721d4e8911ba340bb0a5bb339e8aed06eb414868f"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "57ae7103de77dfd1dc9491a931f6a318c17411f2",
+      "sha256": "8cd325a0855573898b50f880b7a9c8a2140855dc26a60809a599cf1ceb8607e8"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/README.md",
+      "git_mode": "100644",
+      "git_blob": "e80f1686b646bcba47393420dae4e93c853d6916",
+      "sha256": "e99dfc69e01583a3d0b901e9eece77d9141660eb28cac5894ddf8885319b7b8f"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/bootstrap-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "eb44ca2f8655879686b19dd90390e7ae203ae97b",
+      "sha256": "53a527ff9a773ceec11c2642a0a21155395fa0453118bcdf8170215f7a7925a5"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/check-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "fe1841f64622479364c2c3f0ae1548bd37151dcf",
+      "sha256": "b8ab2d0510f721fc10e6686afce3ec3d094622eb4742dfe6f8fa92fa459f2c62"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "0cab3c43d33b07139ca4d868e64742ea3c1ef335",
+      "sha256": "99a3afa8d9a8436022c8e92c99fca1d0d58e31de1e262953d743b65b940d5a98"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/environment-arm64.txt",
+      "git_mode": "100644",
+      "git_blob": "05c42d535ee33cc12062f295e53ca95241c7d064",
+      "sha256": "c7aae8aab08f769d014c77c0b58625ad4e722db09bf641188b33bb541289a419"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/native-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "088278d6f3bac71ff9925d379095c14e44adf52e",
+      "sha256": "0d460dfaf11233bde28aff70bfc8184905bed02876956ef8dd60c6a2b6d23502"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/status.json",
+      "git_mode": "100644",
+      "git_blob": "6359152c620e6219ad646279a843bd4602bd955d",
+      "sha256": "7fe6be032f802db464d0fdf10262a0c521aa52867d83ff7c20f4bdc6db5748eb"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "bdfae99d1165e10efb09d7bfdc1d6b78db1ffd34",
+      "sha256": "2304dfd2c2074aa7a119e96719ee4b8f0ef92d7b457fcb30600b67790c497de9"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/README.md",
+      "git_mode": "100644",
+      "git_blob": "f6f48369f0a79d1f42f65f4bb0ee7fe506a43fff",
+      "sha256": "bb0a82bd47ab6d814f7ebb3595c702ee42b3fd8c7d7ca8e2f45930231e37dc0f"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/bootstrap-x64.log",
+      "git_mode": "100644",
+      "git_blob": "3bc5643329848ac624f5d56337fdd2d9fad1af6e",
+      "sha256": "ee114aafc4810f19c2abb95af568ffdb1e79caf761adbd4800a1c45e30db969a"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/check-x64.log",
+      "git_mode": "100644",
+      "git_blob": "249d4cb22b54c14cdb975c356f07e5a1d516daf8",
+      "sha256": "50268c1d373253ea2fe13618a75221c0bffa21c6d36b754915de6f836d38b060"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "b97221745a9b3e1703bd645f2f355dd643b2ecb5",
+      "sha256": "6aaa98d901e3452a0a9c222e4c60682934d2ba7b80f3f67d95509202b2378a59"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/environment-x64.txt",
+      "git_mode": "100644",
+      "git_blob": "85b14737e977db7dd456fba45f027d874e7973c7",
+      "sha256": "a9e993ae0e27ffae73f7f55bff5d5a1f55a29e5c0994a15b495e98e9ab2dd357"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/native-x64.log",
+      "git_mode": "100644",
+      "git_blob": "d2338686943a66f8485fe57cde596fb177574740",
+      "sha256": "0b315c52789ba66eaba95d662a73f58a7c246f9dbd71553c0479022981de5ffc"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/status.json",
+      "git_mode": "100644",
+      "git_blob": "e0d1ec4986dfcdfc245eb6affc9145e100b66c5c",
+      "sha256": "cb772a3530014635ae615fd02021562144257e4610321ddd68218b445e722da0"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "57ae7103de77dfd1dc9491a931f6a318c17411f2",
+      "sha256": "8cd325a0855573898b50f880b7a9c8a2140855dc26a60809a599cf1ceb8607e8"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/README.md",
+      "git_mode": "100644",
+      "git_blob": "f08a431dc2a76c1258a8dc5d91ad7c1833980065",
+      "sha256": "f69e9fa8e64e4a24b10175bb4d69c6e44d5e3840a4bcad63a4e16153fdb71cf6"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/bootstrap-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "d86e194191160f28a16f7436ce6ce1648763dfb7",
+      "sha256": "29995f14f526abfed6361fc9654257309fc481744eb46c0389c0ce7b32456928"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/check-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "18b03c59fa4ad502b7146150f23327b0d025b209",
+      "sha256": "9fe156f75faf6c178d6420e26fd375a7090277e18096722529f4adf70ea4f76e"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "0cab3c43d33b07139ca4d868e64742ea3c1ef335",
+      "sha256": "99a3afa8d9a8436022c8e92c99fca1d0d58e31de1e262953d743b65b940d5a98"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/ctest-last.log",
+      "git_mode": "100644",
+      "git_blob": "28269eabeb5917b835dbde5142632f1566644cc8",
+      "sha256": "99b7a3d7c133f45a70e3401293c4fae7057ac2398e1acccde6aee886a9217015"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/environment-arm64.txt",
+      "git_mode": "100644",
+      "git_blob": "c7fcebbe4ee0417221df09cb2bb4b17dac901004",
+      "sha256": "f6bb43cc9b655d845ec63c04fc25cbca0c005d10893aa2002a3f903528544f91"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/native-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "e1448ccb151e9f164fbd19d259323ec8ecccdea1",
+      "sha256": "f1f92cf5718a53c79ee6939bb29e9deb83dbd859c38d5ca38512372934e66d22"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/native-check.json",
+      "git_mode": "100644",
+      "git_blob": "a23d5d3ec74ad918b3ca4c66389bc02e44708306",
+      "sha256": "fdc507647236b09b6ca9b3e80ecaf09d830ff03662f8afb235cf318c7781bca8"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/network-idle-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "91ecca131e147bd6201012cc5009558cdd48d182",
+      "sha256": "7dfeca58f00469ca2a02a939b848fe86d5b4b35993d67e7233515b4171876d42"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/network-idle.json",
+      "git_mode": "100644",
+      "git_blob": "5342bffc258eeea8f9749fdd8964ddb6bd4a6481",
+      "sha256": "459521cefeed4890a5cc868ff92a70725487c4659f71edc76e87022796140846"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/status.json",
+      "git_mode": "100644",
+      "git_blob": "4fa1a517f448ed1f2641f2f66935dd0ea8cee256",
+      "sha256": "a1cbd638e3a837c7b28e071d95c6a1f3096cd64ce066de26c2dec1db5cb36461"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "bdfae99d1165e10efb09d7bfdc1d6b78db1ffd34",
+      "sha256": "2304dfd2c2074aa7a119e96719ee4b8f0ef92d7b457fcb30600b67790c497de9"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/README.md",
+      "git_mode": "100644",
+      "git_blob": "09c2f7c9c8dbdd3fa9e81305c65a6dca14b99ebc",
+      "sha256": "56b72693db6a96a1dcad56183861114549bc85e027b057ff089c041ece1f20f3"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/bootstrap-x64.log",
+      "git_mode": "100644",
+      "git_blob": "b4e8a9c8c373d268078a262f305673c91be596a4",
+      "sha256": "ae1774c97dc0b1ace5d5ef3900ecda79e70ac5797b60b16cf780527e3fe8b3dd"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/check-x64.log",
+      "git_mode": "100644",
+      "git_blob": "5d3dc106c99df5a600d4bc14a92ecb2b26c6ad77",
+      "sha256": "1f0a6fbd991450fae2e8655edeace60df84ffd4c03d9cc8d5316be17baac734f"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "b97221745a9b3e1703bd645f2f355dd643b2ecb5",
+      "sha256": "6aaa98d901e3452a0a9c222e4c60682934d2ba7b80f3f67d95509202b2378a59"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/ctest-last.log",
+      "git_mode": "100644",
+      "git_blob": "5f096675a639478c10eebde88528a3403de1e399",
+      "sha256": "90eb3fb0026cb2fed4cef28cb6494e99b56a903fa5fa0ca56ccb5cc73a0d8f2f"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/environment-x64.txt",
+      "git_mode": "100644",
+      "git_blob": "a7a2daac0b0c3ae03e96a8d537db0ba36426d0c4",
+      "sha256": "70d5187ae30c93355c02f1fb568f16891140f9bef658259083f141404c6f505b"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/native-check.json",
+      "git_mode": "100644",
+      "git_blob": "12c8043a1e2b0de12de2591d87d70aaffd6145c1",
+      "sha256": "b1997647ca07e43deed8b952e4c21d7d6dc7fc8a5f865ae7dfb9fe5cf47c6437"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/native-x64.log",
+      "git_mode": "100644",
+      "git_blob": "87388f0f6038d108bcd724e4810832bb921cbfcc",
+      "sha256": "67ab657a8e62a30607bd5630532b281e08f56e6012a3663bc0b0bed7113e5ef1"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/network-idle-x64.log",
+      "git_mode": "100644",
+      "git_blob": "2054cd736e9685d265781a7f64556146efddf073",
+      "sha256": "2606d6fca320a7455e52ff7f61a495ac1684ac7114b20edf0bd316cc21b3bd46"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/network-idle.json",
+      "git_mode": "100644",
+      "git_blob": "bbe06d7184873b6a77013283a35a4bf95816b30a",
+      "sha256": "9cec3ae5f81f14cb5e6652a64ccf96c3fa3420e48258a825abbadaeeb8168261"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/status.json",
+      "git_mode": "100644",
+      "git_blob": "b7894f2100902345c7555ad3bc17fe8d322727bb",
+      "sha256": "4d4d4ac2e1032727f5a066ff3f57ed965d5731762802ed6886dcc4d571c287db"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "57ae7103de77dfd1dc9491a931f6a318c17411f2",
+      "sha256": "8cd325a0855573898b50f880b7a9c8a2140855dc26a60809a599cf1ceb8607e8"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/README.md",
+      "git_mode": "100644",
+      "git_blob": "1b41d164020ba16ae1401281e270e87f88075250",
+      "sha256": "cd96a023fe7f17d1af8f260028d10dea167c9788f6867d966d811fb971b24ea5"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/bootstrap-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "f16e4a0932a73bba8c395d2ca0949a710736e3b1",
+      "sha256": "447aabb9b99effab55c431d3ed602f66e373ee84e922056084da883f293b0754"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/check-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "ac5a87f17f6e4998cb0b3cb8d039d772df24373e",
+      "sha256": "e0e5453c22ca1cee9919b94e102257e9c9093b161650e1c04a5cab85c4527885"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "0cab3c43d33b07139ca4d868e64742ea3c1ef335",
+      "sha256": "99a3afa8d9a8436022c8e92c99fca1d0d58e31de1e262953d743b65b940d5a98"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/ctest-last.log",
+      "git_mode": "100644",
+      "git_blob": "79a34cdd87e8488450561c385a6c88d9cbe94298",
+      "sha256": "ee710663cf81fe001d9f5a35a2f62e4a54f9e8993d59fb01a1c49d9a6e11c71b"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/environment-arm64.txt",
+      "git_mode": "100644",
+      "git_blob": "475a1ba226c09e4af77a156706b26862565e9ea9",
+      "sha256": "25140891ebdc844e9ba1b149bd153c9bf41fa17712f765d851f8373d53714f8e"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/native-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "e22dbb2186934c447cf4da5bf008fa94317cd4fc",
+      "sha256": "6cfe230cea90196914722737ff421893a99f626db20a93b032614a19e1fc36cb"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/native-check.json",
+      "git_mode": "100644",
+      "git_blob": "a23d5d3ec74ad918b3ca4c66389bc02e44708306",
+      "sha256": "fdc507647236b09b6ca9b3e80ecaf09d830ff03662f8afb235cf318c7781bca8"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/network-idle-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "91ecca131e147bd6201012cc5009558cdd48d182",
+      "sha256": "7dfeca58f00469ca2a02a939b848fe86d5b4b35993d67e7233515b4171876d42"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/network-idle.json",
+      "git_mode": "100644",
+      "git_blob": "5342bffc258eeea8f9749fdd8964ddb6bd4a6481",
+      "sha256": "459521cefeed4890a5cc868ff92a70725487c4659f71edc76e87022796140846"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/status.json",
+      "git_mode": "100644",
+      "git_blob": "f529a494d860a95251ece5f895820451a9db9c88",
+      "sha256": "4bd4ab01ea38130a3f8016b96badcd8669065897d7fcb935a1316894602346f1"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "bdfae99d1165e10efb09d7bfdc1d6b78db1ffd34",
+      "sha256": "2304dfd2c2074aa7a119e96719ee4b8f0ef92d7b457fcb30600b67790c497de9"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/README.md",
+      "git_mode": "100644",
+      "git_blob": "ef3d99abd5ead06cf2d7154a4fd774d922d9d20b",
+      "sha256": "0ceb92421775b422ffb0bbf08b817ae5e628b456452d1609cecccdd56704e06e"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/bootstrap-x64.log",
+      "git_mode": "100644",
+      "git_blob": "e62269b8d859f1360b0e9eb411c99c0be277b5d3",
+      "sha256": "d56c079b93c409639399aea9d8a09e988c13716dab7353bd8272001f1d0f5821"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/check-x64.log",
+      "git_mode": "100644",
+      "git_blob": "d093a98ec685118d821a6afdae6713860dc5f76c",
+      "sha256": "8410dec4b26cf1d6fcd86dd9bbcc179caa702e55b247eb8b03773b5e811dc814"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "b97221745a9b3e1703bd645f2f355dd643b2ecb5",
+      "sha256": "6aaa98d901e3452a0a9c222e4c60682934d2ba7b80f3f67d95509202b2378a59"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/ctest-last.log",
+      "git_mode": "100644",
+      "git_blob": "4be462c72aa6acdc4f1e177b4f3072a4a0041cb9",
+      "sha256": "18e5e63ff193c180c9106220e0272a0873fa01bc1de1dc0b25167892c1fdb0e5"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/environment-x64.txt",
+      "git_mode": "100644",
+      "git_blob": "cbb177a98c2834896c3cc3abe028996a9fbcb35e",
+      "sha256": "0934b0d0233afd3d66ff7bc692ef56fee039313fd69411d3f644117894faeb8d"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/native-check.json",
+      "git_mode": "100644",
+      "git_blob": "12c8043a1e2b0de12de2591d87d70aaffd6145c1",
+      "sha256": "b1997647ca07e43deed8b952e4c21d7d6dc7fc8a5f865ae7dfb9fe5cf47c6437"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/native-x64.log",
+      "git_mode": "100644",
+      "git_blob": "2cf31ea41206920ab0d119b12bed69e1d7b25853",
+      "sha256": "c74b2b6075829ce0488c8b22f1066b705504ff7ae8fa9a2e1c5e56dd87f6ec06"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/network-idle-x64.log",
+      "git_mode": "100644",
+      "git_blob": "9df13035d59fdc7c7ec9f8d360fe311bb551c557",
+      "sha256": "517c3903353efc901599e34527ca08d0e1a65472d6f9128e2b6bd51991d3cc27"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/network-idle.json",
+      "git_mode": "100644",
+      "git_blob": "5342bffc258eeea8f9749fdd8964ddb6bd4a6481",
+      "sha256": "459521cefeed4890a5cc868ff92a70725487c4659f71edc76e87022796140846"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/status.json",
+      "git_mode": "100644",
+      "git_blob": "42512fdd4551d637186d11ccff1f5ebe2037926f",
+      "sha256": "6adef8bc747a0e47b808aa323a8fc54258e7a948bb35e9b0feb435bed4e2c6b8"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "57ae7103de77dfd1dc9491a931f6a318c17411f2",
+      "sha256": "8cd325a0855573898b50f880b7a9c8a2140855dc26a60809a599cf1ceb8607e8"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/README.md",
+      "git_mode": "100644",
+      "git_blob": "08953f5db99181b099c88ddd1b74d336d0d0ea3f",
+      "sha256": "518c82b62cd4612223acd90b50391a7ab107cfcff4cff238d85420b687502086"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/bootstrap-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "cd94ab9d625e8c1908c15fee64d95ceaef145a1f",
+      "sha256": "232b89bb8567c5cd7ac38fd80d23eaa022dd7cebb20ddb530d8240863bf672d6"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/build-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "ac44aa3401645dbe836d1e10573a24f3ce106655",
+      "sha256": "f25d21850ea11ee5336fdaa6d34fb80434b0dece3896a2026ebc6e0a33ea0a27"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/check-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "437e2fac51b290c9f3c4319976cd2080a22579b7",
+      "sha256": "14a5605733ac0c5bef26edc22a8aed62e708d8dc90ccc3334a0d2402f720446e"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "0cab3c43d33b07139ca4d868e64742ea3c1ef335",
+      "sha256": "99a3afa8d9a8436022c8e92c99fca1d0d58e31de1e262953d743b65b940d5a98"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/ctest-last.log",
+      "git_mode": "100644",
+      "git_blob": "34028be9b84498a579cbeec46a925b2c94e0b54d",
+      "sha256": "2c1d120be910ab46f570369131af70efca15c3e19645145325857c5f428f8d87"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/environment-arm64.txt",
+      "git_mode": "100644",
+      "git_blob": "6c181476f60c8e3290cae5eb41cca59587c7da30",
+      "sha256": "4293be77b02976ca5fbfabc43250a2d2fe66e200b281dc7b66f485cb73faf80c"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/native-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "33412888125fd0414245c00f727fc306bc55fb1e",
+      "sha256": "d7833d0526561b763359846e0a60828b799b5cdda907754036ed837a5a4cbc7a"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/native-check.json",
+      "git_mode": "100644",
+      "git_blob": "3f674d1da10f80fb5adac4919537bc611be238ac",
+      "sha256": "d476f16722104b793221e2ad877b76556d1404e9137c54a18a27f8e8d8589b67"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/network-idle-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "91ecca131e147bd6201012cc5009558cdd48d182",
+      "sha256": "7dfeca58f00469ca2a02a939b848fe86d5b4b35993d67e7233515b4171876d42"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/network-idle.json",
+      "git_mode": "100644",
+      "git_blob": "5342bffc258eeea8f9749fdd8964ddb6bd4a6481",
+      "sha256": "459521cefeed4890a5cc868ff92a70725487c4659f71edc76e87022796140846"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/status.json",
+      "git_mode": "100644",
+      "git_blob": "8400c5180a6d730f21ff0b62e43c6d56c668f3ba",
+      "sha256": "d8f36325db22c650fa0ea9001a1e0ea66d0a782fda9f280726c74ba6e62b025c"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "bdfae99d1165e10efb09d7bfdc1d6b78db1ffd34",
+      "sha256": "2304dfd2c2074aa7a119e96719ee4b8f0ef92d7b457fcb30600b67790c497de9"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/README.md",
+      "git_mode": "100644",
+      "git_blob": "ecd48216de0dca1dfb5276342924fcb083bc3fc4",
+      "sha256": "800be43e854125b11ff7e274fbdddb1c0938bca0336c5fbca187b7be477f8af0"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/bootstrap-x64.log",
+      "git_mode": "100644",
+      "git_blob": "934ceb351b628552f3d8bef34b1c8a1bd663ae0e",
+      "sha256": "0ac1133310aab285e275a2ce322d69b785cf194bd664bd22a967a1c93727cc42"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/build-x64.log",
+      "git_mode": "100644",
+      "git_blob": "e05876bc2dfb0b0271db2760af4f82fb573ec6e1",
+      "sha256": "31e9e8ae5ad92b3151becbce8ce2b4899ec6b83a272f92edf008972b2ff91500"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/check-x64.log",
+      "git_mode": "100644",
+      "git_blob": "8fa1d651ca2ec48b557ff6aab5ea222a45f5bac6",
+      "sha256": "3538ac0586462047dd80cce842434a910647d0b38eb481a4fb249035db320182"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "b97221745a9b3e1703bd645f2f355dd643b2ecb5",
+      "sha256": "6aaa98d901e3452a0a9c222e4c60682934d2ba7b80f3f67d95509202b2378a59"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/ctest-last.log",
+      "git_mode": "100644",
+      "git_blob": "927d3c5e0e5ebe314869f396f31ec5ee556c42a2",
+      "sha256": "bbf17b2e45a3d8096aeb90dfbe7ed5192de6b1326092e2787112e10c7e8a176b"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/environment-x64.txt",
+      "git_mode": "100644",
+      "git_blob": "c902c1bc87b7c0393001d9bfebf05aa5090aaf27",
+      "sha256": "a72fd45c8effa9938ac5edce4380c05b96c8e66fe655b49e604d74c08668cad3"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/native-check.json",
+      "git_mode": "100644",
+      "git_blob": "46209598e2d06d1c1ce0cdda091a6da0c78398a7",
+      "sha256": "a0baf356c90cdb2107348eaa3aea3bc4576349ea87af87b72d7e3b2cb9bbad87"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/native-x64.log",
+      "git_mode": "100644",
+      "git_blob": "e1bad98f401f47d55433cc9c20ca8df4dd85c989",
+      "sha256": "308586e34e781c9a534490153b1c890133d4a46d68cdf29042609781376f3b93"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/network-idle-x64.log",
+      "git_mode": "100644",
+      "git_blob": "2054cd736e9685d265781a7f64556146efddf073",
+      "sha256": "2606d6fca320a7455e52ff7f61a495ac1684ac7114b20edf0bd316cc21b3bd46"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/network-idle.json",
+      "git_mode": "100644",
+      "git_blob": "bbe06d7184873b6a77013283a35a4bf95816b30a",
+      "sha256": "9cec3ae5f81f14cb5e6652a64ccf96c3fa3420e48258a825abbadaeeb8168261"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/status.json",
+      "git_mode": "100644",
+      "git_blob": "302ba4733ce3ac83736afbd7c1453d0530f7a120",
+      "sha256": "8e6628fb0519a2e850db11c4afdfbfaf73bc342ec09a1eecd11538339befc5cd"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "57ae7103de77dfd1dc9491a931f6a318c17411f2",
+      "sha256": "8cd325a0855573898b50f880b7a9c8a2140855dc26a60809a599cf1ceb8607e8"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/README.md",
+      "git_mode": "100644",
+      "git_blob": "16928421c634c7c4e22cf4d2b2f3a508cd41512a",
+      "sha256": "203129e8cf4aefb5ef2987c822e08f7fe5ef1c59d7d2827bae2423b0e893b286"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/bootstrap-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "31a997337931e07241596c8624d9922a79fa6e97",
+      "sha256": "419d2a6be16a38b700fa4032d0d00fc3482b1db0aa1b30f19376f962f1769495"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/build-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "3fcae42831d38d13c5e91d112fe9f39aec8e759e",
+      "sha256": "3b833f367519c8f5075823f11d525a35fed6eef2a0930528474da0bc69bfa21f"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/check-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "4167d9d5a6aee40e15c3d08ddf77a56bb79b4865",
+      "sha256": "1a132795ded5cc2c534b27886349bed08c2e5bc16d0347c98c3d1693ff0e41c2"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "0cab3c43d33b07139ca4d868e64742ea3c1ef335",
+      "sha256": "99a3afa8d9a8436022c8e92c99fca1d0d58e31de1e262953d743b65b940d5a98"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/ctest-last.log",
+      "git_mode": "100644",
+      "git_blob": "2e101eae2febb8b5725e225418c554ba55e50bf5",
+      "sha256": "23073fb23dd95df28482e852fdbed7037f4a59ae2f33d5c308319af7e20b33a0"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/environment-arm64.txt",
+      "git_mode": "100644",
+      "git_blob": "c9c0dedcd6cfa52e55e1537bb40b8165feb6e855",
+      "sha256": "04b551184fc2415e368b1d76f6de704082e92aec942539fa17d6cdc0e4a4bcc7"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/native-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "ad13fdea5e746e6df72e71408a7ff82388097249",
+      "sha256": "54d50785b7d9a7faa399acec440310ac5726af24123d2057063f798e5cca7cd3"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/native-check.json",
+      "git_mode": "100644",
+      "git_blob": "3f674d1da10f80fb5adac4919537bc611be238ac",
+      "sha256": "d476f16722104b793221e2ad877b76556d1404e9137c54a18a27f8e8d8589b67"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/network-idle-arm64.log",
+      "git_mode": "100644",
+      "git_blob": "91ecca131e147bd6201012cc5009558cdd48d182",
+      "sha256": "7dfeca58f00469ca2a02a939b848fe86d5b4b35993d67e7233515b4171876d42"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/network-idle.json",
+      "git_mode": "100644",
+      "git_blob": "5342bffc258eeea8f9749fdd8964ddb6bd4a6481",
+      "sha256": "459521cefeed4890a5cc868ff92a70725487c4659f71edc76e87022796140846"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/status.json",
+      "git_mode": "100644",
+      "git_blob": "8e64ac52625c65a97c8bd16cda078512902e36f5",
+      "sha256": "8a175cea8e0801fd87ee1d4e42d90cbb065504f0d4c359346c4259b84bbab5fe"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "bdfae99d1165e10efb09d7bfdc1d6b78db1ffd34",
+      "sha256": "2304dfd2c2074aa7a119e96719ee4b8f0ef92d7b457fcb30600b67790c497de9"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/README.md",
+      "git_mode": "100644",
+      "git_blob": "951edbfd767d1d532f8f58a854932a5bc779c3aa",
+      "sha256": "5d5204f635d323ec67d679ac7c70db5b0e854e524d0372db2e0652c653fa4c2d"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/bootstrap-x64.log",
+      "git_mode": "100644",
+      "git_blob": "05be266d8246e96fcbb40e462be18a0c1be34052",
+      "sha256": "733b8886bb48758edba64d5bc84ae8bcf938d6ead7bcc9a26bf37bc9251ec7b4"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/build-x64.log",
+      "git_mode": "100644",
+      "git_blob": "744e300e1a8221acc8fea992728db2977bcceee6",
+      "sha256": "f720329e63d198a115e795c14f48502885c0c2f17f1488acd21d3b9ddca3b98c"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/check-x64.log",
+      "git_mode": "100644",
+      "git_blob": "e408e56120a90f900214b2612ab0b29e523d6206",
+      "sha256": "1dbac5b917bc8253a5ea944e54577178cd12415e26e75f21688ab2fa35f603d7"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/cmake-cache-keys.txt",
+      "git_mode": "100644",
+      "git_blob": "b97221745a9b3e1703bd645f2f355dd643b2ecb5",
+      "sha256": "6aaa98d901e3452a0a9c222e4c60682934d2ba7b80f3f67d95509202b2378a59"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/ctest-last.log",
+      "git_mode": "100644",
+      "git_blob": "b1a999ae7c4a1b067122e5b6e25db63910aa07c1",
+      "sha256": "1cf42dfdbeabbab16d4de94a0207787a6cc46e6a5a3d551bf5395c5995e69521"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/environment-x64.txt",
+      "git_mode": "100644",
+      "git_blob": "747c32ef8e8e57efbba1f93204f262ed90cf89df",
+      "sha256": "9026b6f37254e4261afaee16c2180becb7f0ead9c1e6f2fb3817a86832ef2988"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/native-check.json",
+      "git_mode": "100644",
+      "git_blob": "12c8043a1e2b0de12de2591d87d70aaffd6145c1",
+      "sha256": "b1997647ca07e43deed8b952e4c21d7d6dc7fc8a5f865ae7dfb9fe5cf47c6437"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/native-x64.log",
+      "git_mode": "100644",
+      "git_blob": "3e5a98f92706ba1b8c1b029815f63fb2c5861ef4",
+      "sha256": "a22501eacbc269153f3fa3109638f9f39e4a4a4b7ab63948621c91240ac4cd83"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/network-idle-x64.log",
+      "git_mode": "100644",
+      "git_blob": "9df13035d59fdc7c7ec9f8d360fe311bb551c557",
+      "sha256": "517c3903353efc901599e34527ca08d0e1a65472d6f9128e2b6bd51991d3cc27"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/network-idle.json",
+      "git_mode": "100644",
+      "git_blob": "5342bffc258eeea8f9749fdd8964ddb6bd4a6481",
+      "sha256": "459521cefeed4890a5cc868ff92a70725487c4659f71edc76e87022796140846"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/status.json",
+      "git_mode": "100644",
+      "git_blob": "ef107d880845f6213c6247112d51de3df82f16e0",
+      "sha256": "ef8e4d1e8802f1c67149b3903036417244ac1a254a8b1b8bb7732ee25467b06f"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/vcpkg-list.txt",
+      "git_mode": "100644",
+      "git_blob": "57ae7103de77dfd1dc9491a931f6a318c17411f2",
+      "sha256": "8cd325a0855573898b50f880b7a9c8a2140855dc26a60809a599cf1ceb8607e8"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/local-preflight-20261025.md",
+      "git_mode": "100644",
+      "git_blob": "f9ee8baabfa3b14abf6ef76a16f3ceee4ddf77a8",
+      "sha256": "32287a096d97e284d2ae77f220694f8aa73f116d15fa92d1378f961ed6072a88"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/result.json",
+      "git_mode": "100644",
+      "git_blob": "b0afde26f93926340aec9060db573d85f8db3d65",
+      "sha256": "47779377b1260d8f71e0c207de0e9b51cd94b63c16054b32d3809fbac756b538"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-02/result.json",
+      "git_mode": "100644",
+      "git_blob": "615736477b7f8a470265fbb59504c75e445b2185",
+      "sha256": "dbd126ecc97f81b326c765703064cb7b5d9c8baf2b6bcc70e9f4207e95352da5"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-02/translucency-harness.txt",
+      "git_mode": "100644",
+      "git_blob": "3f92f2a14035c5335a18bb6b69d99620cd7e4df4",
+      "sha256": "2307e8e6dfeb3ccb83563c1cad32feaec0ced234383b84c9b4e87f379abcdf74"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-02/ui-preview-session-tests.txt",
+      "git_mode": "100644",
+      "git_blob": "2f466fe0fb8ba05053a7f6955c792b3f3a6d5e78",
+      "sha256": "2465d1d74268d22785648c992f131ec4e66db8e75800690e6de1bf994e302240"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-02/ui-translucency-tests.txt",
+      "git_mode": "100644",
+      "git_blob": "ba3bad7c40ae50ab60b69b1e8530dd3907232b0c",
+      "sha256": "c52f7281aadd22b0ff612e47b9952ea86e0b1b47a2d20ede8ede4843b7d0acc3"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-03/edge-matrix.csv",
+      "git_mode": "100644",
+      "git_blob": "6080297f5ce5c633fa568d15a0830d3998a53b3c",
+      "sha256": "f8292db74204becf6bf2a8c8a60546335aeb37c97d5783ead4a3a1e35b000043"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-03/liquid-shell-harness.txt",
+      "git_mode": "100644",
+      "git_blob": "485e5378bc28b857df6d873a9d49ad7446e41a99",
+      "sha256": "df80a07d337e2ea4e3df37f2dfa2a733eba8e29da444da298023d9753de43703"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-03/result.json",
+      "git_mode": "100644",
+      "git_blob": "74b455f43cb6a9c179c601a26045369474ff56ab",
+      "sha256": "bb9b6ce5f93aa88749651aeee9791cf97f5135bf3831bebdbefc9ae53400e680"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-04/desktop-package-tests.txt",
+      "git_mode": "100644",
+      "git_blob": "ca7c1a16c4b091f7cf9fbdfe7eaa37b40fce7465",
+      "sha256": "987ee2ec76e9b1a140307b109e96898316924d5eaf51d905b33b0283cd4e412e"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-04/independent-probe-green.txt",
+      "git_mode": "100644",
+      "git_blob": "2ca976de4853ab631ee14b4fe02dbc3d8328aeaa",
+      "sha256": "552f39218a57cf6c7c92ef5a26b9d90ffafb92ff1a2c35e86b5109c94fad8024"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-04/result.json",
+      "git_mode": "100644",
+      "git_blob": "5e84a11bc2b91f3ef6d833bfddc8e8a614b92b08",
+      "sha256": "ab76e86101f75e3d634bee7e8f1f7f3e1c21ab49b4cf8d1df8181e45a36904ad"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/arm64-network-idle.json",
+      "git_mode": "100644",
+      "git_blob": "5342bffc258eeea8f9749fdd8964ddb6bd4a6481",
+      "sha256": "459521cefeed4890a5cc868ff92a70725487c4659f71edc76e87022796140846"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/network-wait-harness.txt",
+      "git_mode": "100644",
+      "git_blob": "795e307c2a18b01b2ee3ba873cc6defe07bbc1b0",
+      "sha256": "37b629d81250c67ed9a090c5e84ac3c726f316f23c7179d26ff5332c63be0e88"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/result.json",
+      "git_mode": "100644",
+      "git_blob": "f807d2166030c4ec9a6e37439ac5d53a7892fbb1",
+      "sha256": "66d09ffb2973072c66c47cf1b92798242e7dda70d29cc0d2b8eaee2a1cc15d18"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/x64-network-idle.json",
+      "git_mode": "100644",
+      "git_blob": "bbe06d7184873b6a77013283a35a4bf95816b30a",
+      "sha256": "9cec3ae5f81f14cb5e6652a64ccf96c3fa3420e48258a825abbadaeeb8168261"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-06/manifest-determinism.txt",
+      "git_mode": "100644",
+      "git_blob": "732643b6e057c87ff9f6349a5ac2aed81c86307f",
+      "sha256": "2177fffa13f112143d5b2dbabbf0aa105aa8bd3718ff5147457b9db81ed43035"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-06/result.json",
+      "git_mode": "100644",
+      "git_blob": "9e7ce71131f813d0d321e121e3e0500865f11dde",
+      "sha256": "e56ffa2906c11714199b6277da6e2ee4de9e127c2b69bbf7b177b1d20a375902"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/README.md",
+      "git_mode": "100644",
+      "git_blob": "2a31626787a955e236f6a197a885db40342d9410",
+      "sha256": "fbde9a2de6e46e7532ea4c7b369cb4e2831236d5bcad54fff083f78f97799986"
+    },
+    {
+      "path": "doc/windows/requirements.csv",
+      "git_mode": "100644",
+      "git_blob": "e9e02fdd8656854cf4ed972b1488411f3d8f3f2c",
+      "sha256": "6138372c866e85aca3eb9ee08bf3d8150d0081691f2dfcc23d3227101210cddd"
+    },
+    {
+      "path": "doc/windows/third-party.md",
+      "git_mode": "100644",
+      "git_blob": "cd70ecc783be3695cf2f962781582b7b4f74a667",
+      "sha256": "91b5bc6afc2157bcc94b667f804e60dd235098bcbd5b7bfce3bcda47af35670b"
+    },
+    {
+      "path": "doc/windows/usage.md",
+      "git_mode": "100644",
+      "git_blob": "6824ef11a422bdac86abbb06b6fea9582eace078",
+      "sha256": "6cc4f4852914ef93a27f80817d4a4061273eeb12f57d174f046f1476fab2d4f8"
+    },
+    {
+      "path": "packages/zclip_core/README.md",
+      "git_mode": "100644",
+      "git_blob": "ba70080ef12c07f0434b646b4b824ae4079a37d2",
+      "sha256": "101fda2aa71a7e340d3d03b4f59b85bb7a9a34f692f8efff5fc2452ac94a5649"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/capture/README.md",
+      "git_mode": "100644",
+      "git_blob": "7448467c0cd1b7a476d8273e152015743cf0c238",
+      "sha256": "c8386cae0f7b6a0d74cbbef87c721c905dcb64af2688537681120cc52c0682ed"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/crypto/README.md",
+      "git_mode": "100644",
+      "git_blob": "9446d784ec66dbbd414f31ce7617c11b2e1e6fee",
+      "sha256": "232de3b2e26e89a163ec99e954299d65c5b75bd21aee02e576cf23a233120039"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/storage/README.md",
+      "git_mode": "100644",
+      "git_blob": "5fe875820c3a1e9afe9a0bb9ee01df78aaad42a6",
+      "sha256": "0fdfa581608784c90d55e85d2cc523adc043234972bd9555d9fb88c9d7c74344"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/sync/README.md",
+      "git_mode": "100644",
+      "git_blob": "2917019f9f956d3886bfcf5eb97e906a080b7fd0",
+      "sha256": "5b92bb869013d1638e5b447179e601a46065c80691ff4711d65eae5a45448328"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/README.md",
+      "git_mode": "100644",
+      "git_blob": "c0a5cd61eda0a9ed1277aa68c788bcf8913a40fa",
+      "sha256": "1dcfc07a1a5eb1971c3db15673ac33a6221987b1ed720ac183c98fe2bf858a11"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/lan/README.md",
+      "git_mode": "100644",
+      "git_blob": "5c81bc4cb35dda6e399876020918f05f2f646b10",
+      "sha256": "458909e86c8303b9e063d578ef4382c32a31ba2b9992975e837a43ef9d856af8"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/p2p/README.md",
+      "git_mode": "100644",
+      "git_blob": "e96347e89ba2d418845bedd82538aad0e2a42abd",
+      "sha256": "41c3530349bffbe9035707906e509e3a4f834bb16d1168070715bc4fec3f6831"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/relay/README.md",
+      "git_mode": "100644",
+      "git_blob": "e3223851fbed395dcb405300a60f56af7d5a8f80",
+      "sha256": "61576360d0dc989a2bd04222fc5d2dffc7a20fab75a7a1cff75086d4ebfedef2"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/routing/README.md",
+      "git_mode": "100644",
+      "git_blob": "c888cec9f97cbfac0e229a105e3074b468a26664",
+      "sha256": "4bc9571268fe2bbbfaf59dba87906aebd1579820faef4f9f5f42ad7f7f3c4a73"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/signaling/README.md",
+      "git_mode": "100644",
+      "git_blob": "b70d0eb630379cdf63f81a6aa5d9029b1713ccdf",
+      "sha256": "e2210a822b79287d2e7326a6dafc692c6c67a4c5240f232a1afde4886c210714"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/trust/README.md",
+      "git_mode": "100644",
+      "git_blob": "f45a327a6a1e15fa12c951ca7d203744a80a52a3",
+      "sha256": "9c57a33718741fa32a6e1f856d576c64c05f80fc7145cd4429f1404cb7f879f1"
+    },
+    {
+      "path": "packages/zclip_platform/README.md",
+      "git_mode": "100644",
+      "git_blob": "d13cb7558d6f302a7871210b566ee2282464e3dd",
+      "sha256": "355eb2d1689d963d57588072cd30c15650651c8e084264d3c91766db745925c0"
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/clipboard/README.md",
+      "git_mode": "100644",
+      "git_blob": "d460955c5e2e2fd5230dfc3dc34cd47b6c1b4550",
+      "sha256": "2b60d21c6cc135431529513e6b262d5668be889ef51162d8d698762f3d529d20"
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/desktop/README.md",
+      "git_mode": "100644",
+      "git_blob": "e4daaeb6309eb6216a64064429a8f3060b16cdf5",
+      "sha256": "c19a32e6f3a21e3c4a5f9adb117fbd1fdce3a21720845b68d80b388bce51f4c8"
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/lifecycle/README.md",
+      "git_mode": "100644",
+      "git_blob": "c9ed768aafcebfbbefeb1630ae1330991bcd6c3d",
+      "sha256": "50846f833c00d68b944c7d9e7552534325086398acb1d6163286355776b47f44"
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/secure_storage/README.md",
+      "git_mode": "100644",
+      "git_blob": "3284323d238f6ae885e85d01aad73b9229cc3843",
+      "sha256": "cf8adaa66d6406ca5deddac8ef84f18cf02ba842f6334464d43e8d936fb7c272"
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/sharing/README.md",
+      "git_mode": "100644",
+      "git_blob": "37c911739ea8fb584521097fd3fdfeb4dc167e8d",
+      "sha256": "f18f1d131d77c6411b4b6b8f1cf5612f102e72a57f38f421e3233572d61ec5f3"
+    },
+    {
+      "path": "packages/zclip_ui/README.md",
+      "git_mode": "100644",
+      "git_blob": "3a2932796eaad1e86c95a17ae770adcd91cd644d",
+      "sha256": "88fc2178c3da0ca11ccb6bf66cd183dbf087ad0748bb0a44bc5e81bbfa53416d"
+    },
+    {
+      "path": "server/README.md",
+      "git_mode": "100644",
+      "git_blob": "9e1f05289bc5e6c99d758bddf9b4f439eb3edaa6",
+      "sha256": "72acda360fc2534c61a9f88db9e7bddedf56b0521daeae5c6023d26a632daf8d"
+    },
+    {
+      "path": "server/internal/storage/blobs/README.md",
+      "git_mode": "100644",
+      "git_blob": "ad3f9a53068a24d2304119860398ef66e4fd6939",
+      "sha256": "db358a7de9ffc8bda4e4ededcf16793adb04df9c912b1ad408d6deabb5dcfdf8"
+    },
+    {
+      "path": "server/internal/storage/sqlite/README.md",
+      "git_mode": "100644",
+      "git_blob": "95033ec73971b52f69c170f6cb40f55ebfed8a04",
+      "sha256": "5ae486df6f7f1670345176cbd365b59e4190d4bbf0459ffd20df6b22f192fb3d"
+    }
+  ],
+  "notes": [
+    "缺失文件按删除前的 Git 原文恢复，保留符号链接和可执行位。",
+    "恢复前仍存在的文档与验收证据保持原样，未使用历史版本覆盖。",
+    "历史验收记录仅代表原记录时点，本次未重新执行应用构建或安全验收。",
+    "本清单记录恢复时点的内容，后续合法维护需保留来源说明。"
+  ],
+  "validation": {
+    "source_blob_and_mode_matches": 334,
+    "existing_changed_files_unchanged": 35,
+    "existing_document_files_unchanged": 33,
+    "new_navigation_links_checked": 27,
+    "original_agent_instructions_preserved": true,
+    "restored_files_visible_to_git": true,
+    "archive_relative_reference_occurrences": 9,
+    "archive_reference_map": "doc/recovery/2026-11-07.md",
+    "unavailable_historical_references": [
+      {
+        "source": "doc/mocos/acceptance-history.md",
+        "target": "qa/recheck-input/red-native-ui.log"
+      }
+    ],
+    "application_or_security_tests_rerun": false
+  }
+}

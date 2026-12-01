@@ -1,0 +1,55 @@
+{
+  "baseline_id": "zclip-macos-2026-10-25-build9",
+  "date": "2026-10-25",
+  "reference_version": "0.1.2+9",
+  "reference_zip_sha256": "a1ad26666d19f7686ab67e8b342be4d14c17e1f38a168dea9db8d1a2db85f879",
+  "canonical_directory": "doc/mocos",
+  "normative_entry": "README.md",
+  "note": "文件摘要固定文档基准，不表示功能全部验收；原始证据见archive/migration-source-sha256.json。",
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "71341c93f9cc748be88ea47b1507701541c343d740881e15542d443671252404"
+    },
+    {
+      "path": "final-spec.md",
+      "sha256": "931aa587e321f3f0936310926e4cfd0e00e3d729890bafa6b455cf4000567f32"
+    },
+    {
+      "path": "design.md",
+      "sha256": "800485dc393586c3f548e1e0050a3fe31b56aa611d761aeb32899cf906b08977"
+    },
+    {
+      "path": "implementation-checkpoints.md",
+      "sha256": "af060253471f799d8ef4418c3b97cb40f43bfbb5a1f53ecff881428f342230ad"
+    },
+    {
+      "path": "usage.md",
+      "sha256": "a0a999d4f37fcd15b1eaa9c1256e906399735151356662e33489d8ce8d8bb699"
+    },
+    {
+      "path": "acceptance.md",
+      "sha256": "7931ddf52b63ca56fed81de8dbabce905e588fd2ab857fae06bc1e8aa74ea5b8"
+    },
+    {
+      "path": "decisions.md",
+      "sha256": "1b427510ae191d92d057a802d51fae8da7b948bc4af250583483d9672fc16bd8"
+    },
+    {
+      "path": "prototype.html",
+      "sha256": "1c1f26b8288e7e69210b36a0e15635c47cbc4536bf55b2bc4087492525c88a45"
+    },
+    {
+      "path": "screenshots/README.md",
+      "sha256": "4f0f696745f68fd8cdefc1a09c7bdb8e2989133a477633262e750306bbd57deb"
+    },
+    {
+      "path": "../architecture.md",
+      "sha256": "05e4019d4b7e97a0d9c435cab952e88e19064f252888126b36e6bcfd95877e7d"
+    },
+    {
+      "path": "../project-structure.md",
+      "sha256": "6c1b1dc027e76c0adb91b3fdb6bc4a2fa41c4d02488c8ce34d1a275fd737a5e8"
+    }
+  ]
+}

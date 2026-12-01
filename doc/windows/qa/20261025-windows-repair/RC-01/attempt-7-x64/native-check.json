@@ -1,0 +1,20 @@
+{
+  "architecture": "x64",
+  "triplet": "x64-windows-static-md",
+  "generator": "Visual Studio 17 2022",
+  "visual_studio": "17.14.37806.7",
+  "cmake_toolchain": "D:\\a\\ZClip\\ZClip/.tools/vcpkg\\scripts\\buildsystems\\vcpkg.cmake",
+  "overlay_ports": "D:\\a\\ZClip\\ZClip\\clients\\windows\\vcpkg-ports",
+  "configurations": {
+    "Release": {
+      "pe_machine": "0x8664",
+      "tests": "pass"
+    },
+    "Debug": {
+      "pe_machine": "0x8664",
+      "tests": "pass"
+    }
+  },
+  "cmake": "cmake version 3.31.6",
+  "host_processor": "AMD64"
+}

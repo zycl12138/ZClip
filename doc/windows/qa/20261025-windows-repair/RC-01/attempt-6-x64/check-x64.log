@@ -1,0 +1,139 @@
+Formatted 47 files (0 changed) in 0.38 seconds.
+Analyzing ZClip...                                              
+No issues found! (ran in 13.9s)
+
+::group::✅ Passing tests
+✅ 存储、密码、剪贴板参数与返回类型符合既有契约
+✅ 签名验证与加解密使用 Base64 和稳定头字节
+✅ 原生受控错误转换为 ZClipException，不泄露底部异常
+::endgroup::
+
+🎉 3 tests passed.
+
+::group::✅ Passing tests
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/app_test.dart: windows 默认进入剪贴板并支持导航和全部主题
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/app_test.dart: macos 默认进入剪贴板并支持导航和全部主题
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/app_test.dart: android 默认进入剪贴板并支持导航和全部主题
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/app_test.dart: ios 默认进入剪贴板并支持导航和全部主题
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/app_test.dart: 窄屏设置页能滚动到全部主题且无布局溢出
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 隐藏浮窗停用动画和焦点，展开后保留搜索及控件状态
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 详情重建复用图片字节和缓存键，缩略图按可见范围保留比例
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 图片发送表单重建不反复解码，提交仍包含完整图片
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 未建组首次启动直接显示历史，主题为 light
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 未建组首次启动直接显示历史，主题为 dark
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 未建组首次启动直接显示历史，主题为 system
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 未建组快捷浮窗仍显示历史和搜索
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 窄窗口列表同时保留部分成功、等待和异常
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 浮窗默认毛玻璃，关闭偏好及减少透明度立即恢复不透明
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 最窄主窗口不重复绘制原生顶部栏，说明使用跟随鼠标提示区域
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 搜索焦点不启动输入保护，真实文字变化才通知原生
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 主窗口和浮窗共用毛玻璃开关且不丢失浮窗搜索
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 主窗口单击记录即复制，等待真实结果后显示已复制
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复制失败不伪报成功，保留手动取用弹窗
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 预览、删除、拖动和滚动不触发复制；窄窗单击不再自动打开预览
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 浮窗单击复制经原生反馈：开始与成功阶段成对提交
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 底部信息带包含来源、时间与投递状态，最窄窗口不溢出
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 预览弹窗只有一个纵向滚动区域，复制按钮固定可见
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 悬停说明延迟五百毫秒显示，目标内跟随鼠标并随滚动关闭
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 切换悬停目标不残留旧提示，点击立即关闭
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 导航栏手动展开收起：保存成功后变更，失败回滚
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 重启恢复收起导航偏好
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 通透度滑杆实时预览、防抖保存一次，失败回滚显示错误
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 毛玻璃关闭时滑杆禁用但保留数值；离开设置页撤销未提交预览
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：固定浮窗已复制反馈在 1200ms 后恢复预览入口
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：浮窗隐藏再打开后旧复制不能显示成功反馈
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：复制失败弹窗关闭后仍保留预览和删除入口
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：预览按钮可获得键盘焦点并通过 Enter 预览
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：折叠导航栏的设备图标仍有悬停说明与语义名称
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：滑杆预览请求必须携带原生要求的 sessionId
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：鼠标仍按住滑杆时不能提前持久化，松开后仅保存一次
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：真实 macOS 平台的长正文预览只生成一条滚动条
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：非原点提示区域仍以全局鼠标坐标加偏移定位
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 返修：导航折叠的页面入口在展开时同样提供悬停说明
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检：同一帧松开滑杆后会话必须结束，保存失败=false
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检：同一帧松开滑杆后会话必须结束，保存失败=true
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检：连续调节二十次与双窗口字段，最终无活动会话
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检：复制 A 未完成时打开 B 预览，A 不得再触发成功关闭
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检：已显示浮窗再次显式唤回后，旧复制反馈必须失效
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检：长悬停说明实际边界仍应保留八像素间距
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检键盘：主窗口通透度连续方向键只合并保存一次
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检键盘：快捷列表通透度连续方向键只合并保存一次
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检键盘：防抖窗口内切换两条滑杆，两字段最终参数均正确
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检键盘：鼠标按住超过 250ms 不保存，松开只保存一次
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检键盘：键盘防抖未结束就离开设置页，不发生迟到保存
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/business_test.dart: 复检键盘：键盘调节保存失败只处理一次并恢复显示与外观
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/hint_appearance_test.dart: 帮助标签随 Brightness.dark 外观显示，小字对比度保持充足
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/hint_appearance_test.dart: 帮助标签随 Brightness.light 外观显示，小字对比度保持充足
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/hint_appearance_test.dart: 紧凑帮助标签的描边与阴影不改变长说明的避让边界
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：主窗口滑杆右键松开后连续方向键只保存一次
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：快捷列表滑杆右键松开后连续方向键只保存一次
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：中键松开后连续方向键只保存一次
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：主按钮拖动期间只预览，松开只保存一次
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：指针取消后恢复已保存值并继续键盘调节
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：拖动中离开设置页再返回，数值恢复且键盘只保存一次
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：同帧移动并松开只保存一次
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：主窗口滑杆跨帧保存成功后继续方向键到 98
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：快捷列表滑杆跨帧保存成功后继续方向键到 98
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：跨帧保存失败后恢复 100 并可继续调到 99
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：保存等待期间继续调节，最终值进入下一轮串行保存
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：保存等待时用户切换控件，完成后不得抢回焦点
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：保存等待时离开设置页，完成后不得抢回旧焦点
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/input_reliability_test.dart: 复检输入：保存等待时释放 Widget，完成后无释放后回调错误
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/windows_adaptation_test.dart: Windows 导航展开 206 DIP、快捷键显示 Ctrl+Shift+V
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/windows_adaptation_test.dart: 未建组时设备页使用已保存的 Windows 设备名称
+✅ D:/a/ZClip/ZClip/packages/zclip_ui/test/windows_adaptation_test.dart: 材质不可用时使用不透明主题，滑杆仍保留数值
+::endgroup::
+
+🎉 71 tests passed.
+
+::group::✅ Passing tests
+✅ 首次启动注入 Windows 默认名称与 Ctrl+Shift+V，已有设置不被覆盖
+✅ 快捷键先准备、保存成功后提交，并应用桌面能力
+✅ 保存设置失败时撤销新注册并继续使用旧组合
+✅ 新组合准备失败时不保存设置，也不提交或回滚
+✅ 退出开始后拒绝新复制，等待已接纳复制且重复退出只清理一次
+✅ 复制请求按顺序执行，容量为 128 时受控拒绝第 129 项
+✅ 复制单次失败返回 false 但不阻断后续，awaitIdle 等待全部落定
+✅ 图片缓存预算每次配置保持 24MiB 与 64 项
+✅ 浮窗代理接收快照、可见性与焦点，销毁后不保留状态
+::endgroup::
+
+🎉 9 tests passed.
+
+::group::✅ Passing tests
+✅ test\sync_engine_test.dart: 窗口偏好可靠保存后不重新配置网络或采集
+✅ test\sync_engine_test.dart: 通透度缺省 100%，非法类型或范围返回受控错误且不落盘
+✅ test\sync_engine_test.dart: 窗口毛玻璃继承旧关闭偏好并迁移到同一加密设置记录
+✅ test\sync_engine_test.dart: 窗口毛玻璃新值优先，缺省材质及吸附触感开启
+✅ test\sync_engine_test.dart: 启动导入当前内容，反复重启去重，相同正文再次复制仍是新操作
+✅ test\sync_engine_test.dart: 在线连接中的启动事件也永久仅历史，不自动写入
+✅ test\sync_engine_test.dart: 恢复同步存储失败保持暂停，重启后仍不读取暂停正文
+✅ test\sync_engine_test.dart: 启动发送的所有任务永久仅历史，连接后也不写入目标
+✅ test\sync_engine_test.dart: 暂停启动和恢复均不补采暂停内容，恢复基线跨重启保留
+✅ test\sync_engine_test.dart: 自身写入的来源标记在重启后仍抑制启动采集
+✅ test\sync_engine_test.dart: 启动保存失败不提交操作检查点，下次启动可以重新接纳
+✅ test\sync_engine_test.dart: 系统启动代次变化后相同编号不会被误去重，毛玻璃缺省开启
+✅ test\sync_engine_test.dart: 首次启动无需建组即可采集、搜索和复制本机历史
+✅ test\sync_engine_test.dart: 手动搜索才开启首次发现，解除同步关系仍继续本机采集
+✅ test\sync_engine_test.dart: 双端核对后管理签名授权，普通成员不能撤销
+✅ test\sync_engine_test.dart: 暂停停止采集与新发送，恢复不补采
+✅ test\sync_engine_test.dart: 历史复制只取用本机，相同正文再次主动发送是新事件
+✅ test\sync_engine_test.dart: 重复投递不增加历史，不再次写入剪贴板
+✅ test\sync_engine_test.dart: 存储事务失败不能发布历史或发送业务内容
+✅ test\sync_engine_test.dart: 历史清理保留尚未确认的密文任务
+✅ test\sync_engine_test.dart: 伪造确认不能推进接收状态
+✅ test\sync_engine_test.dart: 超过实时窗口的事件只进入历史
+✅ test\sync_engine_test.dart: 容量满时保留旧任务，新内容显示投递未接纳
+✅ test\sync_engine_test.dart: 不允许无效链接、空白正文或无界容量
+✅ test\sync_engine_test.dart: 已认证实时内容可靠保存后才写入并返回真实成功结果
+✅ test\sync_engine_test.dart: 目标拒绝剪贴板写入仍保留历史并反馈失败
+✅ test\sync_engine_test.dart: 离线任务重新连接后只保存历史，不重新取得实时资格
+✅ test\sync_engine_test.dart: 来源重启恢复原事件，接收方清理历史后仍不会重复接纳
+✅ test\sync_engine_test.dart: 到期停止重试，降低队列容量不删除已接纳任务
+✅ test\sync_engine_test.dart: 撤销目标终止未完成任务且保留本机历史
+✅ test\sync_engine_test.dart: 任务提交后遇到断网仍返回已创建，保留原事件等待补发
+✅ test\sync_engine_test.dart: 多目标部分成功保留独立结果，撤销不影响已成功目标
+✅ test\sync_engine_test.dart: 拒绝或过期的配对不能获得成员授权，本机采集继续可用
+::endgroup::
+
+🎉 33 tests passed.
