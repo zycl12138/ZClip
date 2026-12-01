@@ -122,13 +122,30 @@ void CreateDatabaseFile(const std::filesystem::path& path) {
   SecurePrivateFile(path);
 }
 
+/// 校验并加固 SQLite 的 -wal/-shm 伴随文件；不存在时跳过。
+/// 伴随文件同样承载记录页，必须与主库一样拒绝链接、硬链接和其他所有者。
+void SecureSidecarFiles(const std::filesystem::path& path) {
+  for (const wchar_t* suffix : {L"-wal", L"-shm"}) {
+    std::filesystem::path sidecar = path;
+    sidecar += suffix;
+    // 重解析点按“存在”处理，交给 SecurePrivateFile 失败关闭。
+    std::error_code error;
+    const auto status = std::filesystem::symlink_status(sidecar, error);
+    if (error || !std::filesystem::exists(status)) continue;
+    SecurePrivateFile(sidecar);
+  }
+}
+
 }  // namespace
 
 EncryptedStore::EncryptedStore(std::filesystem::path path, CryptoService& crypto) {
   try {
     EnsurePrivateDirectory(path.parent_path());
     const bool existing = std::filesystem::exists(path);
-    if (existing) SecurePrivateFile(path);
+    if (existing) {
+      SecurePrivateFile(path);
+      SecureSidecarFiles(path);
+    }
     key_ = crypto.Material("local.database", !existing);
     if (!existing) CreateDatabaseFile(path);
 
@@ -167,6 +184,7 @@ EncryptedStore::EncryptedStore(std::filesystem::path path, CryptoService& crypto
         "ON records(collection,created DESC,id)");
     database_ = database.release();
     SecurePrivateFile(path);
+    SecureSidecarFiles(path);
   } catch (...) {
     if (database_ != nullptr) {
       sqlite3_close(database_);
@@ -223,14 +241,28 @@ std::vector<Json> EncryptedStore::List(const std::string& collection, int offset
       limit > std::numeric_limits<std::int32_t>::max()) {
     Fail(ErrorCode::kInvalid, "分页参数无效");
   }
-  StatementPtr statement = Prepare(
-      database_,
-      collection == "envelopes"
-          ? "SELECT id FROM records WHERE collection=? ORDER BY created DESC,id"
-          : "SELECT id,value FROM records WHERE collection=? "
-            "ORDER BY created DESC,id");
+  const bool envelopes = collection == "envelopes";
+  // 无搜索词时由 SQLite 直接按索引跳过 offset，避免逐条解密被跳过的记录。
+  const bool paged = query.empty();
+  static constexpr const char* kSql[2][2] = {
+      {"SELECT id,value FROM records WHERE collection=? "
+       "ORDER BY created DESC,id",
+       "SELECT id,value FROM records WHERE collection=? "
+       "ORDER BY created DESC,id LIMIT ? OFFSET ?"},
+      {"SELECT id FROM records WHERE collection=? ORDER BY created DESC,id",
+       "SELECT id FROM records WHERE collection=? ORDER BY created DESC,id "
+       "LIMIT ? OFFSET ?"},
+  };
+  StatementPtr statement = Prepare(database_, kSql[envelopes ? 1 : 0][paged ? 1 : 0]);
   BindText(statement.get(), 1, collection);
+  if (paged && (sqlite3_bind_int64(statement.get(), 2, limit) != SQLITE_OK ||
+                sqlite3_bind_int64(statement.get(), 3, offset) != SQLITE_OK)) {
+    Fail(ErrorCode::kStorage, "无法绑定分页参数");
+  }
   std::vector<Json> result;
+  result.reserve(static_cast<std::size_t>(std::min(limit, 256)));
+  // SQL 已经跳过 offset 时不再在内存中重复跳过。
+  const int skip = paged ? 0 : offset;
   int matched = 0;
   while (true) {
     const int status = sqlite3_step(statement.get());
@@ -238,12 +270,14 @@ std::vector<Json> EncryptedStore::List(const std::string& collection, int offset
     if (status != SQLITE_ROW) Fail(ErrorCode::kStorage, "扫描本机记录失败");
     const std::string id = ColumnText(statement.get(), 0);
     if (id.empty()) Fail(ErrorCode::kStorage, "本机记录标识损坏");
-    Json row = collection == "envelopes"
+    Json row = envelopes
                    ? Json{{"id", id}}
                    : Decrypt(ColumnBlob(statement.get(), 1), collection, id);
     if (!MatchesSearch(row, query)) continue;
-    ++matched;
-    if (matched <= offset) continue;
+    if (matched < skip) {
+      ++matched;
+      continue;
+    }
     if (collection == "history") row.erase("content");
     if (!row.contains("id")) row["id"] = id;
     result.push_back(std::move(row));

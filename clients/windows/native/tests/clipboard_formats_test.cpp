@@ -2,6 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <optional>
+
 #include "zclip/native/error.h"
 
 namespace zclip::native {
@@ -47,6 +50,64 @@ TEST(ClipboardFormatsTest, RecognizesHttpHostsWithoutChangingText) {
         L"https://[::1]:8443/a?q=1#part", L"https://例子.测试/路径"}) {
     EXPECT_TRUE(IsHttpLink(value));
   }
+}
+
+/// 终止符位于上限之后时识别为超限文本，而不是读取失败。
+TEST(ClipboardFormatsTest, DistinguishesOversizedFromInvalidText) {
+  const wchar_t oversized[] = {L'a', L'b', L'c', L'd', L'\0', L'x'};
+  std::size_t length = 99;
+  EXPECT_EQ(CheckClipboardText(oversized, sizeof(oversized), 2, &length),
+            ClipboardTextCheck::kTooLarge);
+  EXPECT_EQ(length, 99u);
+  const wchar_t unterminated[] = {L'a', L'b', L'c', L'd'};
+  EXPECT_EQ(CheckClipboardText(unterminated, sizeof(unterminated), 2, &length),
+            ClipboardTextCheck::kInvalid);
+  EXPECT_EQ(CheckClipboardText(unterminated, sizeof(unterminated), 8, &length),
+            ClipboardTextCheck::kInvalid);
+  EXPECT_EQ(CheckClipboardText(nullptr, 8, 2, &length),
+            ClipboardTextCheck::kInvalid);
+  EXPECT_EQ(CheckClipboardText(oversized, 3, 2, &length),
+            ClipboardTextCheck::kInvalid);
+}
+
+/// 上限内的文本返回真实长度，恰好等于上限也算有效。
+TEST(ClipboardFormatsTest, ReportsTextLengthWithinLimit) {
+  const wchar_t data[] = {L'a', L'b', L'\0', L'z'};
+  std::size_t length = 0;
+  EXPECT_EQ(CheckClipboardText(data, sizeof(data), 2, &length),
+            ClipboardTextCheck::kValid);
+  EXPECT_EQ(length, 2u);
+  EXPECT_EQ(CheckClipboardText(data, sizeof(data), 1, &length),
+            ClipboardTextCheck::kTooLarge);
+  EXPECT_EQ(CheckClipboardText(data, sizeof(data), 2, nullptr),
+            ClipboardTextCheck::kValid);
+}
+
+/// 容量设置被钳制在 4 MiB 文本与 24 MiB 图片硬上限内，非正数忽略。
+TEST(ClipboardFormatsTest, ClampsLimitsToHardMaximum) {
+  EXPECT_EQ(kMaximumTextBytes, 4u * 1024 * 1024);
+  EXPECT_EQ(kMaximumImageBytes, 24u * 1024 * 1024);
+  EXPECT_EQ(ClampClipboardLimit(1024, kMaximumTextBytes), std::optional<std::size_t>(1024));
+  EXPECT_EQ(ClampClipboardLimit(64LL * 1024 * 1024, kMaximumTextBytes),
+            std::optional<std::size_t>(kMaximumTextBytes));
+  EXPECT_EQ(ClampClipboardLimit(1LL << 40, kMaximumImageBytes),
+            std::optional<std::size_t>(kMaximumImageBytes));
+  EXPECT_EQ(ClampClipboardLimit(static_cast<std::int64_t>(kMaximumImageBytes),
+                                kMaximumImageBytes),
+            std::optional<std::size_t>(kMaximumImageBytes));
+  EXPECT_FALSE(ClampClipboardLimit(0, kMaximumTextBytes).has_value());
+  EXPECT_FALSE(ClampClipboardLimit(-5, kMaximumTextBytes).has_value());
+}
+
+/// BI_RGB 的 V4/V5 头 RGB 掩码为 0 时不走自定义掩码，BI_BITFIELDS 或完整掩码才走。
+TEST(ClipboardFormatsTest, UsesColorMasksOnlyWhenDeclared) {
+  EXPECT_FALSE(UsesDibColorMasks(false, 0, 0, 0, 0xFF000000));
+  EXPECT_FALSE(UsesDibColorMasks(false, 0x00FF0000, 0, 0x000000FF, 0xFF000000));
+  EXPECT_TRUE(UsesDibColorMasks(false, 0x00FF0000, 0x0000FF00, 0x000000FF,
+                                0xFF000000));
+  EXPECT_TRUE(UsesDibColorMasks(true, 0x00FF0000, 0x0000FF00, 0x000000FF,
+                                0xFF000000));
+  EXPECT_FALSE(UsesDibColorMasks(true, 0x00FF0000, 0x0000FF00, 0x000000FF, 0));
 }
 
 }  // namespace zclip::native

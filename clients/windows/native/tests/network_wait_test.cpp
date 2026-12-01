@@ -7,7 +7,13 @@
 
 using zclip::native::ComputeNetworkWait;
 using zclip::native::ComputeSessionInterest;
+using zclip::native::ConnectProgress;
+using zclip::native::DecideConnectProgress;
+using zclip::native::FdSetBudget;
+using zclip::native::IsPeerAuthorized;
 using zclip::native::NetworkWaitInputs;
+using zclip::native::SessionRevocationInput;
+using zclip::native::ShouldRevokeSession;
 using zclip::native::TlsWait;
 
 /// 握手等待读取时不再订阅持续就绪的可写事件。
@@ -106,4 +112,88 @@ TEST(NetworkWaitTest, ConnectedSessionWaitsForSocketEvents) {
   const auto decision = ComputeNetworkWait(inputs, 100);
   EXPECT_TRUE(decision.active);
   EXPECT_FALSE(decision.deadline.has_value());
+}
+
+/// 连接失败只出现在异常集合时必须立即判定失败，不能等到 5 秒超时空转。
+TEST(NetworkWaitTest, ConnectFailureInExceptionalSetFailsImmediately) {
+  EXPECT_EQ(DecideConnectProgress(1, false, true, true, 10061, false),
+            ConnectProgress::kFailed);
+  // 异常集合就绪即使 SO_ERROR 读到 0 也按失败处理。
+  EXPECT_EQ(DecideConnectProgress(1, false, true, true, 0, false),
+            ConnectProgress::kFailed);
+}
+
+/// 可写时以 SO_ERROR 为准：为 0 才算连接成功，读取失败或非零均失败。
+TEST(NetworkWaitTest, WritableConnectUsesSocketError) {
+  EXPECT_EQ(DecideConnectProgress(1, true, false, true, 0, false),
+            ConnectProgress::kConnected);
+  EXPECT_EQ(DecideConnectProgress(1, true, false, true, 10060, false),
+            ConnectProgress::kFailed);
+  EXPECT_EQ(DecideConnectProgress(1, true, false, false, 0, false),
+            ConnectProgress::kFailed);
+}
+
+/// 未就绪时只在超时后失败；select 自身出错直接失败。
+TEST(NetworkWaitTest, PendingConnectOnlyFailsAfterDeadline) {
+  EXPECT_EQ(DecideConnectProgress(0, false, false, false, 0, false),
+            ConnectProgress::kPending);
+  EXPECT_EQ(DecideConnectProgress(0, false, false, false, 0, true),
+            ConnectProgress::kFailed);
+  EXPECT_EQ(DecideConnectProgress(-1, false, false, false, 0, false),
+            ConnectProgress::kFailed);
+}
+
+/// 授权判定：批准指纹、主动配对或入站限时配对窗口之一即可，其余一律阻断。
+TEST(NetworkWaitTest, PeerAuthorizationRequiresPinOrPairingWindow) {
+  EXPECT_TRUE(IsPeerAuthorized(true, false, true, false));
+  EXPECT_TRUE(IsPeerAuthorized(false, true, true, false));
+  EXPECT_TRUE(IsPeerAuthorized(false, false, false, true));
+  EXPECT_FALSE(IsPeerAuthorized(false, false, true, true));
+  EXPECT_FALSE(IsPeerAuthorized(false, false, false, false));
+  EXPECT_FALSE(IsPeerAuthorized(false, false, true, false));
+}
+
+/// 已有指纹的会话：批准保留，撤销后或配对窗口关闭后断开。
+TEST(NetworkWaitTest, RevokesPinnedSessionsAfterApprovalRemoved) {
+  SessionRevocationInput input;
+  input.has_pin = true;
+  input.outgoing = true;
+  input.approved = true;
+  EXPECT_FALSE(ShouldRevokeSession(input));
+  input.approved = false;
+  EXPECT_TRUE(ShouldRevokeSession(input));
+  input.pairing_session = true;
+  input.pairing_allowed = true;
+  EXPECT_FALSE(ShouldRevokeSession(input));
+  input.pairing_allowed = false;
+  EXPECT_TRUE(ShouldRevokeSession(input));
+  input.pairing_session = false;
+  input.outgoing = false;
+  input.pairing_allowed = true;
+  EXPECT_FALSE(ShouldRevokeSession(input));
+}
+
+/// 连接中或握手中尚无指纹的会话也要随撤销或配对关闭一并断开。
+TEST(NetworkWaitTest, RevokesHandshakingSessionsWithoutPin) {
+  SessionRevocationInput input;
+  input.outgoing = true;
+  input.member_active = true;
+  EXPECT_FALSE(ShouldRevokeSession(input));
+  input.member_active = false;
+  EXPECT_TRUE(ShouldRevokeSession(input));
+  input.pairing_session = true;
+  EXPECT_TRUE(ShouldRevokeSession(input));
+  input.pairing_allowed = true;
+  EXPECT_FALSE(ShouldRevokeSession(input));
+  // 入站握手交由证书回调按最新批准列表校验，不在此处误杀合法成员。
+  SessionRevocationInput incoming;
+  EXPECT_FALSE(ShouldRevokeSession(incoming));
+}
+
+/// fd_set 预算扣除保留项后取较小值，容量不足时为 0 而不是回绕。
+TEST(NetworkWaitTest, FdSetBudgetNeverExceedsCapacity) {
+  EXPECT_EQ(FdSetBudget(64, 2, 16), 16u);
+  EXPECT_EQ(FdSetBudget(64, 18, 100), 46u);
+  EXPECT_EQ(FdSetBudget(64, 64, 5), 0u);
+  EXPECT_EQ(FdSetBudget(64, 80, 5), 0u);
 }

@@ -29,7 +29,7 @@ class EncryptedStore {
   /// 读取完整对象并核对认证标签。
   std::optional<Json> Get(const std::string& collection, const std::string& id);
 
-  /// 分页扫描；搜索在内存中逐条解密匹配，历史摘要移除完整载荷。
+  /// 分页扫描；无搜索词时分页下推到 SQL，有搜索词时在内存中逐条解密匹配，历史摘要移除完整载荷。
   std::vector<Json> List(const std::string& collection, int offset, int limit,
                          const std::string& query);
 

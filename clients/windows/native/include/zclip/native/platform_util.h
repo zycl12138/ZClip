@@ -54,6 +54,22 @@ std::int64_t WallClockMillis();
 /// 覆盖敏感内存后释放。
 void WipeBytes(Bytes& bytes);
 
+/// 作用域结束时清零敏感缓冲，覆盖正常返回与异常路径。
+class ScopedWipe {
+ public:
+  /// 绑定需要清零的缓冲。
+  explicit ScopedWipe(Bytes& bytes) : bytes_(bytes) {}
+
+  /// 离开作用域时覆盖并释放缓冲。
+  ~ScopedWipe() { WipeBytes(bytes_); }
+
+  ScopedWipe(const ScopedWipe&) = delete;
+  ScopedWipe& operator=(const ScopedWipe&) = delete;
+
+ private:
+  Bytes& bytes_;
+};
+
 }  // namespace zclip::native
 
 #endif  // ZCLIP_NATIVE_PLATFORM_UTIL_H_

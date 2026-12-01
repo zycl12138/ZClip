@@ -110,6 +110,7 @@ if(BUILD_TESTING)
     "tests/floating_state_test.cpp"
     "tests/copy_feedback_test.cpp"
     "tests/crypto_service_test.cpp"
+    "tests/encrypted_store_test.cpp"
     "tests/secret_vault_test.cpp"
     "tests/liquid_shell_test.cpp"
     "tests/main_thread_tasks_test.cpp"

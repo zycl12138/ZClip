@@ -39,6 +39,24 @@ Bytes TransparentDib(bool top_down, bool swapped = false) {
   return bytes;
 }
 
+/// 创建 BI_RGB 的 1x1 DIBV5：RGB 掩码为 0，可选声明 Alpha 掩码，像素为纯红。
+Bytes RgbDibV5(DWORD alpha_mask) {
+  BITMAPV5HEADER header{};
+  header.bV5Size = sizeof(header);
+  header.bV5Width = 1;
+  header.bV5Height = 1;
+  header.bV5Planes = 1;
+  header.bV5BitCount = 32;
+  header.bV5Compression = BI_RGB;
+  header.bV5AlphaMask = alpha_mask;
+  header.bV5CSType = LCS_sRGB;
+  const std::array<std::uint8_t, 4> pixel{0, 0, 255, 0};
+  Bytes bytes(sizeof(header) + pixel.size());
+  std::memcpy(bytes.data(), &header, sizeof(header));
+  std::memcpy(bytes.data() + sizeof(header), pixel.data(), pixel.size());
+  return bytes;
+}
+
 /// 为独立 WIC 解码断言管理 COM，保证对象先于 COM 反初始化释放。
 class ImageTest : public testing::Test {
  protected:
@@ -118,6 +136,27 @@ TEST_F(ImageTest, RejectsInvalidDibDimensionsAndTruncatedPixels) {
 /// 输出超过当前容量时返回受控错误，不返回部分图片。
 TEST_F(ImageTest, RejectsPngLargerThanCapacity) {
   EXPECT_THROW(ClipboardService::NormalizePng(TransparentDib(false), false, 1),
+               NativeError);
+}
+
+/// 合法 BI_RGB 的 V5 位图即使 RGB 掩码为 0、Alpha 掩码非 0 也能转换，不被误拒。
+TEST_F(ImageTest, AcceptsBiRgbV5WithEmptyColorMasks) {
+  for (const DWORD alpha : {DWORD{0}, DWORD{0xFF000000}}) {
+    Bytes png;
+    ASSERT_NO_THROW(png = ClipboardService::NormalizePng(RgbDibV5(alpha), false,
+                                                         1024 * 1024));
+    ASSERT_GE(png.size(), 8u);
+    EXPECT_EQ(png[1], 'P');
+    EXPECT_EQ(png[2], 'N');
+    EXPECT_EQ(png[3], 'G');
+  }
+}
+
+/// BI_BITFIELDS 声明的掩码仍需严格校验，非连续掩码继续拒绝。
+TEST_F(ImageTest, StillRejectsInvalidBitfieldMasks) {
+  Bytes dib = TransparentDib(false);
+  reinterpret_cast<BITMAPV5HEADER *>(dib.data())->bV5RedMask = 0x00F0F000;
+  EXPECT_THROW(ClipboardService::NormalizePng(dib, false, 1024 * 1024),
                NativeError);
 }
 

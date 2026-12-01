@@ -75,6 +75,32 @@ void RejectReparsePoint(const std::filesystem::path& path) {
   }
 }
 
+/// 不跟随链接读取路径句柄信息，并校验类型、重解析点和普通文件的硬链接数。
+/// 修改权限前和最终校验都复用这里，保证不会对链接目标授予访问权。
+void VerifyPathIdentity(const std::filesystem::path& path, bool directory) {
+  RejectReparsePoint(path);
+  HANDLE handle = CreateFileW(
+      path.c_str(), FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+      FILE_FLAG_OPEN_REPARSE_POINT | (directory ? FILE_FLAG_BACKUP_SEMANTICS : 0),
+      nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    Fail(ErrorCode::kStorage, "无法打开私有路径");
+  }
+  BY_HANDLE_FILE_INFORMATION info{};
+  const bool ready = GetFileInformationByHandle(handle, &info) != 0;
+  CloseHandle(handle);
+  if (!ready) Fail(ErrorCode::kStorage, "无法读取私有路径信息");
+  if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    Fail(ErrorCode::kSecurity, "私有路径不能是重解析点");
+  }
+  const bool is_directory = (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+  if (is_directory != directory) Fail(ErrorCode::kSecurity, "私有路径类型不符");
+  if (!directory && info.nNumberOfLinks != 1) {
+    Fail(ErrorCode::kSecurity, "私有文件不能是硬链接");
+  }
+}
+
 /// 使用当前用户 SID 构建受保护 DACL，可选目录继承。
 void ApplyAcl(const std::filesystem::path& path, bool directory) {
   const Bytes user = CurrentUserSid();
@@ -194,33 +220,14 @@ void EnsurePrivateDirectory(const std::filesystem::path& path) {
 }
 
 void SecurePrivateFile(const std::filesystem::path& path) {
-  RejectReparsePoint(path);
+  // 先确认不是链接或硬链接再改权限，避免把访问权授予链接背后的其他文件。
+  VerifyPathIdentity(path, false);
   ApplyAcl(path, false);
   VerifyPrivatePath(path, false);
 }
 
 void VerifyPrivatePath(const std::filesystem::path& path, bool directory) {
-  RejectReparsePoint(path);
-  HANDLE handle = CreateFileW(
-      path.c_str(), FILE_READ_ATTRIBUTES,
-      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-      FILE_FLAG_OPEN_REPARSE_POINT | (directory ? FILE_FLAG_BACKUP_SEMANTICS : 0),
-      nullptr);
-  if (handle == INVALID_HANDLE_VALUE) {
-    Fail(ErrorCode::kStorage, "无法打开私有路径");
-  }
-  BY_HANDLE_FILE_INFORMATION info{};
-  const bool ready = GetFileInformationByHandle(handle, &info) != 0;
-  CloseHandle(handle);
-  if (!ready) Fail(ErrorCode::kStorage, "无法读取私有路径信息");
-  if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
-    Fail(ErrorCode::kSecurity, "私有路径不能是重解析点");
-  }
-  const bool is_directory = (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-  if (is_directory != directory) Fail(ErrorCode::kSecurity, "私有路径类型不符");
-  if (!directory && info.nNumberOfLinks != 1) {
-    Fail(ErrorCode::kSecurity, "私有文件不能是硬链接");
-  }
+  VerifyPathIdentity(path, directory);
 
   PSID owner = nullptr;
   PACL dacl = nullptr;

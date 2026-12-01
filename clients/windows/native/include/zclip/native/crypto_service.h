@@ -75,6 +75,8 @@ class CryptoService {
   std::mutex mutex_;
   std::mutex certificate_mutex_;
   std::map<std::string, Bytes> cache_;
+  /// 已加载的本机证书 DER（公开数据），避免重复读取磁盘与校验 ACL。
+  std::optional<Bytes> certificate_;
 };
 
 }  // namespace zclip::native

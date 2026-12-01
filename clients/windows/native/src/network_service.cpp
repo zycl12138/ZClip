@@ -26,6 +26,7 @@
 #include <deque>
 #include <exception>
 #include <future>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -55,6 +56,12 @@ constexpr std::size_t kMaximumInflight = 64 * 1024 * 1024;
 constexpr std::size_t kChunkBytes = 64 * 1024;
 /// 配对核对码导出标签。
 constexpr char kExporterLabel[] = "EXPORTER-ZClip-pairing-v1";
+/// 发现候选上限，防止伪造发现包无限占用内存。
+constexpr std::size_t kMaximumCandidates = 128;
+/// mDNS 主机地址缓存上限，与候选上限一致。
+constexpr std::size_t kMaximumHosts = 128;
+/// select 等待集合中为唤醒套接字与监听套接字保留的位置。
+constexpr std::size_t kReservedWaitSockets = 2;
 
 /// 管理 OpenSSL 上下文。
 struct SslCtxDeleter {
@@ -248,14 +255,22 @@ struct NetworkService::Impl {
     bool pairing = false;
     std::string version;
     std::uint16_t port = 0;
-    bool has_address = false;
-    sockaddr_storage address{};
-    int address_length = 0;
+    /// SRV 目标主机的归一化名称，用于关联 A/AAAA 记录。
+    std::string target;
+    /// 按族保存的 UDP 来源地址，仅在没有 A/AAAA 时兜底。
+    DiscoveredEndpoints endpoints;
     std::int64_t last_seen = 0;
     bool emitted = false;
     std::string emitted_device_id;
     std::string emitted_name;
     bool emitted_pairing = false;
+  };
+
+  /// mDNS 主机名对应的地址记录。
+  struct HostRecord {
+    std::optional<sockaddr_in> ipv4;
+    std::optional<sockaddr_in6> ipv6;
+    std::int64_t last_seen = 0;
   };
 
   /// 自动重试计划。
@@ -265,15 +280,25 @@ struct NetworkService::Impl {
   };
 
   /// 在主线程之外提交任务并等待真实结果。
+  /// 任务参数为 false 表示网络线程已退出，此时只给等待方设置受控停止异常。
   template <typename Function>
   auto Invoke(Function&& function) -> std::invoke_result_t<Function> {
     using Result = std::invoke_result_t<Function>;
-    if (stopping.load()) Fail(ErrorCode::kNetwork, "局域网服务已停止");
     auto promise = std::make_shared<std::promise<Result>>();
     auto future = promise->get_future();
     {
       std::lock_guard<std::mutex> lock(task_mutex);
-      tasks.emplace_back([promise, task = std::forward<Function>(function)]() mutable {
+      // 与 Loop 退出时的排空共用一把锁，保证不会有任务在排空后漏入队列。
+      if (!accepting || stopping.load()) {
+        Fail(ErrorCode::kNetwork, "局域网服务已停止");
+      }
+      tasks.emplace_back([promise, task = std::forward<Function>(function)](
+                             bool run) mutable {
+        if (!run) {
+          promise->set_exception(std::make_exception_ptr(
+              NativeError(ErrorCode::kNetwork, "局域网服务已停止")));
+          return;
+        }
         try {
           if constexpr (std::is_void_v<Result>) {
             task();
@@ -308,18 +333,30 @@ struct NetworkService::Impl {
       }
     }
     Cleanup();
+    RejectPendingTasks();
+  }
+
+  /// 停止接收新任务，并让已排队但未执行的调用方收到受控停止异常，避免挂起。
+  void RejectPendingTasks() {
+    std::deque<std::function<void(bool)>> pending;
+    {
+      std::lock_guard<std::mutex> lock(task_mutex);
+      accepting = false;
+      pending.swap(tasks);
+    }
+    for (auto& task : pending) task(false);
   }
 
   /// 执行已投递命令；任务异常已写入 promise。
   void ProcessTasks() {
-    std::deque<std::function<void()>> pending;
+    std::deque<std::function<void(bool)>> pending;
     {
       std::lock_guard<std::mutex> lock(task_mutex);
       pending.swap(tasks);
     }
     for (auto& task : pending) {
       try {
-        task();
+        task(true);
       } catch (...) {
       }
     }
@@ -361,11 +398,13 @@ struct NetworkService::Impl {
     if (wake_read != INVALID_SOCKET) FD_SET(wake_read, &readable);
     if (decision.active) {
       if (listener != INVALID_SOCKET) FD_SET(listener, &readable);
-      for (const int mdns_socket : mdns_sockets) {
-        FD_SET(static_cast<SOCKET>(mdns_socket), &readable);
-      }
+      // fd_set 超出 FD_SETSIZE 会被静默截断：先放唤醒、监听和会话，剩余容量再给 mDNS。
+      const std::size_t session_limit =
+          FdSetBudget(FD_SETSIZE, kReservedWaitSockets, sessions.size());
+      std::size_t watched = 0;
       for (const auto& item : sessions) {
-        if (!item.second) continue;
+        if (!item.second || watched >= session_limit) continue;
+        ++watched;
         Conn& session = *item.second;
         FD_SET(session.socket, &exceptional);
         const auto interest = ComputeSessionInterest(
@@ -374,6 +413,11 @@ struct NetworkService::Impl {
             session.handshake_wait, session.read_wait, session.write_wait);
         if (interest.read) FD_SET(session.socket, &readable);
         if (interest.write) FD_SET(session.socket, &writable);
+      }
+      const std::size_t mdns_limit = FdSetBudget(
+          FD_SETSIZE, kReservedWaitSockets + watched, mdns_sockets.size());
+      for (std::size_t index = 0; index < mdns_limit; ++index) {
+        FD_SET(static_cast<SOCKET>(mdns_sockets[index]), &readable);
       }
     }
 
@@ -439,7 +483,9 @@ struct NetworkService::Impl {
   void EnsureContexts() {
     if (server_context && client_context) return;
     const Bytes certificate = crypto.CertificateDer();
-    const Bytes private_key = crypto.TlsPrivateKeyDer();
+    Bytes private_key = crypto.TlsPrivateKeyDer();
+    // 私钥 DER 解析成 EVP_PKEY 后立即清零临时副本，异常路径同样覆盖。
+    const ScopedWipe key_wipe(private_key);
     const unsigned char* cert_pointer = certificate.data();
     X509Ptr cert(d2i_X509(nullptr, &cert_pointer,
                           static_cast<long>(certificate.size())));
@@ -464,6 +510,12 @@ struct NetworkService::Impl {
           SSL_CTX_check_private_key(context) != 1) {
         Fail(ErrorCode::kSecurity, "无法加载本机 TLS 身份");
       }
+      // 禁止会话恢复：恢复握手不会重新走证书回调，会绕过撤销后的指纹校验。
+      SSL_CTX_set_session_cache_mode(context, SSL_SESS_CACHE_OFF);
+      if (SSL_CTX_set_num_tickets(context, 0) != 1) {
+        Fail(ErrorCode::kSecurity, "无法关闭 TLS 会话票据");
+      }
+      SSL_CTX_set_options(context, SSL_OP_NO_TICKET);
       SSL_CTX_set_verify(context, SSL_VERIFY_PEER, &Impl::VerifyCallback);
     }
     SSL_CTX_set_verify(server_context.get(),
@@ -488,8 +540,13 @@ struct NetworkService::Impl {
     const Bytes der(encoded, encoded + length);
     OPENSSL_free(encoded);
     conn->pin = Sha256Hex(der);
-    if (conn->pairing || (!conn->outgoing && service->pairing_allowed)) return 1;
-    return service->allowed_pins.count(conn->pin) > 0 ? 1 : 0;
+    return service->PeerAuthorized(*conn) ? 1 : 0;
+  }
+
+  /// 按当前批准列表和配对窗口判定会话指纹是否可信。
+  bool PeerAuthorized(const Conn& session) const {
+    return IsPeerAuthorized(allowed_pins.count(session.pin) > 0, session.pairing,
+                            session.outgoing, pairing_allowed);
   }
 
   /// 启动 TCP 监听并记录实际端口。
@@ -606,16 +663,17 @@ struct NetworkService::Impl {
   void ConnectInternal(const std::string& candidate_id, bool pairing) {
     if (blocked_candidates.count(candidate_id) > 0) return;
     const auto found = candidates.find(candidate_id);
-    if (found == candidates.end() || !found->second.has_address) return;
+    if (found == candidates.end()) return;
+    sockaddr_storage address{};
+    int address_length = 0;
+    if (!ResolveCandidate(found->second, address, address_length)) return;
     if (SessionsFor(candidate_id) > 0) return;
     if (sessions.size() >= kMaximumSessions) {
       Fail(ErrorCode::kNetwork, "局域网连接数量已达上限");
     }
-    const Candidate& candidate = found->second;
     const sockaddr_storage endpoint =
-        ServiceAddress(candidate.address, candidate.address_length, candidate.port);
-    SOCKET client =
-        socket(candidate.address.ss_family, SOCK_STREAM, IPPROTO_TCP);
+        ServiceAddress(address, address_length, found->second.port);
+    SOCKET client = socket(address.ss_family, SOCK_STREAM, IPPROTO_TCP);
     if (client == INVALID_SOCKET) {
       ScheduleRetry(candidate_id);
       return;
@@ -635,7 +693,7 @@ struct NetworkService::Impl {
     session->handshake_deadline = MonotonicMillis() + 5000;
     const int result =
         connect(client, reinterpret_cast<const sockaddr*>(&endpoint),
-                candidate.address_length);
+                address_length);
     if (result != 0 && WSAGetLastError() != WSAEWOULDBLOCK) {
       CloseSocket(client);
       ScheduleRetry(candidate_id);
@@ -662,26 +720,30 @@ struct NetworkService::Impl {
   void ProcessConn(Conn& session) {
     const std::string id = session.id;
     if (session.state == State::kConnecting) {
+      // Windows 的连接失败只出现在异常集合，必须与可写集合一起检查，否则会空转到超时。
       fd_set writable;
+      fd_set exceptional;
       FD_ZERO(&writable);
+      FD_ZERO(&exceptional);
       FD_SET(session.socket, &writable);
+      FD_SET(session.socket, &exceptional);
       timeval timeout{0, 0};
-      const int ready = select(0, nullptr, &writable, nullptr, &timeout);
-      if (ready <= 0) {
-        if (MonotonicMillis() > session.handshake_deadline) {
-          Close(id, true, false, nullptr);
-        }
-        return;
-      }
+      const int ready = select(0, nullptr, &writable, &exceptional, &timeout);
+      const bool is_writable = ready > 0 && FD_ISSET(session.socket, &writable);
+      const bool is_exceptional =
+          ready > 0 && FD_ISSET(session.socket, &exceptional);
       int error = 0;
-      int size = sizeof(error);
-      getsockopt(session.socket, SOL_SOCKET, SO_ERROR,
-                 reinterpret_cast<char*>(&error), &size);
-      if (error != 0) {
-        Close(id, true, false, nullptr);
-        return;
+      bool error_readable = false;
+      if (is_writable || is_exceptional) {
+        int size = sizeof(error);
+        error_readable = getsockopt(session.socket, SOL_SOCKET, SO_ERROR,
+                                    reinterpret_cast<char*>(&error), &size) == 0;
       }
-      if (!StartTls(session, false)) {
+      const ConnectProgress progress = DecideConnectProgress(
+          ready, is_writable, is_exceptional, error_readable, error,
+          MonotonicMillis() > session.handshake_deadline);
+      if (progress == ConnectProgress::kPending) return;
+      if (progress == ConnectProgress::kFailed || !StartTls(session, false)) {
         Close(id, true, false, nullptr);
       }
       return;
@@ -706,6 +768,11 @@ struct NetworkService::Impl {
           session.pin =
               Sha256Hex(Bytes(encoded, encoded + length));
           OPENSSL_free(encoded);
+        }
+        // 无论指纹来自证书回调还是此处回退读取，就绪前都按最新列表重新授权。
+        if (!PeerAuthorized(session)) {
+          Close(session.id, false, true, "设备证书校验失败，已阻断连接");
+          return;
         }
         session.state = State::kReady;
         session.reported_buffer = session.decoder.buffered();
@@ -885,7 +952,13 @@ struct NetworkService::Impl {
     StopMdns();
     if (own_id.empty()) return;
     EnumerateAddresses();
+    mdns_fingerprint = AddressFingerprint(ipv4_addresses, ipv6_addresses);
+    // 预留唤醒、监听和最大会话数后，mDNS 套接字不得超出 select 集合容量。
+    const std::size_t mdns_capacity = FdSetBudget(
+        FD_SETSIZE, kReservedWaitSockets + kMaximumSessions, FD_SETSIZE);
     for (const auto& address : ipv4_addresses) {
+      // 最后一个位置留给 IPv6 发现套接字。
+      if (mdns_sockets.size() + 1 >= mdns_capacity) break;
       sockaddr_in local = address;
       local.sin_port = htons(MDNS_PORT);
       const int mdns_socket = mdns_socket_open_ipv4(&local);
@@ -903,7 +976,9 @@ struct NetworkService::Impl {
         mdns_sockets.push_back(mdns_socket);
       }
     }
-    const int ipv6_socket = mdns_socket_open_ipv6(nullptr);
+    const int ipv6_socket = mdns_sockets.size() < mdns_capacity
+                                ? mdns_socket_open_ipv6(nullptr)
+                                : -1;
     if (ipv6_socket >= 0) {
       u_long mode = 1;
       ioctlsocket(static_cast<SOCKET>(ipv6_socket), FIONBIO, &mode);
@@ -914,10 +989,11 @@ struct NetworkService::Impl {
             {"message", "无法开始局域网发现，请检查网络和防火墙"}});
       return;
     }
-    last_query = 0;
-    last_announce = 0;
     SendQueries();
     Announce();
+    // 首轮查询和公告已发出，记录时间戳以免下一轮立即重发。
+    last_query = MonotonicMillis();
+    last_announce = last_query;
   }
 
   /// 关闭全部 mDNS 套接字。
@@ -925,6 +1001,8 @@ struct NetworkService::Impl {
     for (const int mdns_socket : mdns_sockets) mdns_socket_close(mdns_socket);
     mdns_sockets.clear();
     candidates.clear();
+    hosts.clear();
+    mdns_fingerprint.clear();
   }
 
   /// 枚举当前活动网卡的非回环地址。
@@ -1105,15 +1183,13 @@ struct NetworkService::Impl {
           mdns_record_parse_ptr(data, size, record_offset, record_length, buffer,
                                 sizeof(buffer));
       if (instance.str == nullptr || instance.length == 0) return 0;
-      const std::string value(instance.str, instance.length);
-      if (value.size() > self->service_type.size() &&
-          value.compare(value.size() - self->service_type.size(),
-                         self->service_type.size(), self->service_type) == 0) {
-        const std::string key =
-            value.substr(0, value.size() - self->service_type.size() - 1);
-        self->TouchCandidate(key);
-        self->RecordAddress(key, from, addrlen);
-      }
+      // 只接受本服务类型的实例；服务名大小写与末尾点均不影响匹配。
+      if (!EqualsName(record_name, self->service_type)) return 0;
+      const std::string key = self->InstanceKey(
+          std::string(instance.str, instance.length));
+      if (key.empty()) return 0;
+      self->TouchCandidate(key);
+      self->RecordAddress(key, from, addrlen);
     } else if (rtype == MDNS_RECORDTYPE_SRV) {
       const std::string key = self->InstanceKey(record_name);
       if (key.empty()) return 0;
@@ -1123,7 +1199,27 @@ struct NetworkService::Impl {
                                 sizeof(buffer));
       auto& candidate = self->TouchCandidate(key);
       candidate.port = srv.port;
+      if (srv.name.str != nullptr && srv.name.length > 0) {
+        candidate.target =
+            NormalizeDnsName(std::string(srv.name.str, srv.name.length));
+      }
       self->RecordAddress(key, from, addrlen);
+    } else if (rtype == MDNS_RECORDTYPE_A) {
+      // A 记录长度固定 4 字节，库函数在长度不符时返回全零地址，需要先行拦截。
+      if (record_length != 4) return 0;
+      sockaddr_in address{};
+      mdns_record_parse_a(data, size, record_offset, record_length, &address);
+      if (address.sin_addr.s_addr == 0) return 0;
+      self->TouchHost(record_name).ipv4 = address;
+    } else if (rtype == MDNS_RECORDTYPE_AAAA) {
+      if (record_length != 16) return 0;
+      sockaddr_in6 address{};
+      mdns_record_parse_aaaa(data, size, record_offset, record_length, &address);
+      if (IN6_IS_ADDR_UNSPECIFIED(&address.sin6_addr) ||
+          !ResolveIpv6Scope(address, from, addrlen)) {
+        return 0;
+      }
+      self->TouchHost(record_name).ipv6 = address;
     } else if (rtype == MDNS_RECORDTYPE_TXT) {
       const std::string key = self->InstanceKey(record_name);
       if (key.empty()) return 0;
@@ -1150,35 +1246,73 @@ struct NetworkService::Impl {
     return 0;
   }
 
-  /// 从实例名提取设备标识。
+  /// 从实例名提取设备标识；服务类型后缀大小写无关。
   std::string InstanceKey(const std::string& full_name) const {
-    std::string service = service_type;
-    while (!service.empty() && service.back() == '.') service.pop_back();
-    std::string value = full_name;
-    while (!value.empty() && value.back() == '.') value.pop_back();
-    const std::string suffix = "." + service;
-    if (value.size() <= suffix.size() ||
-        value.compare(value.size() - suffix.size(), suffix.size(), suffix) != 0) {
-      return {};
-    }
-    return value.substr(0, value.size() - suffix.size());
+    return ServiceInstanceKey(full_name, service_type);
   }
 
-  /// 记录候选最近出现时间。
+  /// 记录候选最近出现时间；达到上限时先驱逐最久未见的候选。
   Candidate& TouchCandidate(const std::string& key) {
-    auto& candidate = candidates[key];
-    candidate.last_seen = MonotonicMillis();
-    return candidate;
+    auto found = candidates.find(key);
+    if (found == candidates.end()) {
+      if (candidates.size() >= kMaximumCandidates) EvictOldestCandidate();
+      found = candidates.emplace(key, Candidate{}).first;
+    }
+    found->second.last_seen = MonotonicMillis();
+    return found->second;
   }
 
-  /// 记录候选网络地址。
+  /// 驱逐最久未见的候选，已发布过的候选同步通知移除。
+  void EvictOldestCandidate() {
+    auto oldest = candidates.begin();
+    for (auto item = candidates.begin(); item != candidates.end(); ++item) {
+      if (item->second.last_seen < oldest->second.last_seen) oldest = item;
+    }
+    if (oldest == candidates.end()) return;
+    if (oldest->second.emitted) {
+      emit({{"type", "candidateRemoved"}, {"id", oldest->first}});
+    }
+    candidates.erase(oldest);
+  }
+
+  /// 记录主机地址最近出现时间；达到上限时先驱逐最久未见的主机。
+  HostRecord& TouchHost(const std::string& name) {
+    const std::string key = NormalizeDnsName(name);
+    auto found = hosts.find(key);
+    if (found == hosts.end()) {
+      if (hosts.size() >= kMaximumHosts) {
+        auto oldest = hosts.begin();
+        for (auto item = hosts.begin(); item != hosts.end(); ++item) {
+          if (item->second.last_seen < oldest->second.last_seen) oldest = item;
+        }
+        hosts.erase(oldest);
+      }
+      found = hosts.emplace(key, HostRecord{}).first;
+    }
+    found->second.last_seen = MonotonicMillis();
+    return found->second;
+  }
+
+  /// 按地址族记录候选报文来源，双栈报文互不覆写。
   void RecordAddress(const std::string& key, const struct sockaddr* from,
                      size_t length) {
-    if (from == nullptr || length > sizeof(sockaddr_storage)) return;
-    auto& candidate = candidates[key];
-    std::memcpy(&candidate.address, from, length);
-    candidate.address_length = static_cast<int>(length);
-    candidate.has_address = true;
+    const auto found = candidates.find(key);
+    if (found == candidates.end()) return;
+    RecordSourceAddress(found->second.endpoints, from, length);
+  }
+
+  /// 解析候选连接地址：优先 SRV 目标主机的 A/AAAA 记录，缺失时回退报文来源。
+  bool ResolveCandidate(const Candidate& candidate, sockaddr_storage& address,
+                        int& length) const {
+    DiscoveredEndpoints endpoints = candidate.endpoints;
+    if (!candidate.target.empty()) {
+      const auto host = hosts.find(candidate.target);
+      if (host != hosts.end()) {
+        endpoints.record_ipv4 = host->second.ipv4;
+        endpoints.record_ipv6 = host->second.ipv6;
+      }
+    }
+    return SelectDiscoveredAddress(endpoints, address, length);
   }
 
   /// 回答 PTR/SRV/TXT/A/AAAA 查询。
@@ -1251,6 +1385,12 @@ struct NetworkService::Impl {
   /// 发布新增或变化的候选，并清理过期项。
   void FlushCandidates(bool purge) {
     const std::int64_t now = MonotonicMillis();
+    if (purge) {
+      for (auto host = hosts.begin(); host != hosts.end();) {
+        host = now - host->second.last_seen > 120000 ? hosts.erase(host)
+                                                      : std::next(host);
+      }
+    }
     for (auto item = candidates.begin(); item != candidates.end();) {
       if (purge && now - item->second.last_seen > 120000) {
         if (item->second.emitted) {
@@ -1260,7 +1400,10 @@ struct NetworkService::Impl {
         continue;
       }
       Candidate& candidate = item->second;
-      if (!candidate.has_address || candidate.port == 0) {
+      sockaddr_storage address{};
+      int address_length = 0;
+      if (candidate.port == 0 ||
+          !ResolveCandidate(candidate, address, address_length)) {
         ++item;
         continue;
       }
@@ -1336,7 +1479,14 @@ struct NetworkService::Impl {
     };
     if (discover && !own_id.empty()) {
       StartListener();
-      if (mdns_sockets.empty() || mdns_identity != own_id) {
+      bool network_changed = false;
+      if (!mdns_sockets.empty() && mdns_identity == own_id) {
+        // 网卡地址集合变化说明已切换网络，旧 mDNS 套接字绑定在失效地址上需要重建。
+        EnumerateAddresses();
+        network_changed =
+            AddressFingerprint(ipv4_addresses, ipv6_addresses) != mdns_fingerprint;
+      }
+      if (mdns_sockets.empty() || mdns_identity != own_id || network_changed) {
         StartMdns();
         mdns_identity = own_id;
       } else {
@@ -1349,14 +1499,20 @@ struct NetworkService::Impl {
       mdns_identity.clear();
     }
     // 正式连接只保留已批准指纹；未知证书仅限当前配对窗口。
+    // 连接中、握手中的会话同样要按最新列表复核，避免撤销窗口内完成握手。
     std::vector<std::string> close_ids;
     for (const auto& item : sessions) {
+      if (!item.second) continue;
       const Conn& session = *item.second;
-      if (session.state != State::kReady) continue;
-      const bool known = allowed_pins.count(session.pin) > 0;
-      const bool pairing_allowed_session =
-          pairing_allowed && (session.pairing || !session.outgoing);
-      if (!known && !pairing_allowed_session) close_ids.push_back(item.first);
+      SessionRevocationInput input;
+      input.has_pin = !session.pin.empty();
+      input.approved = input.has_pin && allowed_pins.count(session.pin) > 0;
+      input.pairing_session = session.pairing;
+      input.outgoing = session.outgoing;
+      input.pairing_allowed = pairing_allowed;
+      input.member_active = member_ids.count(session.candidate) > 0 &&
+                            blocked_candidates.count(session.candidate) == 0;
+      if (ShouldRevokeSession(input)) close_ids.push_back(item.first);
     }
     for (const auto& id : close_ids) Close(id, false, false, nullptr);
   }
@@ -1382,7 +1538,9 @@ struct NetworkService::Impl {
   std::atomic<bool> stopping{false};
   std::thread thread;
   std::mutex task_mutex;
-  std::deque<std::function<void()>> tasks;
+  /// 受 task_mutex 保护；网络线程退出后不再接收任务。
+  bool accepting = true;
+  std::deque<std::function<void(bool)>> tasks;
   SOCKET wake_read = INVALID_SOCKET;
   SOCKET wake_write = INVALID_SOCKET;
   std::atomic<std::uint64_t> select_timeouts{0};
@@ -1416,6 +1574,8 @@ struct NetworkService::Impl {
   std::vector<int> mdns_sockets;
   std::vector<sockaddr_in> ipv4_addresses;
   std::vector<sockaddr_in6> ipv6_addresses;
+  /// 启动 mDNS 时的网卡地址指纹，用于检测切换网络。
+  std::vector<std::string> mdns_fingerprint;
   alignas(8) std::array<std::uint8_t, 9000> mdns_buffer{};
   std::int64_t last_query = 0;
   std::int64_t last_announce = 0;
@@ -1423,6 +1583,7 @@ struct NetworkService::Impl {
 
   std::map<std::string, std::unique_ptr<Conn>> sessions;
   std::map<std::string, Candidate> candidates;
+  std::map<std::string, HostRecord> hosts;
   std::map<std::string, int> attempts;
   std::set<std::string> retry_pending;
   std::vector<Retry> retries;
@@ -1479,13 +1640,16 @@ std::string NetworkService::PairingCode(const std::string& connection_id,
         found->second->ssl == nullptr) {
       Fail(ErrorCode::kSecurity, "无法读取当前 TLS 会话");
     }
-    std::array<unsigned char, 32> secret{};
+    Bytes material(32);
+    // 预留完整容量，避免追加 transcript 时扩容把未清零的旧缓冲直接释放。
+    material.reserve(32 + transcript.size());
+    // 导出的密钥材料无论成功或异常都在离开作用域时清零。
+    const ScopedWipe material_wipe(material);
     if (SSL_export_keying_material(
-            found->second->ssl.get(), secret.data(), secret.size(),
+            found->second->ssl.get(), material.data(), material.size(),
             kExporterLabel, sizeof(kExporterLabel) - 1, nullptr, 0, 0) != 1) {
       Fail(ErrorCode::kSecurity, "无法导出当前 TLS 会话");
     }
-    Bytes material(secret.begin(), secret.end());
     material.insert(material.end(), transcript.begin(), transcript.end());
     std::string code = Sha256Hex(material).substr(0, 12);
     std::transform(code.begin(), code.end(), code.begin(),

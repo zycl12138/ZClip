@@ -93,6 +93,14 @@ struct CipherDeleter {
 };
 using CipherPtr = std::unique_ptr<EVP_CIPHER, CipherDeleter>;
 
+/// 返回进程内复用的 ChaCha20-Poly1305 算法对象；只获取一次，进程退出时释放。
+const EVP_CIPHER* Chacha20Poly1305() {
+  // 函数内静态对象由 C++ 保证线程安全的一次性初始化。
+  static const CipherPtr cipher(
+      EVP_CIPHER_fetch(nullptr, "ChaCha20-Poly1305", nullptr));
+  return cipher.get();
+}
+
 /// 从 Ed25519 原始私钥取得公钥。
 Bytes SigningPublic(const Bytes& private_key) {
   PkeyPtr key(EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, nullptr,
@@ -263,7 +271,8 @@ std::string CryptoService::Sign(const Bytes& bytes,
                                 const std::optional<std::string>& group_id) {
   const std::string name =
       group_id.has_value() ? "admin." + *group_id : "device.sign";
-  const Bytes private_key = Material(name, false);
+  Bytes private_key = Material(name, false);
+  const ScopedWipe private_wipe(private_key);
   PkeyPtr key(EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, nullptr,
                                            private_key.data(), private_key.size()));
   if (!key) Fail(ErrorCode::kSecurity, "签名私钥无效");
@@ -318,8 +327,10 @@ Json CryptoService::Seal(const Json& header, const Bytes& header_bytes,
   if (CanonicalBytes(header) != header_bytes) {
     Fail(ErrorCode::kInvalid, "事件头字节与对象不一致");
   }
-  const Bytes content_key = RandomBytes(32);
-  const Bytes ephemeral_private = RandomBytes(32);
+  Bytes content_key = RandomBytes(32);
+  const ScopedWipe content_wipe(content_key);
+  Bytes ephemeral_private = RandomBytes(32);
+  const ScopedWipe ephemeral_wipe(ephemeral_private);
   const Bytes ephemeral_public = ExchangePublic(ephemeral_private);
   const Bytes body = Encrypt(content_key, plaintext, header_bytes);
   Json keys = Json::object();
@@ -330,9 +341,11 @@ Json CryptoService::Seal(const Json& header, const Bytes& header_bytes,
     if (public_key.size() != 32 || id.empty()) {
       Fail(ErrorCode::kInvalid, "目标交换公钥无效");
     }
-    const Bytes shared = SharedSecret(ephemeral_private, public_key);
-    const Bytes wrapping =
+    Bytes shared = SharedSecret(ephemeral_private, public_key);
+    const ScopedWipe shared_wipe(shared);
+    Bytes wrapping =
         Hkdf(shared, header_bytes, StringBytes("zclip.wrap.v1." + id));
+    const ScopedWipe wrapping_wipe(wrapping);
     Bytes context = header_bytes;
     const Bytes id_bytes = StringBytes(id);
     context.insert(context.end(), id_bytes.begin(), id_bytes.end());
@@ -390,15 +403,19 @@ Bytes CryptoService::Open(const Json& envelope, const std::string& source_signin
   }
   const Bytes ephemeral = Base64Decode(envelope["ephemeral"].get<std::string>());
   if (ephemeral.size() != 32) Fail(ErrorCode::kSecurity, "临时公钥无效");
-  const Bytes own_private = Material("device.exchange", false);
-  const Bytes shared = SharedSecret(own_private, ephemeral);
-  const Bytes wrapping =
+  Bytes own_private = Material("device.exchange", false);
+  const ScopedWipe private_wipe(own_private);
+  Bytes shared = SharedSecret(own_private, ephemeral);
+  const ScopedWipe shared_wipe(shared);
+  Bytes wrapping =
       Hkdf(shared, header_bytes, StringBytes("zclip.wrap.v1." + own_id));
+  const ScopedWipe wrapping_wipe(wrapping);
   Bytes context = header_bytes;
   const Bytes id_bytes = StringBytes(own_id);
   context.insert(context.end(), id_bytes.begin(), id_bytes.end());
-  const Bytes content_key =
+  Bytes content_key =
       Decrypt(wrapping, Base64Decode(wrapped->get<std::string>()), context);
+  const ScopedWipe content_wipe(content_key);
   if (content_key.size() != 32) Fail(ErrorCode::kSecurity, "内容密钥长度无效");
   return Decrypt(content_key, Base64Decode(envelope["body"].get<std::string>()),
                  header_bytes);
@@ -470,10 +487,14 @@ Bytes CryptoService::CreateCertificate(const Bytes& private_key) {
 
 Bytes CryptoService::CertificateDer() {
   std::lock_guard<std::mutex> lock(certificate_mutex_);
+  // 证书为公开数据，首次读取或生成后缓存，后续不再访问磁盘与 ACL。
+  if (certificate_.has_value()) return *certificate_;
   if (const auto existing = vault_.Read("tls.certificate"); existing.has_value()) {
-    return *existing;
+    certificate_ = *existing;
+    return *certificate_;
   }
   Bytes private_key;
+  const ScopedWipe private_wipe(private_key);
   if (const auto existing = vault_.Read("tls.key"); existing.has_value()) {
     private_key = *existing;
   } else {
@@ -482,6 +503,7 @@ Bytes CryptoService::CertificateDer() {
   }
   const Bytes certificate = CreateCertificate(private_key);
   vault_.Insert("tls.certificate", certificate);
+  certificate_ = certificate;
   return certificate;
 }
 
@@ -494,11 +516,11 @@ std::string CryptoService::TlsPin() {
 Bytes CryptoService::Encrypt(const Bytes& key, const Bytes& plaintext,
                              const Bytes& aad) {
   if (key.size() != 32) Fail(ErrorCode::kSecurity, "本地密钥长度无效");
-  CipherPtr cipher(EVP_CIPHER_fetch(nullptr, "ChaCha20-Poly1305", nullptr));
+  const EVP_CIPHER* cipher = Chacha20Poly1305();
   CipherCtxPtr context(EVP_CIPHER_CTX_new());
-  if (!cipher || !context) Fail(ErrorCode::kSecurity, "无法初始化加密");
+  if (cipher == nullptr || !context) Fail(ErrorCode::kSecurity, "无法初始化加密");
   const Bytes nonce = RandomBytes(12);
-  if (EVP_EncryptInit_ex(context.get(), cipher.get(), nullptr, nullptr, nullptr) != 1 ||
+  if (EVP_EncryptInit_ex(context.get(), cipher, nullptr, nullptr, nullptr) != 1 ||
       EVP_CIPHER_CTX_ctrl(context.get(), EVP_CTRL_AEAD_SET_IVLEN,
                           static_cast<int>(nonce.size()), nullptr) != 1 ||
       EVP_EncryptInit_ex(context.get(), nullptr, nullptr, key.data(), nonce.data()) !=
@@ -539,10 +561,10 @@ Bytes CryptoService::Decrypt(const Bytes& key, const Bytes& combined,
                              const Bytes& aad) {
   if (key.size() != 32) Fail(ErrorCode::kSecurity, "本地密钥长度无效");
   if (combined.size() < 12 + 16) Fail(ErrorCode::kSecurity, "密文长度无效");
-  CipherPtr cipher(EVP_CIPHER_fetch(nullptr, "ChaCha20-Poly1305", nullptr));
+  const EVP_CIPHER* cipher = Chacha20Poly1305();
   CipherCtxPtr context(EVP_CIPHER_CTX_new());
-  if (!cipher || !context) Fail(ErrorCode::kSecurity, "无法初始化解密");
-  if (EVP_DecryptInit_ex(context.get(), cipher.get(), nullptr, nullptr, nullptr) != 1 ||
+  if (cipher == nullptr || !context) Fail(ErrorCode::kSecurity, "无法初始化解密");
+  if (EVP_DecryptInit_ex(context.get(), cipher, nullptr, nullptr, nullptr) != 1 ||
       EVP_CIPHER_CTX_ctrl(context.get(), EVP_CTRL_AEAD_SET_IVLEN, 12, nullptr) != 1 ||
       EVP_DecryptInit_ex(context.get(), nullptr, nullptr, key.data(),
                          combined.data()) != 1) {

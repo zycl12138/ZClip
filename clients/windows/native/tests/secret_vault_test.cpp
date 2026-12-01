@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "zclip/native/crypto_service.h"
 #include "zclip/native/error.h"
 #include "zclip/native/platform_util.h"
 #include "zclip/native/secret_vault.h"
@@ -39,6 +40,19 @@ class MemoryFiles : public SecretFileAccess {
 
   /// 测试文件表。
   std::map<std::string, Bytes> files;
+};
+
+/// 统计读取次数的内存替身，用于验证证书缓存不重复访问私有文件。
+class CountingFiles : public MemoryFiles {
+ public:
+  /// 记录读取次数后委托内存文件表。
+  std::optional<Bytes> Read(const std::string& name) override {
+    ++reads;
+    return MemoryFiles::Read(name);
+  }
+
+  /// 累计读取次数。
+  int reads = 0;
 };
 
 /// 构造临时保管器。
@@ -100,4 +114,70 @@ TEST(SecretVaultTest, RejectsInvalidBase64) {
   files->files[name] =
       StringBytes("{\"bytes\":\"!!!!\",\"name\":\"device.sign\",\"version\":1}");
   EXPECT_THROW(vault->Read("device.sign"), zclip::native::NativeError);
+}
+
+/// 本机证书首次加载后缓存，重复读取不再访问私有文件且内容保持一致。
+TEST(SecretVaultTest, CachesCertificateAfterFirstLoad) {
+  auto files = std::make_unique<CountingFiles>();
+  CountingFiles* counter = files.get();
+  SecretVault vault(std::move(files));
+  zclip::native::CryptoService crypto(vault);
+  const Bytes first = crypto.CertificateDer();
+  const int reads = counter->reads;
+  EXPECT_GT(reads, 0);
+  for (int round = 0; round < 3; ++round) {
+    EXPECT_TRUE(crypto.CertificateDer() == first);
+  }
+  EXPECT_EQ(counter->reads, reads);
+  EXPECT_EQ(crypto.TlsPin(), zclip::native::Sha256Hex(first));
+  EXPECT_EQ(counter->reads, reads);
+}
+
+/// 新实例从同一保管器读取既有证书，不重新生成。
+TEST(SecretVaultTest, ReloadsPersistedCertificateInNewService) {
+  auto files = std::make_unique<MemoryFiles>();
+  SecretVault vault(std::move(files));
+  Bytes first;
+  {
+    zclip::native::CryptoService crypto(vault);
+    first = crypto.CertificateDer();
+  }
+  zclip::native::CryptoService reloaded(vault);
+  EXPECT_TRUE(reloaded.CertificateDer() == first);
+}
+
+/// 复用算法对象后多次加解密仍正确，且清零临时缓冲不影响调用方的密钥。
+TEST(SecretVaultTest, ReusedCipherRoundTripsRepeatedly) {
+  const Bytes key(32, 7);
+  const Bytes aad = StringBytes("aad");
+  for (int round = 0; round < 4; ++round) {
+    const Bytes plaintext = StringBytes("round-" + std::to_string(round));
+    const Bytes sealed = zclip::native::CryptoService::Encrypt(key, plaintext, aad);
+    EXPECT_TRUE(zclip::native::CryptoService::Decrypt(key, sealed, aad) == plaintext);
+  }
+  EXPECT_EQ(key.size(), 32u);
+  EXPECT_EQ(key[0], 7);
+}
+
+/// WipeBytes 覆盖并释放敏感缓冲，空缓冲保持安全。
+TEST(SecretVaultTest, WipeBytesClearsSensitiveBuffers) {
+  Bytes secret(32, 0xAB);
+  zclip::native::WipeBytes(secret);
+  EXPECT_TRUE(secret.empty());
+  Bytes empty;
+  zclip::native::WipeBytes(empty);
+  EXPECT_TRUE(empty.empty());
+}
+
+/// 签名后设备私钥仍可重复使用，验证签名路径清零的是临时副本而不是缓存。
+TEST(SecretVaultTest, SigningWipesOnlyTemporaryKeyCopies) {
+  SecretVault vault(std::make_unique<MemoryFiles>());
+  zclip::native::CryptoService crypto(vault);
+  const auto identity = crypto.Identity();
+  const std::string public_key = identity["signingKey"].get<std::string>();
+  const Bytes message = StringBytes("payload");
+  for (int round = 0; round < 3; ++round) {
+    const std::string signature = crypto.Sign(message);
+    EXPECT_TRUE(crypto.Verify(message, signature, public_key));
+  }
 }

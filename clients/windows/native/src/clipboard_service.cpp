@@ -35,6 +35,8 @@ using Microsoft::WRL::ComPtr;
 
 constexpr UINT_PTR kRetryTimer = 0x8502;
 constexpr std::int64_t kRetryWindowMillis = 500;
+/// 串行待写队列上限；超出时直接拒绝新写入，避免无界堆积。
+constexpr std::size_t kMaximumPendingWrites = 16;
 
 /// 释放全局内存。
 struct GlobalDeleter {
@@ -80,22 +82,32 @@ std::optional<Bytes> BytesFromClipboard(UINT format) {
   return output;
 }
 
-/// 从剪贴板读取 Unicode 文本。
-std::optional<std::wstring> TextFromClipboard(std::size_t limit) {
+/// 从剪贴板读取 Unicode 文本；超过上限时置位 too_large 且不复制正文。
+std::optional<std::wstring> TextFromClipboard(std::size_t limit, bool* too_large) {
+  *too_large = false;
   HANDLE handle = GetClipboardData(CF_UNICODETEXT);
   if (handle == nullptr) return std::nullopt;
   const SIZE_T size = GlobalSize(handle);
   if (size < sizeof(wchar_t)) return std::nullopt;
   const void* data = GlobalLock(handle);
   if (data == nullptr) return std::nullopt;
+  const auto* text = static_cast<const wchar_t*>(data);
+  std::size_t length = 0;
+  // 上限按 UTF-8 字节给出，而每个 UTF-16 单元至少占 1 字节，因此超过单元数必然超限。
+  const ClipboardTextCheck check = CheckClipboardText(text, size, limit, &length);
+  std::optional<std::wstring> value;
   try {
-    const auto value = DecodeClipboardText(static_cast<const wchar_t*>(data), size, limit);
-    GlobalUnlock(handle);
-    return value;
+    if (check == ClipboardTextCheck::kValid) value.emplace(text, text + length);
   } catch (...) {
     GlobalUnlock(handle);
     throw;
   }
+  GlobalUnlock(handle);
+  if (check == ClipboardTextCheck::kInvalid) {
+    Fail(ErrorCode::kInvalid, "剪贴板文本格式无效");
+  }
+  *too_large = check == ClipboardTextCheck::kTooLarge;
+  return value;
 }
 
 /// 判断并裁剪首尾空白。
@@ -219,7 +231,10 @@ ComPtr<IWICBitmapSource> DecodeDib(IWICImagingFactory* factory,
   if (header->biSize >= sizeof(BITMAPV4HEADER) &&
       (header->biBitCount == 16 || header->biBitCount == 32)) {
     const auto* v4 = reinterpret_cast<const BITMAPV4HEADER*>(dib.data());
-    if (v4->bV4AlphaMask != 0) {
+    // BI_RGB 的 V4/V5 头可以把 RGB 掩码留空，只有明确声明掩码时才走自定义转换。
+    if (UsesDibColorMasks(header->biCompression == BI_BITFIELDS, v4->bV4RedMask,
+                          v4->bV4GreenMask, v4->bV4BlueMask,
+                          v4->bV4AlphaMask)) {
       DWORD used = 0;
       for (const DWORD mask : {v4->bV4RedMask, v4->bV4GreenMask,
                                v4->bV4BlueMask, v4->bV4AlphaMask}) {
@@ -464,12 +479,18 @@ struct ClipboardService::Impl {
   }
 
   /// 主线程排入一个短任务并唤醒消息循环。
-  void PostMain(std::function<void()> task) {
+  /// 任务参数为 false 表示服务已停止，任务只需给调用方返回失败结果。
+  void PostMain(std::function<void(bool)> task) {
     {
       std::lock_guard<std::mutex> lock(main_mutex);
-      main_tasks.push_back(std::move(task));
+      if (main_accepting) {
+        main_tasks.push_back(std::move(task));
+        PostMessageW(owner, ClipboardService::kMainTaskMessage, 0, 0);
+        return;
+      }
     }
-    PostMessageW(owner, ClipboardService::kMainTaskMessage, 0, 0);
+    // 停止后不再进入消息循环，直接给出失败结果。
+    task(false);
   }
 
   /// 确保重试计时器存在。
@@ -481,7 +502,7 @@ struct ClipboardService::Impl {
 
   /// 没有等待任务时释放计时器。
   void CancelTimerIfIdle() {
-    if (!pending_read.has_value() && !pending_write.has_value() && timer_active) {
+    if (!pending_read.has_value() && write_queue.empty() && timer_active) {
       KillTimer(owner, kRetryTimer);
       timer_active = false;
     }
@@ -586,7 +607,15 @@ struct ClipboardService::Impl {
         return;
       }
       if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
-        const auto text = TextFromClipboard(text_limit.load());
+        bool too_large = false;
+        const auto text = TextFromClipboard(text_limit.load(), &too_large);
+        if (too_large) {
+          CloseClipboard();
+          pending_read.reset();
+          CancelTimerIfIdle();
+          EmitError("文本超过当前大小限制，未采集");
+          return;
+        }
         if (!text.has_value()) {
           CloseClipboard();
           pending_read.reset();
@@ -757,13 +786,19 @@ struct ClipboardService::Impl {
             }
             const Bytes dib = DibFromPng(factory.Get(), png);
             PostMain([this, png, dib, expected = task.expected,
-                      done = std::move(task.write_done)]() mutable {
+                      done = std::move(task.write_done)](bool run) mutable {
+              if (!run) {
+                if (done) done(false);
+                return;
+              }
               QueuePreparedWrite(PreparedWrite{"image", {}, png, dib, expected,
                                                std::move(done)});
             });
           } catch (const std::exception&) {
             if (task.write_done) {
-              PostMain([done = std::move(task.write_done)]() mutable { done(false); });
+              PostMain([done = std::move(task.write_done)](bool) mutable {
+                done(false);
+              });
             }
           }
           continue;
@@ -784,12 +819,22 @@ struct ClipboardService::Impl {
             if (!file) throw NativeError(ErrorCode::kStorage, "无法读取图片");
             const Bytes png = NormalizeWithFactory(
                 factory.Get(), bytes, false, image_limit.load(), true);
-            PostMain([done = std::move(task.image_done), png]() mutable {
-              if (done) done(Json{{"kind", "image"}, {"png", Base64Encode(png)}});
+            PostMain([done = std::move(task.image_done), png](bool run) mutable {
+              if (!done) return;
+              if (!run) {
+                done(std::nullopt);
+                return;
+              }
+              done(Json{{"kind", "image"}, {"png", Base64Encode(png)}});
             });
           } catch (const std::exception&) {
+            // 图片损坏或超限要明确提示，与用户取消选择区分开。
+            emit({{"type", "error"},
+                  {"message", "所选图片格式、尺寸或大小不符合当前限制"}});
             if (task.image_done) {
-              PostMain([done = std::move(task.image_done)]() mutable { done(std::nullopt); });
+              PostMain([done = std::move(task.image_done)](bool) mutable {
+                done(std::nullopt);
+              });
             }
           }
         }
@@ -802,14 +847,14 @@ struct ClipboardService::Impl {
 
   /// 执行主线程中的剪贴板短任务。
   void DrainMainTasks() {
-    std::deque<std::function<void()>> pending;
+    std::deque<std::function<void(bool)>> pending;
     {
       std::lock_guard<std::mutex> lock(main_mutex);
       pending.swap(main_tasks);
     }
     for (auto& task : pending) {
       try {
-        task();
+        task(true);
       } catch (...) {
         // 主线程任务失败由各自受控回调反馈，不输出敏感信息。
       }
@@ -817,39 +862,48 @@ struct ClipboardService::Impl {
   }
 
   /// 记录一次待提交写入；图片转换完成后也从这里进入。
+  /// 写入按到达顺序串行执行，队列满时拒绝新请求而不是取消正在重试的写入。
   void QueuePreparedWrite(PreparedWrite request) {
-    if (pending_write.has_value()) {
-      auto previous = std::move(*pending_write);
-      pending_write.reset();
-      if (previous.done) previous.done(false);
-    }
-    request.deadline = MonotonicMillis() + kRetryWindowMillis;
-    pending_write = std::move(request);
-    AttemptWrite();
-  }
-
-  /// 尝试打开剪贴板并完成写入；占用时有限重试。
-  void AttemptWrite() {
-    if (!pending_write.has_value()) return;
-    if (!OpenClipboard(owner)) {
-      if (MonotonicMillis() >= pending_write->deadline) {
-        auto request = std::move(*pending_write);
-        pending_write.reset();
-        CancelTimerIfIdle();
-        if (request.done) request.done(false);
-      } else {
-        EnsureTimer();
-      }
+    if (stopping.load() || write_queue.size() >= kMaximumPendingWrites) {
+      if (request.done) request.done(false);
       return;
     }
-    PreparedWrite request = std::move(*pending_write);
-    pending_write.reset();
+    request.deadline = 0;
+    write_queue.push_back(std::move(request));
+    // 已有写入在重试时由计时器继续推进，避免重入打乱顺序。
+    if (write_queue.size() == 1) AttemptWrite();
+  }
+
+  /// 依次处理待写队列；队首占用时有限重试，到期后失败并继续下一项。
+  void AttemptWrite() {
+    while (!write_queue.empty()) {
+      PreparedWrite& head = write_queue.front();
+      // 重试窗口从成为队首时开始计算，排队等待不消耗窗口。
+      if (head.deadline == 0) head.deadline = MonotonicMillis() + kRetryWindowMillis;
+      if (!OpenClipboard(owner)) {
+        if (MonotonicMillis() < head.deadline) {
+          EnsureTimer();
+          return;
+        }
+        PreparedWrite expired = std::move(head);
+        write_queue.pop_front();
+        if (expired.done) expired.done(false);
+        continue;
+      }
+      PreparedWrite request = std::move(head);
+      write_queue.pop_front();
+      CommitWrite(request);
+    }
+    CancelTimerIfIdle();
+  }
+
+  /// 在已打开的剪贴板上提交单个写入并关闭剪贴板，最后回调结果。
+  void CommitWrite(PreparedWrite& request) {
     bool success = false;
     try {
       if (request.expected.has_value() &&
           CurrentExtended() != static_cast<std::uint64_t>(*request.expected)) {
         CloseClipboard();
-        CancelTimerIfIdle();
         if (request.done) request.done(false);
         return;
       }
@@ -927,7 +981,6 @@ struct ClipboardService::Impl {
       // 避免在关闭剪贴板后正好发生的新复制被误当作自身操作跳过。
       if (!request.expected.has_value()) last_local_tick = MonotonicMillis();
     }
-    CancelTimerIfIdle();
     if (request.done) request.done(success);
   }
 
@@ -948,11 +1001,21 @@ struct ClipboardService::Impl {
                                      std::move(done)});
   }
 
-  /// 打开系统图片选择器。
+  /// 判断选图失败是否为用户主动取消。
+  static bool Cancelled(HRESULT result) {
+    return result == HRESULT_FROM_WIN32(ERROR_CANCELLED);
+  }
+
+  /// 打开系统图片选择器；取消只返回空结果，系统错误额外发出受控错误事件。
   void OpenImageDialog(ImageCompletion done) {
+    if (stopping.load()) {
+      if (done) done(std::nullopt);
+      return;
+    }
     ComPtr<IFileOpenDialog> dialog;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARGS(&dialog)))) {
+      EmitError("无法打开图片选择器");
       if (done) done(std::nullopt);
       return;
     }
@@ -962,17 +1025,24 @@ struct ClipboardService::Impl {
                        FOS_PATHMUSTEXIST);
     COMDLG_FILTERSPEC filters[] = {{L"图片", L"*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp"}};
     dialog->SetFileTypes(1, filters);
-    if (FAILED(dialog->Show(owner))) {
+    // 模态对话框期间消息循环可能销毁服务；返回后先检查存活标记，失效即不再访问成员。
+    const std::shared_ptr<std::atomic<bool>> guard = alive;
+    const HRESULT shown = dialog->Show(owner);
+    if (!guard->load()) return;
+    if (FAILED(shown)) {
+      if (!Cancelled(shown)) EmitError("无法打开图片选择器");
       if (done) done(std::nullopt);
       return;
     }
     ComPtr<IShellItem> item;
     if (FAILED(dialog->GetResult(&item))) {
+      EmitError("无法读取所选图片");
       if (done) done(std::nullopt);
       return;
     }
     PWSTR path = nullptr;
     if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || path == nullptr) {
+      EmitError("无法读取所选图片");
       if (done) done(std::nullopt);
       return;
     }
@@ -981,25 +1051,46 @@ struct ClipboardService::Impl {
     SubmitSelect(std::move(selected), std::move(done));
   }
 
-  /// 停止监听、清空等待并关闭图片线程。
+  /// 停止监听、结束全部等待回调并关闭图片线程，调用方不会永久挂起。
   void Shutdown() {
-    if (stopping.exchange(true)) return;
+    {
+      // 与 WorkerLoop 的等待条件共用锁，避免停止通知在检查与等待之间丢失。
+      std::lock_guard<std::mutex> lock(worker_mutex);
+      if (stopping.exchange(true)) return;
+    }
+    alive->store(false);
     if (enabled.exchange(false)) RemoveClipboardFormatListener(owner);
     ++generation;
     pending_read.reset();
-    if (pending_write.has_value()) {
-      auto request = std::move(*pending_write);
-      pending_write.reset();
-      if (request.done) request.done(false);
-    }
     if (timer_active) {
       KillTimer(owner, kRetryTimer);
       timer_active = false;
     }
     worker_condition.notify_all();
     if (worker.joinable()) worker.join();
-    std::lock_guard<std::mutex> lock(main_mutex);
-    main_tasks.clear();
+    // 图片线程已退出，剩余后台任务直接按失败结束。
+    std::deque<ImageTask> unfinished;
+    {
+      std::lock_guard<std::mutex> lock(worker_mutex);
+      unfinished.swap(tasks);
+    }
+    for (auto& task : unfinished) {
+      if (task.write_done) task.write_done(false);
+      if (task.image_done) task.image_done(std::nullopt);
+    }
+    std::deque<std::function<void(bool)>> pending;
+    {
+      std::lock_guard<std::mutex> lock(main_mutex);
+      main_accepting = false;
+      pending.swap(main_tasks);
+    }
+    for (auto& task : pending) task(false);
+    // 回调期间可能再次提交写入，统一按失败结束。
+    std::deque<PreparedWrite> writes;
+    writes.swap(write_queue);
+    for (auto& request : writes) {
+      if (request.done) request.done(false);
+    }
   }
 
   HWND owner;
@@ -1024,8 +1115,11 @@ struct ClipboardService::Impl {
   std::atomic<std::size_t> image_limit{20 * 1024 * 1024};
 
   std::optional<PendingRead> pending_read;
-  std::optional<PreparedWrite> pending_write;
+  /// 主线程串行待写队列，容量受 kMaximumPendingWrites 限制。
+  std::deque<PreparedWrite> write_queue;
   bool timer_active = false;
+  /// 模态选图期间的存活守卫，Shutdown 时置为 false。
+  std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
 
   std::mutex worker_mutex;
   std::condition_variable worker_condition;
@@ -1034,7 +1128,9 @@ struct ClipboardService::Impl {
   std::atomic<bool> stopping{false};
 
   std::mutex main_mutex;
-  std::deque<std::function<void()>> main_tasks;
+  std::deque<std::function<void(bool)>> main_tasks;
+  /// 受 main_mutex 保护；停止后新的主线程任务不再排队。
+  bool main_accepting = true;
 };
 
 ClipboardService::ClipboardService(HWND owner, EventCallback emit)
@@ -1044,14 +1140,18 @@ ClipboardService::~ClipboardService() = default;
 
 void ClipboardService::SetLimits(const Json& capacity) {
   if (!capacity.is_object()) return;
+  // 调用方容量只能收紧，不能突破文本 4 MiB 与图片 24 MiB 的硬上限。
   const auto text = capacity.find("textBytes");
-  if (text != capacity.end() && text->is_number_integer() && text->get<int>() > 0) {
-    impl_->text_limit = static_cast<std::size_t>(text->get<int>());
+  if (text != capacity.end() && text->is_number_integer()) {
+    const auto value =
+        ClampClipboardLimit(text->get<std::int64_t>(), kMaximumTextBytes);
+    if (value.has_value()) impl_->text_limit = *value;
   }
   const auto image = capacity.find("imageBytes");
-  if (image != capacity.end() && image->is_number_integer() &&
-      image->get<int>() > 0) {
-    impl_->image_limit = static_cast<std::size_t>(image->get<int>());
+  if (image != capacity.end() && image->is_number_integer()) {
+    const auto value =
+        ClampClipboardLimit(image->get<std::int64_t>(), kMaximumImageBytes);
+    if (value.has_value()) impl_->image_limit = *value;
   }
 }
 
@@ -1094,7 +1194,8 @@ Json ClipboardService::Clock() {
 void ClipboardService::Write(
     Json content, std::optional<std::int64_t> expected_change_count,
     WriteCompletion done) {
-  if (!content.is_object()) {
+  // 停止后图片线程已退出，任何写入都直接失败，避免回调永不返回。
+  if (!content.is_object() || impl_->stopping.load()) {
     if (done) done(false);
     return;
   }
@@ -1121,7 +1222,7 @@ void ClipboardService::HandleClipboardUpdate() {
 void ClipboardService::HandleTimer(unsigned int id) {
   if (id != kRetryTimer) return;
   if (impl_->pending_read.has_value()) impl_->AttemptRead();
-  if (impl_->pending_write.has_value()) impl_->AttemptWrite();
+  if (!impl_->write_queue.empty()) impl_->AttemptWrite();
   impl_->CancelTimerIfIdle();
 }
 
