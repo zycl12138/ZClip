@@ -1,0 +1,592 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S02",
+  "attempt": 4,
+  "reviewer": "本会话 Codex 独立复审",
+  "reviewed_at": "2026-11-08T19:00:51.127877+08:00",
+  "status": "fail",
+  "source_manifest_sha256": "5a0c692acc5b419bbf191e3e503d44c6bc1b68f40495d14a228de8c90d6b45f2",
+  "candidate_contract_sha256": "b845ada6b172eae9940b7bf8c8b12e5c1a31daf2e0157b13f873700d6143f3ef",
+  "contract_sha256": null,
+  "scope": [
+    "合同/schema/macOS接口差异及归档",
+    "真实三语言原始运行/证书和线上前缀对照",
+    "独立规范长度/完整摘要/时间域/原签名人核验"
+  ],
+  "findings": [
+    {
+      "id": "CR-S02-01",
+      "severity": "P1",
+      "file": "doc/server/schemas.json",
+      "title": "因果证据和预算规则仍冲突",
+      "trigger": "原始记录类型已补，但材料缺签名，闭包上限与S01/同文件note冲突，历史存续分支未落。",
+      "status": "partially_addressed",
+      "classification": "候选合同和隔离验证问题，不是已上线产品漏洞",
+      "requested_fix": "见 review.md 同编号的精确修复和通过条件",
+      "acceptance_ref": "review.md",
+      "evidence": [
+        "review-evidence/checks-summary.json",
+        "review-evidence/normative-audit.json",
+        "review-evidence/contract-diff.json"
+      ]
+    },
+    {
+      "id": "CR-S02-02",
+      "severity": "P1",
+      "file": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/generator.go",
+      "title": "转达原签名人与呈现证书错绑",
+      "trigger": "来源membership=0x10，呈现签名者membership=0x11，按呈现叶公钥验原取消签名失败。",
+      "status": "partially_addressed",
+      "classification": "候选合同和隔离验证问题，不是已上线产品漏洞",
+      "requested_fix": "见 review.md 同编号的精确修复和通过条件",
+      "acceptance_ref": "review.md",
+      "evidence": [
+        "review-evidence/checks-summary.json",
+        "review-evidence/normative-audit.json",
+        "review-evidence/contract-diff.json"
+      ]
+    },
+    {
+      "id": "CR-S02-03",
+      "severity": "P2",
+      "file": "doc/mocos/remote-interface.md",
+      "title": "操作与macOS合同返修未执行",
+      "trigger": "接口文件逐字节未变，schema operations/dto/algorithm未变；不能把必需合同冻结推迟到S03/S10。",
+      "status": "partially_addressed",
+      "classification": "候选合同和隔离验证问题，不是已上线产品漏洞",
+      "requested_fix": "见 review.md 同编号的精确修复和通过条件",
+      "acceptance_ref": "review.md",
+      "evidence": [
+        "review-evidence/checks-summary.json",
+        "review-evidence/normative-audit.json",
+        "review-evidence/contract-diff.json"
+      ]
+    },
+    {
+      "id": "CR-S02-04",
+      "severity": "P1",
+      "file": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/go-verify/main.go",
+      "title": "完整SHA256被截断成16字节且正例违反时间域",
+      "trigger": "独立标准库核验5处摘要长度16而schema32，正例回执/取消有效期604500/604400秒而规范≤300，三端仍all_ok。",
+      "status": "partially_addressed",
+      "classification": "候选合同和隔离验证问题，不是已上线产品漏洞",
+      "requested_fix": "见 review.md 同编号的精确修复和通过条件",
+      "acceptance_ref": "review.md",
+      "evidence": [
+        "review-evidence/checks-summary.json",
+        "review-evidence/normative-audit.json",
+        "review-evidence/contract-diff.json"
+      ]
+    },
+    {
+      "id": "CR-S02-05",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/RESTORE.md",
+      "title": "还原目录及清单绑定不完整",
+      "trigger": "源码和锁已归档，但Dart/Swift命令要求的目录/modulemap缺失，部分文件未完整绑定，作者next_allowed自填S03。",
+      "status": "partially_addressed",
+      "classification": "候选合同和隔离验证问题，不是已上线产品漏洞",
+      "requested_fix": "见 review.md 同编号的精确修复和通过条件",
+      "acceptance_ref": "review.md",
+      "evidence": [
+        "review-evidence/checks-summary.json",
+        "review-evidence/normative-audit.json",
+        "review-evidence/contract-diff.json"
+      ]
+    }
+  ],
+  "closed_subitems": [
+    "创世根重复签名",
+    "来源/目标独立身份和chain对象表示开始对齐",
+    "独立证书签名损坏三端真实拒绝",
+    "线上封装/正文前缀篡改三端真实拒绝",
+    "原始包空容器正例三端通过",
+    "生成器/编排与锁文件归档开始完成",
+    "result公共字段与R12/R13补入"
+  ],
+  "subcheck_assessments": [
+    {
+      "id": "S02.1",
+      "status": "fail",
+      "reason": "合同及完整证明/样例不闭合"
+    },
+    {
+      "id": "S02.2",
+      "status": "fail",
+      "reason": "上一轮接口返回/类型问题原文未改"
+    },
+    {
+      "id": "S02.3",
+      "status": "fail",
+      "reason": "131项仍接受错误摘要长度/时间域及错签名人证明"
+    }
+  ],
+  "tests": {
+    "integrity": {
+      "status": "pass",
+      "source_entries": 451,
+      "counts": {
+        "artifacts": 20,
+        "produced_artifacts": 14,
+        "input_refs": 12,
+        "bound_inputs": 10,
+        "runner_sources": 14
+      },
+      "evidence": "review-evidence/integrity.json"
+    },
+    "original_runners_reproduction": {
+      "status": "pass",
+      "checks": [
+        131,
+        131,
+        131
+      ],
+      "note": "重现作者结果，不等于规范通过"
+    },
+    "normative_audit": {
+      "status": "fail",
+      "digest_byte_length_violations": 5,
+      "receipt_ttl_s": 604500,
+      "cancel_ttl_s": 604400,
+      "presented_original_signer_valid": false,
+      "evidence": "review-evidence/normative-audit.json"
+    },
+    "certificate_signature_and_wire_prefix_controls": {
+      "status": "pass",
+      "exit_codes": [
+        1,
+        1,
+        1
+      ],
+      "evidence": "review-evidence/checks-summary.json"
+    },
+    "full_source_review": {
+      "status": "partial",
+      "reason": "当前仅完成相关函数定向审查，其他源明确未全审"
+    },
+    "system": {
+      "status": "unverified",
+      "reason": "产品路径未实施，本轮不作系统通过声明"
+    }
+  },
+  "coverage": {
+    "total_files": 448,
+    "reviewed_files": 16,
+    "skipped_files": 432,
+    "coverage_rate": 0.03571428571428571,
+    "checklist": "review-evidence/ocr-coverage.json"
+  },
+  "commands": [
+    {
+      "cwd": ".tools/qa/s02-go",
+      "argv": [
+        "go",
+        "run",
+        "/private/tmp/zclip-s02-a04-audit.go",
+        "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/protocol-vectors.json",
+        "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/schemas.json"
+      ],
+      "env": {
+        "GOCACHE": "/private/tmp/zclip-s02-a03-go-cache",
+        "GOTELEMETRY": "off"
+      },
+      "exit_code": 0,
+      "note": "完成独立规范审计，退出0不代表合同通过"
+    },
+    {
+      "commands_ref": "review-evidence/checks-summary.json",
+      "note": "原始/控制组分别列精确argv/cwd/env/起止/退出码；Swift使用记录摘要的已有构建产物"
+    }
+  ],
+  "report": "review.md",
+  "next_allowed": [],
+  "required_resubmission": {
+    "attempt": "S02 attempt-05",
+    "first_stage": "contract-preflight",
+    "scope": [
+      "S02.1",
+      "S02.2"
+    ],
+    "deliverable": "contract-preflight.json",
+    "stop_message": "CONTRACT_READY S02 attempt-05",
+    "S02.3": "合同预审通过后才执行，绑定同一合同摘要",
+    "S03_S04": "仍禁止"
+  },
+  "depends_on": [
+    {
+      "checkpoint": "S01",
+      "review": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review.json",
+      "status": "pass"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "S02.1.json",
+      "sha256": "e64063f7c463c2cd40090d5f7867f149bc9419bd3a0f1c2720b2c37105c20146"
+    },
+    {
+      "path": "S02.2.json",
+      "sha256": "f3278efd9774516a820f72ec8fcce035ba27a5321192cccdbf0e1b0b1cebc7de"
+    },
+    {
+      "path": "S02.3.json",
+      "sha256": "3d51a30b6b8a853e39bc66785e7e19c81e72b41e50d366f9f6988c99fc050a52"
+    },
+    {
+      "path": "contract-manifest.json",
+      "sha256": "b845ada6b172eae9940b7bf8c8b12e5c1a31daf2e0157b13f873700d6143f3ef"
+    },
+    {
+      "path": "data-dictionary.md",
+      "sha256": "78f0d084454a28c4a6b90b12b7eeca3596d43d12a4714953686eaff9de1e2ab3"
+    },
+    {
+      "path": "interface-map.csv",
+      "sha256": "de188c437a1cb6482eb3739d2db221bbc52bab8411fd7de0978ae88d8901be73"
+    },
+    {
+      "path": "logs/dart-verify.log",
+      "sha256": "1537b505e31d1b58699bc3999e30a2cde86a691ccf6bccd94b20e8d9502de0f0"
+    },
+    {
+      "path": "logs/dart-verify.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "logs/failures.md",
+      "sha256": "4e58c84c4430164cee1168cc352f8d2cd2c64a54b23c9f46fb734a700c9568bf"
+    },
+    {
+      "path": "logs/generate.log",
+      "sha256": "93c3592513b9c581f6aa8260bb2a5e2be0aa988588d53c5d3518a3b3d6bdc409"
+    },
+    {
+      "path": "logs/generate.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "logs/generate.stdout.json",
+      "sha256": "d5ad666f9b466ea3ce6d4d99c011e68110a8c687cd438a2c4dee8fabeffffe89"
+    },
+    {
+      "path": "logs/go-verify.log",
+      "sha256": "f2856b7fa5da3420161ede7049fa3bd5ac5fc367fae4b58c1ac4d8021d3d174a"
+    },
+    {
+      "path": "logs/go-verify.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "logs/summary.json",
+      "sha256": "71bff3cc2324cb471b6426fdf5a4be4e71fca60fe91057715ec188f1771c340a"
+    },
+    {
+      "path": "logs/swift-build.log",
+      "sha256": "84bfb768a8aaa50a10a959d625a973e52a9db9e8c33dd734e2861c40dbc7680a"
+    },
+    {
+      "path": "logs/swift-build.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "logs/swift-build.stdout",
+      "sha256": "4c1fd15b17ade3b0986f0321c43fc305321e234599f996322186e1bef1984bde"
+    },
+    {
+      "path": "logs/swift-cbor-build.log",
+      "sha256": "5d6a23ce4c21da52afea01d4d18fbe7ff2e2e1802bd898a189647e77463a1ca9"
+    },
+    {
+      "path": "logs/swift-cbor-build.stderr",
+      "sha256": "eac1a86e1d42e875ad8903c058d764667323f61236147396b0dd0ba89bb5a506"
+    },
+    {
+      "path": "logs/swift-cbor-build.stdout",
+      "sha256": "2dd0050883ebed26556ad32d946737f26d5b531da74fe26a8c56c710cfba3a8b"
+    },
+    {
+      "path": "logs/swift-cbor.log",
+      "sha256": "f30bbab72dccac815f1eb2e1a3ee4f9117dcbd456664e9486b9370370853f1c3"
+    },
+    {
+      "path": "logs/swift-cbor.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "logs/swift-verify.log",
+      "sha256": "3d31915a5f8ebd51d47d5584e29028869697a7c8641a6d5a75a66dc47abf5677"
+    },
+    {
+      "path": "logs/swift-verify.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/staged.patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/status.txt",
+      "sha256": "0bdc38f5583d9b03f8ce84a732bb30aa2ea7bb17e5e5b58544ef6003495278ce"
+    },
+    {
+      "path": "patches/worktree.patch",
+      "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+    },
+    {
+      "path": "permission-matrix.csv",
+      "sha256": "0e96d386e1a0c5648872ad3d5f03490c711ab7f4b551ce495d486f5d77806a9f"
+    },
+    {
+      "path": "protocol.md",
+      "sha256": "312da8c2739270e4b8610d5263eea71227cc783aafc2d654addc56ad09522052"
+    },
+    {
+      "path": "remote-interface.md",
+      "sha256": "e828ed3260c14a81425c2e3727fd3ed5be4bfeaf646f07901b65789de6b3aa65"
+    },
+    {
+      "path": "result.json",
+      "sha256": "d83b3ce89e8c8951a7fadde5f6380b0dac07080d1c546107c241a45b0545bf9e"
+    },
+    {
+      "path": "review-evidence/certificate-signature-mutant.json",
+      "sha256": "06999a4f3687ea6b38f1c5f150a505679b315bffd752fc3530f391ccad8128bb"
+    },
+    {
+      "path": "review-evidence/checks-summary.json",
+      "sha256": "80609d5911cd89d359ab6e3b4a20d016f4ab61679f3fef6bca80a760031cd28a"
+    },
+    {
+      "path": "review-evidence/contract-diff.json",
+      "sha256": "40b59ef5a87b36485c66466f8ae2605a413de7dc57a10e0c08281bd71df9aef3"
+    },
+    {
+      "path": "review-evidence/dart-certificate-signature-mutant.stderr.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "review-evidence/dart-certificate-signature-mutant.stdout.json",
+      "sha256": "ba1b9103b95e71623889791b056fdb836874892f672298c5f26a98b0f4ac990f"
+    },
+    {
+      "path": "review-evidence/dart-controls-commands.json",
+      "sha256": "4da800791cbc92c11b5c7f85a72f3f74259207fe9ab080e3db2ec85e3f26587f"
+    },
+    {
+      "path": "review-evidence/dart-original-command.json",
+      "sha256": "aea756127f34e65ebb34eabe65d38bbfb824b98b5acdd232a778ec3f15fd9978"
+    },
+    {
+      "path": "review-evidence/dart-original.stderr.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "review-evidence/dart-original.stdout.json",
+      "sha256": "687171282f3022f54def9d6866f77521f6793fd51f188e0c46dae14213b65d89"
+    },
+    {
+      "path": "review-evidence/dart-wire-prefix-mutant.stderr.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "review-evidence/dart-wire-prefix-mutant.stdout.json",
+      "sha256": "233dfe91cda4b21719631f62221e7f68388eb771ca8154e2740442c12a73cbe7"
+    },
+    {
+      "path": "review-evidence/go-certificate-signature-mutant.stderr.txt",
+      "sha256": "bf05a2ed1e6ff1ca52a9863bab4a8833d5068953dd57362001f6462ff43f7cfc"
+    },
+    {
+      "path": "review-evidence/go-certificate-signature-mutant.stdout.json",
+      "sha256": "16e356737d3c9e5af025a3abd4ea228b47fbe6a9a1d66c3b5fb54eb4b41af0ff"
+    },
+    {
+      "path": "review-evidence/go-controls-commands.json",
+      "sha256": "1b0538385513a3b2f81dfaf5cc7f949142466de94dc8ce44abb25bfc1b885046"
+    },
+    {
+      "path": "review-evidence/go-original-command.json",
+      "sha256": "66d8fb82374971990078ebea6cd39dfc5690d510d6d97fe8cecfaa6a8c50fcef"
+    },
+    {
+      "path": "review-evidence/go-original.stderr.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "review-evidence/go-original.stdout.json",
+      "sha256": "76170a3e1c6ec3259e1221bd247bac4d3757a4be499cbd9aff93b67c4a8c3a90"
+    },
+    {
+      "path": "review-evidence/go-wire-prefix-mutant.stderr.txt",
+      "sha256": "bf05a2ed1e6ff1ca52a9863bab4a8833d5068953dd57362001f6462ff43f7cfc"
+    },
+    {
+      "path": "review-evidence/go-wire-prefix-mutant.stdout.json",
+      "sha256": "59d867408a788fb6329b63cefb1779e2461be0bb3bca4b69a1da18e8f1a7dd67"
+    },
+    {
+      "path": "review-evidence/integrity.json",
+      "sha256": "5a7eaab59c249bef62b31950377695497c32fa7e29af3fc58988691a1f7fce71"
+    },
+    {
+      "path": "review-evidence/normative-audit.go.txt",
+      "sha256": "9943cd5199986cb6a533b89459530026e15c534b2b84594982ca3a689d768a22"
+    },
+    {
+      "path": "review-evidence/normative-audit.json",
+      "sha256": "9e7fced47568b9addcce2fd8b0483255f0489eb4f4018c5a31eba04a8a3bf78d"
+    },
+    {
+      "path": "review-evidence/ocr-coverage.json",
+      "sha256": "8697fb063ea48c53eb5822523ee05851272f53f2f894b7b0dc1e6c665c84e729"
+    },
+    {
+      "path": "review-evidence/ocr-preview.json",
+      "sha256": "979c310c1675aad5a45c966113dbb25284b665eb79badb7221b2867722cdc550"
+    },
+    {
+      "path": "review-evidence/swift-certificate-signature-mutant.stderr.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "review-evidence/swift-certificate-signature-mutant.stdout.json",
+      "sha256": "da53138330a8e6ba1324bae6ed504545e9b45664445a9af3e8623af890450e2c"
+    },
+    {
+      "path": "review-evidence/swift-controls-commands.json",
+      "sha256": "c880ebc6759e04c891b486f186f2f0a0838c9672cee4b475bdd354bab5e847c6"
+    },
+    {
+      "path": "review-evidence/swift-original-command.json",
+      "sha256": "de6dac66c1b0130f0a568360b06d6dd2860b2dd26f8e6c06b718581dc59292b6"
+    },
+    {
+      "path": "review-evidence/swift-original.stderr.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "review-evidence/swift-original.stdout.json",
+      "sha256": "1b358f2293ae2c2cd4a6dcfe43da5156fdba7e63c88c56b00c156ed7c69a9b26"
+    },
+    {
+      "path": "review-evidence/swift-wire-prefix-mutant.stderr.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "review-evidence/swift-wire-prefix-mutant.stdout.json",
+      "sha256": "ac952b63bb2488bc29d70dfbc76712bf3de2ade975d769bd8c41b4279ee40454"
+    },
+    {
+      "path": "review-evidence/wire-prefix-mutant.json",
+      "sha256": "bf9873bedc3c6aadb1708022fb78fbb3a957c726d13422e0e708b3cc1c849cf1"
+    },
+    {
+      "path": "review.md",
+      "sha256": "94564e814bea38fba1491f1a03f25fa752340855dae0229c967dc7b017d1f993"
+    },
+    {
+      "path": "schemas.json",
+      "sha256": "b1b2439c4b096d349971b03b18c965edb8b64ad6e4c383363ecf245cbbcdab8c"
+    },
+    {
+      "path": "self-check.json",
+      "sha256": "926980be51853bb20d8401f6ea72fa657facd918477fb960c31fc60072fe4722"
+    },
+    {
+      "path": "source-manifest.json",
+      "sha256": "5a0c692acc5b419bbf191e3e503d44c6bc1b68f40495d14a228de8c90d6b45f2"
+    },
+    {
+      "path": "vectors/protocol-vectors.json",
+      "sha256": "d5ad666f9b466ea3ce6d4d99c011e68110a8c687cd438a2c4dee8fabeffffe89"
+    },
+    {
+      "path": "vectors/runner/RESTORE.md",
+      "sha256": "10b5531df2491ddd0c037402cc9a3866e0ca92d51d5d7f4314b6cd3caf55f0a4"
+    },
+    {
+      "path": "vectors/runner/dart-verify/pubspec.lock",
+      "sha256": "6e3f86a97ddd43fc510688e3bb2c3bc26bc3767c060c4ca4ac238b97b421b72b"
+    },
+    {
+      "path": "vectors/runner/dart-verify/pubspec.yaml",
+      "sha256": "aa981e9272930eeebb842a479afa8e6e190b54dbbdf2732cedbfa3a0f6746c1a"
+    },
+    {
+      "path": "vectors/runner/dart-verify/verify.dart",
+      "sha256": "bbcf30e047af4274e265981c48035e849cf1ba427f46299db33d004ca07d8e21"
+    },
+    {
+      "path": "vectors/runner/generator.go",
+      "sha256": "46f2c182122a1be09d8267d06356a6249dc3ef5d8d80e0d33108722b97e9384e"
+    },
+    {
+      "path": "vectors/runner/go-verify/go.mod",
+      "sha256": "e7c8b5b8f3b1d731c24c2f7fe87587572d20e3ae028d87167e76b79c975ffdbf"
+    },
+    {
+      "path": "vectors/runner/go-verify/go.sum",
+      "sha256": "66a47da6ee3b5c963f72ebc0d8f9229448a0682c7cde24b617119bdec0018926"
+    },
+    {
+      "path": "vectors/runner/go-verify/main.go",
+      "sha256": "05168749259ba401c15bcfd312cef27d8c8aade57f77a1d7ed131d1057ab591c"
+    },
+    {
+      "path": "vectors/runner/go.mod",
+      "sha256": "e7c8b5b8f3b1d731c24c2f7fe87587572d20e3ae028d87167e76b79c975ffdbf"
+    },
+    {
+      "path": "vectors/runner/go.sum",
+      "sha256": "66a47da6ee3b5c963f72ebc0d8f9229448a0682c7cde24b617119bdec0018926"
+    },
+    {
+      "path": "vectors/runner/run-orchestrate.sh",
+      "sha256": "cd7fa04f21a373ac24481b4b0484e25cb8fb5118853ed98a8de2c8380aef984d"
+    },
+    {
+      "path": "vectors/runner/swift/Package.resolved",
+      "sha256": "b18b3f3928ddc955ef33c5e8fcfa719ea962d4918f4ad0f0decf9fea533db241"
+    },
+    {
+      "path": "vectors/runner/swift/Package.swift",
+      "sha256": "b97b9904bd9ace58c91a47812c38c79ae4db0f97de4a226d9786f50c955c66e7"
+    },
+    {
+      "path": "vectors/runner/swift/main.swift",
+      "sha256": "fbb498dd406c2cd82fef943666aadad5d2b3fff11ce0a83d67c48f5064a1fb6d"
+    },
+    {
+      "path": "vectors/runner/swift-cbor/Package.resolved",
+      "sha256": "b18b3f3928ddc955ef33c5e8fcfa719ea962d4918f4ad0f0decf9fea533db241"
+    },
+    {
+      "path": "vectors/runner/swift-cbor/Package.swift",
+      "sha256": "262d7bf971a1b1b9e00151b6de5cf60e3dba04bfa2d6094e41c071443c6e98d0"
+    },
+    {
+      "path": "vectors/runner/swift-cbor/main.swift",
+      "sha256": "1516fc53f8edb72bb665125e9187551df20ca8b29eee2f3ad7a6ec322bf00b5b"
+    },
+    {
+      "path": "vectors/runner/versions.json",
+      "sha256": "d4010520521dba29553196d49eee07ae36ee8914490d4657f1fbaf0bb40966f9"
+    },
+    {
+      "path": "vectors/verification-dart.json",
+      "sha256": "687171282f3022f54def9d6866f77521f6793fd51f188e0c46dae14213b65d89"
+    },
+    {
+      "path": "vectors/verification-go.json",
+      "sha256": "4e5ae8426ac2c0e53e7fed50f2e684294165781d15c8cd1b49ce700e566343e7"
+    },
+    {
+      "path": "vectors/verification-swift-cbor.json",
+      "sha256": "071d2be7d22b8762eaea85e6ccfcf80976275efd72095c865379ab2dee07ffa3"
+    },
+    {
+      "path": "vectors/verification-swift.json",
+      "sha256": "c927e5b7a95a6194ad0c65800300e36a9320bb0b79b59c6994fa2167aa721331"
+    }
+  ]
+}

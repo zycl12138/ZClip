@@ -1,0 +1,194 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S02",
+  "attempt": 5,
+  "kind": "contract-preflight-review",
+  "reviewer": "本会话 Codex 独立合同预审",
+  "reviewed_at": "2026-11-08T19:25:22.294721+08:00",
+  "status": "fail",
+  "scope": [
+    "S02.1",
+    "S02.2"
+  ],
+  "S02.3": "unverified",
+  "submitted_preflight_sha256": "441a94f28e2cd01c2bc8f8f3e83c22f5bdc32f1c436af0c605943b104a387d4b",
+  "reviewed_snapshots": [
+    {
+      "path": "review-evidence/snapshots/data-dictionary.md",
+      "sha256": "6822ee1d5f3cbe3033089c3f1326e278ba25825e960d086f40d171c2584a9416"
+    },
+    {
+      "path": "review-evidence/snapshots/protocol.md",
+      "sha256": "d5a45caa09550532a5327a4a694ed905e181e31a347d23b8f176e0a01740e771"
+    },
+    {
+      "path": "review-evidence/snapshots/remote-interface.md",
+      "sha256": "46616de33f2e8e0e791891109e0068d654c982ee78655b5ec3b9e03a2d2ec717"
+    },
+    {
+      "path": "review-evidence/snapshots/schemas.json",
+      "sha256": "50841e8f05ddb8f76b7db3c036628739e4b2a101728d924861829c1e451909aa"
+    }
+  ],
+  "reference_checks": [
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/review.md",
+      "sha256": "94564e814bea38fba1491f1a03f25fa752340855dae0229c967dc7b017d1f993",
+      "matches": true
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/review.json",
+      "sha256": "38381e20b157b0191ab9ceddabf0750f538be68b5be001204d7b838554b160db",
+      "matches": true
+    },
+    {
+      "path": "doc/server/schemas.json",
+      "sha256": "50841e8f05ddb8f76b7db3c036628739e4b2a101728d924861829c1e451909aa",
+      "matches": true
+    },
+    {
+      "path": "doc/server/protocol.md",
+      "sha256": "d5a45caa09550532a5327a4a694ed905e181e31a347d23b8f176e0a01740e771",
+      "matches": true
+    },
+    {
+      "path": "doc/server/data-dictionary.md",
+      "sha256": "6822ee1d5f3cbe3033089c3f1326e278ba25825e960d086f40d171c2584a9416",
+      "matches": true
+    },
+    {
+      "path": "doc/mocos/remote-interface.md",
+      "sha256": "46616de33f2e8e0e791891109e0068d654c982ee78655b5ec3b9e03a2d2ec717",
+      "matches": true
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-05/examples-structure.md",
+      "sha256": "732532bf463c78800a43379c4eabd331e32da033c98d1cfbb21d5014db136c77",
+      "matches": true
+    }
+  ],
+  "findings": [
+    {
+      "id": "CP-S02-01",
+      "severity": "P1",
+      "maps_to": "CR-S02-03",
+      "file": "doc/server/protocol.md",
+      "title": "首次join依赖尚未形成的最终确认且缺完整签名对象",
+      "acceptance": "从零引导顺序可构造，完整转录可重建，认证会话与引导会话分开，确认前无内容权限"
+    },
+    {
+      "id": "CP-S02-02",
+      "severity": "P1",
+      "maps_to": "CR-S02-02",
+      "file": "doc/server/protocol.md",
+      "title": "原取消签名人必须按reason选择source或target",
+      "acceptance": "来源取消与目标拒收及各自转达都正确匹配原叶成员"
+    },
+    {
+      "id": "CP-S02-03",
+      "severity": "P1",
+      "maps_to": "CR-S02-01",
+      "file": "doc/server/schemas.json",
+      "title": "新增因果深度8会拒绝S01正常关系，材料路径仍缺exit/分页",
+      "acceptance": "10层合法关系不误拒，超单包材料有界继续，Exit可表示"
+    },
+    {
+      "id": "CP-S02-04",
+      "severity": "P2",
+      "maps_to": "CR-S02-03",
+      "file": "doc/server/schemas.json",
+      "title": "token与cursor缺唯一线格式及可信密钥/会话绑定",
+      "acceptance": "认证载荷、算法、头编码、实例/会话/范围/期限/状态预算可直接实现"
+    },
+    {
+      "id": "CP-S02-05",
+      "severity": "P2",
+      "maps_to": "CR-S02-03",
+      "file": "doc/server/protocol.md",
+      "title": "流式上传描述不能替代S10在线转递合同",
+      "acceptance": "在线与暂存轨迹、字节入口/帧/目标入口/确认和背压事实明确"
+    },
+    {
+      "id": "CP-S02-06",
+      "severity": "P2",
+      "maps_to": "CR-S02-03/05",
+      "file": "doc/server/qa/impl-2026-11-07/S02/attempt-05/examples-structure.md",
+      "title": "信令冲突/双方证明/实际结构样本和文档一致性不足",
+      "acceptance": "固定身份键与摘要值冲突规则，双方材料来源，22操作完整结构样本，真实摘要与快照"
+    }
+  ],
+  "acknowledged_improvements": [
+    "原始证明必须带签名",
+    "历史存续OR分支",
+    "signal输入seq",
+    "upload与signal返回类型修正",
+    "BootstrapResult secret/peer可空",
+    "保持完整SHA256与300秒，不跑新密码向量"
+  ],
+  "tests": {
+    "reference_hashes": {
+      "status": "pass",
+      "checked": 7,
+      "mismatches": []
+    },
+    "contract_constructibility": {
+      "status": "fail",
+      "reason": "消息因果顺序与缺失认证材料无法从当前合同唯一生成"
+    },
+    "crypto_runtime": {
+      "status": "not_run",
+      "reason": "本轮仅合同预审，等待合同通过才执行S02.3"
+    },
+    "product_implementation": {
+      "status": "not_run",
+      "reason": "按授权由Claude后续实施，Codex本轮只审核"
+    }
+  },
+  "report": "contract-review.md",
+  "next_allowed": [],
+  "required_resubmission": {
+    "checkpoint": "S02",
+    "attempt": 6,
+    "scope": [
+      "S02.1",
+      "S02.2"
+    ],
+    "message": "CONTRACT_READY S02 attempt-06",
+    "no_implementation_or_vectors": true
+  },
+  "notes": [
+    "预审失败不解锁S02.3/S03/S04",
+    "本轮为静态合同与可构造性审计，不伪称密码或系统通过",
+    "规范已在review-evidence/snapshots保存，后续canonical变化不影响本次审查原文"
+  ],
+  "artifacts": [
+    {
+      "path": "contract-preflight.json",
+      "sha256": "441a94f28e2cd01c2bc8f8f3e83c22f5bdc32f1c436af0c605943b104a387d4b"
+    },
+    {
+      "path": "contract-review.md",
+      "sha256": "c8be63d7c375c1a0dc9f8c014398e05cf1b25ece25de47d8ba590bc3a6aa5cd3"
+    },
+    {
+      "path": "examples-structure.md",
+      "sha256": "732532bf463c78800a43379c4eabd331e32da033c98d1cfbb21d5014db136c77"
+    },
+    {
+      "path": "review-evidence/snapshots/data-dictionary.md",
+      "sha256": "6822ee1d5f3cbe3033089c3f1326e278ba25825e960d086f40d171c2584a9416"
+    },
+    {
+      "path": "review-evidence/snapshots/protocol.md",
+      "sha256": "d5a45caa09550532a5327a4a694ed905e181e31a347d23b8f176e0a01740e771"
+    },
+    {
+      "path": "review-evidence/snapshots/remote-interface.md",
+      "sha256": "46616de33f2e8e0e791891109e0068d654c982ee78655b5ec3b9e03a2d2ec717"
+    },
+    {
+      "path": "review-evidence/snapshots/schemas.json",
+      "sha256": "50841e8f05ddb8f76b7db3c036628739e4b2a101728d924861829c1e451909aa"
+    }
+  ]
+}

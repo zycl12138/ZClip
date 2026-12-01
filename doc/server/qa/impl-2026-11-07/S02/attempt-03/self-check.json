@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S02",
+  "attempt": 3,
+  "checks": [
+    {
+      "id": "docs",
+      "expected": "最终文档在 doc/server 与 doc/mocos 且摘要匹配",
+      "actual": {
+        "doc/server/protocol.md": "3c6448b60ccde174aaeb6cc1b5714e6dd39d95878bb06e13b16fdea4b8628f1d",
+        "doc/server/data-dictionary.md": "59b4a186821413ba2a976c1735e0829562d0d2dae73d85ef2df9ef49b2ceec7d",
+        "doc/mocos/remote-interface.md": "e828ed3260c14a81425c2e3727fd3ed5be4bfeaf646f07901b65789de6b3aa65",
+        "doc/server/schemas.json": "304634fd6861f443f308e61ca354010759aa9ba7e8a026f366cd7f4aa45110f8",
+        "exist:attempt-03/permission-matrix.csv": true,
+        "exist:attempt-03/interface-map.csv": true,
+        "exist:attempt-03/vectors/runner": true,
+        "exist:attempt-03/vectors/verification-go.json": true,
+        "exist:attempt-03/vectors/verification-dart.json": true,
+        "exist:attempt-03/vectors/verification-swift.json": true,
+        "exist:attempt-03/vectors/verification-swift-cbor.json": true,
+        "exist:attempt-03/vectors/versions.json": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "unique-transfer-rule",
+      "expected": "ForwardedCancel 外层无签名，仅 RelayStatement 单签 relaySignature，originalCancel 保留原签名；SIGN-BYTES 只剔除对象命名签名槽位",
+      "actual": {
+        "schema-forwardedCancel": true,
+        "signature:forwardedCancel:relayer": true,
+        "signature:forwardedCancel:original": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "acyclic",
+      "expected": "add 摘要不含 approval；approval 单向指向 addDigest",
+      "actual": {
+        "acyclic:add-has-no-approval-field": true,
+        "acyclic:approval-points-to-add": true,
+        "acyclic:references-dag": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "langs",
+      "expected": "Go/Dart/Swift/SwiftCBOR 全通过且无未验证汇总",
+      "actual": {
+        "go": true,
+        "dart": true,
+        "swift": true,
+        "swift-cbor": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "negative-real-execution",
+      "expected": "每个拒绝/篡改场景真实执行且 expected/observed 一致",
+      "actual": {
+        "go negatives+scenarios": 27,
+        "dart negatives+scenarios": 27,
+        "swift negatives+scenarios": 27,
+        "negative failures": [
+          [],
+          [],
+          [],
+          []
+        ],
+        "unknown-field-name-independent": "notAProtocolField 拒绝（schema 校验按键类型而非字面键名）"
+      },
+      "status": "pass"
+    },
+    {
+      "id": "complete-fixtures",
+      "expected": "收到/取消/转达与设备、成员、证书、描述、密文摘要相互一致",
+      "actual": {
+        "bundle:chain-nonempty": true,
+        "bundle:leaf-device-id": true,
+        "bundle:key-binding-digest": true,
+        "bundle:group-id-derivation": true,
+        "bundle:root-core-recon": true,
+        "acyclic:approval-points-to-add": true,
+        "x25519:shared+hkdf+aad+aead": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "security-negatives",
+      "expected": "错绑定/缺根/缺依赖/合并等安全负例真实拒绝",
+      "actual": {
+        "device-tamper scenario": "device binding",
+        "c1-c2-no-inherit": true,
+        "cancel-scope-expansion": true,
+        "expiry": true,
+        "idempotency": true,
+        "replay-conflict": true,
+        "tampered-embedded-signature": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "schema-unique-source",
+      "expected": "schema_version 2，objects 23，ops 22，signing objects 18，三语言验证器从 schema 派生",
+      "actual": {
+        "schema_version": 2,
+        "generator_consumes_schema": true,
+        "generator_emits_11_protocol_objects": true
+      },
+      "status": "pass"
+    }
+  ],
+  "note": "关键词包含判断仅作目录完整性提示；langs/negatives/security 通过依据各验证器逐例 results 的 all_ok=true 与零失败，由非零退出码器保证。swift-cbor 探针 checks 空因其精简输出仅含 all_ok=true 与空 failures。"
+}

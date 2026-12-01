@@ -1,0 +1,52 @@
+{
+  "checked_at": "2026-11-08T04:39:54.633402+00:00",
+  "errors": [],
+  "source_count": 447,
+  "changed_since_S01_attempt04": [],
+  "artifact_references_checked": 30,
+  "input_references_checked": 20,
+  "source_manifest_sha256": "5fba87c735982727af819a7c86e20b6d93f1743c2742afa44e824dda4eaf2593",
+  "tracked_patch_sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474",
+  "tracked_patch_bytes": 53591,
+  "probe_reuse": [
+    {
+      "path": "build.log",
+      "same_as_attempt04": true
+    },
+    {
+      "path": "configure.log",
+      "same_as_attempt04": true
+    },
+    {
+      "path": "macos-probe.json",
+      "same_as_attempt04": true
+    },
+    {
+      "path": "probe.log",
+      "same_as_attempt04": true
+    }
+  ],
+  "model_unchanged": true,
+  "author_artifact_count": 19,
+  "declared_artifacts": [
+    "authorization-matrix.csv",
+    "decision-register.json",
+    "design.md",
+    "evaluation-cases.json",
+    "evaluation-model-output.json",
+    "evaluation-model.py",
+    "limits.json",
+    "logs/manifest-run.log",
+    "patches/staged.patch",
+    "patches/status.txt",
+    "patches/worktree.patch",
+    "probe/build.log",
+    "probe/configure.log",
+    "probe/macos-probe.json",
+    "probe/probe.log",
+    "rollback-table.json",
+    "self-check.json",
+    "source-manifest.json",
+    "terminal-key-lifecycle.json"
+  ]
+}

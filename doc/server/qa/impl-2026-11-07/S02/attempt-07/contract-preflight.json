@@ -1,0 +1,58 @@
+{
+  "checkpoint": "S02",
+  "attempt": "attempt-07",
+  "kind": "contract-preflight",
+  "status": "submitted",
+  "date": "2026-11-08",
+  "scope": ["S02.1", "S02.2"],
+  "s02_3_status": "unverified",
+  "next_allowed": [],
+  "references": {
+    "reviewed_preflight": "attempt-06",
+    "codex_contract_review_sha": "5986f2b88fba05d18af50e1bd5d678a337cc3336133dac8e583fae4f28fb612a",
+    "fixed_findings_from_attempt_06": ["CP-S02-01", "CP-S02-03", "CP-S02-04", "CP-S02-05", "CP-S02-06"],
+    "confirmed_fixed_findings": ["CP-S02-02"]
+  },
+  "spec_snapshots": {
+    "doc/server/schemas.json": "2597b4b040ced38e1270159ba9fc0c19d6668929a9117b3b6d9968fb0cbff421",
+    "doc/server/protocol.md": "6aac8ca1681e40d711a67690d9960e172baa839aca69fc6463a37b46fc1bb7f0",
+    "doc/server/data-dictionary.md": "6b732a3b48d598daa9231de5d44519f323a7a76dbb5c87581f962314e30ebe34",
+    "doc/mocos/remote-interface.md": "dfbcad7958ae79f8f0cc78bf88befb90e9c5f4cd25b7e8b9e2ad9c27ec4385fe"
+  },
+  "generated_artifacts": {
+    "examples-contract.json": "9ce9bdb66cddf1564f9ae184db62a226b5cc88d99347623533f7179ce6f4ea41",
+    "static-check.json": "5fe304b6daa433481acdd78109d948bf3c8d9fb81a48e7ca29ffa9060b8a99be"
+  },
+  "static_check_result": {
+    "status": "PASS",
+    "objects_fields_checked": 214,
+    "operations_count": 22,
+    "mismatches": 0,
+    "missing_required": [],
+    "negative_all_detected": true
+  },
+  "examples_coverage": {
+    "objects": 28,
+    "operations": 22,
+    "cancellations": 6,
+    "trajectories": ["online_B", "mixed_BC"]
+  },
+  "key_contract_decisions_attempt07": [
+    "PairConfirm/relay/complete/cancel wire 使用 bootstrapSessionId；instance 认证 sessionId 仅在外层，不在 relay 线路上",
+    "QR payload 与 BootstrapCreateResponse 携带 inviterMembershipId；JoinProof 绑定已知入会数据，不含 addDigest（避免因果环）",
+    "depTranscript 是传输分页上限（≤16 一束），非因果深度约束；>16 走 DepsReq/DepsPage（depsSeq 单调 + 待决预算 + 超时释放）；不新增因果深度（MaxDepth 已被 G→A1..A9 否决）",
+    "UploadToken：HMAC-SHA256 32B serverSignature；客户端不校验公钥 MAC，仅不透明携带回传；version + instanceEpoch；HKDF-SHA256 从 instance 上传根密钥派生，salt=canonical({instanceEpoch}), info=ASCII('zclip/upload-token/v1')||tokenId",
+    "BackfillCursor：32B HMAC-SHA256 MAC + version/groupId/targetMembershipId/filterDigest/serverSeq/pageIndex/instanceEpoch/exp",
+    "TargetTrack 按目标展开 per-target online/staged 状态；EventAdmitResponse.status=staging_generated",
+    "在线轨道（S10）control.body/control.ack 具体绑定字段；control 帧定界、ack 幂等、待决总预算与超时释放",
+    "签名 bstr64 / MAC bstr32 / 摘要 bstr32 均为固定长度 hex 占位（hex:len 投影），显式非密码证据；密码核验留 S02.3"
+  ],
+  "unverified_or_deferred": [
+    "三语言生成器/校验器（schemas.json → 各语言契约）未运行、未改动",
+    "HMAC-SHA256 / HKDF 实际产出的真实 MAC 值未生成与验证（示例为固定长占位）",
+    "真实密码学核验（公钥验签、MAC 校验、密钥派生对账）属 S02.3，未在本轮覆盖",
+    "S02.3（协议密码学实现与验证）明确 unverified",
+    "业务实现（S03/S04）未启动，next_allowed=[]"
+  ],
+  "lead_time_notes": "本轮仅做 schema 统一、四份规范对齐与机器可解析示例反查；未触碰三语言生成器/校验器，未创建业务表，未实现产品功能，未运行密码实现。"
+}

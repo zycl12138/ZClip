@@ -1,0 +1,296 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S00.2",
+  "attempt": 3,
+  "method": "按缺口逐行 ID 精确匹配该行自身的 test_ids、必填字段与验证层级，不做全文关键词扫描",
+  "items": [
+    {
+      "gap": "文件/SQLite 崩溃一致性与容量异常",
+      "rows": [
+        "R14-07",
+        "R14-08",
+        "R14-09",
+        "R14-10"
+      ],
+      "checks": [
+        {
+          "row": "R14-07",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "integration",
+          "level_ok": true,
+          "checkpoint": "S05",
+          "tests": [
+            "crash-matrix:after-blob-before-db",
+            "admission-crash-matrix:after-blob-before-db"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "重启后不出现可见投递；孤儿文件有界回收；预留可恢复或释放"
+        },
+        {
+          "row": "R14-08",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "integration",
+          "level_ok": true,
+          "checkpoint": "S11",
+          "tests": [
+            "crash-matrix:after-db-before-ack",
+            "admission-crash-matrix:after-db-before-ack"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "已确认持久任务可恢复；响应丢失不产生第二次接纳"
+        },
+        {
+          "row": "R14-09",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "integration",
+          "level_ok": true,
+          "checkpoint": "S11",
+          "tests": [
+            "admission-crash-matrix:stream-abort",
+            "admission-crash-matrix:disk-full",
+            "admission-crash-matrix:write-failure"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "不返回 durable ACK；不吞数据；预留与引用不泄漏"
+        },
+        {
+          "row": "R14-10",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "integration",
+          "level_ok": true,
+          "checkpoint": "S11",
+          "tests": [
+            "storage-cases:commit-failure",
+            "admission-crash-matrix:commit-failure"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "返回存储失败；不进入 durable 状态；已确认旧任务不受影响"
+        }
+      ],
+      "status": "pass"
+    },
+    {
+      "gap": "分页并发下的补收完整性",
+      "rows": [
+        "R14-11"
+      ],
+      "checks": [
+        {
+          "row": "R14-11",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "integration",
+          "level_ok": true,
+          "checkpoint": "S12",
+          "tests": [
+            "pagination-cases:concurrent-add-delete",
+            "pagination-cases:cursor-scope-mismatch",
+            "pagination-cases:no-permanent-omission"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "无跨目标泄漏、无永久漏项；处理量与页大小有界"
+        }
+      ],
+      "status": "pass"
+    },
+    {
+      "gap": "设备认证挑战与请求绑定",
+      "rows": [
+        "R05-04",
+        "R05-05"
+      ],
+      "checks": [
+        {
+          "row": "R05-04",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "unit",
+          "level_ok": true,
+          "checkpoint": "S06",
+          "tests": [
+            "auth-cases:expired-challenge",
+            "auth-cases:replayed-challenge",
+            "auth-cases:cross-instance-challenge",
+            "auth-cases:cross-session-challenge"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "全部拒绝且不创建合法业务会话"
+        },
+        {
+          "row": "R05-05",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "unit",
+          "level_ok": true,
+          "checkpoint": "S06",
+          "tests": [
+            "auth-cases:public-key-substitution"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "不能接管设备；后续请求按原公钥绑定校验"
+        }
+      ],
+      "status": "pass"
+    },
+    {
+      "gap": "双 macOS 真实跨网路径",
+      "rows": [
+        "R09-05",
+        "R09-06",
+        "R09-07",
+        "R09-08"
+      ],
+      "checks": [
+        {
+          "row": "R09-05",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "system",
+          "level_ok": true,
+          "checkpoint": "S20",
+          "tests": [
+            "system-cases:cross-network-p2p"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "实际路径为 P2P；身份校验通过；不把信令成功当成直连成功"
+        },
+        {
+          "row": "R09-06",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "system",
+          "level_ok": true,
+          "checkpoint": "S20",
+          "tests": [
+            "system-cases:go-relay-path"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "实际路径为 relay；服务只暂存/转递密文；阶段与回执真实"
+        },
+        {
+          "row": "R09-07",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "system",
+          "level_ok": true,
+          "checkpoint": "S20",
+          "tests": [
+            "system-cases:offline-backfill"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "补收仅历史，不自动写入；阶段显示服务暂存而非目标已保存"
+        },
+        {
+          "row": "R09-08",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "system",
+          "level_ok": true,
+          "checkpoint": "S20",
+          "tests": [
+            "system-cases:verified-switchback"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "新路径验证通过后才切流；事件身份不变；无重复历史"
+        }
+      ],
+      "status": "pass"
+    },
+    {
+      "gap": "同通道与双通道重复送达",
+      "rows": [
+        "R08-05",
+        "R08-06",
+        "R08-01",
+        "R08-02"
+      ],
+      "checks": [
+        {
+          "row": "R08-05",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "integration",
+          "level_ok": true,
+          "checkpoint": "S12",
+          "tests": [
+            "recovery-traces:duplicate-same-channel"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "只有一条历史；不重复执行自动写入；可返回既有回执"
+        },
+        {
+          "row": "R08-06",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "integration",
+          "level_ok": true,
+          "checkpoint": "S16",
+          "tests": [
+            "recovery-traces:duplicate-dual-channel",
+            "mixed-target-traces:cross-channel-dedup"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "只有一条历史；自动写入最多一次；跨通道不重复封装"
+        },
+        {
+          "row": "R08-01",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "integration",
+          "level_ok": true,
+          "checkpoint": "S11",
+          "tests": [
+            "upload-cases:duplicate-same-digest"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "复用原接纳结果"
+        },
+        {
+          "row": "R08-02",
+          "exists": true,
+          "fields_complete": true,
+          "missing_fields": [],
+          "level": "integration",
+          "level_ok": true,
+          "checkpoint": "S11",
+          "tests": [
+            "upload-cases:duplicate-different-digest"
+          ],
+          "missing_tests": [],
+          "expected_behavior": "拒绝并保留原任务"
+        }
+      ],
+      "status": "pass"
+    }
+  ],
+  "negative_control": {
+    "description": "对 R14-07 断言一个不存在的用例编号，检查器必须判定缺失",
+    "row": "R14-07",
+    "probe_test_id": "crash-matrix:nonexistent-probe",
+    "detected_missing": true
+  },
+  "summary": {
+    "gaps": 5,
+    "failed_checks": 0,
+    "rows_total": 106,
+    "status": "pass"
+  }
+}

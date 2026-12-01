@@ -1,0 +1,25 @@
+{
+  "nul_index": {
+    "expected": {
+      "plain.py": "100644",
+      "run.sh": "100755"
+    },
+    "actual": {
+      "plain.py": "100644",
+      "run.sh": "100755"
+    },
+    "pass": true
+  },
+  "untracked_only_dirty": {
+    "expected": true,
+    "actual": true,
+    "pass": true
+  },
+  "changed_since_attempt01": [
+    "scripts/qa-source-manifest.py",
+    "scripts/tests/qa_source_manifest_test.py"
+  ],
+  "timing_errors": [],
+  "attempt01_artifact_drift": [],
+  "timing_check_note": "Matched actual colon-delimited log markers"
+}

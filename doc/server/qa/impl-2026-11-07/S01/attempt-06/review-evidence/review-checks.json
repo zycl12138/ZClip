@@ -1,0 +1,44 @@
+{
+  "checked_at": "2026-11-08T04:44:34.330120+00:00",
+  "errors": [],
+  "source_count": 447,
+  "source_changes": [],
+  "source_manifest_sha256": "1e96ff3e7bef814972be37afaec70aa7cea73870b2c1e6be525cf8f4004eb184",
+  "artifact_references_checked": 36,
+  "input_references_checked": 20,
+  "declared_artifacts": 21,
+  "tracked_patch_sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474",
+  "reused_evidence_unchanged": {
+    "evaluation-model.py": true,
+    "evaluation-cases.json": true,
+    "evaluation-model-output.json": true,
+    "probe/build.log": true,
+    "probe/configure.log": true,
+    "probe/probe.log": true,
+    "probe/macos-probe.json": true,
+    "terminal-cases": true
+  },
+  "limits": 91,
+  "config_contradictions": [],
+  "ledger_row": {
+    "name": "identity_ledger_entry_bytes",
+    "unit": "字节",
+    "default": 128,
+    "hard_limit": 128,
+    "scope": "终结键",
+    "source": "D07",
+    "measurement": "逻辑计费单位：键40B+值73B=113B，向上取整128B（对齐与余量15B）；物理实占另由 S05/S18 测量",
+    "pass_rule": "固定 128 字节/条的账本逻辑计费",
+    "on_exceed": "拒绝启动（配置越界）",
+    "config_range": [
+      128,
+      128
+    ]
+  },
+  "raw_key_value_min_bytes": 113,
+  "entry_charge_bytes": 128,
+  "group_ledger_charge_bytes": 12800000,
+  "instance_ledger_charge_bytes": 128000000,
+  "group_metadata_budget_bytes": 67108864,
+  "turn_attachment_reuse_verified": true
+}

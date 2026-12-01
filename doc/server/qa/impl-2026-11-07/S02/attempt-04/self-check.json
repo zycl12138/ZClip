@@ -1,0 +1,119 @@
+{
+ "schema_version": 1,
+ "checkpoint": "S02",
+ "attempt": 4,
+ "checks": [
+  {
+   "id": "docs",
+   "expected": "最终文档在 doc/server 与 doc/mocos 且摘要匹配",
+   "actual": {
+    "doc/server/protocol.md": "312da8c2739270e4b8610d5263eea71227cc783aafc2d654addc56ad09522052",
+    "doc/server/data-dictionary.md": "78f0d084454a28c4a6b90b12b7eeca3596d43d12a4714953686eaff9de1e2ab3",
+    "doc/mocos/remote-interface.md": "e828ed3260c14a81425c2e3727fd3ed5be4bfeaf646f07901b65789de6b3aa65",
+    "doc/server/schemas.json": "b1b2439c4b096d349971b03b18c965edb8b64ad6e4c383363ecf245cbbcdab8c",
+    "exist:attempt-04/contract-manifest.json": true,
+    "exist:attempt-04/vectors/runner": true,
+    "exist:attempt-04/vectors/verification-go.json": true,
+    "exist:attempt-04/vectors/verification-dart.json": true,
+    "exist:attempt-04/vectors/verification-swift.json": true,
+    "exist:attempt-04/vectors/verification-swift-cbor.json": true,
+    "exist:attempt-04/vectors/runner/versions.json": true
+   },
+   "status": "pass"
+  },
+  {
+   "id": "genesis-unique",
+   "expected": "CR-S02-01：根只签 founderCert，genesis 仅 subject，无根双签",
+   "actual": {
+    "schema:MembershipGenesis.roles==[subject]": true,
+    "vector:genesis-no-root-dual-sign": true,
+    "vector:genesis-subject-sig-valid": true,
+    "vector:genesis-embeds-founder-cert": true,
+    "vector:genesis-founder-chain-equal": true
+   },
+   "status": "pass"
+  },
+  {
+   "id": "proofs-acyclic",
+   "expected": "成员 proofs 有界无环、add 无 approval 字段",
+   "actual": {
+    "bundle:proofs-approvals-bound": true,
+    "bundle:proofs-approverchains-bound": true,
+    "bundle:proofs-deps-bounded": true,
+    "acyclic:add-has-no-approval-field": true,
+    "acyclic:add-deps-bounded": true,
+    "bundle:proofs-add-matches": true
+   },
+   "status": "pass"
+  },
+  {
+   "id": "keys-from-cert",
+   "expected": "验签公钥由证书材料取得，不从 public_keys 旁路",
+   "actual": {
+    "bundle:chain": true,
+    "bundle:source-chain": true,
+    "bundle:target-chain": true,
+    "bundle:key-binding-digest": true
+   },
+   "status": "pass"
+  },
+  {
+   "id": "crypto",
+   "expected": "X25519/HKDF/AAD/AEAD 从线上前缀取值，篡改必失败",
+   "actual": {
+    "x25519:shared": true,
+    "x25519:hkdf": true,
+    "x25519:wire-prefix-decrypt": true,
+    "x25519:wire-prefix-tamper": true,
+    "content:decrypt": true,
+    "content:nonce-tamper": true,
+    "content:body-length": true
+   },
+   "status": "pass"
+  },
+  {
+   "id": "enable-cr04",
+   "expected": "CR-S02-04 错误输入逐项拒绝，空容器三端同字节",
+   "actual": {
+    "scenario:legal-target-wrong-descriptor-digest": true,
+    "scenario:c1-c2-no-inherit": true,
+    "negative:bundle-empty-chain": true,
+    "scenario:tampered-embedded-signature": true,
+    "cbor:array-empty(go/dart/swift)": true,
+    "cbor:map-empty": true,
+    "cbor:bytes-empty": true,
+    "cbor:array-nested-empty": true,
+    "swift-cbor:array-empty==80": true,
+    "swift-cbor:map-empty==a0": true
+   },
+   "status": "pass"
+  },
+  {
+   "id": "completions",
+   "expected": "三端全部通过、非零退出码机制保证非空集合",
+   "actual": {
+    "go_checks": 131,
+    "dart_checks": 131,
+    "swift_checks": 131,
+    "swift_cbor_checks": 11,
+    "all_ok_go": true,
+    "all_ok_dart": true,
+    "all_ok_swift": true,
+    "all_ok_cbor": true
+   },
+   "status": "pass"
+  },
+  {
+   "id": "archive",
+   "expected": "生成器/编排三语言/锁文件归档且与 live 逐字节一致",
+   "actual": {
+    "runner": true,
+    "generator_archived": true,
+    "restore_present": true,
+    "locks_present": true
+   },
+   "status": "pass"
+  }
+ ],
+ "note": "自检查点不改变任何执行文件；精确输出/命令见 vectors/verification-*.json 与 logs/*.log。"
+}

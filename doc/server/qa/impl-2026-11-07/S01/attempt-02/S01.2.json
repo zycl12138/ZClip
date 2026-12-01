@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.2",
+  "attempt": 2,
+  "status": "submitted",
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/result.json",
+      "sha256": "7d60f3da5b8b23e0370424b8e762b638e71858d7a9ab6bcd46e57e8d725d0374",
+      "role": "S00 基线"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/requirements.csv",
+      "sha256": "e0ce18e64d51c5f35c39e69c00e268c5f7b7b47a23d3774bc295ee60f04707f8",
+      "role": "需求矩阵"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/S01.1.json",
+      "sha256": "b40dbc8f898e9d2c24eb02b2bd92a6be495fc3b9def8ce62008c13b6c2e1bd5b",
+      "role": "前序子检查"
+    }
+  ],
+  "expected_data": {
+    "modules": [],
+    "state_machines": [],
+    "trust_boundary_defined": true,
+    "no_authoritative_membership_service": true,
+    "authorization_proof": "成员凭证链"
+  },
+  "actual_data": {
+    "design": "design.md",
+    "sections": [
+      "## 1. 依据与范围",
+      "## 2. 组件与部署拓扑",
+      "## 3. 信任边界与访问授权",
+      "## 4. D02 确定性授权求值",
+      "## 5. 状态机",
+      "## 6. 关键时序",
+      "## 7. 故障与恢复",
+      "## 8. 迁移与回滚状态",
+      "## 9. 资源边界摘要",
+      "## 10. macOS 边界",
+      "## 11. 安全失败分类",
+      "## 12. 移交 S02"
+    ],
+    "authorization_matrix": "authorization-matrix.csv",
+    "matrix_rows": 23,
+    "rollback_states": 5,
+    "target_states": 10,
+    "blob_states": 4,
+    "authoritative_membership_service": false,
+    "addressed_findings": [
+      "CR-S01-01",
+      "CR-S01-06",
+      "CR-S01-07",
+      "CR-S01-08"
+    ]
+  },
+  "assertions": [
+    {
+      "id": "S01.2-authorization",
+      "expected": "访问材料由持证成员签发，服务端验证链而不持名单",
+      "actual": "memberCert + groupRoot + revocation；M02/M03/M04/M18 拒绝",
+      "status": "pass",
+      "evidence": [
+        "authorization-matrix.csv",
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.2-no-authority",
+      "expected": "服务端不裁决成员关系",
+      "actual": "只验证呈现证据并缓存链摘要",
+      "status": "pass",
+      "evidence": [
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.2-state-guards",
+      "expected": "逐目标任务与共享对象分离，终态与回收守卫明确",
+      "actual": "10 个目标状态、4 个 blob 状态、回收三重条件",
+      "status": "pass",
+      "evidence": [
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.2-rollback",
+      "expected": "回滚状态表诚实说明旧二进制不可恢复旧信任",
+      "actual": "S0–S4 五态",
+      "status": "pass",
+      "evidence": [
+        "rollback-table.json"
+      ]
+    },
+    {
+      "id": "S01.2-topology",
+      "expected": "Go 在内部网络监听 0.0.0.0:8080，不发布宿主端口",
+      "actual": "拓扑图与说明一致",
+      "status": "pass",
+      "evidence": [
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.2-sections",
+      "expected": "设计章节完整",
+      "actual": "missing=[]",
+      "status": "pass",
+      "evidence": [
+        "design.md"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "design.md",
+      "format": "md",
+      "sha256": "e24423363af5239f1b0c567f075c830148774540126865a792bf2a05f05518fc"
+    },
+    {
+      "path": "authorization-matrix.csv",
+      "format": "csv",
+      "sha256": "1230af9d286b1694d0b055aced1266b2aabe783796205d6dbd0900c2d46a3174"
+    },
+    {
+      "path": "rollback-table.json",
+      "format": "json",
+      "sha256": "877f51e4cd6a0b6a28522896571d2469e80a4dc51d6053afb537d467eae57958"
+    }
+  ],
+  "evidence": [
+    "design.md",
+    "authorization-matrix.csv",
+    "rollback-table.json"
+  ],
+  "unverified": [
+    "状态推演为设计级证据，S03/S13 才实现并跑负例"
+  ],
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  }
+}

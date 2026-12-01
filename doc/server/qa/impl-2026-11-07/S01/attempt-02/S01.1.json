@@ -1,0 +1,323 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.1",
+  "attempt": 2,
+  "status": "submitted",
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/result.json",
+      "sha256": "7d60f3da5b8b23e0370424b8e762b638e71858d7a9ab6bcd46e57e8d725d0374",
+      "role": "S00 基线"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/requirements.csv",
+      "sha256": "e0ce18e64d51c5f35c39e69c00e268c5f7b7b47a23d3774bc295ee60f04707f8",
+      "role": "需求矩阵"
+    }
+  ],
+  "expected_data": {
+    "decisions": [
+      {
+        "id": "D01..D10",
+        "state": "proposed"
+      }
+    ],
+    "unresolved_business_questions": []
+  },
+  "actual_data": {
+    "decision_count": 10,
+    "ids": [
+      "D01",
+      "D02",
+      "D03",
+      "D04",
+      "D05",
+      "D06",
+      "D07",
+      "D08",
+      "D09",
+      "D10"
+    ],
+    "statuses": {
+      "D01": "proposed",
+      "D02": "proposed",
+      "D03": "proposed",
+      "D04": "proposed",
+      "D05": "proposed",
+      "D06": "proposed",
+      "D07": "proposed",
+      "D08": "proposed",
+      "D09": "proposed",
+      "D10": "proposed"
+    },
+    "user_answers": [
+      {
+        "id": "UA-2026-11-07-01",
+        "topic": "合并后超额",
+        "answer": "仅拒绝远程路由/配额迁移；纯局域网合并不受服务器影响",
+        "applies_to": [
+          "D07",
+          "D10",
+          "D04"
+        ]
+      },
+      {
+        "id": "UA-2026-11-07-02",
+        "topic": "成员取消他人任务",
+        "answer": "不开放：仅来源取消、收件人拒收、转达原始签名",
+        "applies_to": [
+          "D04"
+        ]
+      },
+      {
+        "id": "UA-2026-11-07-03",
+        "topic": "实例密码轮换",
+        "answer": "配置 + 重启进程生效，不新增在线管理接口",
+        "applies_to": [
+          "D03"
+        ]
+      },
+      {
+        "id": "UA-S01-REVIEW-PERF",
+        "topic": "服务端验收环境",
+        "answer": "2 vCPU / 2GiB、SSD、1Gbps 测试链路；M4 仅作开发机",
+        "applies_to": [
+          "D08",
+          "D10"
+        ]
+      },
+      {
+        "id": "UA-S01-REVIEW-MERGE",
+        "topic": "合并边界",
+        "answer": "服务器只审批远程路由/配额迁移；客户端已在局域网完成的成员合并，服务器不能签发或撤销，也不能要求重新分成两组",
+        "applies_to": [
+          "D07",
+          "D10"
+        ]
+      }
+    ],
+    "unresolved_business_questions": [],
+    "protocol_family": "zclip/peer/1（完整族标识；与 legacy/1 无兼容关系，数值相同也不得混用）",
+    "addressed_findings": [
+      "CR-S01-02",
+      "CR-S01-03",
+      "CR-S01-04",
+      "CR-S01-09"
+    ]
+  },
+  "assertions": [
+    {
+      "id": "S01.1-coverage",
+      "expected": "D01–D10 全部登记",
+      "actual": "missing=[]",
+      "status": "pass",
+      "evidence": [
+        "decision-register.json"
+      ]
+    },
+    {
+      "id": "S01.1-fields",
+      "expected": "每项字段完整",
+      "actual": "incomplete=[]",
+      "status": "pass",
+      "evidence": [
+        "decision-register.json"
+      ]
+    },
+    {
+      "id": "S01.1-evaluation-algorithm",
+      "expected": "D02 给出可执行求值规则与五组推演",
+      "actual": "cases=5",
+      "status": "pass",
+      "evidence": [
+        "evaluation-cases.json",
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.1-probe",
+      "expected": "D05 有最小 macOS 探针证据",
+      "actual": {
+        "schema_version": 1,
+        "checkpoint": "S01",
+        "attempt": 2,
+        "result": "ok",
+        "candidate": {
+          "name": "libdatachannel",
+          "tag": "v0.24.6",
+          "commit": "6b1e2e620f1e37f0eafeee702eaea0043cb305fd",
+          "license": "MPL-2.0（主库）",
+          "license_note": "依赖逐项登记，不合并表述"
+        },
+        "dependencies": [
+          {
+            "name": "libjuice",
+            "version": "v1.7.4",
+            "commit": "b89c792e3612faf2f12cf35bcc56857313a06be3",
+            "license": "MPL-2.0"
+          },
+          {
+            "name": "usrsctp",
+            "commit": "fec583d54493f879d2ae44a743423bf8a04371ab",
+            "license": "BSD-3-Clause"
+          },
+          {
+            "name": "libsrtp",
+            "commit": "24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5",
+            "license": "BSD-3-Clause"
+          },
+          {
+            "name": "plog",
+            "commit": "94899e0b926ac1b0f4750bfbd495167b4a6ae9ef",
+            "license": "MIT"
+          },
+          {
+            "name": "json",
+            "commit": "55f93686c01528224f448c19128836e7df245f72",
+            "license": "MIT"
+          },
+          {
+            "name": "openssl",
+            "version": "3.5.9（Homebrew）",
+            "license": "Apache-2.0"
+          }
+        ],
+        "environment": {
+          "os": "macOS 26.7.1",
+          "darwin": "25.6.0",
+          "arch": "arm64",
+          "compiler": "Apple clang 21.0.0 (clang-2100.3.34.2)",
+          "cmake": "4.4.5"
+        },
+        "build": {
+          "configure": [
+            "cmake",
+            "-S",
+            ".tools/qa/libdatachannel",
+            "-B",
+            ".tools/qa/libdatachannel-build",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DNO_EXAMPLES=ON",
+            "-DNO_TESTS=ON",
+            "-DNO_WEBSOCKET=ON",
+            "-DOPENSSL_ROOT_DIR=/opt/homebrew/opt/openssl@3"
+          ],
+          "build": [
+            "cmake",
+            "--build",
+            ".tools/qa/libdatachannel-build",
+            "-j",
+            "8"
+          ],
+          "result": "BUILD_OK",
+          "log": "build.log",
+          "configure_log": "configure.log"
+        },
+        "link": {
+          "command": "clang++ -std=c++17 probe.cpp -I include -L build -ldatachannel -Wl,-rpath,build -o probe",
+          "backend": "OpenSSL + bundled libjuice/usrsctp/libsrtp",
+          "result": "COMPILE_OK"
+        },
+        "probe": {
+          "command": "./probe",
+          "stdout": [
+            "peer_state=1 dc_label=zclip-probe",
+            "probe_ok"
+          ],
+          "exit_code": 0,
+          "log": "probe.log"
+        },
+        "scope": "只证明编译、链接、创建 PeerConnection/DataChannel 与正常关闭；未验证 NAT、TURN、真实候选或内容路径",
+        "conclusion": "候选可在 arm64 macOS 上构建并运行最小 DataChannel 生命周期；真实穿透仍由 S09 验证，失败则重评 D05"
+      },
+      "status": "pass",
+      "evidence": [
+        "probe/macos-probe.json",
+        "probe/build.log",
+        "probe/probe.log"
+      ]
+    },
+    {
+      "id": "S01.1-user-answers",
+      "expected": "五项答复被引用",
+      "actual": [
+        "UA-2026-11-07-01",
+        "UA-2026-11-07-02",
+        "UA-2026-11-07-03",
+        "UA-S01-REVIEW-MERGE",
+        "UA-S01-REVIEW-PERF"
+      ],
+      "status": "pass",
+      "evidence": [
+        "decision-register.json"
+      ]
+    },
+    {
+      "id": "S01.1-merge-boundary",
+      "expected": "按 UA-S01-REVIEW-MERGE 拆分本地合并与远程迁移",
+      "actual": "D07/design 6.5 已拆分",
+      "status": "pass",
+      "evidence": [
+        "design.md"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "decision-register.json",
+      "format": "json",
+      "sha256": "f49e672e95b4b2281230ef768f925b927fd5c01067bc91ee4092bbf6962f1998"
+    },
+    {
+      "path": "evaluation-cases.json",
+      "format": "json",
+      "sha256": "4f8cc3cf1d3ec25d07cab55a1959d78c24d41dd67691a14e95cf04215100f307"
+    },
+    {
+      "path": "probe/macos-probe.json",
+      "format": "json",
+      "sha256": "d05a9f826dc82996aa470f8da2ae5efb251a44103dce7ec45f4f03f889d46823"
+    },
+    {
+      "path": "probe/build.log",
+      "format": "md",
+      "sha256": "6b4771b5dc8bea589b0fe0a9593ef961b20df844af2a734fab6d409e5a937107"
+    },
+    {
+      "path": "probe/probe.log",
+      "format": "md",
+      "sha256": "57acab04834525aa6cc991fdde419e51ead8e7519c697efb12fa8ebe348cb2b7"
+    }
+  ],
+  "evidence": [
+    "decision-register.json",
+    "evaluation-cases.json",
+    "probe/macos-probe.json"
+  ],
+  "unverified": [],
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  }
+}

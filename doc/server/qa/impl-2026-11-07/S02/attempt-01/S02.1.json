@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S02",
+  "subcheck": "S02.1",
+  "attempt": 1,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review.json",
+      "sha256": "85a7e098271b8acef9197d4d7c6326d3de3841cd3b0c337bf86683181bd93986",
+      "role": "S01 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/source-manifest.json",
+      "sha256": "1e96ff3e7bef814972be37afaec70aa7cea73870b2c1e6be525cf8f4004eb184",
+      "role": "S01 源码清单"
+    }
+  ],
+  "expected_data": {
+    "operations_covered": true,
+    "error_map": true,
+    "permission_matrix": true
+  },
+  "actual_data": {
+    "protocol": "doc/server/protocol.md",
+    "dictionary": "doc/server/data-dictionary.md",
+    "matrix_rows": 27,
+    "operations": [
+      "auth",
+      "bootstrap",
+      "route",
+      "signal",
+      "turn",
+      "event",
+      "backfill",
+      "receipt",
+      "cancel",
+      "merge",
+      "ws"
+    ]
+  },
+  "assertions": [
+    {
+      "id": "S02.1-ops",
+      "expected": "覆盖认证/引导/证书/路由/信令/TURN/事件/补收/回执/取消/迁移",
+      "actual": "全部端点与字段",
+      "status": "pass",
+      "evidence": [
+        "doc/server/protocol.md"
+      ]
+    },
+    {
+      "id": "S02.1-schema",
+      "expected": "字段类型/范围/可空/签名覆盖完整",
+      "actual": "data-dictionary §1–§7",
+      "status": "pass",
+      "evidence": [
+        "doc/server/data-dictionary.md"
+      ]
+    },
+    {
+      "id": "S02.1-permission",
+      "expected": "默认拒绝矩阵",
+      "actual": "27 行",
+      "status": "pass",
+      "evidence": [
+        "permission-matrix.csv"
+      ]
+    },
+    {
+      "id": "S02.1-old",
+      "expected": "旧协议拒绝",
+      "actual": "version_incompatible",
+      "status": "pass",
+      "evidence": [
+        "doc/server/protocol.md"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "protocol.md",
+      "format": "md",
+      "sha256": "3eeedea201e411a6e6ddd4546496b21aa66c4fb9da252ec97926348ae8cc30ed"
+    },
+    {
+      "path": "data-dictionary.md",
+      "format": "md",
+      "sha256": "5c83c51353a6f0c17c45c6bda923e91d6e4077ffe21a7fda4901bf6b3ed2b299"
+    },
+    {
+      "path": "permission-matrix.csv",
+      "format": "csv",
+      "sha256": "3a4d3eff253e28ef289499800b7f3ce6145af6bc5326b94de43495e670edbab0"
+    }
+  ],
+  "evidence": [
+    "doc/server/protocol.md",
+    "doc/server/data-dictionary.md",
+    "permission-matrix.csv"
+  ],
+  "unverified": []
+}

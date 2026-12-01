@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S02",
+  "subcheck": "S02.1",
+  "attempt": 2,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review.json",
+      "sha256": "85a7e098271b8acef9197d4d7c6326d3de3841cd3b0c337bf86683181bd93986",
+      "role": "S01 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/source-manifest.json",
+      "sha256": "1e96ff3e7bef814972be37afaec70aa7cea73870b2c1e6be525cf8f4004eb184",
+      "role": "S01 源码清单"
+    }
+  ],
+  "expected_data": {
+    "sign_roles": true,
+    "genesis": true,
+    "approvals_acyclic": true,
+    "receipt_cancel_bound": true,
+    "operations_complete": true
+  },
+  "actual_data": {
+    "protocol": "doc/server/protocol.md",
+    "dictionary": "doc/server/data-dictionary.md",
+    "matrix_rows": 27,
+    "protocol_objects": [
+      "membershipGenesis",
+      "membershipAdd",
+      "membershipApproval",
+      "signedReceipt",
+      "signedCancel",
+      "forwardedCancel",
+      "routeQueryRequest"
+    ]
+  },
+  "assertions": [
+    {
+      "id": "S02.1-sign",
+      "expected": "逐对象具名槽/角色字节唯一",
+      "actual": "protocol §2 表；unsigned 仅删本对象槽",
+      "status": "pass",
+      "evidence": [
+        "protocol.md"
+      ]
+    },
+    {
+      "id": "S02.1-genesis",
+      "expected": "创世基例可编码",
+      "actual": "membershipGenesis 向量",
+      "status": "pass",
+      "evidence": [
+        "vectors/protocol-vectors.json"
+      ]
+    },
+    {
+      "id": "S02.1-acyclic",
+      "expected": "add 不含 approval，approval 单向引用 addDigest",
+      "actual": "membershipApproval.references 相等且 add 无 approval 键",
+      "status": "pass",
+      "evidence": [
+        "vectors/protocol-vectors.json",
+        "self-check.json"
+      ]
+    },
+    {
+      "id": "S02.1-receipt",
+      "expected": "回执绑定原组/来源/目标/事件/摘要",
+      "actual": "SignedReceipt 全字段",
+      "status": "pass",
+      "evidence": [
+        "protocol.md",
+        "data-dictionary.md"
+      ]
+    },
+    {
+      "id": "S02.1-cancel",
+      "expected": "取消/转达不可变原对象",
+      "actual": "SignedCancel/ForwardedCancel",
+      "status": "pass",
+      "evidence": [
+        "protocol.md"
+      ]
+    },
+    {
+      "id": "S02.1-ops",
+      "expected": "逐操作字段/成功/错误/示例",
+      "actual": "data-dictionary §7 27 行矩阵",
+      "status": "pass",
+      "evidence": [
+        "data-dictionary.md",
+        "permission-matrix.csv"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "protocol.md",
+      "format": "md",
+      "sha256": "8228ced91167e507e8167d368804e76ab297cd05a7bdb1190dd018f21599c45e"
+    },
+    {
+      "path": "data-dictionary.md",
+      "format": "md",
+      "sha256": "9e5f8d4ca2be5b1413b582def5efa7a7f41e4956c441cf9277159ab1e97099f6"
+    },
+    {
+      "path": "permission-matrix.csv",
+      "format": "csv",
+      "sha256": "3a4d3eff253e28ef289499800b7f3ce6145af6bc5326b94de43495e670edbab0"
+    }
+  ],
+  "evidence": [
+    "protocol.md",
+    "data-dictionary.md",
+    "permission-matrix.csv"
+  ],
+  "unverified": []
+}

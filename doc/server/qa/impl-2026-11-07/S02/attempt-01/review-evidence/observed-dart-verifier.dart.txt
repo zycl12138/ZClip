@@ -1,0 +1,173 @@
+// S02 向量独立验证（Dart）：Crypto 用 cryptography + libsodium FFI。
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cryptography/cryptography.dart';
+import 'package:ffi/ffi.dart';
+
+Uint8List hex(String s) {
+  final out = Uint8List(s.length ~/ 2);
+  for (var i = 0; i < out.length; i++) {
+    out[i] = int.parse(s.substring(i * 2, i * 2 + 2), radix: 16);
+  }
+  return out;
+}
+
+String hx(List<int> b) => b.map((e) => e.toRadixString(16).padLeft(2, '0')).join();
+
+final DynamicLibrary _sodium = DynamicLibrary.open('/opt/homebrew/lib/libsodium.dylib');
+final int Function() _init = _sodium.lookupFunction<Int32 Function(), int Function()>('sodium_init');
+typedef _DecC = Int32 Function(Pointer<Uint8>, Pointer<Uint64>, Pointer<Uint8>, Pointer<Uint8>, Uint64,
+    Pointer<Uint8>, Uint64, Pointer<Uint8>, Pointer<Uint8>);
+typedef _DecD = int Function(Pointer<Uint8>, Pointer<Uint64>, Pointer<Uint8>, Pointer<Uint8>, int,
+    Pointer<Uint8>, int, Pointer<Uint8>, Pointer<Uint8>);
+final _DecD _decrypt = _sodium.lookupFunction<_DecC, _DecD>('crypto_aead_xchacha20poly1305_ietf_decrypt');
+
+Uint8List? xchachaOpen(List<int> cipher, List<int> key, List<int> nonce, List<int> aad) {
+  final m = calloc<Uint8>(cipher.length);
+  final mlen = calloc<Uint64>();
+  final c = calloc<Uint8>(cipher.length);
+  final ad = calloc<Uint8>(aad.isEmpty ? 1 : aad.length);
+  final npub = calloc<Uint8>(nonce.length);
+  final k = calloc<Uint8>(key.length);
+  try {
+    c.asTypedList(cipher.length).setAll(0, cipher);
+    ad.asTypedList(aad.length).setAll(0, aad);
+    npub.asTypedList(nonce.length).setAll(0, nonce);
+    k.asTypedList(key.length).setAll(0, key);
+    final rc = _decrypt(m, mlen, nullptr, c, cipher.length, ad, aad.length, npub, k);
+    if (rc != 0) return null;
+    return Uint8List.fromList(m.asTypedList(mlen.value).toList());
+  } finally {
+    calloc.free(m); calloc.free(mlen); calloc.free(c); calloc.free(ad); calloc.free(npub); calloc.free(k);
+  }
+}
+
+/// 规范 CBOR 参考编码器（仅用于核对向量）。
+class Canonical {
+  final BytesBuilder out = BytesBuilder();
+  void _head(int major, int v) {
+    if (v < 24) { out.addByte(major << 5 | v); }
+    else if (v < 256) { out.addByte(major << 5 | 24); out.addByte(v); }
+    else if (v < 65536) { out.addByte(major << 5 | 25); out.add([v >> 8, v & 0xff]); }
+    else if (v < 4294967296) { out.addByte(major << 5 | 26); out.add([v >> 24, (v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff]); }
+    else { out.addByte(major << 5 | 27); final bd = ByteData(8)..setUint64(0, v); out.add(bd.buffer.asUint8List()); }
+  }
+  void encode(Object? v) {
+    if (v is int) { if (v >= 0) { _head(0, v); } else { _head(1, -1 - v); } }
+    else if (v is String) { final b = utf8.encode(v); _head(3, b.length); out.add(b); }
+    else if (v is List<int>) { _head(2, v.length); out.add(v); }
+    else if (v is List) { _head(4, v.length); for (final e in v) encode(e); }
+    else if (v is Map) {
+      final entries = v.entries.map((e) { final c = Canonical()..encode(e.key); return MapEntry(c.out.toBytes(), e.value); }).toList();
+      entries.sort((a, b) { for (var i = 0; i < a.key.length && i < b.key.length; i++) { if (a.key[i] != b.key[i]) return a.key[i] - b.key[i]; } return a.key.length - b.key.length; });
+      _head(5, entries.length);
+      for (final e in entries) { out.add(e.key); encode(e.value); }
+    } else if (v == null) { out.addByte(0xf6); }
+    else if (v is bool) { out.addByte(v ? 0xf5 : 0xf4); }
+    else { throw UnsupportedError('type ${v.runtimeType}'); }
+  }
+}
+
+
+/// 协议参考 CBOR 解码器（仅用于核对规范字节；密码部分用成熟库）。
+class RefCbor {
+  final Uint8List b; int i = 0;
+  RefCbor(this.b);
+  int _byte() => b[i++];
+  int _uint(int n) { var v = 0; for (var k = 0; k < n; k++) { v = (v << 8) | _byte(); } return v; }
+  int _len(int ai) {
+    if (ai < 24) return ai;
+    if (ai == 24) return _byte();
+    if (ai == 25) return _uint(2);
+    if (ai == 26) return _uint(4);
+    if (ai == 27) { final hi = _uint(4); final lo = _uint(4); if (hi & 0x80000000 != 0) throw StateError('uint > int64 max'); return hi * 4294967296 + lo; }
+    throw StateError('indefinite/tag not allowed');
+  }
+  Object? next() {
+    final ib = _byte(); final major = ib >> 5; final ai = ib & 31;
+    switch (major) {
+      case 0: return _len(ai);
+      case 1: return -1 - _len(ai);
+      case 2: final n = _len(ai); final v = Uint8List.fromList(b.sublist(i, i + n)); i += n; return v;
+      case 3: final n = _len(ai); final v = utf8.decode(b.sublist(i, i + n)); i += n; return v;
+      case 4: final n = _len(ai); return List<Object?>.generate(n, (_) => next());
+      case 5:
+        final n = _len(ai); final m = <String, Object?>{};
+        for (var k = 0; k < n; k++) { final key = next(); if (key is! String) throw StateError('non-text key'); m[key] = next(); }
+        return m;
+      case 7:
+        if (ai == 22) return null;
+        if (ai == 20) return false;
+        if (ai == 21) return true;
+        throw StateError('simple value not allowed');
+      default: throw StateError('major $major not allowed');
+    }
+  }
+  static Object? decode(Uint8List bytes) { final r = RefCbor(bytes).next(); if (r is! Object) return r; return r; }
+}
+
+Future<void> main(List<String> args) async {
+  _init();
+  final data = jsonDecode(File(args[0]).readAsStringSync()) as Map<String, dynamic>;
+  final results = <Map<String, dynamic>>[];
+
+  for (final v in (data['cbor'] as List)) {
+    final decoded = RefCbor(hex(v['canonical_hex'])).next();
+    final enc = Canonical()..encode(decoded);
+    results.add({'id': 'cbor:${v['id']}', 'ok': hx(enc.out.toBytes()) == v['canonical_hex']});
+  }
+
+  for (final v in (data['ed25519'] as List)) {
+    final pub = SimplePublicKey(hex(v['public_key_hex']), type: KeyPairType.ed25519);
+    final ok = await Ed25519().verify(hex(v['message_hex']),
+        signature: Signature(hex(v['signature_hex']), publicKey: pub));
+    final expected = v['expected_accept'] ?? true;
+    results.add({'id': 'ed25519:${v['id']}', 'ok': ok == expected, 'observed': ok, 'expected': expected});
+  }
+
+  for (final v in (data['x25519_wrap'] as List)) {
+    final eph = await X25519().newKeyPairFromSeed(hex(v['ephemeral_seed_hex']));
+    final target = SimplePublicKey(hex(v['target_public_hex']), type: KeyPairType.x25519);
+    final shared = await X25519().sharedSecretKey(keyPair: eph, remotePublicKey: target);
+    final sharedOk = hx(await shared.extractBytes()) == v['shared_hex'];
+    final hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
+    final derived = await hkdf.deriveKey(secretKey: shared, nonce: hex(v['hkdf_salt_hex']), info: hex(v['hkdf_info_hex']));
+    final keyOk = hx(await derived.extractBytes()) == v['wrap_key_hex'];
+    final clear = xchachaOpen(hex(v['ciphertext_hex']), hex(v['wrap_key_hex']), hex(v['nonce_hex']), hex(v['aad_hex']));
+    final ctLen = hex(v['ciphertext_hex']).length, ptLen = hex(v['plaintext_hex']).length;
+    results.add({'id': 'x25519:${v['id']}', 'ok': sharedOk && keyOk && clear != null && hx(clear) == v['plaintext_hex'] && ctLen - ptLen == 16,
+      'ciphertext_exact': clear != null && hx(clear) == v['plaintext_hex'], 'tag_bytes': ctLen - ptLen,
+      'shared': sharedOk, 'hkdf': keyOk, 'aead': clear != null && hx(clear) == v['plaintext_hex']});
+  }
+
+  for (final v in (data['content_aead'] as List)) {
+    final clear = xchachaOpen(hex(v['ciphertext_hex']), hex(v['key_hex']), hex(v['nonce_hex']), hex(v['aad_hex']));
+    final ctLen = hex(v['ciphertext_hex']).length, ptLen = hex(v['plaintext_hex']).length;
+    results.add({'id': 'content:${v['id']}', 'ok': clear != null && hx(clear) == v['plaintext_hex'] && ctLen - ptLen == 16,
+      'ciphertext_exact': clear != null && hx(clear) == v['plaintext_hex'], 'tag_bytes': ctLen - ptLen});
+  }
+
+  // 篡改拒绝：密文、Poly1305 tag、AAD 任一改变都必须解密失败。
+  for (final v in (data['content_aead'] as List)) {
+    final ct = hex(v['ciphertext_hex']);
+    final badCt = Uint8List.fromList(ct)..[0] ^= 0x01;
+    final badTag = Uint8List.fromList(ct)..[ct.length - 1] ^= 0x01;
+    final badAad = Uint8List.fromList(hex(v['aad_hex']))..[0] ^= 0x01;
+    results.add({'id': 'tamper:ciphertext', 'ok': xchachaOpen(badCt, hex(v['key_hex']), hex(v['nonce_hex']), hex(v['aad_hex'])) == null});
+    results.add({'id': 'tamper:tag', 'ok': xchachaOpen(badTag, hex(v['key_hex']), hex(v['nonce_hex']), hex(v['aad_hex'])) == null});
+    results.add({'id': 'tamper:aad', 'ok': xchachaOpen(ct, hex(v['key_hex']), hex(v['nonce_hex']), badAad) == null});
+  }
+
+  for (final v in (data['receipt'] as List)) {
+    final pub = SimplePublicKey(hex(v['public_key_hex']), type: KeyPairType.ed25519);
+    final ok = await Ed25519().verify(hex(v['message_hex']),
+        signature: Signature(hex(v['signature_hex']), publicKey: pub));
+    final expected = v['expected_accept'] ?? true;
+    results.add({'id': 'receipt:${v['id']}', 'ok': ok == expected, 'observed': ok, 'expected': expected});
+  }
+
+  print(jsonEncode({'language': 'dart', 'results': results, 'all_ok': results.every((r) => r['ok'] == true)}));
+}

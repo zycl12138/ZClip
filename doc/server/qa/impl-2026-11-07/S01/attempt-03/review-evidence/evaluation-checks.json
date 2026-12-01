@@ -1,0 +1,287 @@
+{
+  "kind": "reference-model-review-not-product-test",
+  "positive_cases": [
+    {
+      "case": "E1",
+      "complete_set_permutations": 24,
+      "mismatches": 0
+    },
+    {
+      "case": "E2",
+      "complete_set_permutations": 120,
+      "mismatches": 0
+    },
+    {
+      "case": "E3",
+      "complete_set_permutations": 120,
+      "mismatches": 0
+    },
+    {
+      "case": "E4",
+      "complete_set_permutations": 120,
+      "mismatches": 0
+    },
+    {
+      "case": "E5",
+      "complete_set_permutations": 24,
+      "mismatches": 0
+    }
+  ],
+  "counterexamples": [
+    {
+      "id": "base-concurrent-approval",
+      "records": [
+        {
+          "tag": "add-a1",
+          "type": "add",
+          "membership": "a1",
+          "inviter": null,
+          "deps": []
+        },
+        {
+          "tag": "add-b1",
+          "type": "add",
+          "membership": "b1",
+          "inviter": "a1",
+          "deps": [
+            "add-a1"
+          ]
+        },
+        {
+          "tag": "add-d1",
+          "type": "add",
+          "membership": "d1",
+          "inviter": "b1",
+          "deps": [
+            "add-b1"
+          ]
+        },
+        {
+          "tag": "approve-d1-by-b1",
+          "type": "approval",
+          "target": "add-d1",
+          "approver": "b1",
+          "deps": [
+            "add-d1"
+          ]
+        },
+        {
+          "tag": "remove-b1-1",
+          "type": "remove",
+          "target": "b1",
+          "actor": "a1",
+          "deps": [
+            "add-b1"
+          ]
+        }
+      ],
+      "expected": {
+        "active": [
+          "a1"
+        ],
+        "quarantined": [
+          "d1"
+        ],
+        "removed": [
+          "b1"
+        ]
+      },
+      "actual": {
+        "active": [
+          "a1"
+        ],
+        "quarantined": [
+          "d1"
+        ],
+        "removed": [
+          "b1"
+        ]
+      },
+      "match": true
+    },
+    {
+      "id": "invalid-second-removal",
+      "records": [
+        {
+          "tag": "add-a1",
+          "type": "add",
+          "membership": "a1",
+          "inviter": null,
+          "deps": []
+        },
+        {
+          "tag": "add-b1",
+          "type": "add",
+          "membership": "b1",
+          "inviter": "a1",
+          "deps": [
+            "add-a1"
+          ]
+        },
+        {
+          "tag": "add-d1",
+          "type": "add",
+          "membership": "d1",
+          "inviter": "b1",
+          "deps": [
+            "add-b1"
+          ]
+        },
+        {
+          "tag": "approve-d1-by-b1",
+          "type": "approval",
+          "target": "add-d1",
+          "approver": "b1",
+          "deps": [
+            "add-d1"
+          ]
+        },
+        {
+          "tag": "remove-b1-1",
+          "type": "remove",
+          "target": "b1",
+          "actor": "a1",
+          "deps": [
+            "add-b1"
+          ]
+        },
+        {
+          "tag": "remove-b1-invalid",
+          "type": "remove",
+          "target": "b1",
+          "actor": "b1",
+          "deps": [
+            "remove-b1-1",
+            "approve-d1-by-b1"
+          ]
+        }
+      ],
+      "expected": {
+        "active": [
+          "a1"
+        ],
+        "quarantined": [
+          "d1"
+        ],
+        "removed": [
+          "b1"
+        ]
+      },
+      "actual": {
+        "active": [
+          "a1",
+          "d1"
+        ],
+        "quarantined": [],
+        "removed": [
+          "b1"
+        ]
+      },
+      "match": false,
+      "last_actor_active_in_own_cut": false,
+      "last_cut": {
+        "active": [
+          "a1"
+        ],
+        "quarantined": [
+          "d1"
+        ],
+        "removed": [
+          "b1"
+        ]
+      }
+    },
+    {
+      "id": "valid-redundant-second-removal",
+      "records": [
+        {
+          "tag": "add-a1",
+          "type": "add",
+          "membership": "a1",
+          "inviter": null,
+          "deps": []
+        },
+        {
+          "tag": "add-b1",
+          "type": "add",
+          "membership": "b1",
+          "inviter": "a1",
+          "deps": [
+            "add-a1"
+          ]
+        },
+        {
+          "tag": "add-d1",
+          "type": "add",
+          "membership": "d1",
+          "inviter": "b1",
+          "deps": [
+            "add-b1"
+          ]
+        },
+        {
+          "tag": "approve-d1-by-b1",
+          "type": "approval",
+          "target": "add-d1",
+          "approver": "b1",
+          "deps": [
+            "add-d1"
+          ]
+        },
+        {
+          "tag": "remove-b1-1",
+          "type": "remove",
+          "target": "b1",
+          "actor": "a1",
+          "deps": [
+            "add-b1"
+          ]
+        },
+        {
+          "tag": "remove-b1-2",
+          "type": "remove",
+          "target": "b1",
+          "actor": "a1",
+          "deps": [
+            "remove-b1-1",
+            "approve-d1-by-b1"
+          ]
+        }
+      ],
+      "expected": {
+        "active": [
+          "a1"
+        ],
+        "quarantined": [
+          "d1"
+        ],
+        "removed": [
+          "b1"
+        ]
+      },
+      "actual": {
+        "active": [
+          "a1",
+          "d1"
+        ],
+        "quarantined": [],
+        "removed": [
+          "b1"
+        ]
+      },
+      "match": false,
+      "last_actor_active_in_own_cut": true,
+      "last_cut": {
+        "active": [
+          "a1"
+        ],
+        "quarantined": [
+          "d1"
+        ],
+        "removed": [
+          "b1"
+        ]
+      }
+    }
+  ]
+}

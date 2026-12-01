@@ -1,0 +1,242 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S00",
+  "attempt": 3,
+  "reviewer": "本会话Codex独立验收与代码审查",
+  "status": "pass",
+  "contract_sha256": null,
+  "scope": [
+    "S00.1 当前源码、规则、差异及证据绑定",
+    "S00.2 106条需求场景与五类缺口",
+    "S00.3 环境、基线和单元测试的证据复用"
+  ],
+  "findings": [],
+  "rechecked_findings": [
+    {
+      "id": "CR-S00-01",
+      "status": "closed",
+      "result": "本轮新增13条场景，五类缺口逐行核验及负向对照均通过。",
+      "evidence": [
+        "requirements.csv",
+        "self-check.json",
+        "review-evidence/independent-validation.json"
+      ]
+    },
+    {
+      "id": "CR-S00-02",
+      "status": "closed",
+      "result": "原93行完整保留，既有落点、分类及提案标记未回退。",
+      "evidence": [
+        "../attempt-02/review.md",
+        "requirements.csv",
+        "review-evidence/independent-validation.json"
+      ]
+    },
+    {
+      "id": "CR-S00-03",
+      "status": "closed",
+      "result": "沿用attempt-02已通过的NUL解析修复和独立探针；工具源码摘要未变。",
+      "evidence": [
+        "../attempt-02/review-evidence/boundary-probes.json",
+        "review-evidence/independent-validation.json"
+      ]
+    },
+    {
+      "id": "CR-S00-04",
+      "status": "closed",
+      "result": "沿用attempt-02已通过的dirty修复及边界测试；工具源码摘要未变。",
+      "evidence": [
+        "../attempt-02/review-evidence/boundary-probes.json",
+        "review-evidence/independent-validation.json"
+      ]
+    },
+    {
+      "id": "CR-S00-05",
+      "status": "closed",
+      "result": "本轮原始worktree/staged/status附件摘要匹配，当前差异与53591字节基线一致。",
+      "evidence": [
+        "patches/worktree.patch",
+        "patches/staged.patch",
+        "patches/status.txt",
+        "review-evidence/independent-validation.json"
+      ]
+    },
+    {
+      "id": "CR-S00-06",
+      "status": "closed",
+      "result": "沿用attempt-02已核实的中文方法文档，两脚本摘要未变。",
+      "evidence": [
+        "../attempt-02/review.md",
+        "review-evidence/independent-validation.json"
+      ]
+    }
+  ],
+  "subcheck_assessments": [
+    {
+      "id": "S00.1",
+      "status": "pass"
+    },
+    {
+      "id": "S00.2",
+      "status": "pass"
+    },
+    {
+      "id": "S00.3",
+      "status": "pass"
+    }
+  ],
+  "next_allowed": [
+    "S01"
+  ],
+  "requirements": [
+    "R01",
+    "R02",
+    "R03",
+    "R04",
+    "R05",
+    "R06",
+    "R07",
+    "R08",
+    "R09",
+    "R10",
+    "R11",
+    "R12",
+    "R13",
+    "R14",
+    "R15",
+    "R16",
+    "R17"
+  ],
+  "unverified": [
+    "S01/S02设计及新协议尚未冻结，未来业务未实现或验收",
+    "Docker/coturn、第二套macOS、公网NAT与断网夹具仍为后续相应节点环境缺口；不影响S00基线通过"
+  ],
+  "notes": [
+    "通过仅针对S00基线，不能解释为服务端业务、macOS远程接口或密码/系统路径通过。",
+    "未修改作者result、子检查、需求矩阵或实现代码；前两次证据保留。",
+    "产品源码和两个工具脚本未变，复用已核实基线与两种Python各21项测试，未重复整套客户端检查。",
+    "本次无新增代码变更，沿用已关闭的工具代码审查及其源文件摘要，不重新扩大至工作区其他既有改动。"
+  ],
+  "report": "review.md",
+  "independent_validation": "review-evidence/independent-validation.json",
+  "code_review_reuse": [
+    {
+      "path": "../attempt-02/review.json",
+      "scope": [
+        "CR-S00-02",
+        "CR-S00-03",
+        "CR-S00-04",
+        "CR-S00-05",
+        "CR-S00-06"
+      ],
+      "basis": "对应代码和既有需求行未改变，相关问题已在attempt-02关闭"
+    }
+  ],
+  "handoff": "仅允许S01候选决策、设计及数值预算；S01独立通过后再进入S02冻结。",
+  "reviewed_at": "2026-11-07T13:32:23.414337+00:00",
+  "source_manifest_sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6",
+  "current_source_binding": {
+    "status": "pass",
+    "source_files": 447,
+    "source_drift": [],
+    "agents_sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898"
+  },
+  "coverage": {
+    "requirements": 17,
+    "scenario_rows": 106,
+    "retained_rows": 93,
+    "new_rows": 13,
+    "new_gap_groups": 5,
+    "unmapped_remaining_findings": 0,
+    "all_subchecks_reviewed": 3
+  },
+  "commands": [
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-"
+      ],
+      "exit_code": 0,
+      "purpose": "Independent read-only source, metadata, matrix, negative-control and evidence checks",
+      "log": "review-evidence/independent-validation.json"
+    }
+  ],
+  "tests": {
+    "unit": {
+      "status": "pass",
+      "reused": true,
+      "evidence": [
+        "../attempt-02/logs/manifest-tool-test-python3.log",
+        "../attempt-02/logs/manifest-tool-test-python3.12.log"
+      ],
+      "count_per_python": 21
+    },
+    "baseline": {
+      "status": "pass",
+      "reused": true,
+      "evidence": [
+        "../attempt-02/logs/server-baseline.log",
+        "../attempt-02/logs/clients-baseline.log"
+      ]
+    },
+    "integration": {
+      "status": "not_applicable",
+      "reason": "S00 baseline does not validate future storage or protocol implementations"
+    },
+    "system": {
+      "status": "not_applicable",
+      "reason": "Future real-network and macOS scenarios are planned, not executed"
+    }
+  },
+  "artifacts": [
+    {
+      "path": "result.json",
+      "sha256": "7d60f3da5b8b23e0370424b8e762b638e71858d7a9ab6bcd46e57e8d725d0374"
+    },
+    {
+      "path": "S00.1.json",
+      "sha256": "6c2174b0bd0716385a1408d4f8224205ed61773528be42a231a0c0fba386037f"
+    },
+    {
+      "path": "S00.2.json",
+      "sha256": "92f1ec50f432c544297ffdeec078b423e88caf0dd577443085440cb92e776e40"
+    },
+    {
+      "path": "S00.3.json",
+      "sha256": "8f1f0006f932b5f1d0ea61c623c633ce27d4cdb0b3e5b3cfd5d662568241ada1"
+    },
+    {
+      "path": "requirements.csv",
+      "sha256": "e0ce18e64d51c5f35c39e69c00e268c5f7b7b47a23d3774bc295ee60f04707f8"
+    },
+    {
+      "path": "self-check.json",
+      "sha256": "3d1d62c7a02a0036e653f2867d1e46376fe3ff8500e9073746fafe9456bbad98"
+    },
+    {
+      "path": "source-manifest.json",
+      "sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6"
+    },
+    {
+      "path": "review.md",
+      "sha256": "b2eae77b3012c675b37358d64eaa17adf8e5dab2c8a831865cdd589da697c75c"
+    },
+    {
+      "path": "review-evidence/independent-validation.json",
+      "sha256": "84678dfed1f78afb13a3279cf4b327fa738825f68deac050f79d47d55f1fba0a"
+    },
+    {
+      "path": "patches/worktree.patch",
+      "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+    },
+    {
+      "path": "patches/staged.patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/status.txt",
+      "sha256": "a742743bec2342bbc433ea8e32b785c2844bd15387d974bd02a55867749e2177"
+    }
+  ]
+}

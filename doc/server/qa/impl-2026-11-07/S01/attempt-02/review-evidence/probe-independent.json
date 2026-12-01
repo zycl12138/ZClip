@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 2,
+  "reviewer": "本会话 Codex",
+  "source_snapshot": "probe-source.cpp.txt",
+  "upstream": {
+    "name": "libdatachannel",
+    "tag": "v0.24.6",
+    "commit": "6b1e2e620f1e37f0eafeee702eaea0043cb305fd",
+    "working_tree": "独立核对时干净",
+    "submodules": [
+      {
+        "name": "libjuice",
+        "commit": "b89c792e3612faf2f12cf35bcc56857313a06be3"
+      },
+      {
+        "name": "usrsctp",
+        "commit": "fec583d54493f879d2ae44a743423bf8a04371ab"
+      },
+      {
+        "name": "libsrtp",
+        "commit": "24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5"
+      },
+      {
+        "name": "plog",
+        "commit": "94899e0b926ac1b0f4750bfbd495167b4a6ae9ef"
+      },
+      {
+        "name": "json",
+        "commit": "55f93686c01528224f448c19128836e7df245f72"
+      }
+    ],
+    "openssl": "3.5.9（本机构建记录）"
+  },
+  "source_original_path": ".tools/qa/probe.cpp",
+  "source_sha256": "61bc313248b3870008282849dc6996eaa6af8dfa2d4b0827f32f341938bf9c68",
+  "author_binary_sha256": "9faa9f954fa4db4cbbca96d15f59bf55b06960dffc80cdcc7fe4a6c7ea7700f9",
+  "compile": {
+    "exit_code": 0,
+    "argv": [
+      "clang++",
+      "-std=c++17",
+      ".tools/qa/probe.cpp",
+      "-I",
+      ".tools/qa/libdatachannel/include",
+      "-L",
+      ".tools/qa/libdatachannel-build",
+      "-ldatachannel",
+      "-Wl,-rpath,/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/libdatachannel-build",
+      "-o",
+      "/private/tmp/zclip-s01-a02-review-probe"
+    ],
+    "log": "probe-build.log"
+  },
+  "runs": [
+    {
+      "sandbox": "workspace-write",
+      "exit_code": 134,
+      "classification": "本机 UDP bind 被沙箱拒绝，不判定为库缺陷",
+      "log": "probe-run-sandbox.log"
+    },
+    {
+      "sandbox": "require_escalated",
+      "approval": "自动审批允许",
+      "exit_code": 0,
+      "stdout": [
+        "peer_state=1 dc_label=zclip-probe",
+        "probe_ok"
+      ],
+      "log": "probe-run-approved.log"
+    }
+  ],
+  "conclusion": "最小 C++ 库链接及 PeerConnection/DataChannel 创建/关闭通过。状态1不代表已连接。",
+  "not_verified": [
+    "Swift/C 桥",
+    "双机 PeerConnection 连接",
+    "数据内容传输",
+    "公网/NAT/TURN",
+    "长期泄漏与性能预算"
+  ],
+  "timing_note": "本证据未采集命令内嵌起止时间，不估算命令耗时；日志时间不冒充执行起止。",
+  "independent_binary_sha256": "316125194f2178b4672e8d010aa0d4d2853b8a0a0ed59942ef9a1ee0922e0368",
+  "archived_at": "2026-11-07T14:50:22.713272+00:00"
+}

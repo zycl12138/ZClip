@@ -1,0 +1,8 @@
+Building for production...
+[Planning deferred tasks]
+[2 / 6] SwiftCBOR
+[4 / 7] SwiftCBOR
+[9 / 12] verify-product
+[10 / 13] verify-product
+[12 / 13] verify-product
+Build complete! (3.43秒)

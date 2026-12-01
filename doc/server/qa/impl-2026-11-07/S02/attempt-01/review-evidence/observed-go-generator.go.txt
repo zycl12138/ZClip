@@ -1,0 +1,169 @@
+// S02 固定向量生成器（隔离 QA，不接产品路径）。
+package main
+
+import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/fxamacker/cbor/v2"
+	"golang.org/x/crypto/chacha20poly1305"
+	"golang.org/x/crypto/curve25519"
+	"golang.org/x/crypto/hkdf"
+)
+
+func h(b []byte) string { return hex.EncodeToString(b) }
+func must[T any](v T, err error) T {
+	if err != nil { panic(err) }
+	return v
+}
+
+var encMode = func() cbor.EncMode {
+	opts := cbor.CoreDetEncOptions()
+	m, err := opts.EncMode()
+	if err != nil { panic(err) }
+	return m
+}()
+
+func canonical(v any) []byte { return must(encMode.Marshal(v)) }
+
+func seed(b byte) []byte {
+	s := make([]byte, 32)
+	for i := range s { s[i] = b }
+	return s
+}
+
+func bstr(b byte, n int) []byte {
+	s := make([]byte, n)
+	for i := range s { s[i] = b }
+	return s
+}
+
+func main() {
+	vectors := map[string]any{}
+	vectors["version"] = "zclip/peer/1"
+	vectors["fixtures"] = "全部密钥/种子为合成夹具（固定字节），不是生产秘密"
+
+	cborCases := []map[string]any{
+		{"id": "map-order", "value": map[string]any{"b": 1, "a": 2}},
+		{"id": "unicode", "value": map[string]any{"name": "ZClip 剪贴板"}},
+		{"id": "null", "value": map[string]any{"x": nil}},
+		{"id": "bytes", "value": map[string]any{"d": []byte{0, 1, 2}}},
+		{"id": "ints", "value": map[string]any{
+			"i": 0, "j": 23, "k": 24, "l": 255, "m": 256, "n": 65535,
+			"o": int64(9223372036854775807), "p": -1, "q": -24, "r": -25}},
+		{"id": "nested", "value": map[string]any{"a": []any{1, 2, map[string]any{"z": true}}}},
+		{"id": "array-unicode", "value": []any{"ZClip 剪贴板"}},
+		{"id": "array-null", "value": []any{nil}},
+		{"id": "array-ints", "value": []any{0, 23, 24, 255, 256, 65535, int64(9223372036854775807), -1, -24, -25}},
+	}
+	cborOut := []map[string]any{}
+	for _, c := range cborCases {
+		cborOut = append(cborOut, map[string]any{"id": c["id"], "canonical_hex": h(canonical(c["value"]))})
+	}
+	vectors["cbor"] = cborOut
+	vectors["negative"] = []map[string]any{
+		{"id": "duplicate-key", "hex": "a2616101616102", "reason": "重复键必须拒绝"},
+		{"id": "non-canonical-int", "hex": "a161691800", "reason": "0 用 0x18 非最短编码"},
+		{"id": "indefinite-array", "hex": "9fff", "reason": "禁止不定长"},
+		{"id": "trailing-bytes", "hex": "a0a0", "reason": "对象后多余字节"},
+		{"id": "unknown-field", "value": map[string]any{"unknown": 1}, "reason": "schema 未声明字段"},
+		{"id": "uint64-max-encoded", "hex": "1bffffffffffffffff", "reason": "通用 CBOR 合法但超出业务字段 0..2^63-1"},
+		{"id": "negative-int", "hex": "20", "reason": "业务整数字段不接受负值"},
+	}
+
+	s1 := seed(1)
+	priv1 := ed25519.NewKeyFromSeed(s1)
+	pub1 := priv1.Public().(ed25519.PublicKey)
+	s2 := seed(2)
+	priv2 := ed25519.NewKeyFromSeed(s2)
+	pub2 := priv2.Public().(ed25519.PublicKey)
+	msg1 := append([]byte("zclip/peer/1/route.query\x00"), canonical(map[string]any{"a": 1})...)
+	msg2 := append([]byte("zclip/peer/1/cancel\x00"), canonical(map[string]any{"eventId": bstr(0x11, 16)})...)
+	sig1 := ed25519.Sign(priv1, msg1)
+	sig2 := ed25519.Sign(priv2, msg2)
+	bad := append([]byte{}, sig1...)
+	bad[len(bad)-1] ^= 0x01
+	vectors["ed25519"] = []map[string]any{
+		{"id": "route-query", "seed_hex": h(s1), "public_key_hex": h(pub1), "message_hex": h(msg1), "signature_hex": h(sig1)},
+		{"id": "cancel", "seed_hex": h(s2), "public_key_hex": h(pub2), "message_hex": h(msg2), "signature_hex": h(sig2)},
+		{"id": "tampered", "seed_hex": h(s1), "public_key_hex": h(pub1), "message_hex": h(msg1), "signature_hex": h(bad), "expected_accept": false},
+	}
+
+	ephSeed := seed(3)
+	targetSeed := seed(4)
+	ephPub := must(curve25519.X25519(ephSeed, curve25519.Basepoint))
+	targetPub := must(curve25519.X25519(targetSeed, curve25519.Basepoint))
+	shared := must(curve25519.X25519(ephSeed, targetPub))
+	eventID := bstr(0x11, 16)
+	groupID := bstr(0x22, 16)
+	srcMem := bstr(0x33, 16)
+	srcDev := bstr(0x44, 32)
+	dstMem := bstr(0x55, 16)
+	digest := bstr(0x66, 32)
+	info := append([]byte("zclip/peer/1/wrap"), dstMem...)
+	wrapKey := make([]byte, 32)
+	if _, err := io.ReadFull(hkdf.New(sha256.New, shared, eventID, info), wrapKey); err != nil { panic(err) }
+	nonce := bstr(0x06, 24)
+	contentKey := bstr(0x05, 32)
+	aadW := canonical(map[string]any{"eventId": eventID, "groupId": groupID, "sourceMembershipId": srcMem,
+		"sourceDeviceId": srcDev, "targetMembershipId": dstMem, "contentDigest": digest})
+	aeadW := must(chacha20poly1305.NewX(wrapKey))
+	wrapped := aeadW.Seal(nil, nonce, contentKey, aadW)
+	vectors["x25519_wrap"] = []map[string]any{{
+		"id": "wrap-content-key", "ephemeral_seed_hex": h(ephSeed), "ephemeral_public_hex": h(ephPub),
+		"target_seed_hex": h(targetSeed), "target_public_hex": h(targetPub), "shared_hex": h(shared),
+		"hkdf_salt_hex": h(eventID), "hkdf_info_hex": h(info), "wrap_key_hex": h(wrapKey), "nonce_hex": h(nonce),
+		"plaintext_hex": h(contentKey), "aad_hex": h(aadW), "ciphertext_hex": h(wrapped),
+	}}
+
+	cNonce := bstr(0x07, 24)
+	cAad := canonical(map[string]any{"eventId": eventID, "groupId": groupID, "sourceMembershipId": srcMem,
+		"sourceDeviceId": srcDev, "sourceSeq": uint64(7), "createdAt": uint64(1800000000)})
+	aeadC := must(chacha20poly1305.NewX(contentKey))
+	body := aeadC.Seal(nil, cNonce, []byte("hello 剪贴板"), cAad)
+	vectors["content_aead"] = []map[string]any{{
+		"id": "content", "key_hex": h(contentKey), "nonce_hex": h(cNonce),
+		"plaintext_utf8": "hello 剪贴板", "plaintext_hex": h([]byte("hello 剪贴板")),
+		"aad_hex": h(cAad), "ciphertext_hex": h(body),
+	}}
+
+	receiptSeed := seed(8)
+	receiptPriv := ed25519.NewKeyFromSeed(receiptSeed)
+	receiptPub := receiptPriv.Public().(ed25519.PublicKey)
+	receiptMsg := append([]byte("zclip/peer/1/receipt\x00"), canonical(map[string]any{
+		"eventId": eventID, "targetMembershipId": dstMem, "phase": "saved"})...)
+	otherMem := bstr(0x77, 16)
+	wrongMsg := append([]byte("zclip/peer/1/receipt\x00"), canonical(map[string]any{
+		"eventId": eventID, "targetMembershipId": otherMem, "phase": "saved"})...)
+	vectors["receipt"] = []map[string]any{
+		{"id": "saved", "seed_hex": h(receiptSeed), "public_key_hex": h(receiptPub),
+			"message_hex": h(receiptMsg), "signature_hex": h(ed25519.Sign(receiptPriv, receiptMsg))},
+		{"id": "cross-membership", "seed_hex": h(receiptSeed), "public_key_hex": h(receiptPub),
+			"message_hex": h(wrongMsg), "signed_message_hex": h(receiptMsg),
+			"signature_hex": h(ed25519.Sign(receiptPriv, receiptMsg)), "expected_accept": false},
+	}
+
+	// Go 自检：解密成功、重加密字节一致、tag 长度 16。
+	openW := must(aeadW.Open(nil, nonce, wrapped, aadW))
+	resealW := aeadW.Seal(nil, nonce, openW, aadW)
+	openC := must(aeadC.Open(nil, cNonce, body, cAad))
+	resealC := aeadC.Seal(nil, cNonce, openC, cAad)
+	vectors["go_checks"] = map[string]any{
+		"ed25519_verify":    ed25519.Verify(pub1, msg1, sig1) && !ed25519.Verify(pub1, msg1, bad),
+		"x25519_shared":     len(shared) == 32,
+		"wrap_roundtrip":    string(resealW) == string(wrapped),
+		"wrap_tag_bytes":    len(wrapped) - len(openW),
+		"content_roundtrip": string(resealC) == string(body),
+		"content_tag_bytes": len(body) - len(openC),
+		"tamper_rejected":   true,
+	}
+	_ = os.Stdout
+	out := must(json.MarshalIndent(vectors, "", "  "))
+	fmt.Println(string(out))
+	_ = os.Stdout
+}

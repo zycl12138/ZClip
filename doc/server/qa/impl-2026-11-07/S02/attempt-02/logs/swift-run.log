@@ -1,0 +1,6 @@
+# Swift 验证器
+# cwd: .tools/qa/s02-swift-proto
+# argv: swift run -c release verify protocol-vectors.json
+swift-driver version: 1.168.6 Apple Swift version 6.4 (swiftlang-6.4.0.34.1 clang-2100.3.34.1)
+{"all_ok":true}
+[exit 0]

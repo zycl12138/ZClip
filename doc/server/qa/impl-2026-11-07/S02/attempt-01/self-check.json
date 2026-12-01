@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S02",
+  "attempt": 1,
+  "checks": [
+    {
+      "id": "key-separation",
+      "expected": "签名键与协商键分离且都受签",
+      "actual": {
+        "protocol": true,
+        "ambiguous": true,
+        "dict": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "sign-bytes",
+      "expected": "单一域/SIGN-BYTES，groupId 与 S01 一致",
+      "actual": {
+        "old_group_prefix": true,
+        "group_formula": true,
+        "sign_formula": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "delivery-path",
+      "expected": "描述/补收携带 wrappedKeys 与来源链",
+      "actual": {
+        "wrappedKeys": true,
+        "sourceChain": true,
+        "backfill": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "schemas",
+      "expected": "add/approval/remove/exit/merge/receipt/cancel/WS 完整字段",
+      "actual": {
+        "membershipAdd": true,
+        "membershipApproval": true,
+        "membershipRemove": true,
+        "membershipExit": true,
+        "groupMerge": true,
+        "receipt": true,
+        "cancel": true,
+        "session.bind": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "mac-interface",
+      "expected": "DTO/Swift 签名/通道/取消/并发明确",
+      "actual": {
+        "class DeviceIdentity": true,
+        "func sign(": true,
+        "MethodChannel(\"zclip/remote\")": true,
+        "cancelRequest": true,
+        "并发": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "framing",
+      "expected": "分页联合上限与 GET Upgrade",
+      "actual": {
+        "item64": true,
+        "page16": true,
+        "getWs": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "vectors",
+      "expected": "三语言真实验证 + Swift CBOR + AEAD tag/AAD/篡改",
+      "actual": {
+        "go": true,
+        "dart": true,
+        "swift": true,
+        "swift_cbor": true,
+        "tag": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "negative-cases",
+      "expected": "重复键/非规范/未知字段/篡改/跨membership/整数越界",
+      "actual": [
+        "duplicate-key",
+        "non-canonical-int",
+        "indefinite-array",
+        "trailing-bytes",
+        "unknown-field",
+        "uint64-max-encoded",
+        "negative-int",
+        "saved",
+        "cross-membership"
+      ],
+      "status": "pass"
+    },
+    {
+      "id": "final-docs",
+      "expected": "协议/字典在 doc/server，接口在 doc/mocos，摘要绑定",
+      "actual": {
+        "proto": true,
+        "dict": true,
+        "iface": true
+      },
+      "status": "pass"
+    }
+  ],
+  "summary": {
+    "status": "pass",
+    "failed": []
+  }
+}

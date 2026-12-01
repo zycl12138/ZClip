@@ -1,0 +1,235 @@
+{
+  "schema_version": 1,
+  "run_id": "impl-2026-11-07",
+  "checkpoint": "S01",
+  "attempt": 2,
+  "status": "submitted",
+  "path_base": {
+    "depends_on": "repository-root",
+    "artifacts": "package",
+    "source_manifest": "package"
+  },
+  "depends_on": [
+    {
+      "checkpoint": "S00",
+      "review": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "source_manifest_sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6"
+    }
+  ],
+  "baseline": {
+    "head": "a672aba0e857bc8af68133539e2e68339a5cc44c",
+    "source_manifest": "source-manifest.json",
+    "source_manifest_sha256": "fab09426fa4c32e9ff57d2edc2b0664784a5adb81a8789fb17c04fd18bf26dd2",
+    "contract_sha256": null
+  },
+  "supersedes": {
+    "attempt": 1,
+    "review": "../S01/attempt-01/review.json",
+    "addressed_findings": [
+      "CR-S01-01",
+      "CR-S01-02",
+      "CR-S01-03",
+      "CR-S01-04",
+      "CR-S01-05",
+      "CR-S01-06",
+      "CR-S01-07",
+      "CR-S01-08",
+      "CR-S01-09"
+    ]
+  },
+  "requirements": [
+    "R01",
+    "R02",
+    "R03",
+    "R04",
+    "R05",
+    "R06",
+    "R07",
+    "R08",
+    "R09",
+    "R10",
+    "R11",
+    "R12",
+    "R13",
+    "R14",
+    "R15",
+    "R16",
+    "R17"
+  ],
+  "subchecks": [
+    {
+      "id": "S01.1",
+      "status": "submitted",
+      "expected": "冻结 D01–D10 候选与取舍",
+      "actual": "10 项登记；D02 求值算法与五组推演；D05 探针通过；五项用户答复入库",
+      "evidence": [
+        "S01.1.json",
+        "decision-register.json",
+        "evaluation-cases.json",
+        "probe/macos-probe.json"
+      ]
+    },
+    {
+      "id": "S01.2",
+      "status": "submitted",
+      "expected": "模块、信任边界、状态机、回滚与合并边界",
+      "actual": "成员凭证链授权；10 个目标状态 + 4 个 blob 状态；S0–S4 回滚表；本地合并与远程迁移分层",
+      "evidence": [
+        "S01.2.json",
+        "design.md",
+        "authorization-matrix.csv",
+        "rollback-table.json"
+      ]
+    },
+    {
+      "id": "S01.3",
+      "status": "submitted",
+      "expected": "2 vCPU/2GiB 环境下的可执行测量合同",
+      "actual": "82 项预算；负载 profile 完整；组件预算分开；体积口径拆分；超限行为唯一",
+      "evidence": [
+        "S01.3.json",
+        "limits.json"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "authorization-matrix.csv",
+      "format": "csv",
+      "sha256": "1230af9d286b1694d0b055aced1266b2aabe783796205d6dbd0900c2d46a3174"
+    },
+    {
+      "path": "decision-register.json",
+      "format": "json",
+      "sha256": "f49e672e95b4b2281230ef768f925b927fd5c01067bc91ee4092bbf6962f1998"
+    },
+    {
+      "path": "design.md",
+      "format": "md",
+      "sha256": "e24423363af5239f1b0c567f075c830148774540126865a792bf2a05f05518fc"
+    },
+    {
+      "path": "evaluation-cases.json",
+      "format": "json",
+      "sha256": "4f8cc3cf1d3ec25d07cab55a1959d78c24d41dd67691a14e95cf04215100f307"
+    },
+    {
+      "path": "limits.json",
+      "format": "json",
+      "sha256": "1eff442815e40a42e9e13b9e8e5d0646df29121df2b8505dcf938e068e5cbbb9"
+    },
+    {
+      "path": "logs/manifest-run.log",
+      "format": "log",
+      "sha256": "d062039922a20a1e64aa604111f7bfcbfa0e53bec0ed65df01ddb5dfbc295477"
+    },
+    {
+      "path": "patches/staged.patch",
+      "format": "patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/status.txt",
+      "format": "status",
+      "sha256": "a3fa4f037f7264783fdcb2899330c685c7641842464d4817aeda7ebbdb08dd01"
+    },
+    {
+      "path": "patches/worktree.patch",
+      "format": "patch",
+      "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+    },
+    {
+      "path": "probe/build.log",
+      "format": "log",
+      "sha256": "6b4771b5dc8bea589b0fe0a9593ef961b20df844af2a734fab6d409e5a937107"
+    },
+    {
+      "path": "probe/configure.log",
+      "format": "log",
+      "sha256": "2d2ed5302feabaa086e813f4da81fc31e84082d548296b45b9cb487499b1d63d"
+    },
+    {
+      "path": "probe/macos-probe.json",
+      "format": "json",
+      "sha256": "d05a9f826dc82996aa470f8da2ae5efb251a44103dce7ec45f4f03f889d46823"
+    },
+    {
+      "path": "probe/probe.log",
+      "format": "log",
+      "sha256": "57acab04834525aa6cc991fdde419e51ead8e7519c697efb12fa8ebe348cb2b7"
+    },
+    {
+      "path": "rollback-table.json",
+      "format": "json",
+      "sha256": "877f51e4cd6a0b6a28522896571d2469e80a4dc51d6053afb537d467eae57958"
+    },
+    {
+      "path": "self-check.json",
+      "format": "json",
+      "sha256": "c17dcdab4ed5770411d219c52087c31fb5c051ea5d529b88fa63a4593262c06e"
+    },
+    {
+      "path": "source-manifest.json",
+      "format": "json",
+      "sha256": "fab09426fa4c32e9ff57d2edc2b0664784a5adb81a8789fb17c04fd18bf26dd2"
+    }
+  ],
+  "commands": [
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-I",
+        "scripts/qa-source-manifest.py",
+        "--run-id",
+        "impl-2026-11-07",
+        "--out",
+        "doc/server/qa/impl-2026-11-07/S01/attempt-02/source-manifest.json",
+        "--patches-dir",
+        "doc/server/qa/impl-2026-11-07/S01/attempt-02/patches"
+      ],
+      "started_at": "2026-11-07T14:11:58Z",
+      "finished_at": "2026-11-07T14:11:58Z",
+      "exit_code": 0,
+      "log": "logs/manifest-run.log"
+    }
+  ],
+  "tests": {
+    "unit": {
+      "status": "not_applicable",
+      "evidence": [
+        "self-check.json"
+      ]
+    },
+    "integration": {
+      "status": "not_applicable",
+      "evidence": []
+    },
+    "system": {
+      "status": "not_applicable",
+      "evidence": []
+    }
+  },
+  "metrics": {
+    "decisions": 10,
+    "limits": 82,
+    "evaluation_cases": 5,
+    "matrix_rows": 23,
+    "probe_result": "ok"
+  },
+  "deviations": [
+    "S01 为设计检查点，无产品代码变更；探针仅为隔离可行性验证，不接产品路径。",
+    "探针构建依赖安装在 .tools/qa（清单排除），证据摘要见 probe/。"
+  ],
+  "open_questions": [],
+  "unverified": [
+    "D05 真实 NAT/TURN 由 S09 验证",
+    "全部数值预算由 S18 实测",
+    "S02 才冻结逐字段线格式"
+  ],
+  "review": {
+    "status": "pending",
+    "path": null
+  },
+  "next_allowed": []
+}

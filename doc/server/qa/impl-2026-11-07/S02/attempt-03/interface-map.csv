@@ -1,0 +1,43 @@
+id,caller,callee,input,output,error,owner,test_id,protocol_ref
+I01,MacController,MacServices,"settings{address,password}",saved|error,invalid_input|save_failed,macos,settings-cases:save-restore,protocol §9.1
+I02,MacController,MacServices,"remote.begin{address,password,identity,requestId}","RemoteSession{sessionId,instanceId,expiresAt,instanceEpoch,deviceId}",auth_failed|version_incompatible|network,macos,macos-interface-cases:auth,protocol §9.1
+I03,SyncEngine,RemoteTransport,"send(DeliveryEnvelope{descriptor,descriptorSignature,sourceCertBundle,targetCertBundles,fileURL?})","DeliveryResult{perTarget,uploadToken,stagingExpiresAt,durable}",content_too_large|quota_full|sequence_conflict|backpressure,core,mixed-target-traces:per-target,protocol §9.4
+I04,SyncEngine,RemoteTransport,"upload{eventId,digest,length,fileURL,token,requestId}","{durable,stagingExpiresAt}",invalid_token|content_too_large|event_staging_expired,core,upload-cases:token-retry,protocol §9.4
+I05,SyncEngine,RemoteTransport,"backfill{targetMembershipId,cursor,pageSize,requestId}","BackfillPage{items,nextCursor}",access_denied|backpressure,core,recovery-traces:backfill,protocol §9.4/§5
+I06,SyncEngine,RemoteTransport,"download{digest,eventId,certBundle,requestId}","{ciphertext,length,digest}",access_denied|event_expired,core,download-cases:exact-target,protocol §9.4
+I07,SyncEngine,RemoteTransport,"submitReceipt(TargetReceipt,requestId)","{accepted,phase}",access_denied|event_terminated|invalid_encoding,core,receipt-negative-cases:valid-receipt,protocol §9.5
+I08,SyncEngine,RemoteTransport,"cancel(SignedCancel|ForwardedCancel,requestId)","{canceled,scope}",access_denied|event_terminated|invalid_encoding,core,cancel-matrix:source-cancel,protocol §9.5
+I09,SyncEngine,RemoteTransport,"migrate(MergeRequest,requestId)","MergeResult{migrated,migrationId}",migration_capacity_exceeded|access_denied|invalid_encoding,core,merge-route-cases:old-targets-unchanged,protocol §9.6
+I10,SyncEngine,RemoteTransport,events stream,RemoteEvent,stream_error,core,route-transitions:per-target,protocol §10
+I11,SyncEngine,RemoteTransport,"bootstrapCreate{expiresAt,certBundle?,requestId}","BootstrapResult{sessionId,secret,expiresAt}",access_denied|rate_limited,core,bootstrap-cases:create,protocol §9.2
+I12,SyncEngine,RemoteTransport,"bootstrapJoin{sessionId,secret,deviceIdentity,identitySignature,requestId}","BootstrapResult{joined,peerDeviceId,expiresAt}",session_expired|auth_failed|access_denied,core,bootstrap-cases:join-third-party,protocol §9.2
+I13,SyncEngine,RemoteTransport,"bootstrapRelay{sessionId,payloadType,payload,senderDeviceId,seq,requestId}","{delivered,seq}",access_denied|invalid_encoding|session_expired,core,bootstrap-cases:cross-session,protocol §9.2
+I14,SyncEngine,RemoteTransport,"bootstrapComplete{sessionId,inviterConfirm,subjectConfirm,requestId}","{completed,membershipId}",session_expired|access_denied|invalid_encoding,core,bootstrap-cases:both-confirm,protocol §9.2
+I15,SyncEngine,RemoteTransport,"bootstrapCancel{sessionId,requestId}","{canceled}",session_expired|access_denied,core,bootstrap-cases:cancel,protocol §9.2
+I16,SyncEngine,RemoteTransport,"route(op,body,requestId)","{registered|route|removed,expiresAt}",access_denied|route_not_registered|cert_expired,core,route-cases:per-target,protocol §9.3
+I17,SyncEngine,RemoteTransport,"signal(op,body,requestId)","{accepted|messages|canceled}",access_denied|backpressure,core,signal-cases:online-relay,protocol §9.3
+I18,SyncEngine,RemoteTransport,"turn{ttl,requestId}","{username,credential,ttl,urls}",rate_limited,core,turn-cases:ttl,protocol §9.3
+I19,RemoteTransport,NativeBridge,"remote.sign{domain,role,payload}",signature,crypto_failed,native,macos-crypto-vectors:sign,protocol §2
+I20,RemoteTransport,NativeBridge,"remote.verify{domain,role,payload,publicKey,signature}",valid,crypto_failed,native,macos-crypto-vectors:verify,protocol §2
+I21,RemoteTransport,NativeBridge,"remote.wrap{eventId,originGroupId,sourceDeviceId,sourceMembershipId,ciphertextDigest,targets,contentKey}",wrapped[],crypto_failed|invalid_encoding,native,macos-crypto-vectors:wrap,protocol §6
+I22,RemoteTransport,NativeBridge,"remote.open{eventId,originGroupId,sourceDeviceId,sourceMembershipId,targetMembershipId,ciphertextDigest,wrapped}",contentKey,crypto_failed|invalid_encoding,native,macos-crypto-vectors:open,protocol §6
+I23,RemoteTransport,NativeBridge,"remote.begin{address,password,identity,requestId}",RemoteSession,auth_failed,native,macos-interface-cases:auth,protocol §9.1
+I24,RemoteTransport,NativeBridge,"remote.send{envelope,fileURL?,ciphertextReference?,requestId}",DeliveryResult,invalid_encoding|quota_full|backpressure,native,macos-interface-cases:send,protocol §9.4
+I25,RemoteTransport,NativeBridge,"remote.upload{eventId,digest,length,fileURL,token,requestId}","{durable,stagingExpiresAt}",content_too_large|quota_full|invalid_token,native,macos-interface-cases:upload,protocol §9.4
+I26,RemoteTransport,NativeBridge,"remote.backfill{targetMembershipId,cursor,pageSize,requestId}",BackfillPage,access_denied|backpressure,native,macos-interface-cases:backfill,protocol §9.4
+I27,RemoteTransport,NativeBridge,"remote.download{digest,eventId,certBundle,requestId}","{ciphertext,length,digest}",access_denied|event_expired,native,macos-interface-cases:download,protocol §9.4
+I28,RemoteTransport,NativeBridge,"remote.bootstrap{op,body,requestId}",BootstrapResult,session_expired|access_denied|invalid_encoding,native,macos-interface-cases:bootstrap,protocol §9.2
+I29,RemoteTransport,NativeBridge,"remote.route{op,body,requestId}","{registered|route|removed}",access_denied|route_not_registered|cert_expired,native,macos-interface-cases:route,protocol §9.3
+I30,RemoteTransport,NativeBridge,"remote.signal{op,body,requestId}","{accepted|messages|canceled}",access_denied|backpressure,native,macos-interface-cases:signal,protocol §9.3
+I31,RemoteTransport,NativeBridge,"remote.receipt{receipt,requestId}","{accepted,phase}",access_denied|event_terminated,native,macos-interface-cases:receipt,protocol §9.5
+I32,RemoteTransport,NativeBridge,"remote.cancel{request(SignedCancel|ForwardedCancel),requestId}","{canceled,scope}",access_denied|event_terminated|invalid_encoding,native,macos-interface-cases:cancel,protocol §9.5
+I33,RemoteTransport,NativeBridge,"remote.migrate{request,requestId}",MergeResult,migration_capacity_exceeded|access_denied|invalid_encoding,native,macos-interface-cases:migrate,protocol §9.6
+I34,RemoteTransport,NativeBridge,"remote.turn{ttl,requestId}","{username,credential,ttl,urls}",rate_limited,native,macos-interface-cases:turn,protocol §9.3
+I35,MacController,MacServices,"remote.cancelRequest{requestId}",released,—,macos,macos-lifecycle-cases:cancel-request,protocol §5
+I36,MacController,MacServices,remote.close,released,—,macos,macos-lifecycle-cases:exit,protocol §10
+I37,MacController,StorageV2,settings/remote,persisted,storage_failed,macos,macos-migration-cases:no-auto-grant,remote-interface §6
+I38,SyncEngine,StorageV2,target/{eventId}/{membershipId},persisted,storage_failed,core,binding-cases:c1-c2-no-inherit,protocol §9.5
+I39,SyncEngine,StorageV2,cursor/{membershipId},persisted,storage_failed,core,recovery-traces:restart-matrix,protocol §5
+I40,MacServices,MacController,zclip/events 单一订阅,RemoteEvent 按 type 分发,stream_error,macos,ui-state-map:phases,protocol §10
+I41,FloatingController,MacController,snapshot/command proxy,snapshot,—,macos,macos-lifecycle-cases:single-engine,remote-interface §1
+I42,Old clients,zclip_core,Transport/CryptoProvider interfaces,unchanged compile,remote_unavailable（不支持时）,core,clients-check:all-platforms,protocol §14

@@ -1,0 +1,6244 @@
+{
+  "schema_version": "1",
+  "mode": "workspace",
+  "repository": "/Users/zhaoyu/develop/zyProject/ZClip",
+  "total_files": 954,
+  "reviewable_count": 448,
+  "excluded_count": 506,
+  "total_insertions": 253188,
+  "total_deletions": 144,
+  "reviewable_files": [
+    {
+      "path": ".gitignore",
+      "status": "modified",
+      "insertions": 5,
+      "deletions": 4
+    },
+    {
+      "path": "clients/windows/lib/platform/windows_services.dart",
+      "status": "modified",
+      "insertions": 25,
+      "deletions": 1
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/network_wait.h",
+      "status": "modified",
+      "insertions": 15,
+      "deletions": 1
+    },
+    {
+      "path": "clients/windows/native/src/clipboard_service.cpp",
+      "status": "modified",
+      "insertions": 100,
+      "deletions": 35
+    },
+    {
+      "path": "clients/windows/native/src/network_service.cpp",
+      "status": "modified",
+      "insertions": 27,
+      "deletions": 7
+    },
+    {
+      "path": "clients/windows/native/src/network_wait.cpp",
+      "status": "modified",
+      "insertions": 14,
+      "deletions": 1
+    },
+    {
+      "path": "clients/windows/native/tests/network_wait_test.cpp",
+      "status": "modified",
+      "insertions": 47,
+      "deletions": 2
+    },
+    {
+      "path": "clients/windows/windows/runner/app_host.cpp",
+      "status": "modified",
+      "insertions": 5,
+      "deletions": 3
+    },
+    {
+      "path": "clients/windows/windows/runner/desktop_service.cpp",
+      "status": "modified",
+      "insertions": 40,
+      "deletions": 22
+    },
+    {
+      "path": "clients/windows/windows/runner/native_bridge.cpp",
+      "status": "modified",
+      "insertions": 17,
+      "deletions": 16
+    },
+    {
+      "path": "clients/windows/windows/runner/native_bridge.h",
+      "status": "modified",
+      "insertions": 5,
+      "deletions": 0
+    },
+    {
+      "path": "packages/zclip_desktop/lib/src/desktop_controller.dart",
+      "status": "modified",
+      "insertions": 55,
+      "deletions": 35
+    },
+    {
+      "path": "packages/zclip_desktop/test/desktop_runtime_test.dart",
+      "status": "modified",
+      "insertions": 37,
+      "deletions": 0
+    },
+    {
+      "path": "scripts/bootstrap-windows.ps1",
+      "status": "modified",
+      "insertions": 2,
+      "deletions": 1
+    },
+    {
+      "path": "scripts/build-windows.ps1",
+      "status": "modified",
+      "insertions": 1,
+      "deletions": 1
+    },
+    {
+      "path": "scripts/check-windows-native.ps1",
+      "status": "modified",
+      "insertions": 3,
+      "deletions": 0
+    },
+    {
+      "path": "scripts/check-windows.ps1",
+      "status": "modified",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "scripts/smoke-windows-release.ps1",
+      "status": "modified",
+      "insertions": 40,
+      "deletions": 13
+    },
+    {
+      "path": ".stignore",
+      "status": "added",
+      "insertions": 24,
+      "deletions": 0
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/clipboard_formats.h",
+      "status": "added",
+      "insertions": 18,
+      "deletions": 0
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/main_thread_tasks.h",
+      "status": "added",
+      "insertions": 31,
+      "deletions": 0
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/network_address.h",
+      "status": "added",
+      "insertions": 17,
+      "deletions": 0
+    },
+    {
+      "path": "clients/windows/native/src/clipboard_formats.cpp",
+      "status": "added",
+      "insertions": 48,
+      "deletions": 0
+    },
+    {
+      "path": "clients/windows/native/src/main_thread_tasks.cpp",
+      "status": "added",
+      "insertions": 29,
+      "deletions": 0
+    },
+    {
+      "path": "clients/windows/native/src/network_address.cpp",
+      "status": "added",
+      "insertions": 21,
+      "deletions": 0
+    },
+    {
+      "path": "clients/windows/native/tests/clipboard_formats_test.cpp",
+      "status": "added",
+      "insertions": 52,
+      "deletions": 0
+    },
+    {
+      "path": "clients/windows/native/tests/clipboard_image_test.cpp",
+      "status": "added",
+      "insertions": 125,
+      "deletions": 0
+    },
+    {
+      "path": "clients/windows/native/tests/main_thread_tasks_test.cpp",
+      "status": "added",
+      "insertions": 60,
+      "deletions": 0
+    },
+    {
+      "path": "clients/windows/native/tests/network_address_test.cpp",
+      "status": "added",
+      "insertions": 48,
+      "deletions": 0
+    },
+    {
+      "path": "clients/windows/native/tests/network_integration_probe.cpp",
+      "status": "added",
+      "insertions": 256,
+      "deletions": 0
+    },
+    {
+      "path": "clients/windows/test/windows_startup_test.dart",
+      "status": "added",
+      "insertions": 60,
+      "deletions": 0
+    },
+    {
+      "path": "clients/windows/tool/windows_acceptance.dart",
+      "status": "added",
+      "insertions": 373,
+      "deletions": 0
+    },
+    {
+      "path": "doc/macos",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/archive/migration-source-sha256.json",
+      "status": "added",
+      "insertions": 102,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/baseline-manifest.json",
+      "status": "added",
+      "insertions": 55,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/prototype.html",
+      "status": "added",
+      "insertions": 1331,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/documentation-baseline/validate.py",
+      "status": "added",
+      "insertions": 98,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/documentation-baseline/validation.json",
+      "status": "added",
+      "insertions": 92,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A00.json",
+      "status": "added",
+      "insertions": 54,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A01.json",
+      "status": "added",
+      "insertions": 55,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A02.json",
+      "status": "added",
+      "insertions": 67,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A03.json",
+      "status": "added",
+      "insertions": 42,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A04.json",
+      "status": "added",
+      "insertions": 47,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A05.json",
+      "status": "added",
+      "insertions": 90,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A06.json",
+      "status": "added",
+      "insertions": 108,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/prototype-green.json",
+      "status": "added",
+      "insertions": 129,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/prototype-red.json",
+      "status": "added",
+      "insertions": 114,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/prototype_slider_test.mjs",
+      "status": "added",
+      "insertions": 545,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K00.json",
+      "status": "added",
+      "insertions": 20,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K01.json",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K02.json",
+      "status": "added",
+      "insertions": 28,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K03.json",
+      "status": "added",
+      "insertions": 38,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K04.json",
+      "status": "added",
+      "insertions": 36,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K05.json",
+      "status": "added",
+      "insertions": 58,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-00.json",
+      "status": "added",
+      "insertions": 36,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-01.json",
+      "status": "added",
+      "insertions": 26,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-02.json",
+      "status": "added",
+      "insertions": 29,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-03.json",
+      "status": "added",
+      "insertions": 33,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-04.json",
+      "status": "added",
+      "insertions": 23,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-05.json",
+      "status": "added",
+      "insertions": 46,
+      "deletions": 0
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-06.json",
+      "status": "added",
+      "insertions": 40,
+      "deletions": 0
+    },
+    {
+      "path": "doc/prototype/android.html",
+      "status": "added",
+      "insertions": 1008,
+      "deletions": 0
+    },
+    {
+      "path": "doc/prototype/ios.html",
+      "status": "added",
+      "insertions": 1008,
+      "deletions": 0
+    },
+    {
+      "path": "doc/prototype/macos.html",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/prototype/windows.html",
+      "status": "added",
+      "insertions": 1027,
+      "deletions": 0
+    },
+    {
+      "path": "doc/recovery/2026-11-07.json",
+      "status": "added",
+      "insertions": 2039,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/S00.1.json",
+      "status": "added",
+      "insertions": 145,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/S00.2.json",
+      "status": "added",
+      "insertions": 133,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/S00.3.json",
+      "status": "added",
+      "insertions": 286,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/environment.json",
+      "status": "added",
+      "insertions": 166,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/result.json",
+      "status": "added",
+      "insertions": 255,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/boundary-probes.json",
+      "status": "added",
+      "insertions": 37,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/independent-validation.json",
+      "status": "added",
+      "insertions": 88,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/ocr-preview.json",
+      "status": "added",
+      "insertions": 2854,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/ocr-rules.json",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/review-coverage.json",
+      "status": "added",
+      "insertions": 1005,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review.json",
+      "status": "added",
+      "insertions": 329,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/source-manifest.json",
+      "status": "added",
+      "insertions": 5019,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/S00.1.json",
+      "status": "added",
+      "insertions": 212,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/S00.2.json",
+      "status": "added",
+      "insertions": 157,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/S00.3.json",
+      "status": "added",
+      "insertions": 305,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/environment.json",
+      "status": "added",
+      "insertions": 178,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/result.json",
+      "status": "added",
+      "insertions": 289,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/boundary-probes.json",
+      "status": "added",
+      "insertions": 25,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/final-source-binding.json",
+      "status": "added",
+      "insertions": 13,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/independent-validation.json",
+      "status": "added",
+      "insertions": 45,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/ocr-preview.json",
+      "status": "added",
+      "insertions": 3045,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/ocr-rules.json",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/review-coverage.json",
+      "status": "added",
+      "insertions": 1077,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/source-integrity.json",
+      "status": "added",
+      "insertions": 196,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review.json",
+      "status": "added",
+      "insertions": 228,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/source-manifest.json",
+      "status": "added",
+      "insertions": 5670,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/S00.1.json",
+      "status": "added",
+      "insertions": 197,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/S00.2.json",
+      "status": "added",
+      "insertions": 194,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/S00.3.json",
+      "status": "added",
+      "insertions": 314,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/result.json",
+      "status": "added",
+      "insertions": 270,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review-evidence/independent-validation.json",
+      "status": "added",
+      "insertions": 163,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "status": "added",
+      "insertions": 242,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/self-check.json",
+      "status": "added",
+      "insertions": 296,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/source-manifest.json",
+      "status": "added",
+      "insertions": 5740,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/S01.1.json",
+      "status": "added",
+      "insertions": 153,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/S01.2.json",
+      "status": "added",
+      "insertions": 150,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/S01.3.json",
+      "status": "added",
+      "insertions": 135,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/decision-register.json",
+      "status": "added",
+      "insertions": 225,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/limits.json",
+      "status": "added",
+      "insertions": 590,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/result.json",
+      "status": "added",
+      "insertions": 173,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/review-evidence/design-counterexamples.json",
+      "status": "added",
+      "insertions": 63,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/review-evidence/official-sources.json",
+      "status": "added",
+      "insertions": 79,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/review-evidence/source-integrity.json",
+      "status": "added",
+      "insertions": 156,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/review.json",
+      "status": "added",
+      "insertions": 441,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/self-check.json",
+      "status": "added",
+      "insertions": 56,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/source-manifest.json",
+      "status": "added",
+      "insertions": 5815,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/S01.1.json",
+      "status": "added",
+      "insertions": 323,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/S01.2.json",
+      "status": "added",
+      "insertions": 166,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/S01.3.json",
+      "status": "added",
+      "insertions": 239,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/decision-register.json",
+      "status": "added",
+      "insertions": 230,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/evaluation-cases.json",
+      "status": "added",
+      "insertions": 298,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/limits.json",
+      "status": "added",
+      "insertions": 1227,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/probe/macos-probe.json",
+      "status": "added",
+      "insertions": 93,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/result.json",
+      "status": "added",
+      "insertions": 235,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review-evidence/design-checks.json",
+      "status": "added",
+      "insertions": 168,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review-evidence/official-sources.json",
+      "status": "added",
+      "insertions": 17,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review-evidence/probe-independent.json",
+      "status": "added",
+      "insertions": 85,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review-evidence/source-integrity.json",
+      "status": "added",
+      "insertions": 10,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review.json",
+      "status": "added",
+      "insertions": 673,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/rollback-table.json",
+      "status": "added",
+      "insertions": 53,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/self-check.json",
+      "status": "added",
+      "insertions": 204,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/source-manifest.json",
+      "status": "added",
+      "insertions": 5960,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/S01.1.json",
+      "status": "added",
+      "insertions": 173,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/S01.2.json",
+      "status": "added",
+      "insertions": 142,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/S01.3.json",
+      "status": "added",
+      "insertions": 341,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/decision-register.json",
+      "status": "added",
+      "insertions": 443,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/evaluation-cases.json",
+      "status": "added",
+      "insertions": 326,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/evaluation-model-output.json",
+      "status": "added",
+      "insertions": 122,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/evaluation-model.py",
+      "status": "added",
+      "insertions": 125,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/limits.json",
+      "status": "added",
+      "insertions": 1363,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/probe/macos-probe.json",
+      "status": "added",
+      "insertions": 93,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/result.json",
+      "status": "added",
+      "insertions": 241,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review-evidence/budget-checks.json",
+      "status": "added",
+      "insertions": 162,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review-evidence/evaluation-checks.json",
+      "status": "added",
+      "insertions": 287,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review-evidence/official-sources.json",
+      "status": "added",
+      "insertions": 27,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review-evidence/source-integrity.json",
+      "status": "added",
+      "insertions": 29,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review.json",
+      "status": "added",
+      "insertions": 577,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/rollback-table.json",
+      "status": "added",
+      "insertions": 53,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/self-check.json",
+      "status": "added",
+      "insertions": 207,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/source-manifest.json",
+      "status": "added",
+      "insertions": 6095,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/S01.1.json",
+      "status": "added",
+      "insertions": 147,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/S01.2.json",
+      "status": "added",
+      "insertions": 129,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/S01.3.json",
+      "status": "added",
+      "insertions": 287,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/decision-register.json",
+      "status": "added",
+      "insertions": 467,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/evaluation-cases.json",
+      "status": "added",
+      "insertions": 468,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/evaluation-model-output.json",
+      "status": "added",
+      "insertions": 174,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/evaluation-model.py",
+      "status": "added",
+      "insertions": 120,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/limits.json",
+      "status": "added",
+      "insertions": 1446,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/probe/macos-probe.json",
+      "status": "added",
+      "insertions": 93,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/result.json",
+      "status": "added",
+      "insertions": 250,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review-evidence/budget-policy-checks.json",
+      "status": "added",
+      "insertions": 165,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review-evidence/model-checks.json",
+      "status": "added",
+      "insertions": 428,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review-evidence/source-integrity.json",
+      "status": "added",
+      "insertions": 33,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review-evidence/terminal-analysis.json",
+      "status": "added",
+      "insertions": 50,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review.json",
+      "status": "added",
+      "insertions": 498,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/rollback-table.json",
+      "status": "added",
+      "insertions": 53,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/self-check.json",
+      "status": "added",
+      "insertions": 124,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/source-manifest.json",
+      "status": "added",
+      "insertions": 6260,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/terminal-key-lifecycle.json",
+      "status": "added",
+      "insertions": 91,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/turn-peer-cases.json",
+      "status": "added",
+      "insertions": 61,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/S01.1.json",
+      "status": "added",
+      "insertions": 156,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/S01.2.json",
+      "status": "added",
+      "insertions": 115,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/S01.3.json",
+      "status": "added",
+      "insertions": 226,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/decision-register.json",
+      "status": "added",
+      "insertions": 482,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/evaluation-cases.json",
+      "status": "added",
+      "insertions": 468,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/evaluation-model-output.json",
+      "status": "added",
+      "insertions": 174,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/evaluation-model.py",
+      "status": "added",
+      "insertions": 120,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/limits.json",
+      "status": "added",
+      "insertions": 1461,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/probe/macos-probe.json",
+      "status": "added",
+      "insertions": 93,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/result.json",
+      "status": "added",
+      "insertions": 241,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/review-evidence/design-checks.json",
+      "status": "added",
+      "insertions": 128,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/review-evidence/source-integrity.json",
+      "status": "added",
+      "insertions": 52,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/review.json",
+      "status": "added",
+      "insertions": 242,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/rollback-table.json",
+      "status": "added",
+      "insertions": 53,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/self-check.json",
+      "status": "added",
+      "insertions": 117,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/source-manifest.json",
+      "status": "added",
+      "insertions": 6415,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/terminal-key-lifecycle.json",
+      "status": "added",
+      "insertions": 154,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/S01.1.json",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/S01.2.json",
+      "status": "added",
+      "insertions": 110,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/S01.3.json",
+      "status": "added",
+      "insertions": 184,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/decision-register.json",
+      "status": "added",
+      "insertions": 483,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/evaluation-cases.json",
+      "status": "added",
+      "insertions": 468,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/evaluation-model-output.json",
+      "status": "added",
+      "insertions": 174,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/evaluation-model.py",
+      "status": "added",
+      "insertions": 120,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/ledger-accounting.json",
+      "status": "added",
+      "insertions": 42,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/limits.json",
+      "status": "added",
+      "insertions": 1462,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/probe/macos-probe.json",
+      "status": "added",
+      "insertions": 93,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/result.json",
+      "status": "added",
+      "insertions": 251,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review-evidence/review-checks.json",
+      "status": "added",
+      "insertions": 44,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review.json",
+      "status": "added",
+      "insertions": 364,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/rollback-table.json",
+      "status": "added",
+      "insertions": 53,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/self-check.json",
+      "status": "added",
+      "insertions": 132,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/source-manifest.json",
+      "status": "added",
+      "insertions": 6555,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/terminal-key-lifecycle.json",
+      "status": "added",
+      "insertions": 162,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/turn-peer-cases.json",
+      "status": "added",
+      "insertions": 61,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/S02.1.json",
+      "status": "added",
+      "insertions": 122,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/S02.2.json",
+      "status": "added",
+      "insertions": 102,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/S02.3.json",
+      "status": "added",
+      "insertions": 231,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/contract-manifest.json",
+      "status": "added",
+      "insertions": 77,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/result.json",
+      "status": "added",
+      "insertions": 257,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/review-evidence/aad-audit.json",
+      "status": "added",
+      "insertions": 55,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/review-evidence/integrity.json",
+      "status": "added",
+      "insertions": 31,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/review.json",
+      "status": "added",
+      "insertions": 420,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/self-check.json",
+      "status": "added",
+      "insertions": 116,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/source-manifest.json",
+      "status": "added",
+      "insertions": 6732,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/vectors/protocol-vectors.json",
+      "status": "added",
+      "insertions": 160,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/vectors/verification-dart.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/vectors/verification-go.json",
+      "status": "added",
+      "insertions": 13,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/vectors/verification-swift-cbor.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/vectors/verification-swift.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/vectors/versions.json",
+      "status": "added",
+      "insertions": 21,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/S02.1.json",
+      "status": "added",
+      "insertions": 141,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/S02.2.json",
+      "status": "added",
+      "insertions": 105,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/S02.3.json",
+      "status": "added",
+      "insertions": 221,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/a.json",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/contract-manifest.json",
+      "status": "added",
+      "insertions": 36,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/result.json",
+      "status": "added",
+      "insertions": 302,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/audit.json",
+      "status": "added",
+      "insertions": 63,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/controls-summary.json",
+      "status": "added",
+      "insertions": 189,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/dart-commands.json",
+      "status": "added",
+      "insertions": 52,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/dart-embedded-signature-mutant.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/dart-key-agreement-mutant.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/dart-original.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/dart-renamed-unknown-mutant.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/embedded-signature-mutant.json",
+      "status": "added",
+      "insertions": 347,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/go-regenerated.json",
+      "status": "added",
+      "insertions": 347,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/integrity.json",
+      "status": "added",
+      "insertions": 21,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/key-agreement-mutant.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/ocr-coverage.json",
+      "status": "added",
+      "insertions": 1993,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/ocr-preview.json",
+      "status": "added",
+      "insertions": 4769,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/ocr-rules.json",
+      "status": "added",
+      "insertions": 49,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/renamed-unknown-mutant.json",
+      "status": "added",
+      "insertions": 347,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/swift-commands.json",
+      "status": "added",
+      "insertions": 44,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/swift-embedded-signature-mutant.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/swift-key-agreement-mutant.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/swift-original.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/swift-renamed-unknown-mutant.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review.json",
+      "status": "added",
+      "insertions": 530,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/self-check.json",
+      "status": "added",
+      "insertions": 142,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/source-manifest.json",
+      "status": "added",
+      "insertions": 6982,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/protocol-vectors.json",
+      "status": "added",
+      "insertions": 347,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/Package.swift",
+      "status": "added",
+      "insertions": 10,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/main.go",
+      "status": "added",
+      "insertions": 284,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/pubspec.yaml",
+      "status": "added",
+      "insertions": 9,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/verify-swift-cbor.swift",
+      "status": "added",
+      "insertions": 29,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/verify-swift.swift",
+      "status": "added",
+      "insertions": 150,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/verify.dart",
+      "status": "added",
+      "insertions": 161,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/verification-dart.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/verification-go.json",
+      "status": "added",
+      "insertions": 57,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/verification-swift.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/versions.json",
+      "status": "added",
+      "insertions": 20,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/S02.1.json",
+      "status": "added",
+      "insertions": 175,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/S02.2.json",
+      "status": "added",
+      "insertions": 128,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/S02.3.json",
+      "status": "added",
+      "insertions": 179,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/contract-manifest.json",
+      "status": "added",
+      "insertions": 34,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/generate.stdout.json",
+      "status": "added",
+      "insertions": 1154,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/summary.json",
+      "status": "added",
+      "insertions": 26,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/result.json",
+      "status": "added",
+      "insertions": 316,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/audit-stdout.json",
+      "status": "added",
+      "insertions": 26,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/audit.json",
+      "status": "added",
+      "insertions": 26,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/certificate-signature-mutant.json",
+      "status": "added",
+      "insertions": 1154,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/controls-summary.json",
+      "status": "added",
+      "insertions": 473,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-certificate-signature-mutant.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-commands.json",
+      "status": "added",
+      "insertions": 148,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-embedded-signature-mutant.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-empty-array-positive-control.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-empty-target-chain-mutant.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-original.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-signed-wrong-descriptor-digest.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-target-certificate-signature-mutant.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-wire-prefix-mutant.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/embedded-signature-mutant.json",
+      "status": "added",
+      "insertions": 1154,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/empty-array-positive-control.json",
+      "status": "added",
+      "insertions": 1158,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/empty-target-chain-mutant.json",
+      "status": "added",
+      "insertions": 1154,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-certificate-signature-mutant.stdout.json",
+      "status": "added",
+      "insertions": 684,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-commands.json",
+      "status": "added",
+      "insertions": 156,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-embedded-signature-mutant.stdout.json",
+      "status": "added",
+      "insertions": 684,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-empty-array-positive-control.stdout.json",
+      "status": "added",
+      "insertions": 690,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-empty-target-chain-mutant.stdout.json",
+      "status": "added",
+      "insertions": 684,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-original.stdout.json",
+      "status": "added",
+      "insertions": 684,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-signed-wrong-descriptor-digest.stdout.json",
+      "status": "added",
+      "insertions": 684,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-target-certificate-signature-mutant.stdout.json",
+      "status": "added",
+      "insertions": 684,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-wire-prefix-mutant.stdout.json",
+      "status": "added",
+      "insertions": 684,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/integrity.json",
+      "status": "added",
+      "insertions": 21,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/ocr-coverage.json",
+      "status": "added",
+      "insertions": 2289,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/ocr-preview.json",
+      "status": "added",
+      "insertions": 5351,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/ocr-rules.json",
+      "status": "added",
+      "insertions": 48,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/path-error-dart-certificate-signature-mutant.stdout.json",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/path-error-dart-commands.json",
+      "status": "added",
+      "insertions": 92,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/path-error-dart-embedded-signature-mutant.stdout.json",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/path-error-dart-empty-target-chain-mutant.stdout.json",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/path-error-dart-original.stdout.json",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/path-error-dart-wire-prefix-mutant.stdout.json",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/signed-wrong-descriptor-digest.json",
+      "status": "added",
+      "insertions": 1154,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-certificate-signature-mutant.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-commands.json",
+      "status": "added",
+      "insertions": 122,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-embedded-signature-mutant.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-empty-array-positive-control.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-empty-target-chain-mutant.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-original.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-signed-wrong-descriptor-digest.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-target-certificate-signature-mutant.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-wire-prefix-mutant.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/target-certificate-signature-mutant.json",
+      "status": "added",
+      "insertions": 1154,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/wire-prefix-mutant.json",
+      "status": "added",
+      "insertions": 1154,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review.json",
+      "status": "added",
+      "insertions": 730,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/schemas.json",
+      "status": "added",
+      "insertions": 441,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/self-check.json",
+      "status": "added",
+      "insertions": 113,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/source-manifest.json",
+      "status": "added",
+      "insertions": 7401,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/protocol-vectors.json",
+      "status": "added",
+      "insertions": 1154,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/Package.swift",
+      "status": "added",
+      "insertions": 10,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/Sources/verify/main.swift",
+      "status": "added",
+      "insertions": 446,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/main.go",
+      "status": "added",
+      "insertions": 430,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/pubspec.yaml",
+      "status": "added",
+      "insertions": 9,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify-swift-cbor.swift",
+      "status": "added",
+      "insertions": 29,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart",
+      "status": "added",
+      "insertions": 449,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/verification-dart.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/verification-go.json",
+      "status": "added",
+      "insertions": 684,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/verification-swift-cbor.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/verification-swift.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/versions.json",
+      "status": "added",
+      "insertions": 20,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/S02.1.json",
+      "status": "added",
+      "insertions": 159,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/S02.2.json",
+      "status": "added",
+      "insertions": 79,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/S02.3.json",
+      "status": "added",
+      "insertions": 167,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/contract-manifest.json",
+      "status": "added",
+      "insertions": 35,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/generate.stdout.json",
+      "status": "added",
+      "insertions": 1352,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/summary.json",
+      "status": "added",
+      "insertions": 26,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/result.json",
+      "status": "added",
+      "insertions": 249,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/schemas.json",
+      "status": "added",
+      "insertions": 441,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/self-check.json",
+      "status": "added",
+      "insertions": 119,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/source-manifest.json",
+      "status": "added",
+      "insertions": 8161,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/protocol-vectors.json",
+      "status": "added",
+      "insertions": 1352,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/dart-verify/pubspec.yaml",
+      "status": "added",
+      "insertions": 9,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/dart-verify/verify.dart",
+      "status": "added",
+      "insertions": 694,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/generator.go",
+      "status": "added",
+      "insertions": 490,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/go-verify/main.go",
+      "status": "added",
+      "insertions": 868,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/run-orchestrate.sh",
+      "status": "added",
+      "insertions": 127,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/swift-cbor/Package.swift",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/swift-cbor/main.swift",
+      "status": "added",
+      "insertions": 55,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/swift/Package.swift",
+      "status": "added",
+      "insertions": 10,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/swift/main.swift",
+      "status": "added",
+      "insertions": 831,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/versions.json",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/verification-dart.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/verification-go.json",
+      "status": "added",
+      "insertions": 834,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/verification-swift-cbor.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/verification-swift.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/coordination/s02-attempt03-interrupted/monitor.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/coordination/s02-attempt03-interrupted/state.json",
+      "status": "added",
+      "insertions": 46,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/coordination/s02-attempt03-interrupted/wait.stdout.json",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/source-manifest.json",
+      "status": "added",
+      "insertions": 113,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/validation-attempt-01.json",
+      "status": "added",
+      "insertions": 130,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/validation.json",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/schemas.json",
+      "status": "added",
+      "insertions": 441,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/templates/checkpoint.example.json",
+      "status": "added",
+      "insertions": 51,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/templates/review.example.json",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0
+    },
+    {
+      "path": "doc/server/templates/subcheck.example.json",
+      "status": "added",
+      "insertions": 26,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W00/result.json",
+      "status": "added",
+      "insertions": 70,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W00/source-manifest.json",
+      "status": "added",
+      "insertions": 1305,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W01/result.json",
+      "status": "added",
+      "insertions": 84,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W02/result.json",
+      "status": "added",
+      "insertions": 56,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W03/result.json",
+      "status": "added",
+      "insertions": 99,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W04/result.json",
+      "status": "added",
+      "insertions": 71,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W05/result.json",
+      "status": "added",
+      "insertions": 89,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W06/result.json",
+      "status": "added",
+      "insertions": 66,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W07/result.json",
+      "status": "added",
+      "insertions": 64,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W08/result.json",
+      "status": "added",
+      "insertions": 95,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W09/result.json",
+      "status": "added",
+      "insertions": 69,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W10/result.json",
+      "status": "added",
+      "insertions": 97,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W11/result.json",
+      "status": "added",
+      "insertions": 66,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W12/result.json",
+      "status": "added",
+      "insertions": 60,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W13/result.json",
+      "status": "added",
+      "insertions": 77,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W14/result.json",
+      "status": "added",
+      "insertions": 48,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W15/acceptance-summary.json",
+      "status": "added",
+      "insertions": 81,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W15/result.json",
+      "status": "added",
+      "insertions": 44,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/source-manifest-final.json",
+      "status": "added",
+      "insertions": 1561,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/source-manifest.json",
+      "status": "added",
+      "insertions": 1305,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/quit_probe_test.dart",
+      "status": "added",
+      "insertions": 65,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/result.json",
+      "status": "added",
+      "insertions": 101,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/review-coverage.json",
+      "status": "added",
+      "insertions": 1509,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-00/environment.json",
+      "status": "added",
+      "insertions": 41,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-00/result.json",
+      "status": "added",
+      "insertions": 88,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/native-check.json",
+      "status": "added",
+      "insertions": 20,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/network-idle.json",
+      "status": "added",
+      "insertions": 58,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/native-check.json",
+      "status": "added",
+      "insertions": 20,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/network-idle.json",
+      "status": "added",
+      "insertions": 58,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/native-check.json",
+      "status": "added",
+      "insertions": 20,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/network-idle.json",
+      "status": "added",
+      "insertions": 58,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/native-check.json",
+      "status": "added",
+      "insertions": 20,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/network-idle.json",
+      "status": "added",
+      "insertions": 58,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/native-check.json",
+      "status": "added",
+      "insertions": 20,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/network-idle.json",
+      "status": "added",
+      "insertions": 58,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/native-check.json",
+      "status": "added",
+      "insertions": 20,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/network-idle.json",
+      "status": "added",
+      "insertions": 58,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/native-check.json",
+      "status": "added",
+      "insertions": 20,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/network-idle.json",
+      "status": "added",
+      "insertions": 58,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/native-check.json",
+      "status": "added",
+      "insertions": 20,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/network-idle.json",
+      "status": "added",
+      "insertions": 58,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/status.json",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/result.json",
+      "status": "added",
+      "insertions": 266,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-02/result.json",
+      "status": "added",
+      "insertions": 137,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-03/result.json",
+      "status": "added",
+      "insertions": 126,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-04/result.json",
+      "status": "added",
+      "insertions": 93,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/arm64-network-idle.json",
+      "status": "added",
+      "insertions": 58,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/result.json",
+      "status": "added",
+      "insertions": 117,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/x64-network-idle.json",
+      "status": "added",
+      "insertions": 58,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-06/result.json",
+      "status": "added",
+      "insertions": 119,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/asan-exercise-result.json",
+      "status": "added",
+      "insertions": 43,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/asan-restart-result.json",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/exercise-result.json",
+      "status": "added",
+      "insertions": 39,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/final-exercise-result.json",
+      "status": "added",
+      "insertions": 39,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/final-restart-result.json",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/macos-baseline.json",
+      "status": "added",
+      "insertions": 278,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/macos-verification.json",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/native-capture-restart-result.json",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/native-capture-result.json",
+      "status": "added",
+      "insertions": 31,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/native-check.json",
+      "status": "added",
+      "insertions": 20,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/native-precheck.json",
+      "status": "added",
+      "insertions": 184,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/network-idle.json",
+      "status": "added",
+      "insertions": 62,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/network-integration-debug.json",
+      "status": "added",
+      "insertions": 12,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/network-integration.json",
+      "status": "added",
+      "insertions": 12,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/resource-samples.json",
+      "status": "added",
+      "insertions": 2738,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/resources.json",
+      "status": "added",
+      "insertions": 12,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/restart-result.json",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/smoke-x64.json",
+      "status": "added",
+      "insertions": 31,
+      "deletions": 0
+    },
+    {
+      "path": "doc/windows/qa/summary.json",
+      "status": "added",
+      "insertions": 17,
+      "deletions": 0
+    },
+    {
+      "path": "scripts/qa-source-manifest.py",
+      "status": "added",
+      "insertions": 306,
+      "deletions": 0
+    },
+    {
+      "path": "scripts/tests/smoke_render_test.ps1",
+      "status": "added",
+      "insertions": 50,
+      "deletions": 0
+    }
+  ],
+  "excluded_files": [
+    {
+      "path": "clients/windows/native/CMakeLists.txt",
+      "status": "modified",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "clients/windows/windows/CMakeLists.txt",
+      "status": "modified",
+      "insertions": 3,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "scripts/tests/source_manifest_test.py",
+      "status": "modified",
+      "insertions": 2,
+      "deletions": 2,
+      "exclude_reason": "default_path"
+    },
+    {
+      "path": "AGENTS.md",
+      "status": "added",
+      "insertions": 82,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "README.md",
+      "status": "added",
+      "insertions": 93,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "clients/android/README.md",
+      "status": "added",
+      "insertions": 12,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "clients/android/lib/platform/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "clients/ios/README.md",
+      "status": "added",
+      "insertions": 12,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "clients/ios/lib/platform/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "clients/macos/README.md",
+      "status": "added",
+      "insertions": 12,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "clients/macos/lib/platform/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "clients/windows/README.md",
+      "status": "added",
+      "insertions": 42,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "clients/windows/lib/platform/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/README.md",
+      "status": "added",
+      "insertions": 10,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/README.md",
+      "status": "added",
+      "insertions": 45,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/architecture.md",
+      "status": "added",
+      "insertions": 796,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/README.md",
+      "status": "added",
+      "insertions": 42,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/acceptance-history.md",
+      "status": "added",
+      "insertions": 470,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/acceptance.md",
+      "status": "added",
+      "insertions": 47,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/archive/2026-10-25-design.md",
+      "status": "added",
+      "insertions": 205,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/archive/2026-10-25-prototype-readme.md",
+      "status": "added",
+      "insertions": 408,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/archive/2026-10-25-usage.md",
+      "status": "added",
+      "insertions": 71,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/archive/README.md",
+      "status": "added",
+      "insertions": 12,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/decisions.md",
+      "status": "added",
+      "insertions": 41,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/design.md",
+      "status": "added",
+      "insertions": 232,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/final-spec.md",
+      "status": "added",
+      "insertions": 118,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/implementation-checkpoints.md",
+      "status": "added",
+      "insertions": 186,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/qa/documentation-baseline/reader-review.md",
+      "status": "added",
+      "insertions": 19,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/qa/documentation-baseline/validation.md",
+      "status": "added",
+      "insertions": 34,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/qa/hint-appearance-build9/README.md",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/qa/hint-appearance-build9/preview.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/independent-acceptance-build8.md",
+      "status": "added",
+      "insertions": 48,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/process-sampling-build7.txt",
+      "status": "added",
+      "insertions": 16,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/remote-interface.md",
+      "status": "added",
+      "insertions": 267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/screenshots/README.md",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/mocos/screenshots/cards-infoband-dark-v5.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/cards-infoband-light-v5.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/devices.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/external-display-v3.jpg",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-final-v4.jpg",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-frosted-dark-v2.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-frosted-unlocked-v3.jpg",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-opaque-v2.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-opaque-v3.jpg",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-release.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/fullscreen-v3.jpg",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/history-dark.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/history-release.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/left-handle-v3.jpg",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/preview-single-scroll-light-v5.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/prototype-final-v4.jpg",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/prototype-unlocked-v3.jpg",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/prototype-v2.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/prototype-v3.jpg",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/settings-dark-unlocked-v3.jpg",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/settings-dark-v2.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/settings-light-unlocked-v3.jpg",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/settings-light.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/sidebar-collapsed-light-v5.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/translucency-sliders-light-v5.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/screenshots/window-light-v2.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/mocos/usage.md",
+      "status": "added",
+      "insertions": 75,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/project-structure.md",
+      "status": "added",
+      "insertions": 68,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/prototype/README.md",
+      "status": "added",
+      "insertions": 410,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/recovery/2026-11-07.md",
+      "status": "added",
+      "insertions": 39,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/README.md",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/data-dictionary.md",
+      "status": "added",
+      "insertions": 258,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/implementation-plan.md",
+      "status": "added",
+      "insertions": 879,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/protocol.md",
+      "status": "added",
+      "insertions": 260,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/logs/clients-baseline.log",
+      "status": "added",
+      "insertions": 143,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/logs/codegraph-locate.log",
+      "status": "added",
+      "insertions": 150,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/logs/manifest-tool-test.log",
+      "status": "added",
+      "insertions": 40,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/logs/server-baseline.log",
+      "status": "added",
+      "insertions": 27,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/requirements.csv",
+      "status": "added",
+      "insertions": 73,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/clients-check.log",
+      "status": "added",
+      "insertions": 140,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/clients-sandbox.log",
+      "status": "added",
+      "insertions": 58,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/server-check.log",
+      "status": "added",
+      "insertions": 13,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/server-uncached.log",
+      "status": "added",
+      "insertions": 13,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/unit-python312.log",
+      "status": "added",
+      "insertions": 37,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/unit-python39.log",
+      "status": "added",
+      "insertions": 37,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review.md",
+      "status": "added",
+      "insertions": 52,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/logs/clients-baseline.log",
+      "status": "added",
+      "insertions": 147,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/logs/codegraph-locate.log",
+      "status": "added",
+      "insertions": 112,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/logs/manifest-run.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/logs/manifest-tool-test-python3.12.log",
+      "status": "added",
+      "insertions": 52,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/logs/manifest-tool-test-python3.log",
+      "status": "added",
+      "insertions": 52,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/logs/server-baseline.log",
+      "status": "added",
+      "insertions": 40,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/patches/staged.patch",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/patches/status.txt",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/patches/worktree.patch",
+      "status": "added",
+      "insertions": 1267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/requirements.csv",
+      "status": "added",
+      "insertions": 94,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/unit-python312.log",
+      "status": "added",
+      "insertions": 47,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/unit-python39.log",
+      "status": "added",
+      "insertions": 47,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review.md",
+      "status": "added",
+      "insertions": 51,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/logs/manifest-run.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/patches/staged.patch",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/patches/status.txt",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/patches/worktree.patch",
+      "status": "added",
+      "insertions": 1267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/requirements.csv",
+      "status": "added",
+      "insertions": 107,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.md",
+      "status": "added",
+      "insertions": 41,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/design.md",
+      "status": "added",
+      "insertions": 198,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/logs/manifest-run.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/patches/staged.patch",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/patches/status.txt",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/patches/worktree.patch",
+      "status": "added",
+      "insertions": 1267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/review.md",
+      "status": "added",
+      "insertions": 164,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/authorization-matrix.csv",
+      "status": "added",
+      "insertions": 24,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/design.md",
+      "status": "added",
+      "insertions": 246,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/logs/manifest-run.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/patches/staged.patch",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/patches/status.txt",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/patches/worktree.patch",
+      "status": "added",
+      "insertions": 1267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/probe/build.log",
+      "status": "added",
+      "insertions": 131,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/probe/configure.log",
+      "status": "added",
+      "insertions": 133,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/probe/probe.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review-evidence/probe-build.log",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review-evidence/probe-run-approved.log",
+      "status": "added",
+      "insertions": 2,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review-evidence/probe-run-sandbox.log",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review-evidence/probe-source.cpp.txt",
+      "status": "added",
+      "insertions": 17,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review.md",
+      "status": "added",
+      "insertions": 118,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/authorization-matrix.csv",
+      "status": "added",
+      "insertions": 28,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/design.md",
+      "status": "added",
+      "insertions": 278,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/logs/manifest-run.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/patches/staged.patch",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/patches/status.txt",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/patches/worktree.patch",
+      "status": "added",
+      "insertions": 1267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/probe/build.log",
+      "status": "added",
+      "insertions": 131,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/probe/configure.log",
+      "status": "added",
+      "insertions": 133,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/probe/probe.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review-evidence/reproduce-evaluation.py.txt",
+      "status": "added",
+      "insertions": 36,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review-evidence/reproduction.log",
+      "status": "added",
+      "insertions": 107,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review.md",
+      "status": "added",
+      "insertions": 133,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/authorization-matrix.csv",
+      "status": "added",
+      "insertions": 28,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/design.md",
+      "status": "added",
+      "insertions": 284,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/logs/manifest-run.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/patches/staged.patch",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/patches/status.txt",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/patches/worktree.patch",
+      "status": "added",
+      "insertions": 1267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/probe/build.log",
+      "status": "added",
+      "insertions": 131,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/probe/configure.log",
+      "status": "added",
+      "insertions": 133,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/probe/probe.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review-evidence/reproduce-terminal.py.txt",
+      "status": "added",
+      "insertions": 33,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review-evidence/terminal-reproduction.log",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review.md",
+      "status": "added",
+      "insertions": 100,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/authorization-matrix.csv",
+      "status": "added",
+      "insertions": 28,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/design.md",
+      "status": "added",
+      "insertions": 296,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/logs/manifest-run.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/patches/staged.patch",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/patches/status.txt",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/patches/worktree.patch",
+      "status": "added",
+      "insertions": 1267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/probe/build.log",
+      "status": "added",
+      "insertions": 131,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/probe/configure.log",
+      "status": "added",
+      "insertions": 133,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/probe/probe.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/review.md",
+      "status": "added",
+      "insertions": 27,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/authorization-matrix.csv",
+      "status": "added",
+      "insertions": 28,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/design.md",
+      "status": "added",
+      "insertions": 296,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/logs/manifest-run.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/patches/staged.patch",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/patches/status.txt",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/patches/worktree.patch",
+      "status": "added",
+      "insertions": 1267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/probe/build.log",
+      "status": "added",
+      "insertions": 131,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/probe/configure.log",
+      "status": "added",
+      "insertions": 133,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/probe/probe.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review.md",
+      "status": "added",
+      "insertions": 23,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/data-dictionary.md",
+      "status": "added",
+      "insertions": 205,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/interface-map.csv",
+      "status": "added",
+      "insertions": 27,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/logs/dart-aead-notes.md",
+      "status": "added",
+      "insertions": 9,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/logs/dart-run.log",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/logs/go-run.log",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/logs/manifest-run.log",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/logs/swift-cbor-run.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/logs/swift-run.log",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/patches/staged.patch",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/patches/status.txt",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/patches/worktree.patch",
+      "status": "added",
+      "insertions": 1267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/permission-matrix.csv",
+      "status": "added",
+      "insertions": 28,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/protocol.md",
+      "status": "added",
+      "insertions": 181,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/remote-interface.md",
+      "status": "added",
+      "insertions": 138,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/review-evidence/aad-audit.go.txt",
+      "status": "added",
+      "insertions": 65,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/review-evidence/observed-dart-verifier.dart.txt",
+      "status": "added",
+      "insertions": 173,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/review-evidence/observed-go-generator.go.txt",
+      "status": "added",
+      "insertions": 169,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/review-evidence/observed-go.mod.txt",
+      "status": "added",
+      "insertions": 9,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/review-evidence/observed-go.sum.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/review-evidence/observed-swift-verifier.swift.txt",
+      "status": "added",
+      "insertions": 84,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/review.md",
+      "status": "added",
+      "insertions": 82,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/data-dictionary.md",
+      "status": "added",
+      "insertions": 200,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/interface-map.csv",
+      "status": "added",
+      "insertions": 27,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/logs/dart-run.log",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/logs/failures.md",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/logs/go-run.log",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/logs/manifest-run.log",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/logs/swift-run.log",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/patches/staged.patch",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/patches/status.txt",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/patches/worktree.patch",
+      "status": "added",
+      "insertions": 1267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/permission-matrix.csv",
+      "status": "added",
+      "insertions": 28,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/protocol.md",
+      "status": "added",
+      "insertions": 219,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/remote-interface.md",
+      "status": "added",
+      "insertions": 129,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/audit.go.txt",
+      "status": "added",
+      "insertions": 70,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/dart-embedded-signature-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/dart-key-agreement-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/dart-original.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/dart-renamed-unknown-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/go-schema-control.log",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/schema_control_test.go.txt",
+      "status": "added",
+      "insertions": 23,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/swift-embedded-signature-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/swift-key-agreement-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/swift-original.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/swift-renamed-unknown-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review.md",
+      "status": "added",
+      "insertions": 85,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/Package.cbor.resolved",
+      "status": "added",
+      "insertions": 14,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/Package.resolved",
+      "status": "added",
+      "insertions": 14,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/go.mod",
+      "status": "added",
+      "insertions": 9,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/go.sum",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/module.modulemap",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/pubspec.lock",
+      "status": "added",
+      "insertions": 85,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/data-dictionary.md",
+      "status": "added",
+      "insertions": 258,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/interface-map.csv",
+      "status": "added",
+      "insertions": 43,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/dart-verify.log",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/dart-verify.stderr",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/failures.md",
+      "status": "added",
+      "insertions": 31,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/generate.log",
+      "status": "added",
+      "insertions": 17,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/generate.stderr",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/go-verify.log",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/go-verify.stderr",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/swift-build.log",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/swift-build.stderr",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/swift-build.stdout",
+      "status": "added",
+      "insertions": 2,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/swift-cbor.log",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/swift-cbor.stderr",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/swift-verify.log",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/swift-verify.stderr",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/patches/staged.patch",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/patches/status.txt",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/patches/worktree.patch",
+      "status": "added",
+      "insertions": 1267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/permission-matrix.csv",
+      "status": "added",
+      "insertions": 37,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/protocol.md",
+      "status": "added",
+      "insertions": 260,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/remote-interface.md",
+      "status": "added",
+      "insertions": 267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/audit.go.txt",
+      "status": "added",
+      "insertions": 93,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-certificate-signature-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-embedded-signature-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-empty-array-positive-control.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-empty-target-chain-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-original.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-signed-wrong-descriptor-digest.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-target-certificate-signature-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/dart-wire-prefix-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-certificate-signature-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-embedded-signature-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-empty-array-positive-control.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-empty-target-chain-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-original.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-signed-wrong-descriptor-digest.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-target-certificate-signature-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/go-wire-prefix-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/path-error-dart-certificate-signature-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 46,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/path-error-dart-embedded-signature-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 46,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/path-error-dart-empty-target-chain-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 46,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/path-error-dart-original.stderr.txt",
+      "status": "added",
+      "insertions": 46,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/path-error-dart-wire-prefix-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 46,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-certificate-signature-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-embedded-signature-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-empty-array-positive-control.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-empty-target-chain-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-original.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-signed-wrong-descriptor-digest.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-target-certificate-signature-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review-evidence/swift-wire-prefix-mutant.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/review.md",
+      "status": "added",
+      "insertions": 96,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/RESTORE.md",
+      "status": "added",
+      "insertions": 48,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/Sources/CSodium/module.modulemap",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/go.mod",
+      "status": "added",
+      "insertions": 9,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/go.sum",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/pubspec.lock",
+      "status": "added",
+      "insertions": 85,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/data-dictionary.md",
+      "status": "added",
+      "insertions": 258,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/interface-map.csv",
+      "status": "added",
+      "insertions": 43,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/dart-verify.log",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/dart-verify.stderr",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/failures.md",
+      "status": "added",
+      "insertions": 45,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/generate.log",
+      "status": "added",
+      "insertions": 17,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/generate.stderr",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/go-verify.log",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/go-verify.stderr",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/swift-build.log",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/swift-build.stderr",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/swift-build.stdout",
+      "status": "added",
+      "insertions": 2,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/swift-cbor-build.log",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/swift-cbor-build.stderr",
+      "status": "added",
+      "insertions": 2,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/swift-cbor-build.stdout",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/swift-cbor.log",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/swift-cbor.stderr",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/swift-verify.log",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/swift-verify.stderr",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/patches/staged.patch",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/patches/status.txt",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/patches/worktree.patch",
+      "status": "added",
+      "insertions": 1267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/permission-matrix.csv",
+      "status": "added",
+      "insertions": 37,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/protocol.md",
+      "status": "added",
+      "insertions": 260,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/remote-interface.md",
+      "status": "added",
+      "insertions": 267,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/review.md",
+      "status": "added",
+      "insertions": 94,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/RESTORE.md",
+      "status": "added",
+      "insertions": 56,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/dart-verify/pubspec.lock",
+      "status": "added",
+      "insertions": 85,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/go-verify/go.mod",
+      "status": "added",
+      "insertions": 9,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/go-verify/go.sum",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/go.mod",
+      "status": "added",
+      "insertions": 9,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/go.sum",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/swift-cbor/Package.resolved",
+      "status": "added",
+      "insertions": 14,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/swift/Package.resolved",
+      "status": "added",
+      "insertions": 14,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/coordination.jsonl",
+      "status": "added",
+      "insertions": 10,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/coordination/s02-attempt03-interrupted/pane.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/coordination/s02-attempt03-interrupted/pane.txt",
+      "status": "added",
+      "insertions": 140,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/coordination/s02-attempt03-interrupted/wait.stderr.txt",
+      "status": "added",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/README.md",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/reader-review.md",
+      "status": "added",
+      "insertions": 32,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/README.md",
+      "status": "added",
+      "insertions": 28,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/acceptance.md",
+      "status": "added",
+      "insertions": 132,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/design.md",
+      "status": "added",
+      "insertions": 151,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/final-spec.md",
+      "status": "added",
+      "insertions": 88,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/handoff.md",
+      "status": "added",
+      "insertions": 55,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/implementation-checkpoints.md",
+      "status": "added",
+      "insertions": 48,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/protocol-contract.md",
+      "status": "added",
+      "insertions": 205,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W00/protocol-contract.md",
+      "status": "added",
+      "insertions": 205,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W00/requirements.csv",
+      "status": "added",
+      "insertions": 46,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/README.md",
+      "status": "added",
+      "insertions": 34,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/actions-windows-arm64.txt",
+      "status": "added",
+      "insertions": 1102,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/actions-windows-x64.txt",
+      "status": "added",
+      "insertions": 849,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/macos-native.txt",
+      "status": "added",
+      "insertions": 151,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/quit-probe.txt",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/repair-instructions.md",
+      "status": "added",
+      "insertions": 161,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-00/failure-map.csv",
+      "status": "added",
+      "insertions": 7,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/environment-arm64.txt",
+      "status": "added",
+      "insertions": 54,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/README.md",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/environment-x64.txt",
+      "status": "added",
+      "insertions": 50,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/bootstrap-arm64.log",
+      "status": "added",
+      "insertions": 354,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/check-arm64.log",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/environment-arm64.txt",
+      "status": "added",
+      "insertions": 54,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/native-arm64.log",
+      "status": "added",
+      "insertions": 474,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/README.md",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/bootstrap-x64.log",
+      "status": "added",
+      "insertions": 287,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/check-x64.log",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/environment-x64.txt",
+      "status": "added",
+      "insertions": 50,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/native-x64.log",
+      "status": "added",
+      "insertions": 159,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/bootstrap-arm64.log",
+      "status": "added",
+      "insertions": 346,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/check-arm64.log",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/environment-arm64.txt",
+      "status": "added",
+      "insertions": 54,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/native-arm64.log",
+      "status": "added",
+      "insertions": 464,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/README.md",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/bootstrap-x64.log",
+      "status": "added",
+      "insertions": 318,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/check-x64.log",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/environment-x64.txt",
+      "status": "added",
+      "insertions": 50,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/native-x64.log",
+      "status": "added",
+      "insertions": 165,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/README.md",
+      "status": "added",
+      "insertions": 4,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/bootstrap-arm64.log",
+      "status": "added",
+      "insertions": 354,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/check-arm64.log",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/environment-arm64.txt",
+      "status": "added",
+      "insertions": 54,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/native-arm64.log",
+      "status": "added",
+      "insertions": 473,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/bootstrap-x64.log",
+      "status": "added",
+      "insertions": 317,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/check-x64.log",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/environment-x64.txt",
+      "status": "added",
+      "insertions": 50,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/native-x64.log",
+      "status": "added",
+      "insertions": 174,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/bootstrap-arm64.log",
+      "status": "added",
+      "insertions": 359,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/check-arm64.log",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/ctest-last.log",
+      "status": "added",
+      "insertions": 1110,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/environment-arm64.txt",
+      "status": "added",
+      "insertions": 54,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/native-arm64.log",
+      "status": "added",
+      "insertions": 681,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/network-idle-arm64.log",
+      "status": "added",
+      "insertions": 65,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/bootstrap-x64.log",
+      "status": "added",
+      "insertions": 310,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/check-x64.log",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/ctest-last.log",
+      "status": "added",
+      "insertions": 1110,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/environment-x64.txt",
+      "status": "added",
+      "insertions": 50,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/native-x64.log",
+      "status": "added",
+      "insertions": 368,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/network-idle-x64.log",
+      "status": "added",
+      "insertions": 65,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/README.md",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/bootstrap-arm64.log",
+      "status": "added",
+      "insertions": 354,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/check-arm64.log",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/ctest-last.log",
+      "status": "added",
+      "insertions": 1110,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/environment-arm64.txt",
+      "status": "added",
+      "insertions": 54,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/native-arm64.log",
+      "status": "added",
+      "insertions": 681,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/network-idle-arm64.log",
+      "status": "added",
+      "insertions": 65,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/README.md",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/bootstrap-x64.log",
+      "status": "added",
+      "insertions": 320,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/check-x64.log",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/ctest-last.log",
+      "status": "added",
+      "insertions": 1110,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/environment-x64.txt",
+      "status": "added",
+      "insertions": 50,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/native-x64.log",
+      "status": "added",
+      "insertions": 368,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/network-idle-x64.log",
+      "status": "added",
+      "insertions": 65,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/README.md",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/bootstrap-arm64.log",
+      "status": "added",
+      "insertions": 357,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/build-arm64.log",
+      "status": "added",
+      "insertions": 300,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/check-arm64.log",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/ctest-last.log",
+      "status": "added",
+      "insertions": 1110,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/environment-arm64.txt",
+      "status": "added",
+      "insertions": 54,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/native-arm64.log",
+      "status": "added",
+      "insertions": 681,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/network-idle-arm64.log",
+      "status": "added",
+      "insertions": 65,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/README.md",
+      "status": "added",
+      "insertions": 11,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/bootstrap-x64.log",
+      "status": "added",
+      "insertions": 312,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/build-x64.log",
+      "status": "added",
+      "insertions": 52,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/check-x64.log",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/ctest-last.log",
+      "status": "added",
+      "insertions": 1110,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/environment-x64.txt",
+      "status": "added",
+      "insertions": 50,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/native-x64.log",
+      "status": "added",
+      "insertions": 368,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/network-idle-x64.log",
+      "status": "added",
+      "insertions": 65,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/README.md",
+      "status": "added",
+      "insertions": 11,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/bootstrap-arm64.log",
+      "status": "added",
+      "insertions": 354,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/build-arm64.log",
+      "status": "added",
+      "insertions": 276,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/check-arm64.log",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/ctest-last.log",
+      "status": "added",
+      "insertions": 1110,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/environment-arm64.txt",
+      "status": "added",
+      "insertions": 54,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/native-arm64.log",
+      "status": "added",
+      "insertions": 681,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/network-idle-arm64.log",
+      "status": "added",
+      "insertions": 65,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/README.md",
+      "status": "added",
+      "insertions": 10,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/bootstrap-x64.log",
+      "status": "added",
+      "insertions": 289,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/build-x64.log",
+      "status": "added",
+      "insertions": 28,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/check-x64.log",
+      "status": "added",
+      "insertions": 139,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/cmake-cache-keys.txt",
+      "status": "added",
+      "insertions": 6,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/ctest-last.log",
+      "status": "added",
+      "insertions": 1110,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/environment-x64.txt",
+      "status": "added",
+      "insertions": 50,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/native-x64.log",
+      "status": "added",
+      "insertions": 368,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/network-idle-x64.log",
+      "status": "added",
+      "insertions": 65,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/vcpkg-list.txt",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/local-preflight-20261025.md",
+      "status": "added",
+      "insertions": 99,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-02/translucency-harness.txt",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-02/ui-preview-session-tests.txt",
+      "status": "added",
+      "insertions": 18,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-02/ui-translucency-tests.txt",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-03/edge-matrix.csv",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-03/liquid-shell-harness.txt",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-04/desktop-package-tests.txt",
+      "status": "added",
+      "insertions": 11,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-04/independent-probe-green.txt",
+      "status": "added",
+      "insertions": 3,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/network-wait-harness.txt",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-06/manifest-determinism.txt",
+      "status": "added",
+      "insertions": 12,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/README.md",
+      "status": "added",
+      "insertions": 20,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/application-content.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/windows/qa/asan-completed.log",
+      "status": "added",
+      "insertions": 4,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/black-background-before.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/windows/qa/cmake-fixtures.log",
+      "status": "added",
+      "insertions": 23,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/flutter-checks.log",
+      "status": "added",
+      "insertions": 134,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/macos-dart-tests.log",
+      "status": "added",
+      "insertions": 8,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/native-check.log",
+      "status": "added",
+      "insertions": 349,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/pe-tests.log",
+      "status": "added",
+      "insertions": 15,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/powershell-check.log",
+      "status": "added",
+      "insertions": 1,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/smoke-render-tests.log",
+      "status": "added",
+      "insertions": 10,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/qa/smoke-x64.png",
+      "status": "binary",
+      "insertions": 0,
+      "deletions": 0,
+      "exclude_reason": "binary"
+    },
+    {
+      "path": "doc/windows/qa/source-manifest-tests.log",
+      "status": "added",
+      "insertions": 42,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/requirements.csv",
+      "status": "added",
+      "insertions": 46,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/third-party.md",
+      "status": "added",
+      "insertions": 16,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "doc/windows/usage.md",
+      "status": "added",
+      "insertions": 108,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_core/README.md",
+      "status": "added",
+      "insertions": 14,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/capture/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/crypto/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/storage/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/sync/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/lan/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/p2p/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/relay/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/routing/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/signaling/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_core/lib/src/trust/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_platform/README.md",
+      "status": "added",
+      "insertions": 13,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/clipboard/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/desktop/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/lifecycle/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/secure_storage/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/sharing/README.md",
+      "status": "added",
+      "insertions": 5,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "packages/zclip_ui/README.md",
+      "status": "added",
+      "insertions": 9,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "scripts/tests/qa_source_manifest_test.py",
+      "status": "added",
+      "insertions": 343,
+      "deletions": 0,
+      "exclude_reason": "default_path"
+    },
+    {
+      "path": "server/README.md",
+      "status": "added",
+      "insertions": 48,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "server/internal/storage/blobs/README.md",
+      "status": "added",
+      "insertions": 3,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    },
+    {
+      "path": "server/internal/storage/sqlite/README.md",
+      "status": "added",
+      "insertions": 3,
+      "deletions": 0,
+      "exclude_reason": "unsupported_ext"
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "at": "2026-11-08T13:49:48.417819+08:00",
+  "event": "implementation_backend_rate_limited",
+  "pane": "w2:p2",
+  "model": "GLM-5.3 · WorkBuddy",
+  "http_status": 429,
+  "reset_at": "2026-11-08T18:39:35+08:00",
+  "checkpoint": "S02",
+  "draft_attempt": 3,
+  "attempt_submitted": false,
+  "latest_accepted": "S01 attempt-06",
+  "latest_review": "S02 attempt-02 fail",
+  "implementation_role": "Claude",
+  "review_role": "Codex",
+  "draft_files": [
+    {
+      "path": "doc/prototype/macos.html",
+      "current_sha256": "1c1f26b8288e7e69210b36a0e15635c47cbc4536bf55b2bc4087492525c88a45",
+      "accepted_candidate_sha256": "a73424356eb9c2f318a49171efab3df4b887fbc2e75dc1b56c9901b22525a2e8"
+    },
+    {
+      "path": "doc/server/data-dictionary.md",
+      "current_sha256": "0220e3b7f9401fe71078806cc1481aa96774ad0c6415cab936d7ec99b45ae386",
+      "accepted_candidate_sha256": "9e5f8d4ca2be5b1413b582def5efa7a7f41e4956c441cf9277159ab1e97099f6"
+    },
+    {
+      "path": "doc/server/protocol.md",
+      "current_sha256": "ace09579c4ccf0a560e3ff8dec1104a4d9d780f1b1cf4788734b2f38cbde8206",
+      "accepted_candidate_sha256": "8228ced91167e507e8167d368804e76ab297cd05a7bdb1190dd018f21599c45e"
+    },
+    {
+      "path": "doc/server/schemas.json",
+      "current_sha256": "d85470c8a501ea3c9eebcf1222c9c6bbecb2ac2a828de4850eae6c74d270d661",
+      "new_draft": true
+    }
+  ],
+  "resume_instruction": "继续 S02 attempt-03；先读 S02/attempt-02/review.md 与 controls-summary.json，完成返修后 submitted，不进入 S03/S04。",
+  "pending": [
+    "规范/schema/接口闭合",
+    "三语言验证器与完整正负例",
+    "原始日志与可复现目录",
+    "独立审核后才能放行"
+  ],
+  "background_monitor": "monitor.json",
+  "product_tracked_patch_sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+}

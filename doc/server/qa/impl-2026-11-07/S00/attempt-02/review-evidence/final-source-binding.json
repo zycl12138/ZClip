@@ -1,0 +1,13 @@
+{
+  "observed_at": "2026-11-07T13:26:39.503901+00:00",
+  "initial_integrity": "pass",
+  "final_source_binding": "blocked",
+  "drift": [
+    {
+      "path": "AGENTS.md",
+      "submitted_sha256": "ac48ca98ccdcdf354cf996c473776bad7d5b0a0db4bab4a4479c0252d013c8f8",
+      "current_sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898"
+    }
+  ],
+  "reviewer_edited_drifting_source": false
+}

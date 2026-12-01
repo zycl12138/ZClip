@@ -1,0 +1,63 @@
+{
+  "checks": [
+    {
+      "embedded_signature_valid_under_document_unsigned_rule": true,
+      "id": "membershipGenesis",
+      "role": "root",
+      "sign_bytes_match_fixture": true
+    },
+    {
+      "embedded_signature_valid_under_document_unsigned_rule": true,
+      "id": "membershipGenesis",
+      "role": "subject",
+      "sign_bytes_match_fixture": true
+    },
+    {
+      "embedded_signature_valid_under_document_unsigned_rule": true,
+      "id": "membershipAdd",
+      "role": "inviter",
+      "sign_bytes_match_fixture": true
+    },
+    {
+      "embedded_signature_valid_under_document_unsigned_rule": true,
+      "id": "membershipAdd",
+      "role": "subject",
+      "sign_bytes_match_fixture": true
+    },
+    {
+      "embedded_signature_valid_under_document_unsigned_rule": true,
+      "id": "membershipApproval",
+      "role": "approver",
+      "sign_bytes_match_fixture": true
+    },
+    {
+      "embedded_signature_valid_under_document_unsigned_rule": true,
+      "id": "signedReceipt",
+      "role": "target",
+      "sign_bytes_match_fixture": true
+    },
+    {
+      "id": "receipt-target-device-binding",
+      "matches_sha256_signing_key": false
+    },
+    {
+      "embedded_signature_valid_under_document_unsigned_rule": true,
+      "id": "signedCancel",
+      "role": "source",
+      "sign_bytes_match_fixture": true
+    },
+    {
+      "embedded_signature_valid_under_document_unsigned_rule": false,
+      "id": "forwardedCancel",
+      "role": "relayer",
+      "sign_bytes_match_fixture": false
+    },
+    {
+      "embedded_signature_valid_under_document_unsigned_rule": true,
+      "id": "routeQueryRequest",
+      "role": "device",
+      "sign_bytes_match_fixture": true
+    }
+  ],
+  "purpose": "复现契约/验证器缺口，退出0不表示协议通过"
+}

@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S00",
+  "subcheck": "S00.2",
+  "attempt": 2,
+  "status": "submitted",
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "本轮执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章对等模型"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "ac48ca98ccdcdf354cf996c473776bad7d5b0a0db4bab4a4479c0252d013c8f8",
+      "role": "仓库强制规范"
+    },
+    {
+      "path": "server/go.mod",
+      "sha256": "cb730518da6df88a9a35a2c84626f1f232d11ea256c9d75d37a02429b949846b",
+      "role": "服务端模块与 Go 版本"
+    },
+    {
+      "path": ".go-version",
+      "sha256": "55a45ba2851dc159876cb8854f80bf67b9eae781e67ce179708ea2e4f990fcd8",
+      "role": "Go 工具链锁定版本"
+    },
+    {
+      "path": ".flutter-version",
+      "sha256": "36624ffc793e4781653fd24f39327679fd70140f4ea673a8aea2cba188aa2a2a",
+      "role": "Flutter 工具链锁定版本"
+    }
+  ],
+  "expected_data": {
+    "requirement_ids": [
+      "R01",
+      "R17"
+    ],
+    "unmapped_count": 0,
+    "required_ranges_covered": true,
+    "entry_points_exist": true,
+    "change_types_classified": true
+  },
+  "actual_data": {
+    "requirement_ids": [
+      "R01",
+      "R02",
+      "R03",
+      "R04",
+      "R05",
+      "R06",
+      "R07",
+      "R08",
+      "R09",
+      "R10",
+      "R11",
+      "R12",
+      "R13",
+      "R14",
+      "R15",
+      "R16",
+      "R17"
+    ],
+    "scenario_count": 93,
+    "unmapped_count": 0,
+    "required_range_missing": {},
+    "change_type_counts": {
+      "复用": 6,
+      "修改": 21,
+      "新增（提案）": 63,
+      "待验证": 3
+    },
+    "bad_macos_path_rows": 0,
+    "macos_rows_using_zclip_desktop": 0,
+    "historical_evidence_reused_as_current": false,
+    "protocol_gap": {
+      "current": "单管理身份协议 1（历史背景）",
+      "required": "新对等协议",
+      "auto_upgrade": false
+    }
+  },
+  "assertions": [
+    {
+      "id": "S00.2-all-requirements",
+      "expected": "R01～R17 每条至少一个可测试场景",
+      "actual": "93 行覆盖 R01～R17",
+      "status": "pass",
+      "evidence": [
+        "requirements.csv"
+      ]
+    },
+    {
+      "id": "S00.2-required-ranges",
+      "expected": "补齐首次远程配对、并发移除与认可、事件实时资格、密码绑定、存储中断点、真实路径资源和旧备份恢复",
+      "actual": "required_range_missing=无",
+      "status": "pass",
+      "evidence": [
+        "requirements.csv"
+      ]
+    },
+    {
+      "id": "S00.2-entry-points",
+      "expected": "macOS 落点指向现存入口，不得引用不存在的 clients/macos/lib/src",
+      "actual": "违规行=0",
+      "status": "pass",
+      "evidence": [
+        "requirements.csv"
+      ]
+    },
+    {
+      "id": "S00.2-no-wrong-package",
+      "expected": "不把 macOS 行为挂到仅由 Windows 使用的 zclip_desktop",
+      "actual": "涉及行=0",
+      "status": "pass",
+      "evidence": [
+        "requirements.csv"
+      ]
+    },
+    {
+      "id": "S00.2-change-types",
+      "expected": "区分复用/修改/新增（提案）/待验证",
+      "actual": "{'复用': 6, '修改': 21, '新增（提案）': 63, '待验证': 3}",
+      "status": "pass",
+      "evidence": [
+        "requirements.csv"
+      ]
+    },
+    {
+      "id": "S00.2-assertions-present",
+      "expected": "每条场景有预期行为、责任模块、测试编号与验证层级",
+      "actual": "expected_behavior/owner/test_ids/verification_level 均非空",
+      "status": "pass",
+      "evidence": [
+        "requirements.csv"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "requirements.csv",
+      "format": "csv",
+      "sha256": "80a4017d8fc620f84078d5dc9fc868fce8c6e240960cbed1e5771adac22157a7"
+    }
+  ],
+  "evidence": [
+    "requirements.csv"
+  ],
+  "unverified": [
+    "场景测试编号为本轮计划值，尚未实现对应测试",
+    "macOS 复用 zclip_desktop 的结构调整需在 S01 评审，本表未预设已发生"
+  ]
+}

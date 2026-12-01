@@ -1,0 +1,7 @@
+# 清单生成（S01 attempt-04）
+# command: python3 -I scripts/qa-source-manifest.py --run-id impl-2026-11-07 --out doc/server/qa/impl-2026-11-07/S01/attempt-04/source-manifest.json --patches-dir doc/server/qa/impl-2026-11-07/S01/attempt-04/patches
+# cwd: .
+# started: 2026-11-07T15:45:04Z
+已写入 doc/server/qa/impl-2026-11-07/S01/attempt-04/source-manifest.json：447 个文件，排除 436 个
+[exit 0]
+# finished: 2026-11-07T15:45:05Z

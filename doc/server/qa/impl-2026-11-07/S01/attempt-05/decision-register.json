@@ -1,0 +1,482 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 5,
+  "status": "proposed",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "protocol_family": "zclip/peer/1（完整族标识；与 legacy/1 无兼容关系，数值相同也不得混用）",
+  "user_answers": [
+    {
+      "id": "UA-2026-11-07-01",
+      "topic": "合并后超额",
+      "answer": "仅拒绝远程路由/配额迁移；纯局域网合并不受服务器影响",
+      "applies_to": [
+        "D07",
+        "D10",
+        "D04"
+      ]
+    },
+    {
+      "id": "UA-2026-11-07-02",
+      "topic": "成员取消他人任务",
+      "answer": "不开放：仅来源取消、收件人拒收、转达原始签名",
+      "applies_to": [
+        "D04"
+      ]
+    },
+    {
+      "id": "UA-2026-11-07-03",
+      "topic": "实例密码轮换",
+      "answer": "配置 + 重启进程生效，不新增在线管理接口",
+      "applies_to": [
+        "D03"
+      ]
+    },
+    {
+      "id": "UA-S01-REVIEW-PERF",
+      "topic": "服务端验收环境",
+      "answer": "2 vCPU / 2GiB、SSD、1Gbps 测试链路；M4 仅作开发机",
+      "applies_to": [
+        "D08",
+        "D10"
+      ]
+    },
+    {
+      "id": "UA-S01-REVIEW-MERGE",
+      "topic": "合并边界",
+      "answer": "服务器只审批远程路由/配额迁移；客户端已在局域网完成的成员合并，服务器不能签发或撤销，也不能要求重新分成两组",
+      "applies_to": [
+        "D07",
+        "D10"
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D01",
+      "title": "协议版本、确定性 CBOR profile、域分离与基础类型",
+      "status": "proposed",
+      "proposal": {
+        "version": "zclip/peer/1（完整族标识）；legacy/1 显式拒绝",
+        "encoding_profile": "RFC 8949 §4.2.1 core 确定性编码：整数与长度使用最短形式；映射键按编码字节字典序排序；禁止 §4.2.3 length-first 规则；禁止不定长；禁止标签；禁止浮点；禁止简单值除 true/false/null 外",
+        "duplicate_keys": "解析时发现重复键立即拒绝整个对象（不取最后一个）",
+        "utf8": "文本必须是有效 UTF-8，不合法即拒绝；不做 Unicode 归一化，比较按字节",
+        "unknown_fields": "严格模式拒绝未知字段；不能以“拒绝未知字段”替代重复键与规范性检查",
+        "signed_bytes": "签名输入 = ASCII 前缀 zclip/peer/1/<object-type> || 0x00 || canonical CBOR 完整对象字节；验签使用接收到的规范字节并先复编码比对",
+        "integers": "仅 int64/uint64；时间用 Unix 秒；有效期字段 exp/iat 为整数",
+        "ids": "deviceId=32 字节公钥摘要；groupId=成员凭证链根的摘要截断（见 D04）；membershipId/operationId/eventId/certId=16 字节随机值；CBOR byte string，文本展示小写十六进制",
+        "limits": "递归深度 ≤8、单对象容器元素 ≤1024、对象编码 ≤64KiB（正文除外），超限拒绝",
+        "crypto_paths": {
+          "ed25519": "Go crypto/ed25519；Swift CryptoKit Curve25519.Signing；Dart cryptography 包（仅验证）",
+          "x25519": "Go x/crypto/curve25519；Swift CryptoKit Curve25519.KeyAgreement；Dart cryptography 包",
+          "aead": "XChaCha20-Poly1305（24 字节 nonce）：Go x/crypto/chacha20poly1305；Swift 使用 libsodium/swift-sodium；Dart 使用 cryptography 包的 Xchacha20；Swift Crypto 的 ChaChaPoly 是 12 字节 nonce，不得当作 XChaCha 使用",
+          "kdf": "HKDF-SHA256"
+        }
+      },
+      "alternatives": [
+        "Canonical JSON(JCS)",
+        "Protobuf 确定性序列化",
+        "自定义 TLV"
+      ],
+      "rationale": "核心确定性规则单一且可跨语言复现；显式禁止重复键、非最短编码、标签与不定长，避免规范字节与验签字节不一致。AEAD 选择支持 24 字节 nonce 的成熟实现，不用 12 字节 nonce 接口冒充。",
+      "evidence": [
+        "RFC 8949 §4.2.1/§4.2.3",
+        "S02 将交付三语言同字节向量与负例"
+      ],
+      "blocking_checkpoints": [
+        "S02",
+        "S03",
+        "S06",
+        "S10",
+        "S15"
+      ],
+      "user_answer_ref": null
+    },
+    {
+      "id": "D02",
+      "title": "成员记录因果求值与确定性授权规则",
+      "status": "proposed",
+      "proposal": {
+        "records": [
+          "add",
+          "approval",
+          "remove",
+          "exit",
+          "merge"
+        ],
+        "ids": "operationId 仅用于幂等与定位；同 opId 变体按声明 actor 设备公钥验签，验签失败或无证书链的变体直接拒绝；同一主体对不同内容签名视为 equivocation，两个变体都隔离",
+        "graph": "deps 构成 DAG；缺依赖暂缓、成环隔离",
+        "evaluation": "每条记录在其 deps 闭包（因果切面）求值；add 另与最终删除集交叉检查（见 final_rule）",
+        "validity": {
+          "genesis": "inviter 为空的 genesis add 直接生效；每组仅一条，与 rootCore 绑定",
+          "add": "邀请人在其切面 active，且（邀请人未被最终删除，或存在显式 approval）",
+          "approval": "批准人在其切面 active；若批准人已被删除，则仅当**所有有效删除记录**的依赖闭包都包含该 approval 时保留（即 approval 严格早于批准人的每一次有效删除；无效删除和重复删除不参与判定）",
+          "remove": "操作人在其切面 active；精确命中目标 membershipId",
+          "exit": "成员对自身 membershipId 的删除",
+          "merge": "双方各一名发起成员签名（见 D04），不依赖组根或创始设备"
+        },
+        "final_rule": "被删除的 membershipId 不再 active；邀请人被最终删除且无显式 approval 的 add 进入隔离；补上有效 approval 后重新求值激活",
+        "historical": "历史效力以有效删除证据的因果边界为准：approval 早于所有有效删除才保留；并发删除、无效删除、针对已删除身份的重复删除都不能把 approval 或新邀请变成有效",
+        "conflict": "不兼容并发 merge 双方隔离，组进入 conflict",
+        "recompute": "新增记录/补齐依赖/收到删除后从头重算；记录数有界",
+        "worked_examples": "evaluation-cases.json 七组推演（E1–E7）+ evaluation-model-output.json 参考模型输出",
+        "removal_evidence": "有效性判定只使用 actor 在其切面 active 的 remove/exit；无效记录不进入 removed 集合，也不参与 approval 保留"
+      },
+      "alternatives": [
+        "operationId 单遍排序求值（错误：父记录未必先到）",
+        "服务器裁决成员集合（违反架构）"
+      ],
+      "rationale": "因果切面求值让“认可在删除前可证明”成为可执行谓词；删除全局优先只针对同一 ID；approval 不依赖目标生效避免环。",
+      "evidence": [
+        "evaluation-cases.json 七组推演（E1–E7）",
+        "S03 将用固定种子排列复核"
+      ],
+      "blocking_checkpoints": [
+        "S03",
+        "S14",
+        "S15"
+      ],
+      "user_answer_ref": null
+    },
+    {
+      "id": "D03",
+      "title": "实例密码、挑战/会话与登录前资源边界",
+      "status": "proposed",
+      "proposal": {
+        "password_source": "ZCLIP_INSTANCE_PASSWORD_FILE（优先）或 ZCLIP_INSTANCE_PASSWORD；最短 16 字符；启动时读入并派生，进程内不保留明文",
+        "argon2id": "m=19456 KiB、t=2、p=1（OWASP 最低配置候选；不是 RFC 9106 第二推荐组合）；salt=16 字节随机；输出 32 字节；仅允许该组合，启动时拒绝其他组合",
+        "pre_auth_budget": "每实例未认证请求并发 ≤32；每 IP ≤8；超出直接 429；认证工作区并发 ≤2（2×19MiB≈38MiB），排队 ≤4，队满拒绝；验证超时 5s",
+        "challenge": "32 字节一次性 nonce，TTL 60s，绑定 instanceId、instanceEpoch、deviceId、设备公钥与客户端随机数；auth.finish 消耗后立即失效",
+        "device_id": "deviceId = SHA-256(设备公钥)；认证时重新计算比对；请求上下文不得以客户端自报的 deviceId 作为资源边界，资源边界使用认证后的会话主体",
+        "session": "绑定 deviceId+公钥+instanceEpoch；空闲 24h 过期；重启生成新 epoch，旧会话全部失效",
+        "rotation": "配置 + 重启；无在线轮换接口",
+        "rate_limit": "同 IP 与同设备各计：5 次失败/5 分钟，之后指数退避至 15 分钟",
+        "argon2_source": "m=19MiB、t=2、p=1 取自 OWASP Password Storage Cheat Sheet 的最低配置候选；不是 RFC 9106 第二推荐组合。选择依据为 2GiB 实例预算与登录延迟测量，S06 实测",
+        "challenge_state": "每个未认证连接最多 1 个未消耗 challenge；关闭连接即释放；实例未消耗 challenge 数 ≤ preauth_requests_per_instance(32)；TTL 60s",
+        "bootstrap_state": "每设备最多 1 个未完成引导会话，实例 ≤64；消耗/过期/取消立即释放；清理器每 60s 扫描"
+      },
+      "alternatives": [
+        "Argon2id 64MiB（与 2GiB/并发预算冲突）",
+        "OPAQUE/PAKE（实现与审计成本高）"
+      ],
+      "rationale": "19MiB×2 工作区把登录前内存峰值压在 40MiB 内，符合 2GiB 环境预算；资源边界改用认证后主体而非自报 deviceId。",
+      "evidence": [
+        "RFC 9106 §4 参数建议",
+        "limits.json 的 pre_auth_* 项"
+      ],
+      "blocking_checkpoints": [
+        "S06",
+        "S07",
+        "S19"
+      ],
+      "user_answer_ref": "UA-2026-11-07-03"
+    },
+    {
+      "id": "D04",
+      "title": "访问授权：成员凭证链与逐操作矩阵",
+      "status": "proposed",
+      "proposal": {
+        "problem": "自身签名不能证明关系；组根也不能成为新的管理特权",
+        "root_anchor": "rootCore={rootPublicKey,groupEpoch,createdAt}；groupId=SHA-256(canonical(rootCore))[0:16]；根私钥只签首份创始成员证书，此后不参与合并、吊销或续期",
+        "member_cert": "任一持证成员可签发；绑定 certId/groupId/membershipId/subjectDeviceId/公钥/issuerCertId/iat/exp(≤90d)；链深≤16、链≤16KiB",
+        "verification": "验证签名、groupId 与 rootCore 派生一致、主体与会话主体一致、有效期、吊销、链深；结果按链摘要缓存",
+        "revocation": "精确吊销 certId 或 membershipId；不级联到该成员历史签发的他人证书",
+        "certificate_survival": "证书有效 = 签发者链有效，或携带独立 approval（批准人在其切面有效且未被并发删除）；祖先被删除/过期不自动使历史成员失效",
+        "renewal": "任一有效成员可为既有 membershipId 续期，绑定新 approval 与新的 exp；不需要被删除或离线的祖先签名",
+        "merge_authorization": "双方各一名有效发起成员签名合并凭证（各自证书链 + 快照/删除摘要）；不要求组根或创始设备签名；服务器无组级否决权",
+        "cache_invalidation": "收到有效吊销后立即清除包含该证书的缓存条目，下一次相关操作即拒绝，不等待 TTL",
+        "bootstrap": "一次性会话（TTL 10 分钟）仅握手；不签发证书、不提供路由、不枚举",
+        "per_operation": {
+          "route.register": "自身证书链或独立 approval + 签名登记",
+          "route.query": "自身链 + 来源签名描述 + 目标链（同组）",
+          "upload": "来源链 + 描述 + 目标链（去重 ≤15）",
+          "download/backfill": "目标链，范围限自身 membershipId",
+          "receipt": "目标链 + 事件绑定",
+          "cancel": "来源链或目标链；转达附原签名 + 转达者链",
+          "migrate": "双方发起成员签名的合并凭证 + 容量检查"
+        },
+        "residual_risk": {
+          "route": "吊销传播到达前可能返回旧路由地址；窗口受传播与证书有效期约束",
+          "content": "上传/下载内容由客户端成员验证与密钥封装阻断；服务端不因路由可达授予解密能力",
+          "receipt/cancel": "按 membershipId 精确绑定，旧 ID 不影响新 ID"
+        }
+      },
+      "alternatives": [
+        "仅来源签名（无法证明关系）",
+        "组共享路由令牌（泄露即枚举）",
+        "服务端权威成员表（违反架构）"
+      ],
+      "rationale": "成员证书链把“关系”变成可验证的签名材料，服务端只验证呈现的证据、不维护名单；groupId 由根派生防止冒充。",
+      "evidence": [
+        "authorization-matrix.csv 逐操作允许/拒绝",
+        "evaluation-cases.json 反例 X 被拒绝"
+      ],
+      "blocking_checkpoints": [
+        "S06",
+        "S07",
+        "S08",
+        "S10",
+        "S13",
+        "S14"
+      ],
+      "user_answer_ref": "UA-2026-11-07-02"
+    },
+    {
+      "id": "D05",
+      "title": "P2P 技术选型与最小 macOS 探针",
+      "status": "proposed",
+      "proposal": {
+        "candidate": "WebRTC DataChannel，Swift 封装 libdatachannel v0.24.6（commit 6b1e2e62），主库 MPL-2.0；依赖 libjuice/usrsctp/OpenSSL 分别登记版本与许可",
+        "probe": "隔离探针：编译链接、创建 PeerConnection、创建 DataChannel、正常关闭；不接产品路径、不做 NAT/TURN",
+        "probe_result": "见 probe/macos-probe.json 与日志；失败则重评候选",
+        "signaling": "按 attemptId 精确转递，绑定双方 deviceId/membershipId/有效期",
+        "candidate_protection": "ICE ufrag/pwd 每次随机；DTLS 指纹只在签名信令内交换",
+        "timeouts": "ICE 收集 5s、建连 10s、退避 1/2s、最多 3 次后转 relay",
+        "classification": "只有实际承载内容的直接候选记为 P2P；TURN 一律 relay"
+      },
+      "alternatives": [
+        "Google WebRTC ObjC",
+        "Network.framework 自研 ICE/DTLS"
+      ],
+      "rationale": "探针先证明本项目可编译、链接、创建与关闭，再谈 S09 的真实路径。",
+      "evidence": [
+        "probe/macos-probe.json",
+        "probe/build.log",
+        "probe/probe.log"
+      ],
+      "blocking_checkpoints": [
+        "S08",
+        "S09",
+        "S16"
+      ],
+      "user_answer_ref": null
+    },
+    {
+      "id": "D06",
+      "title": "SQLite 驱动、CGO 与崩溃一致性",
+      "status": "proposed",
+      "proposal": {
+        "driver": "modernc.org/sqlite（纯 Go），保持 CGO_ENABLED=0",
+        "fallback": "S05 基准不满足 D10 预算时再评估 mattn/go-sqlite3；不预先断言性能优劣",
+        "pragmas": "WAL、synchronous=FULL、foreign_keys=ON、busy_timeout=5000ms",
+        "blob_commit": "临时文件 → fsync → 摘要命名 rename → fsync 目录 → DB 提交引用；逐中断点恢复动作见 S05 crash-matrix",
+        "tables": [
+          "devices",
+          "routes",
+          "certs（链摘要缓存，非权威）",
+          "events",
+          "targets",
+          "blobs",
+          "quota_ledger",
+          "receipts",
+          "cancellations",
+          "source_watermarks",
+          "schema_migrations"
+        ]
+      },
+      "alternatives": [
+        "mattn/go-sqlite3",
+        "bbolt"
+      ],
+      "rationale": "与现有镜像构建一致；WAL/FULL 只是起点，不据此宣称跨文件原子。",
+      "evidence": [
+        "server/Dockerfile CGO_ENABLED=0",
+        "S05 将交付 DDL 与逐点恢复"
+      ],
+      "blocking_checkpoints": [
+        "S05",
+        "S11",
+        "S12",
+        "S13"
+      ],
+      "user_answer_ref": null
+    },
+    {
+      "id": "D07",
+      "title": "计费、配额预留、取消去重与合并边界",
+      "status": "proposed",
+      "proposal": {
+        "billing": "密文对象按物理字节计一次；多目标共享不重复计费；元数据独立预算",
+        "reservation": "接纳前预留字节与事件槽；durable 后转用量；失败释放；超时预留由清理器回收",
+        "expiry": "staging_expires_at = min(signed_event_exp, first_admitted_at + staging_retention)；重试不重置",
+        "skew": "允许 300 秒时钟偏斜；超出窗口的 iat 拒绝",
+        "merge_local": "客户端成员合并在局域网独立完成；服务器不能签发、撤销或否决",
+        "merge_remote": "服务器只处理远程路由/配额迁移：容量不足返回受控拒绝，原路由、原队列、配额归属、旧事件/回执保持不变，客户端可稍后重试；不扩大旧目标、不重复计费、不逃逸实例总额",
+        "devices_cap": "服务器只限制其验证过的路由登记与接入资源；不以远程配额撤销或隔离客户端成员关系",
+        "time_model": {
+          "signed_event_exp": "原始签名事件的不可变 exp，由来源在创建时设置；上界 event_max_lifetime=7 天；用于事件有效性判定",
+          "first_admitted_at": "服务端首次 durable 接纳时间，不可变；重试、重连、换请求均不得改变",
+          "staging_expires_at": "min(signed_event_exp, first_admitted_at + staging_retention)；实际暂存截止，重试不延长",
+          "request_freshness": "nonce + iat 300 秒窗口，只证明请求新鲜，不证明事件有效或未终结",
+          "ledger_cleanup_at": "signed_event_exp + 300 秒；此前账本必须保留；此后事件由自身 exp 独立拒绝"
+        },
+        "identity_ledger": {
+          "key": "(groupId, sourceMembershipId, sourceSeq)",
+          "value": "eventId + descriptor digest + status(reserved|active|terminal) + first_admitted_at + staging_expires_at + cleanup_at",
+          "admission_order": [
+            "请求新鲜度",
+            "原始事件 exp/iat 校验",
+            "身份账本查找",
+            "配额与槽位预留"
+          ],
+          "idempotent": "同 seq、同 eventId、同描述 → 返回原接纳结果，不延长暂存截止",
+          "conflict": "同 seq 不同 eventId 或不同描述 → sequence_conflict，与任务是否终结无关",
+          "terminal": "status=terminal 时任何重传均拒绝（event_terminated / staging_expired），不新建事件",
+          "gap": "低序号且无绑定 → 合法接纳；不以高水位拒绝",
+          "retention_bound": "≤ event_max_lifetime(7 天) + 300 秒",
+          "capacity": "每项 96 字节；每组 100000、实例 1000000；计入 group_metadata_bytes；满额拒绝新接纳 identity_ledger_full，不驱逐有效任务"
+        }
+      },
+      "alternatives": [
+        "服务器否决合并（越权）",
+        "超额后驱逐旧任务（违反架构）"
+      ],
+      "rationale": "把成员合并与远程资源迁移拆成两层，服务器只对后者说“暂不接纳”。",
+      "evidence": [
+        "UA-S01-REVIEW-MERGE",
+        "S14 将验证迁移失败后的守恒"
+      ],
+      "blocking_checkpoints": [
+        "S11",
+        "S13",
+        "S14"
+      ],
+      "user_answer_ref": "UA-S01-REVIEW-MERGE"
+    },
+    {
+      "id": "D08",
+      "title": "协议、解析与状态集合硬上限",
+      "status": "proposed",
+      "proposal": {
+        "numbers": "见 limits.json；全部有硬上限并在启动时校验配置范围",
+        "cbor": "递归深度 ≤8、容器元素 ≤1024、字符串/字节串 ≤64KiB（正文字段单独声明的除外）、映射键 ≤64 字节",
+        "records": "每组成员记录 ≤4096、单记录 deps ≤16、证书链 ≤16、隔离记录 ≤256；超出时阻塞新成员操作而非丢弃安全记录",
+        "state": "每设备待验证队列 ≤64、每连接未完成请求 ≤8、每事件目标 ≤15",
+        "behavior": "解析超限按传输唯一：HTTP 请求体 → 400 invalid_encoding；WS 消息 → 关闭码 4400；配额类 → 稳定错误码；状态集合 → 阻塞新操作"
+      },
+      "alternatives": [
+        "仅软限制"
+      ],
+      "rationale": "每种攻击者可持续创建的状态都有独立上限与唯一行为，才能写唯一断言。",
+      "evidence": [
+        "limits.json 与 S04/S07 负例"
+      ],
+      "blocking_checkpoints": [
+        "S04",
+        "S07",
+        "S08",
+        "S11",
+        "S12",
+        "S18"
+      ],
+      "user_answer_ref": null
+    },
+    {
+      "id": "D09",
+      "title": "macOS 迁移与回滚安全边界",
+      "status": "proposed",
+      "proposal": {
+        "layout": "v2 独立加密存储；旧文件不被清空或覆盖",
+        "states": "S0 旧版运行 → S1 复制中 → S2 复制校验完成 → S3 v2 激活（旧存储改名 v1.retired，旧二进制无法再打开旧信任） → S4 新授权生效",
+        "failure": "S1/S2 失败：旧版可继续运行，不改变信任；S3 之后：旧二进制不可用于联网，历史由 v2 读取",
+        "rollback_statement": "不支持“旧二进制恢复旧信任并联网”的回滚；只支持历史通过 v2 导出/继续查看。旧信任不会自动授权，必须重新配对",
+        "old_client": "旧端不读 v2、不自动加入；共享接口保持旧端编译兼容"
+      },
+      "alternatives": [
+        "原地升级",
+        "双写"
+      ],
+      "rationale": "与其宣称任意回滚可逆，不如明确唯一安全回滚路径：历史可读、网络资格必须重新建立。",
+      "evidence": [
+        "rollback-table.json 各状态可执行动作",
+        "S15 将按此验证"
+      ],
+      "blocking_checkpoints": [
+        "S15",
+        "S16",
+        "S17"
+      ],
+      "user_answer_ref": null
+    },
+    {
+      "id": "D10",
+      "title": "性能预算、拓扑与备份恢复",
+      "status": "proposed",
+      "proposal": {
+        "environment": "服务端验收：2 vCPU / 2GiB / SSD / 1Gbps；M4 仅开发；macOS 客户端硬件单独登记",
+        "metrics": "Go RSS 与容器内存分开；Caddy/coturn/系统/页缓存各有预算；吞吐定义为实例级出站密文聚合 goodput",
+        "topology": "Caddy 443/tcp 公网；Go 监听容器内 0.0.0.0:8080，仅在内部网络、不发布宿主端口；TURN 3478/udp+tcp 与 relay 49160-49360/udp 公网",
+        "turn_capacity": "201 个 UDP relay 端口，按单地址族每分配 1 端口计 ≤200 并发分配；超出返回 486/508 类受控失败；临时凭据 10 分钟、每设备 10 次/分钟",
+        "backup": "SQLite 在线备份 + blob 清单；隔离卷恢复并校验摘要后才切换；恢复后重新核对客户端授权",
+        "config_check": "启动时校验所有配置在允许范围内，越界拒绝启动",
+        "turn_peer_policy": {
+          "default_deny": [
+            "127.0.0.0/8",
+            "::1/128",
+            "169.254.0.0/16",
+            "fe80::/10",
+            "169.254.169.254",
+            "224.0.0.0/4",
+            "ff00::/8",
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+            "fc00::/7",
+            "0.0.0.0/8"
+          ],
+          "allow": "默认仅公网单播；确需私有 peer 时通过部署配置 ZCLIP_TURN_ALLOWED_PEERS 显式 CIDR 放行",
+          "enforcement": "最终由 coturn 或独立网络控制执行（RFC 8656 §10.2/§12.2）；Go 签发前检查仅为辅助，不是主执行层",
+          "quota": "≤200 并发分配、每设备 10 次/分钟、凭据 600s、每分配带宽 2MiB/s",
+          "tiers": {
+            "protected_never_allow": [
+              "127.0.0.0/8",
+              "::1/128",
+              "169.254.0.0/16",
+              "fe80::/10",
+              "169.254.169.254",
+              "0.0.0.0/8",
+              "224.0.0.0/4",
+              "ff00::/8",
+              "服务自身与管理网段"
+            ],
+            "default_deny_private": [
+              "10.0.0.0/8",
+              "172.16.0.0/12",
+              "192.168.0.0/16",
+              "fc00::/7"
+            ],
+            "explicit_allow": "ZCLIP_TURN_ALLOWED_PEERS 只从 default_deny_private 中扣除；与 protected 交集非空则拒绝启动/拒绝生成配置",
+            "precedence": "不依赖 coturn 的 allowed>denied 优先级：保证 allowed 与 denied 集合互斥；protected 同时写入 denied-peer-ip",
+            "loopback_option": "生产不启用 allow-loopback-peers（当前官方选项名）；127/8 与 ::1 另行写入 denied-peer-ip 作为纵深防御。S09 固定 coturn 版本后再核对选项",
+            "enforcement": "最终由 coturn/独立网络控制执行；Go 签发前检查仅作辅助（RFC 8656 §10.2/§12.2）"
+          }
+        },
+        "timing": {
+          "origin": "统一从网络恢复时刻起算",
+          "service_ready": "TLS+认证 ≤5s",
+          "p2p_attempt": "每次尝试 10s（含 ICE 收集，收集软预算 5s）；第1次 0–10s，退避1s，第2次 11–21s，退避2s，第3次 23–33s",
+          "p2p_ready": "≤35s（含三次尝试与退避）",
+          "fallback_ready": "≤45s（第3次失败后 relay 建连与认证 ≤12s）"
+        }
+      },
+      "alternatives": [
+        "共享网络命名空间",
+        "只备份 SQLite"
+      ],
+      "rationale": "容器内 0.0.0.0 是 Compose 网络可达的最小改动；TURN 端口数与分配上限显式对应，不拿 Go 连接数当 TURN 容量。",
+      "evidence": [
+        "limits.json",
+        "S19 隔离恢复演练"
+      ],
+      "blocking_checkpoints": [
+        "S18",
+        "S19",
+        "S20"
+      ],
+      "user_answer_ref": "UA-S01-REVIEW-PERF"
+    }
+  ]
+}

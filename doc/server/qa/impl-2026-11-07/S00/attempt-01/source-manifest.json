@@ -1,0 +1,5019 @@
+{
+  "schema_version": 1,
+  "run_id": "impl-2026-11-07",
+  "head": "a672aba0e857bc8af68133539e2e68339a5cc44c",
+  "branch": "main",
+  "dirty": true,
+  "diff": {
+    "worktree_sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474",
+    "staged_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "worktree_bytes": 53591,
+    "staged_bytes": 0
+  },
+  "counts": {
+    "tracked": 328,
+    "untracked": 400,
+    "included": 447,
+    "excluded": 281
+  },
+  "exclusion_rules": [
+    {
+      "rule": "build-or-tool-directory",
+      "detail": "构建缓存、依赖目录与工具链元数据"
+    },
+    {
+      "rule": "generated-file",
+      "detail": "系统生成文件、字节码与清单自身"
+    },
+    {
+      "rule": "qa-evidence",
+      "detail": "QA 证据目录由独立附件哈希描述，避免清单自引用"
+    }
+  ],
+  "files": [
+    {
+      "path": ".editorconfig",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "2d967260a72352d6770276d10f8ddff61b380508ea4fd9fca6660ea82c3d4187",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": ".flutter-version",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "36624ffc793e4781653fd24f39327679fd70140f4ea673a8aea2cba188aa2a2a",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": ".gitignore",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7a2edaaf3aa6c56c4175afe836869f98d3de3b141e09c5ca99616d9c933411c3",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": ".go-version",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "55a45ba2851dc159876cb8854f80bf67b9eae781e67ce179708ea2e4f990fcd8",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": ".stignore",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "4ecb01c250a9b503aeb2e15df8b1903027a8357bedc0c28cc47c96db6b4fb7d9",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "AGENTS.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ac48ca98ccdcdf354cf996c473776bad7d5b0a0db4bab4a4479c0252d013c8f8",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9596080406bb233c0f0ef1fc26de0bd97dcd7035b8bc4bf800c241479ce7de67",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "analysis_options.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "fcfe8898a5c73fbc2286942dfd69ee963b56d5653ce80e941e8052718b025e4c",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/.gitignore",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e5318e6dbcf7fb56c7948eaffa0806775826823741a1b0553343e8ae1b9ea71e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/.metadata",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ab21e2d75ff9f1e97e3b90c9beb750d2acb50e5883b90a907a54465776056c50",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "4806e66e89eb49901f5d2527abdd7dd0ad712369307dc79e52fb8504a2783178",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/android/analysis_options.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "4e66ab9441273b28ad209087560ee7b391c65187d8fac66c5d13ff5a62785003",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/.gitignore",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "b2cfddfe9287aa46e1f820faf84d44f046277dd3dda56610f5f0b347a4a889f2",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/app/build.gradle.kts",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "276e1b2f44fcda329158671d51b419902a414dd2a20f7be650f457549f492957",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/app/src/debug/AndroidManifest.xml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9c1f3b428d78135046ede801b02f58593fa08552f4439a2576765c091c993b59",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/app/src/main/AndroidManifest.xml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "d962f27aee548fd6e755cd3943d8c40d26ff24d3dd963e3d80b6ce8a96c629f4",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/app/src/main/kotlin/com/zclip/zclip_android/MainActivity.kt",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "dad1e91433b3cf4929098a6107f6dfce5df8f662239086045934aa9f1a0f4407",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/app/src/main/res/drawable-v21/launch_background.xml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7eecd1fe093d0d99a55c292211c417d079b2a4685b6746370238247fd302625b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/app/src/main/res/drawable/launch_background.xml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5cf374a2eb72c6b6eb047f97c64eb219fafb33620a740f34e0226cac399be373",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/app/src/main/res/mipmap-hdpi/ic_launcher.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6a7c8f0d703e3682108f9662f813302236240d3f8f638bb391e32bfb96055fef",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c7c0c0189145e4e32a401c61c9bdc615754b0264e7afae24e834bb81049eaf81",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e14aa40904929bf313fded22cf7e7ffcbf1d1aac4263b5ef1be8bfce650397aa",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "4d470bf22d5c17d84edc5f82516d1ba8a1c09559cd761cefb792f86d9f52b540",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "3c34e1f298d0c9ea3455d46db6b7759c8211a49e9ec6e44b635fc5c87dfb4180",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/app/src/main/res/values-night/styles.xml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "50fd462b508908c507c1b19946fe0638cdc31bca2b079c8c5f355bf643663851",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/app/src/main/res/values/styles.xml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7782e611f489e7c74f35cc1cf8be38d3f02c934a52d56cb8f18dcc6fee02ad7f",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/app/src/profile/AndroidManifest.xml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9c1f3b428d78135046ede801b02f58593fa08552f4439a2576765c091c993b59",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/build.gradle.kts",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6a26dba2cb8dfba1e74f540b0d17a89d96c1301d3c3bfda14348bed257fddcba",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/gradle.properties",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c2412acaa2e371dbf10afdbc1c1d2639c5f6c19fc76cc6b4cc5079462ca15e12",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/gradle/wrapper/gradle-wrapper.properties",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "b690d26223576fe4e63889fad9a00df81945cb870b9476cc5a563152a1a88a74",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/android/settings.gradle.kts",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "016759283e88ade6eba92910583feeef88b962839b957aa414296afd2952d122",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/lib/main.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "b8ee16364fd3b436a0383aec029178d3d3abf0ae3a4c6f6b7dae0e81999ad926",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/android/lib/platform/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ffbb8026345e521eff68478948e4eaf66843a7c016096bf91e289f35be639822",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/android/pubspec.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "fd8f02401eb861917fb262922b574c2df6430ce92d4b31ab7224f8e822c87fb4",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/.gitignore",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e5318e6dbcf7fb56c7948eaffa0806775826823741a1b0553343e8ae1b9ea71e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/.metadata",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7dd832824470ae11431c009ac2fd46e6abddbefa631c0b21742a7e3dfff244a4",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "0e39b634d9688d88b757201ad0b22302377c8ed95f26c90ba398e258a813f410",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/ios/analysis_options.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6266dffd1c70d060a44acc5448d44090300add41b2303dddaf921c07578d2a8e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/.gitignore",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "78f8688f0a44e872812fce11512629d45d8d67d8651cde691cd9de89ef5d5a0c",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Flutter/AppFrameworkInfo.plist",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "da12038f9b2688a8a26160fea2609fa8fcb11421448c109f09c0f573efe7698d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Flutter/Debug.xcconfig",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "a82d7765b37116ee4821d2cd1d65942febf8032353757ffb0826eabde785b4a6",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Flutter/Release.xcconfig",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "a82d7765b37116ee4821d2cd1d65942febf8032353757ffb0826eabde785b4a6",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner.xcodeproj/project.pbxproj",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "415d3c68b1cbb568f42f55c0900d1be72add8cc45db9d669fbdd58ce8fca1f69",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner.xcodeproj/project.xcworkspace/contents.xcworkspacedata",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7f3b00b5c3fdb45242d7b87e1e5c4e25d1fa8129a16c94295ecc4e8ea2235c5f",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner.xcodeproj/project.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "dfa0f9bb85b95ccba9c6811adadf8cb407fb5d52088e89db83ebc308ec448542",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner.xcodeproj/project.xcworkspace/xcshareddata/WorkspaceSettings.xcsettings",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "11b247bc6796892d67c9a821d18604db4dd6a880981b34f38460b9866e6b247f",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9fbce429f56243561dd437a527136c9f9ed77165e3b271b923faf236cfcd0484",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner.xcworkspace/contents.xcworkspacedata",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "46c3c9702ff7c5584e11c954d943cfb6e07fb26e3fbd072ddbc0f388aa352de1",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "dfa0f9bb85b95ccba9c6811adadf8cb407fb5d52088e89db83ebc308ec448542",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner.xcworkspace/xcshareddata/WorkspaceSettings.xcsettings",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "11b247bc6796892d67c9a821d18604db4dd6a880981b34f38460b9866e6b247f",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/AppDelegate.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "27b19165cb475f8f4f55268f72f0f5191bf9e097f6ede8ae6d0d1cb5cb062756",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "3b1e214f466ffedff74baa5598ad5c4421130eea6bc8d57b8fe23435e8280ae4",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7770183009e914112de7d8ef1d235a6a30c5834424858e0d2f8253f6b8d31926",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@1x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "cab10a0d391ec5bc09ef50ce49e8ad401cee7ef03707ec0923a222c5c2b3d212",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@2x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "b9ad02cf6576a04d1b6806ac02a2431481b448dd0c2e505ce25842d1f7c4730b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@3x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c6e6d3b215ae744a9c391f4c4d44157eff5e739d6ad6c39f9bfa5df66dddd267",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@1x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5dee24dc104ac76dc162e42ae0beb163d426bf365562ee28ba7b3ad368559a60",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@2x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "a9b21eb6f4271385655a8771f76e29eef8c1107d7879cbcfc567e6619d1f716a",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@3x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e677d701ffe4af7bc2935098d6b3984cc9ab7ace573e6900955a5535b12410cf",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@1x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "b9ad02cf6576a04d1b6806ac02a2431481b448dd0c2e505ce25842d1f7c4730b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@2x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7c61c42fc7b657d9cf314d32a4ec458f0647c3aaf360be1b9377857266ec2499",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@3x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "19be171481dc71a0b2803ebcd01dd8b0c5fd5778dee34c0a3cabc948c225f24e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@2x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "19be171481dc71a0b2803ebcd01dd8b0c5fd5778dee34c0a3cabc948c225f24e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@3x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "4209a49e44a92ec40a327d3455eb1b1c153ee83d75de1c2be0a12ab18b2ff9de",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-76x76@1x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "836c918cb613249eba0483a6b02fa3df3c1c0a89a315ee4d3b88509b83c7ab73",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-76x76@2x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "41c7d42f6e61f8fe7f30b1ffa2256aecbc9682be06d18c4a3062043e1a2e547c",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-83.5x83.5@2x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5d7e5bdf01b93802bc973345b3a78c038907147625035952a08a115a563b7f81",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/LaunchImage.imageset/Contents.json",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ccc7950fd5f5b82067c85f667940a9d59189151460761ece8098ca78daa19469",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "93ae7d494fad0fb30cbf3ae746a39c4bc7a0f8bbf87fbb587a3f3c01f3c5ce20",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage@2x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "93ae7d494fad0fb30cbf3ae746a39c4bc7a0f8bbf87fbb587a3f3c01f3c5ce20",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage@3x.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "93ae7d494fad0fb30cbf3ae746a39c4bc7a0f8bbf87fbb587a3f3c01f3c5ce20",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "bca9603b2f8c05a16d5439216cf27e608421f24c73c1962205ebbb0d22e291a1",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/ios/ios/Runner/Base.lproj/LaunchScreen.storyboard",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "857e61203b3deafb05766d8fcda898b86a7cb6f3d5e385ecc9926c4d698215e9",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Base.lproj/Main.storyboard",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "fd367b6c43006d61b730f674970dd48b9f662c8f2264e52ffc1558102a2c9f2d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Info.plist",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "fbd67df276e337997a7658e3d62e53af2c59746a6988d027bd75ade1cf4bc874",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/Runner-Bridging-Header.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "1a8d11d01d1cc92c650c9c9ed35299240052d4683a15a719a2315ef44185e074",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/Runner/SceneDelegate.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ba99738d57f534ea04f105b7c96228edbb45169822566eb3c6ce10d6cd5b3171",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/ios/RunnerTests/RunnerTests.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "623e94b90ed106183fb7c6a7e83564b4c42edaa65c629f818599edad26670a76",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/lib/main.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "239be1aecaa48cb53637e782a2300cb1787b3ac3800f201d8fbedf12d44461b4",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/ios/lib/platform/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "24a282e11aeff09905d09b20ede03fcb77a8f8bcffc56b0bbfb2c81806f8a7c1",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/ios/pubspec.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6b42fbf2a5185ba338090bee5a8f3d8fb462521c7b117d4c782a6e8882f14f89",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/.gitignore",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e5318e6dbcf7fb56c7948eaffa0806775826823741a1b0553343e8ae1b9ea71e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/.metadata",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8bc331a4b99d58f16c37041dbae317d687ab1e2deefb0a4fb59dd677fe46f28d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "d0d98cdc91f2968d918660f228e8fba33c4aa3cb09f48d168aa677144a62ac39",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/macos/analysis_options.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "dcedcfa1a76865c5533678fd6db2115d27e35f5eb04f79f6c2bf13be067cf4ab",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/lib/main.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "73772885127225a548090d9d5188fec0cfaa82ad0523910a397c8e15e7c4cf70",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/lib/platform/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "88e5994a390f9aeedf909f32df2bb8804af6cd53b557da4aa2e902e2e6ba302d",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/macos/lib/platform/macos_services.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "a4d216fdddf7a45b2ca599f1601781220da0fb2d118f60bb8f4bf627be8207ad",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/lib/runtime_preferences.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c388ce3932804c1ac80ee67bb2ee01ef7af8ddf842895339a50cf7962e526c6f",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/.gitignore",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "855e350d8086e36b7e9c0e8f3e8a3c4718dafd87aa2d34fa07cf92d62733ddb6",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Flutter/Flutter-Debug.xcconfig",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "62290ad8e938bf410206d8c7e131262696b58a6df110d39faf3399396ffe61b1",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Flutter/Flutter-Release.xcconfig",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "62290ad8e938bf410206d8c7e131262696b58a6df110d39faf3399396ffe61b1",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner.xcodeproj/project.pbxproj",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "bd8d265f96469f7d9f723981d5fdeb7c9a588f1ec037a887acc278a5ecfa2926",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner.xcodeproj/project.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "dfa0f9bb85b95ccba9c6811adadf8cb407fb5d52088e89db83ebc308ec448542",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5a7fba209019fa45be67a1c9cae3b82dd58bd566ff3f4a23bf45d4dc6e4fd094",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e0a45abe213afcefc835b298c1f8706b8a9f07dbf18adeb5d2edfdf2c70444a8",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner.xcworkspace/contents.xcworkspacedata",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "46c3c9702ff7c5584e11c954d943cfb6e07fb26e3fbd072ddbc0f388aa352de1",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "dfa0f9bb85b95ccba9c6811adadf8cb407fb5d52088e89db83ebc308ec448542",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5a7fba209019fa45be67a1c9cae3b82dd58bd566ff3f4a23bf45d4dc6e4fd094",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/AppDelegate.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "df7774bb18d2acecdd8af09b8fb785bd6214d72c8e2e9fd5f9c36568e1dc061b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "bc6ba8105ca69651aeeb77358851590de295dca04681a1d58c0f449641c242f3",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6232e5815af17e25e0268b2fec7aea9e068cc92ec709e9605c2b31df4ff2a313",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_128.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "15591f03f31313af6fd644ed0512106cc04365130b8b73244f1cfa6dddfb4400",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_16.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "cc6928b5adfc00dbf526192e2705dd9af641cdf20ab4c6c7ca7cd4936dca59f0",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_256.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "416efd77cde932d42ef34168da24dd428a495b1f4f34bbbd125a18d2add186a2",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_32.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ae8c4458e41f1e28b1e851ed87d3268d4a0351ceea427fa2a84cc94ddfb6d4c5",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "0a91c6c1bf242e54ee179e34629e9ef3e8a6d286c0fce01e302280a8be9277e6",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_64.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6ad229623498e5f1277800db3ab7cb11faf85eb2569e1213f7d8e55003c07b42",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Base.lproj/MainMenu.xib",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "be9e9ef8469d3262370e0f0b855ed163cbf9c8362c59e330b2ffe63b86fa42f4",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Configs/AppInfo.xcconfig",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8488fb16788525947918ac78e19c750470b266ffe293ab32f17dfd0b4f55b96d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Configs/Debug.xcconfig",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8067d533ef6593760baad9a9855a786a7a77470fcc3f0925ec04fe43bc1ac4b0",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Configs/Release.xcconfig",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7a6a4b4d973a23052fa0a0388dd261e32d311d7b66ba1bfc3b914b361808ac61",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Configs/Warnings.xcconfig",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "0e341a392b16ad302d12890aa3dac9257a6c10ece685437604259a85341645a3",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/DebugProfile.entitlements",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "09f1b565e4f8e5835de0c6712cd2d008c31498cdd91707b7c0250ff2a97b7f59",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/DesktopService.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "89f259fc480790496f936b329e1246bf9c068c7c06eb0b6381ba631af1fd3e1b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Info.plist",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "289c8e39b63da4d7080dc7a09ee46909eaad2604f3473f0450622e4da1386280",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/MainFlutterWindow.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7140aa5bf8dbcc658509eea3ba76757f2304bb0a37bc3e7a0226c99b26cb8c6d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/NativeBridge.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "87c49444b68cb990c4991348f1b50901b3df9168bba38fd5e5cd9c8b5c543a89",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/Runner/Release.entitlements",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6d44e340879efe2eaf8c97a11bf1e5a5717f3d83ec343f8add9dc406d5bdf7f2",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/macos/RunnerTests/RunnerTests.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "1acfb34311b02cc8d7f70f191590feab02798523d495f3f0b9039dd99aa82410",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Package.resolved",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5891fac9a33cddb98cc55f4a95b487c25258823999ab3f58587c7f1e84913d29",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Package.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "a42d1d2bab917656c1f53eb16ff39c024f4fa1ef02be43dfb642027a5d5a8cfa",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/CZClipTLS/CZClipTLS.c",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "572be8f5207c89efa363ed968d718a3ff963151a9305e039478f3c3a71b07c7e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/CZClipTLS/include/CZClipTLS.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9d379985bd083e26a4e58c07063f222945682527eb5f7bdae145c2ce935ba18c",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/CaptureSnapshot.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "1aad20112b4dd58d6d9e59dbd3f0918e1e83dca9e8a3dbc6f9a09bf1a402e13b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/ClipboardService.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9b3f3e77dfe67343c1d5f834ccc227d1fdc3223b438618a8619e1c6c51b304e0",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/CopyFeedbackState.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "a2e9ee60c323c74e1b291c812a8271f69e5f40b9e9d1ce6bc9b28ac68c26022f",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/CryptoService.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "80693c2b347e1ca506fd78e0ce4c901407a242b58ca3823a6956bd59b931e570",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/DockingTransition.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "d1ad6362f549f0290445a83a14fb842511ba1f54c4d4d4913519f0fd5c011fce",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/EncryptedStore.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f423099057433f023b610f61f1e5e6dd2f7f0eb0530bf385f517e1a5ca39c6f6",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/FileSecretVault.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "33a3678d4eeabcaa497dd24fbe18bf65ce02f23f1b8ec6637c59b1e217c58fb0",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/FloatingGeometry.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "b290b0b0f299db96e3202f27b6440117f7a9b1a17e4602ad498f442cba61b22d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/FloatingState.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "4c5007e33c57c155f4e3cd880e4da95b5001b186907b8207c25cc480da3b8e10",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/LiquidDocking.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "68f15f7bce69ce5d900d6404aba7493bccfc880fa28f003d3aca9133052121da",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/NetworkService.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "503dcbe3ec827e959411e3e4ef37360a308c6c505b6834870713dee18e14bf0f",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/PassiveHint.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "2b09e903a08735bc78f19e26730e963ff8423cb37847ac70e7c8a5045bfe1722",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/QuickHeader.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "b83ff852d48527a24722cd90820390e60d2c8fa337a60d4bfef3027a6242433e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/WindowPresentation.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "da5f3abf0a6f1627148d56653b5f76bcdc9ece06655191821cea832f5abde3f6",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Sources/ZClipNative/WindowSurface.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "1955e6613aa3337f483a670d198e31ae2a5fdf8fdcc9d8d786e9650a71fc2543",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Tests/ZClipNativeTests/ClipboardTests.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e614faeb5e9fc73abdd0021a6e624fb48351d8b2e1f603458829460f36f981c6",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Tests/ZClipNativeTests/CopyFeedbackStateTests.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "84a6bf26d59494529260caed9af5436ad08b8dacfad68fc42c6e5c2eebfeebe8",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Tests/ZClipNativeTests/CryptoTests.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "736483cbb4e6de70d95377fc227ab34225f0b1feb861808657d8f8b090afbb0d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Tests/ZClipNativeTests/FileVaultTests.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e6dcf627bb6f4316cc26781ddcad7bdc52f4fe64fb174c1dc70949ad9180c3c3",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Tests/ZClipNativeTests/FloatingTests.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f850deaac03024bd8cf384749d9c4116fb8e11c403a749c374b620faf26b994d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Tests/ZClipNativeTests/FrameTests.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "77993501d69e5d96b7c139a308688cd1eb43c1d7eae0e65470329501090ba2a5",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Tests/ZClipNativeTests/HintAppearanceTests.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "0aba4dc7b839f6adbaec1ac37ae6a04a74296621862f0bb4f2dbb20a59a0a2dd",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Tests/ZClipNativeTests/HintLifecycleTests.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7ebe0869a6cab2be805683b54f10bea70bcdb259d7b8ce99bf321d41e9aaa7c6",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Tests/ZClipNativeTests/WindowInteractionTests.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8682bbfd25d5c9605b7f57240e84b39492c5625ef8653bd54d46053e6bc09d72",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Tests/ZClipNativeTests/WindowPresentationTests.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "63656e0ccbad28bb196317d44b61172a2206816a0f77552bec82a1f137030c47",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/native/Tests/ZClipNativeTests/WindowStateTests.swift",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6c64b1a58bfcd1cc1c29fda7101f0beeff7a99bd7a5d5aa7d6d7c78b6c78365a",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/pubspec.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f018cf07a8a506928df36943b0f5c0cf86a4d2c99ef30680328432a936edd54b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/test/copy_queue_test.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "44d248126928ef07b5c82e6ec2069b4df2c610178dfc4eaf01566a5dc13842f2",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/test/floating_controller_test.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "4d098b349bbcd3549de820e5d78dd16b967261b3672524e4c04eaf74adefcd0e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/macos/test/runtime_preferences_test.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "325ca6a5b75b33c5c1aab1eda696e835d22c49a0929c3dd36e17423558d75e2d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/.gitignore",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e5318e6dbcf7fb56c7948eaffa0806775826823741a1b0553343e8ae1b9ea71e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/.metadata",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "0f45f7478e5ac4ff49e1a4a2fd78367afb1655e03e4fcb0d0adf68f72d6cdeb5",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "568e91d08e6f784b6a1b683c5312cf86e0bd2a30bfba780ecf03fb4dbcff4508",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/THIRD_PARTY.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "91b5bc6afc2157bcc94b667f804e60dd235098bcbd5b7bfce3bcda47af35670b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/analysis_options.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9c2770a50e3998843193768f4aa5ef4c0682c11a7c4830f3abc8308954fb5c7a",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/lib/main.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6e0af78b6ae2464b3ce58eb969e084e1bddbf7dddeed3c0061691da78cf5b3cf",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/lib/platform/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "cfb5d8cdcb4d5c0a001846573b378a88bb0498ff4c144936ff000bc69042526c",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/lib/platform/windows_services.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "1429389287f67531fcbcbfabdadce9d001d5e045f31f7c5094495b67b9b20251",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/CMakeLists.txt",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "a83556d2b9d25f3a7d2f58df59d7f5f9b151175bd915057303bd1fd36ed89053",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/cmake/ZClipImportedLibrary.cmake",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5dfc22f8be85298a5428dcdc793da1fb3f4ad90ee8bb260303339c71a3fdb281",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/dependencies.lock.json",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f6de5f95fe2e524085c770878ed781987ddf94e5123b9fb198880e34a36bcfab",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/clipboard_formats.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "40296a7060952f38eaeddcf14bc73b984f2ca4a3ba844ad498314913543b6751",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/clipboard_service.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "dd1bc817ebc82401992d3dfe281a98857c846dd2b05fc5475a7ea3ff6833ab9a",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/copy_feedback_state.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f4d6ac5c529d6df1914bbcccf48adfa8660813a4e9883d8a373ac7b30d2b8adc",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/crypto_service.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9a7d90ea21d23d11ac482b95cca7f739988ee5f7b612a037a0257577ef8eb232",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/encrypted_store.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7739b88b9a86134f9ed615a020aed05aae7dba4c0b0c6639e071dc9581f3bd48",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/error.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "29118a4e618f974b2d46f6107dd8ae6d138745faa83fd41e392f3658ca8d8855",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/floating_state.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f133cc69f434d8b3660f315fc03cbac8108541ebfa662755709829e244b1a6ae",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/frame_decoder.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "b8ee6f0717af00a9ab0e7d8139a624773e2ede1168d7286cbbec28c974f7e688",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/json_util.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c95205b57e3308f0cabe68ba3f73a8eb6586932cc5c4de3c1bc84e0a4a943991",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/liquid_shell.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "07fbebd5b895e775fa7d6da4e78600a93d4531c9e59d9322b6600268caa3367e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/main_thread_tasks.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "2fb05604b9118aa53f47d6426ba3932d6a216b70703c72add51ddd44b15c22cd",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/network_address.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "89f271b24407944056a4b3f50fb1a5e88dbb8dc84f3ddde5a40aaff0fe88bdb1",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/network_service.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5f6eb343ecc0d05f70e4307b0d2bdf07f15429174b6d7376dd0008929f3293a9",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/network_wait.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5cfa792f2d0ec0fa8974687b26f190ca427fa899475a040667e8d5d19501ed45",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/platform_identity.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5802664a8bf2ffe6f9d1710aef089729b6b374aa0409ea3a3cee03823bf24d58",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/platform_util.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f239ef655425a2dca1c1a944deec84bbfc6f312a1df4e136bce11bc91bf4c9e5",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/secret_vault.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "d6803d3073fbb79a3bb110ccd7b97842e1bb976c8069c52c870fa38453953bfe",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/translucency_preview.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8d141a7b8508732606b868cfe558d4cda52e9aa8c91b3f698154e78a3384dee5",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/src/clipboard_formats.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8ed69f2185c119375d3ff7ecbfdf959212cc1dd164a8bfd1c58c47ae9ccce6df",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/native/src/clipboard_service.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8e74d0c15e3d5a30fd70f7f36bb61d3d72c54620d6a7ae02b2a8cf119e8b12ba",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/src/copy_feedback_state.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "625ef06b8d63ab8dbc1fa317fd2178d9b007907be39fc371f7b46ee4d088dd20",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/src/crypto_service.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "1f9b344e811668a0884fc0bef0ec7c9594f01cc1d9d1320b447a147b10bd60d5",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/src/encrypted_store.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "675f886903cb0a9feddd14305c5c092228d969d1c2e8b8ee665c75a675937f1b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/src/floating_state.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "47552440f27c2b42c60bbad35e4bc22fa38fdfb5525f3c34083852a019872889",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/src/frame_decoder.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9acf300347e51606eb7b3db84a58f489a58b0c92381e0b468ed66477ae80902d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/src/json_util.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8ee180d71dd5694f09efde056f962880097c3d42addb11e87642c2d7ed487889",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/src/liquid_shell.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "aaba064f66d71a85d3eb98e5bc3dc39ee2ff6dfedaedfefe69f90ec843cf7cc7",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/src/main_thread_tasks.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "baf4db8243860f7d138150dad916cdfecbcece2b04f0eb9042ef6f3552ff53cf",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/native/src/network_address.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "d23aa4eeb90786ff7fb49182d547bf605c10284d3f64af450e58719ad99e2f3d",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/native/src/network_service.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "3b6002ff890c58b25a5049c0d7d34bd3dc37152772b1ed6223fe35f379dbb5b9",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/src/network_wait.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "b2ada1ff7f2542613ef5439d8e2b7ece6a6874d10abbe3de751f04ac1d9e2dbf",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/src/platform_identity.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "2e38405bb5418d832720a898f3718b7dd2a181eaac4af49afcd4f17706aa0519",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/src/platform_util.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "425281ee9999a091d99ef93a5406abe0b8c3252d535ff063a593506ba89d1a6d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/src/secret_vault.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9d3f2eb78dd5c5d772c943a11ad1b0f4f8b9963dc90ec1af7a354c62d6f0348d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/src/translucency_preview.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "2c757bac419e7c87f8808a1357530c89cee2c2677b8642fb840e7aad474d6dc6",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/tests/clipboard_formats_test.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f2d9059c5b53274c2052f255c32b493cc0c9193f22123b222ba2fa62260c2358",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/native/tests/clipboard_image_test.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "bf5f882cd90044667032fc0f7c96706d1f62ed67f2e79232938bbf18b330d358",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/native/tests/cmake/CMakeLists.txt",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7beb5f66107d4b59f9c65caba4838286a9e1c904420b8e264c20513165e10a9f",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/tests/copy_feedback_test.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "27ed9e6bc53b81f100b2c67e17fec9272f08b872538f0a57ba17a97d3148eb7b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/tests/crypto_service_test.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ee30b3aaddcb20310ee729c1b9c2618e394bae9ba2aa93302617399eb2656138",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/tests/floating_state_test.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ebaf7c39da9c4cd65c9343a0e2e01dbf9052290bf6b1059a757ee38e0ae1a529",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/tests/frame_decoder_test.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c8105961c99b0d58759c1946cb732b069da3e1b838b095a244017088e283c9db",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/tests/liquid_shell_test.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5adff63acc0c7bff2ce9f86d5dcb92aa17db6f015ac4841fc84b1e59bce26af8",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/tests/main_thread_tasks_test.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "2cb5b2fd6e165c49ff6fba9aac8d08fce4f1b6589a9e1702e76a57f6ae20a480",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/native/tests/network_address_test.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c498c9de5d357979261acc7bb863bf9a87897db0575379a7ba568f1fe0b2a0d3",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/native/tests/network_idle_probe.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9dd3c00054e9469eca64998bbcb20da504e5aea6cef2ea84bbd43b05439b9d95",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/tests/network_integration_probe.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ae91dded18e7583e16e2b74575217a88b639acecab822606da46efbfd304f804",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/native/tests/network_wait_test.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "444397a5068146b08d5ec9a25901cccca5a886760e407b47db7852c77772174c",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/tests/secret_vault_test.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7ed0e5bfa39154280be89f2a490d09065032aae507b056eceaa5331e82d698a8",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/tests/translucency_preview_test.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ba868720fdac9a26bbac44dc0ec9e1ceab707b565726d90620e2c9653e72f7f9",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/third_party/mdns/LICENSE",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/third_party/mdns/mdns.c",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "16df0a7da87a753fc610ffc5cbc0af04c2b3bd63a34c60bd5067f654afa88aa1",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/native/third_party/mdns/mdns.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e4ea21d627178f6b5501a608aceccd0cd6ac4e9f20922d42c0de140468479405",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/pubspec.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "0327ab64640421367b4dbe0c4c65a60ce4dd5adbd81df4934788509306f12bea",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/test/windows_services_test.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "d2f4513299afbef0c7b45937a662bc670be5c0231d715cbde50c0d328dd0f03d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/test/windows_startup_test.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "25831f6d45caca06d22f79fbac9234ad980126c384a4273f55c4551050c42dbb",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/tool/windows_acceptance.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c9d01c7c42cb3a58c0c65287cbcf8b5d53a909d2402eaacdac5ca36aa356d5d3",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/vcpkg-configuration.json",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "207098c80a423b6f656b321351c67d416964ddaa800ba6301fb4659580dd5196",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8d4febad3fea90c1f451ad6540c39a5d5a52b54496ea3564871eb4b108919227",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/cmake-config.patch",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9b4cd414b2f7ea82e9bc46507312ad6046ba62403834869b1cc7badc13597a27",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/command-line-length.patch",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f901c068c91456b0405c726d2808ff53fb7b60775fc8a5cb22f2bd8feecf44eb",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/install-pc-files.cmake",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "001f4b55b3da7b4faa0910b906f9c587055abaa99edac9cfb3669a06b5387d44",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/openssl.pc.in",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "add49223f08228831ced1bc35fc2c56a4ab0fe9741e1fb2bdc86c6d3da4b326a",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/portfile.cmake",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "052808b80f77b8b9020967379721f85de8026006b088c8db842420a41bb53e82",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/script-prefix.patch",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "caa28374650ac6510fa5190a7645a91c86a7fd3570eb357e7fa0927b97e8f13e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/unix/android-cc.patch",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "a3cde12ca3c7c7894e73d300e0ccf728de28b87afde13776e7d7267979c3ead2",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/unix/configure",
+      "type": "file",
+      "mode": "100755",
+      "sha256": "96ef16490c8a7c240a0c96de7e641c93843d0b78400b4de7dc2c7d2e500f3480",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/unix/move-openssldir.patch",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9e62ad861f8421e5b732bf488b7199131ac17a57f295f50c697d2591f5845e0e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/unix/no-empty-dirs.patch",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "a03d46642c903c9eb09184eabc553ce1467e000c28a9e7d7e92d995970004a62",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/unix/no-static-libs-for-shared.patch",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "dc51d597ad7477fc56c2a394c84493c87a4de2b84898497dda2754dd0fd8cb53",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/unix/portfile.cmake",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "dfeb87712f385eb156913b3b43e01efb95134f9e1c2c2e34cf5c6d4aa41b6ec1",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/unix/remove-deps.cmake",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "15610ffa298dd97a75bc32afa892cbf037916d6cd44c06ca62060b68ab2e8a69",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/usage",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "b2970da02f66c5df503b31f1a7d9da61a882f7a907dcc31aa1c758ae2885120c",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/vcpkg-cmake-wrapper.cmake.in",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c1e47fa76de61a16d6cd157d0b7a0e02f5a62a97b6065250fe0089c301abe163",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/vcpkg.json",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "daa3b744dd622eb275c1a4863693b3e7963c3da81e611dedfba594828ad14c3b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/windows/install-layout.patch",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "2e99d1714ecfe7224889c0df8c6b572d3ffca3927b640014c3f5cc4c144e72f6",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/windows/install-pdbs.patch",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e913fdc775b5e7be3eb71bfc223d51c3d8fd7e933410493efdbc53c5a1e1f3b7",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/windows/install-programs.diff",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "09b91267b364fb10e101b432d86e761247bafbfd42cb7688b5d7748ea6175e2a",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg-ports/openssl/windows/portfile.cmake",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "933d21864a985708493574d24837e31d3335e6f0170bd98220f8d138b26ba42f",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/vcpkg.json",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8ed37b8b719fe50e3acd385bd2949d53445a15743f435373c4d7b41bd7620a91",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/.gitignore",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "69a45624891b685b78aebe16ec72815bec8f69a829b50c18991d4cc838666a2f",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/CMakeLists.txt",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "4d50ac99565e6b0018ec83d42c6862936cc47ca8d8df645b9cb70320295f55f0",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/flutter/CMakeLists.txt",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "1fe418971b6f41bb35ceb3d64113a835f3f6f171ecaa707bf232492b57a588d6",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/CMakeLists.txt",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "3e2ea9acacb7d454689b6bc7a1813b8cfdd918880828e677d771c3e7feb2923e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/Runner.rc",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "2b3d6ce27114636c56c4456993a3cc1b6a892a107687c3c791fc212454a0f1e2",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/app_host.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "1fa187144f82e0b4cf9d8585fbf990f5efe524af9d0e71cf07e81fd48853748e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/app_host.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "61dc8a07571b46943788a04c22e44903b3905bcc8b2b68a4527e75a2146b8618",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/desktop_service.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "2fc1b75639e51a75e0fde2209e6efc10e52a0f0bb154ced921ebdca474b0cbcf",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/desktop_service.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8276858a7c2d82d04ebb4c750f0ad0888291ee65711c83bfb871e572f567e36a",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/flutter_window.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "20d401e4820a114f2fb3b6d506f03493474d8a5d140a31cf2fe4f44b2ae66422",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/flutter_window.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ec26a361c586f5b63a5367e16014c66ad111f9508ca1dce252480232b54a6863",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/main.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ef9918fab8210f14ae51a71fbb4f2a1f8e69612f4919d6d6d833d963cb165791",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/native_bridge.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "017861c3498f68702d6b15b11c3be47547baa20fc75cf86681c16758a0fda171",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/native_bridge.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c2cf900590bfb1114257f77f3e2e9c20f80f19c19886e3fd4b89583220166f39",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/resource.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "67194d275f60e855fac1bd4bfeba55d3326b348a5cdb417e130bea633432feec",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/resources/app_icon.ico",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c098d3fc85cacff98b8e69811b48e9f0d852fcee278132d794411d978869cbf8",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/runner.exe.manifest",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "825d243e9fa1542619909c1b72d09b3ed7c1f3b225bb8367c125835e5dc3f8aa",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/utils.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "3abebad7653f65c68e827aa6581e756a31a3e94f627ddfd5999b5a269f645df0",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/utils.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "99c76c1899054f3505dc1ff0d8ca68aa7265c0e3c5f38ca98fd9edc467a30d85",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/win32_window.cpp",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "50be29792c9cd604112eb5aeff68c7caacc2f443859a1b7cf1da06b46a3977ac",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "clients/windows/windows/runner/win32_window.h",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "35e6b0433a17768cb517114dcc9c3a0441ed2161175ead5a54e0c7901f1bf35f",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "doc/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "31c48e1acd47db54f2a02e1d9e6cab3f784ae7cc6fe0f3da6e6bfb6549e0fe4b",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/architecture.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/macos",
+      "type": "symlink",
+      "mode": "120000",
+      "sha256": "3a1801089eda2f8966f56ef1141471eeb15c7721d4b13023acd7d309defe62bb",
+      "symlink_target": "mocos",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "71341c93f9cc748be88ea47b1507701541c343d740881e15542d443671252404",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/acceptance-history.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f76673aa27c814c15f48ed627f982c9b1fe6171c71a0f28ef283e4ae777c883c",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/acceptance.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7931ddf52b63ca56fed81de8dbabce905e588fd2ab857fae06bc1e8aa74ea5b8",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/archive/2026-10-25-design.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "0fa50a3696f4e3ca44a3f1f0c6d2409fd926589947e69daf193c8a6d398c994e",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/archive/2026-10-25-prototype-readme.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "b564311ce9ea58c6c743fa4743337c875536ab98b183876fdac90c9c610b9505",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/archive/2026-10-25-usage.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e87250d52c8640d29f6fff34003c40936b4d0c88ae3580e2d96dfbd4fa01682a",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/archive/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "1cbb9c642a4455313e7ef973d29e4e5499926a9378b533c2d9f6b4d78be0f5f7",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/archive/migration-source-sha256.json",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "3c9aa2ba5732f8ac544ca0de4883ab2b11b859c3f07c05ba5349a567dbf9e61b",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/baseline-manifest.json",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6be89a9f2b21f706b30c94f149c9fa955fe39478fccd7a67de237ff9210bb528",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/decisions.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "1b427510ae191d92d057a802d51fae8da7b948bc4af250583483d9672fc16bd8",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/design.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "800485dc393586c3f548e1e0050a3fe31b56aa611d761aeb32899cf906b08977",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/final-spec.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "931aa587e321f3f0936310926e4cfd0e00e3d729890bafa6b455cf4000567f32",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/implementation-checkpoints.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "af060253471f799d8ef4418c3b97cb40f43bfbb5a1f53ecff881428f342230ad",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/prototype.html",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "1c1f26b8288e7e69210b36a0e15635c47cbc4536bf55b2bc4087492525c88a45",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "4f0f696745f68fd8cdefc1a09c7bdb8e2989133a477633262e750306bbd57deb",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/cards-infoband-dark-v5.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8663dab7e2b155128635684acd509098e59454ff48d112c7fcb44fd80927f513",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/cards-infoband-light-v5.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "97b29a8fc4313f90df158f61e1c91f77b1a05ebc77581507327c6885ef99b670",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/devices.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ee5bb07f35041e9cf5a749878238aaa2e8f841e27433c98f3ec305f533bdcda6",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/external-display-v3.jpg",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "25e278ddb932a703f12296b5dd257181f18cd4fd6ef0a79bb5ae753cd2b9f3bf",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-final-v4.jpg",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "a326789b430a6ccbd4e339e5ddbf2ebdbf5ccb8c677a890926220a3d5d421ea7",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-frosted-dark-v2.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "707838d6cbeb681f71f507a207bac0036642b07ab66d6a278afa96f26469cfe0",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-frosted-unlocked-v3.jpg",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "529df717d05b17f044bbbd8155624e06505601b11b5053cd5afbd5edb6e77b14",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-opaque-v2.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "73a649344f7a2846134564083c85cbfea844d857fcbc58401ee24fac98f46899",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-opaque-v3.jpg",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f7796457ffe9dd715a4e2a72d3220f10fe6d28720f61e90127002d1fe6c11bb4",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/floating-release.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "34f4f58d212dae395c974164beb5fc5a6bb956d5628f36a13fff10761099a203",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/fullscreen-v3.jpg",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "80d509dbcbd18d9aa23f7bf89038b35afc2b760f6f3f111d6a8babc335262b8f",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/history-dark.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f1102a58e6efba28170c6089b71aee17192cab51fc01fad0ab09dee0a305b6e2",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/history-release.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "3ab94442995816afd959a94e711b20a82c1fd09312b7951e52c79e61b4704783",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/left-handle-v3.jpg",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9d76915cb7b9f2252065fd0b353cbe7887e4570d05e76e7a512d7a443c713260",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/preview-single-scroll-light-v5.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "fda167aa59b99613aea834ffcb091256a725dd414e1303193b0a878dce5dd530",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/prototype-final-v4.jpg",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "df725b08d5e52b4917b6b951a9d7a127154ad7a0f880469ed393aed791e26b21",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/prototype-unlocked-v3.jpg",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "64a69d6a2c46c213042cb627ea67e90a84219bc6bdc043611faef3ad1d0cb9d6",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/prototype-v2.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "15e217ecb7fb872a9246981ac8ad19ada8b11c04ef4949cc8a075895f09cab71",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/prototype-v3.jpg",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e848a567edc9366bb30d9201a3c1c08222524733f202e10c8dca9e2ae4179690",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/settings-dark-unlocked-v3.jpg",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8124b22f329ae22876d258ca517af147616b8db3e14ff20b04287035f31ed114",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/settings-dark-v2.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "769adf0e4fb9ef077a9916610764a84f2252abb4d2fa8403d04612d3c6babbfd",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/settings-light-unlocked-v3.jpg",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "4d9b17d1859a13e55ef3e083a31dc761d45aba45682143845436c224686bbc22",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/settings-light.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "fa7eae43f1d056b36e6f3bd0de4489cb921a9cb719082a2a6d353baa37a2e80d",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/sidebar-collapsed-light-v5.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "a40cd3921769fcc65a6a57afe7cb0be3b1ed16bb07ca2b6112a81c58b516fb80",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/translucency-sliders-light-v5.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "46e2d451672ec8fa3d882ed35f116e8bf49796749b679a7fe5fffbabfe4ee39f",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/screenshots/window-light-v2.png",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "d026995be315f006faf2cc323888ea9e93a127fbead254e0cc8af96ef874eac5",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/usage.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "a0a999d4f37fcd15b1eaa9c1256e906399735151356662e33489d8ce8d8bb699",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/project-structure.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "43428b7cf1b513ba1460395c2c2e27bd8837c0e23cd0316f118cb74c4a8f64a2",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/prototype/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "495838811233d3fdbb11dcc7ea0fd5bb85c8c9c9960f3bd9555bbffad0be48d5",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/prototype/android.html",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "d8b2897cbe45bd8e812d0e38a558aada14531f37596e4993454333430ac4cbc5",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/prototype/ios.html",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "806bcd3b5aeccd954d70f692f75ecd1f0d21c7251c1ddfedcd0e04510ea5caae",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/prototype/macos.html",
+      "type": "symlink",
+      "mode": "120000",
+      "sha256": "a73424356eb9c2f318a49171efab3df4b887fbc2e75dc1b56c9901b22525a2e8",
+      "symlink_target": "../mocos/prototype.html",
+      "tracked": false
+    },
+    {
+      "path": "doc/prototype/windows.html",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "a5ce9d125775f025b41f005388fa1b6b4b1b802e560868226cde660e5e89d09f",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/recovery/2026-11-07.json",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "d088a465a6f66e8c2d7e919ccbd6e01731d6367483e310d6d8c8967a7d3dd0a5",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/recovery/2026-11-07.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "3f8b1cd74afa25c3ca162976a37fb7a3f45d073fffec96b626a15054e54292a6",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/server/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "50cd0f7cabe341a25124d25b2d4af79f0edb6a37fc73e76458c5ec66e4c6401d",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/server/implementation-plan.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/server/templates/checkpoint.example.json",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6de9b421f2cb1cd487a028945e4d8ad27ba0f15b30c6f089a6a8b36d2df3ee1f",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/server/templates/review.example.json",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "fbc1506f721cbfd75c8065aec052b6341107b6a0a7980df99da0b395ec816398",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/server/templates/subcheck.example.json",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "889568523391b1e7857949b80c609455930a76a0d39e4c3c8ade9bc304906906",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "86dc698bf7677379adb8a224d4e6f7f8f9f8d66895d970e063f985763287cf07",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/acceptance.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "039c9dd926c149ab695d2c3ee28ec3ce5b7d4ee81c9e65d2fc5e115725a4ff01",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/design.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "2d5305594e36f9dcb2744d45395b5727e97de4b70dbaae233ca0b0328e9932d2",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/final-spec.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9f719a5c35decece407f3ff7860de1855931008256f05fcc9ef6321fecb6dd08",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/handoff.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "885a33c523533b09c191e8a88793e8331fb902dfd5d572996fc71bb6874b7c42",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/implementation-checkpoints.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e7b754e669f800d54db8af1ef38ce81cf15cb494d5cf52ba8693f021d2e03af6",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/protocol-contract.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "023d113e4e075124709301cb70ce728fe42119e3d7817e6b412376767340fe61",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/requirements.csv",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6138372c866e85aca3eb9ee08bf3d8150d0081691f2dfcc23d3227101210cddd",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/third-party.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "91b5bc6afc2157bcc94b667f804e60dd235098bcbd5b7bfce3bcda47af35670b",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/usage.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6cc4f4852914ef93a27f80817d4a4061273eeb12f57d174f046f1476fab2d4f8",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_core/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "101fda2aa71a7e340d3d03b4f59b85bb7a9a34f692f8efff5fc2452ac94a5649",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_core/lib/src/capture/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c8386cae0f7b6a0d74cbbef87c721c905dcb64af2688537681120cc52c0682ed",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_core/lib/src/contracts.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "cef4a6a451b875072bc71838a96bff7f53acbb92ab5f5f843aa686f191230daa",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_core/lib/src/crypto/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "232de3b2e26e89a163ec99e954299d65c5b75bd21aee02e576cf23a233120039",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_core/lib/src/delivery_engine.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "cf6938b94305289501cb5099d7786fde1835551e1f5be99c8908a337c78425c9",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_core/lib/src/models.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "35aaf8a273b35715c5154fa98dbc3efa5ab14365510fe76a5640d1fa25234484",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_core/lib/src/storage/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "0fdfa581608784c90d55e85d2cc523adc043234972bd9555d9fb88c9d7c74344",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_core/lib/src/sync/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5b92bb869013d1638e5b447179e601a46065c80691ff4711d65eae5a45448328",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_core/lib/src/sync_engine.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f624efba4ca3ee324b9ef849464d5e6fac475494b864c0dfdb2ac5589bff5a27",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "1dcfc07a1a5eb1971c3db15673ac33a6221987b1ed720ac183c98fe2bf858a11",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/lan/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "458909e86c8303b9e063d578ef4382c32a31ba2b9992975e837a43ef9d856af8",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/p2p/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "41c3530349bffbe9035707906e509e3a4f834bb16d1168070715bc4fec3f6831",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/relay/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "61576360d0dc989a2bd04222fc5d2dffc7a20fab75a7a1cff75086d4ebfedef2",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/routing/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "4bc9571268fe2bbbfaf59dba87906aebd1579820faef4f9f5f42ad7f7f3c4a73",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_core/lib/src/transport/signaling/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e2210a822b79287d2e7326a6dafc692c6c67a4c5240f232a1afde4886c210714",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_core/lib/src/trust/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9c57a33718741fa32a6e1f856d576c64c05f80fc7145cd4429f1404cb7f879f1",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_core/lib/src/trust_engine.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "2b5a67299c24ff02f88fa69d3dad0c996e6eb89107fc4307d91a6776a2dd3905",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_core/lib/zclip_core.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7681e801d240bad0096f2ececd0f6833f8fac14a373416a132d6d379aa518f8c",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_core/pubspec.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "3b1609d8b797164d0df1856b3c6955c01db1cddb565b90e760c4639e68f26bb0",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_core/test/fakes.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7486cfc6746f8d44f82c09dd999efb55e600e1876cdff9ab2592d926ad8d2028",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_core/test/sync_engine_test.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5ee9268ad909338244d87630a207da3e20554a386b208aaf2cabb6ba08e4d7f1",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_desktop/lib/src/copy_queue.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "dd6aae17fbf7dc6474cd64795c547128ebd3692a54553fae8376d5e2e890c2e2",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_desktop/lib/src/defaults.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c4f37e7e8d72f058d94262be38f7969c9c23499b1c9f9979515101cc984d6bee",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_desktop/lib/src/desktop_controller.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "62c48f136ac0bd7d873538817fd53370ed0f2d385b3474d191efdc10ba104f39",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_desktop/lib/src/image_budget.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5cd0d6d497dfc637c1b06f005dbe13c6a8c242f22ed7fe712f83abe8f3f10dbd",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_desktop/lib/src/method_channel_services.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "696bf9d650e6d1bb448850f50ce8133daaca89ba301b39ca9fd7aa911d82ec1b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_desktop/lib/zclip_desktop.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5a191677f01737472b7dc5807097d25c921cd768a0077cd8b85bc6df6485578a",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_desktop/pubspec.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8ddfdb106ce77f8da5053fd166957fd044e3a917ab772dccc5a6fdd9d21fbf7d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_desktop/test/desktop_runtime_test.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "799d7962315b77b71cdc9a934bc5a1c499a641b25876a05a838566a0973e85f4",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_desktop/test/fakes.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "bf0975ca2905d4c8ab47c7c5694030c3b40c3f1ed44018973b268d594b27d603",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_platform/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "355eb2d1689d963d57588072cd30c15650651c8e084264d3c91766db745925c0",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/client_platform.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "bb0ef2667a5e9a7157038d66a98add1766c862e3537db6874b493e8ca6f06b99",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/clipboard/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "2b60d21c6cc135431529513e6b262d5668be889ef51162d8d698762f3d529d20",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/desktop/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c19a32e6f3a21e3c4a5f9adb117fbd1fdce3a21720845b68d80b388bce51f4c8",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/lifecycle/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "50846f833c00d68b944c7d9e7552534325086398acb1d6163286355776b47f44",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/secure_storage/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "cf8adaa66d6406ca5deddac8ef84f18cf02ba842f6334464d43e8d936fb7c272",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_platform/lib/src/sharing/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f18f1d131d77c6411b4b6b8f1cf5612f102e72a57f38f421e3233572d61ec5f3",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_platform/lib/zclip_platform.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8189c1b3d15ffa651c96e2b2fb49b047259d46fbcde078e37ec8df8d7b81ff6b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_platform/pubspec.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c75d3f72726dcf088346f42774c772b73307cfd77aaa81e992487db72d82829f",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "88fc2178c3da0ca11ccb6bf66cd183dbf087ad0748bb0a44bc5e81bbfa53416d",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "packages/zclip_ui/lib/src/app.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8f8785d310b14ff2f17a89dac75927bbd2138ce2c38f8baa50a762668df0abbd",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/lib/src/business/controller.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "1d2172978f0837397bb81204b3530cd5738d4051735497d14d6c5651208c459b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/lib/src/business/desktop_app.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "b2033b4aead08089939fb713c1ba6240c3425a1c59cba36e334380b89e54ddcb",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/lib/src/business/desktop_dialogs.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "25b7bd9c877db0cb00ca4026ea521bf5107cf5926945f624dfe768f33cbd3ea1",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/lib/src/business/desktop_history.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "37b01a9890df28818817259d97c38e960735e63ea4d37d5b5a3ad32093f45c2e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/lib/src/business/hint.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "137ae1a1a5460f37a26780e1f720399f02ce22529a6cfcd8b617df6a517df31a",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/lib/src/pages/devices_page.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e28aea90df4c96bcdac697d49c60b32966ad0ae9ae558250b3444f6bcee7499c",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/lib/src/pages/history_page.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "52d18f50a682339f4e366913e697bd2e79fa6b33d46a91a2a3ac6ae3b9088e11",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/lib/src/pages/settings_page.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "d1952f94cf24b99a4690c4868a7b0bc66e7adb38de6d79ff48a29fb5f8ce5bc5",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/lib/src/theme/app_theme.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e5da23d7abbf61183f01f2217690a5fac2393cc2a82465b6c99b30faf11f6230",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/lib/src/widgets/page_frame.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "4b186c55f43fdd22aaa2aacaa7942501f7818c68600cdeb1790d4e797d2779a0",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/lib/src/widgets/page_placeholder.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "22f999d7f21558d1c31cad6ea21979a0637f97457dbf0f403a9df259ea41a1ba",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/lib/zclip_ui.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "4196d885ef3d70969adb278e27fe6a6b04c49e62b63e7144ad44f0d931096c18",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/pubspec.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7c3a968a2c2763be40108552f40f9c620a27f18c67960ee22ff5c3fd4dce2659",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/test/app_test.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "52fa9c2ca77c76fc527d83e2ebc54d5eac370a9522228a02c10a7957b9bc3b10",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/test/business_test.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "06a9d3f1ef902cfbea027198933be20d5df6151a5704f4701fd5c990165c9840",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/test/hint_appearance_test.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9a0e05bd1d99907977fe92b41cb32e8d1859758a3444bb42507ef21b4891f13c",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/test/input_reliability_test.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "509fe4f438fff77c002ef9713547526fb3e8aa1b4127ea0e968b21948bb52665",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "packages/zclip_ui/test/windows_adaptation_test.dart",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "14e4fd1226949eb7a35a717e4eba6de5057e507f0bbb8bd0a1fdfe30866d7104",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "pubspec.lock",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "d1f997ac88524863defc51f99de5e783c6f7cab3d1853752ec4f545624dee450",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "pubspec.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e37bee2ac2452f5163fd94acd3130707f817eb86dcaf5e522210be35c37dc780",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/bootstrap-windows.ps1",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5be97d22ea24c72fd8d6f1d50fc3f7b079cfeae317a49f77e48ccdb312550053",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/bootstrap.sh",
+      "type": "file",
+      "mode": "100755",
+      "sha256": "0fa476a3be931da33f54bf022388a7042457bcf41dd70731808b1b51645f1ea3",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/build-macos.sh",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "dc4c507cd7a7382de151395345a74911ef68ce4599613caa140e72ce2cc6da44",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/build-windows.ps1",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "c9ab20228f3fe824f082d27b58201e5ffb6d30df33c63592f53bec6cd12538e9",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/check-macos-native.sh",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "2746c46639c90a0416c81ffd30abc62846a7ef88eed2796f616dac3bbbe5a751",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/check-no-keychain.sh",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "3c1272ee4665f0bac071d195ad0a28d51e6c82d10f7ee6919bd8bbd7a12cb9c0",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/check-powershell.ps1",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f03b34a85cb5522615ee4bf2df75800cc54b946fd2377d771ea721c6fbfce501",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/check-windows-compile.sh",
+      "type": "file",
+      "mode": "100755",
+      "sha256": "d6ea9c7a9bc2d7f444400b4238bbf151cadd9e578387cb03d98fc3e95d4a6150",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/check-windows-native.ps1",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ae0f0ebe2d8c07152ab6a321b5e29804dc871c0b7a416d0a818caceea2dfba0a",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/check-windows-network-idle.ps1",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "aa5a5df4f62dceef38027b068e09499fca0fef09e309578f466ce63481fa906d",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/check-windows.ps1",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "53d4d95e395eda63ca3fde2edc5ae3ae9f73277ceccabe4fc126976a13030f07",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/check.sh",
+      "type": "file",
+      "mode": "100755",
+      "sha256": "620522ba3e0786a10f6bb679c2c75d52dd53fd8b7990f53c92fb1f4a2db12c6e",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/install-flutter.sh",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "ec014fc85d010d133004f4fc0a23f568050d81bcad54f4cb2098d2e914438a3f",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/qa-source-manifest.py",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "90f17edb11abcce471520dd56edc47c07c949232a25ecbc2cf43d5f875d579b3",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "scripts/run-client.sh",
+      "type": "file",
+      "mode": "100755",
+      "sha256": "5d2858c723821318abf633151df0b935fca4201b833f216c38ac3d92fb427790",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/run-server.sh",
+      "type": "file",
+      "mode": "100755",
+      "sha256": "01949af20124b052968c039507eae6603a0b9a2a09adf19cfeec7d1fe5359a81",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/run-windows.ps1",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "bb736be78d929d232fae744d59cf815cf30daf8d8aa080a37c70647c950660f9",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/smoke-windows-release.ps1",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f2f3965116e0fb8651fd08d0387e4ceb3c0a1cbccd9e1f9a10d4663fb44e0e26",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/source-manifest.py",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "2d7133f457cd1832eb0745449e08f90e9e842b2a371ab65ffb894a855e3c0477",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/test-windows-pe.ps1",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "0e853481501e2a38f04eebe18fbc31768ccf6d7b9943435eb7551464b818a6c7",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/test-windows-release-negative.ps1",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8023838ab5751382a9aedddadee28c15d22ca98068020ac285087a28e0265675",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/tests/check_windows_compile_summary_test.sh",
+      "type": "file",
+      "mode": "100755",
+      "sha256": "5cd64cd3fed7efa18f6be0ef2dfe063a509d9fdff193c69e7f325f1a10ea44f5",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/tests/qa_source_manifest_test.py",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "952323896472759be78b61846a9705ebd4f4763169f10f036589bdcf1f255c43",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "scripts/tests/smoke_render_test.ps1",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "cb22aae9f3c74b7bcad75c6ea022359339f233fd01cff2642c4e06cefb0ca840",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "scripts/tests/source_manifest_test.py",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "0802411936e9362edfbcff0ded2c47b2dbb291f96afc8988102601adc4ededc6",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/tests/sqlite_import_guard_test.sh",
+      "type": "file",
+      "mode": "100755",
+      "sha256": "ffa1dc5e49e0583b842275d243502fa843ad6a46cba9ce79b8f6c1a896e1ee22",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/toolchain.sh",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "9ee32a46906ec1bf186ab5161208bd81ddd96c7e23a59a2abeadea8efdee6406",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/verify-windows-release.ps1",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6f9de77739d7028de50f856d0026920d98c8b3d9dc7502d1368410c9f9bad2b9",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "scripts/windows-pe.ps1",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "0a046e0b3ae983dd719e754959aa88ed0c0cc0c2c7bba94780ae1fd5a489d16b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/.dockerignore",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "09053c38174bfb29a3b3f9ab4548bc2b5f2df06ae694dcbc641e0a083e798636",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/Dockerfile",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "10d1ce59f4e60ae4dfc467a0c9abe522dd607f7b32e1bdc1bd7909c919d618e0",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "72acda360fc2534c61a9f88db9e7bddedf56b0521daeae5c6023d26a632daf8d",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "server/cmd/zclip-server/main.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "88b0a4a65af8f5d02fb197f67f84cff0e63b88d8f65fadb355b7d70fd5b9e04c",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/compose.yaml",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "4af5d81a92958ed7abe96222c39eeaa70f4f44a5804acb9873f4ff47ae6ab7b1",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/go.mod",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "cb730518da6df88a9a35a2c84626f1f232d11ea256c9d75d37a02429b949846b",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/app/app.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e314c35ff008df7a0bc68e1bcac67e62d762a2cb1df28628756e0ea1654388f1",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/app/app_test.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "705f0f5b68e14aefefbb92e4c3345ce05a2f841d94e3f14dbcbee56414bbb371",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/auth/doc.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "51eadfde0e5383f2ed948bfec1a6efb2174cdc3fa5b6a0eb8d52cdb129909482",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/config/config.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e804d342d29ca36c2730fee4f7259cfda4a34f1ccdd1344278121c3836d1e4c6",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/config/config_test.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "e362f34a7a96ed1fd7b0957bbfacc1d709d894e825c695d08622508df61dbcdf",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/httpapi/router.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "6cadfbe2a5c0c1cc8840aeb2e1e69a3896e08fc446b55c12b4a35ba9881fddc8",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/httpapi/router_test.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "3799334de6de63e695bde7acedc519a5cda276c9e704df6c595af7d1270eea55",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/maintenance/doc.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "8c99fdd8bd9436d47aa6de8536a47ef98c8f1a4c817845828efb9f2ad41b1105",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/membership/doc.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "b670316db752a4c49ed1e4f3bce681e3c031f636d8b38ee18b01ad75d4b659f7",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/queue/doc.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "666b32e744cc53d07477c45c6c58a10135530512ddd8ecbbef3550079bea5983",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/relay/doc.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f27ae70eb999ae4b670dc2a61436057576ae662010d74ae84b0f099b1f6dc3ef",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/session/doc.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "7fd7044744f54baac787164570ce0b4e8903d8ec2716e89c0b319082db77d5f1",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/signaling/doc.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "a12235ac2538f393895a48c937ae956d03c02751bc571f2d2dbe579074d4169a",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/storage/blobs/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "db358a7de9ffc8bda4e4ededcf16793adb04df9c912b1ad408d6deabb5dcfdf8",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "server/internal/storage/doc.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "28fe18fb1ab993909c17d6aebdcd4da18c87613a880432ac53eee575a1e394b2",
+      "symlink_target": null,
+      "tracked": true
+    },
+    {
+      "path": "server/internal/storage/sqlite/README.md",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "5ae486df6f7f1670345176cbd365b59e4190d4bbf0459ffd20df6b22f192fb3d",
+      "symlink_target": null,
+      "tracked": false
+    },
+    {
+      "path": "server/internal/traversal/doc.go",
+      "type": "file",
+      "mode": "100644",
+      "sha256": "f0e01e06ae7ef1b0d4e52c764b198c3bcdaa2f4b0a00c8c8ff1f5ab2f2a8de70",
+      "symlink_target": null,
+      "tracked": true
+    }
+  ],
+  "excluded": [
+    {
+      "path": "doc/mocos/qa/documentation-baseline/reader-review.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/documentation-baseline/validate.py",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/documentation-baseline/validation.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/documentation-baseline/validation.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/hint-appearance-build9/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/hint-appearance-build9/preview.png",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A00.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A01.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A02.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A03.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A04.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A05.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A06.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/independent-acceptance-build8.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/prototype-green.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/prototype-red.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/prototype_slider_test.mjs",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K00.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K01.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K02.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K03.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K04.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K05.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/process-sampling-build7.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-00.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-01.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-02.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-03.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-04.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-05.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-06.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/logs/clients-baseline.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/logs/manifest-tool-test.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/logs/server-baseline.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/reader-review.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/source-manifest.json",
+      "reason": "generated-file",
+      "tracked": false
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/validation-attempt-01.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/validation.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W00/protocol-contract.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W00/requirements.csv",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W00/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W00/source-manifest.json",
+      "reason": "generated-file",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W01/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W02/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W03/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W04/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W05/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W06/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W07/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W08/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W09/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W10/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W11/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W12/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W13/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W14/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W15/acceptance-summary.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W15/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/source-manifest-final.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/source-manifest.json",
+      "reason": "generated-file",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/actions-windows-arm64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/actions-windows-x64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/macos-native.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/quit-probe.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/quit_probe_test.dart",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/repair-instructions.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/review-coverage.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-00/environment.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-00/failure-map.csv",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-00/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/environment-arm64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/environment-x64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/bootstrap-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/check-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/environment-arm64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/native-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/bootstrap-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/check-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/environment-x64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/native-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/bootstrap-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/check-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/environment-arm64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/native-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/bootstrap-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/check-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/environment-x64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/native-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/bootstrap-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/check-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/environment-arm64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/native-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/bootstrap-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/check-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/environment-x64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/native-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/bootstrap-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/check-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/ctest-last.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/environment-arm64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/native-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/native-check.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/network-idle-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/network-idle.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/bootstrap-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/check-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/ctest-last.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/environment-x64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/native-check.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/native-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/network-idle-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/network-idle.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/bootstrap-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/check-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/ctest-last.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/environment-arm64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/native-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/native-check.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/network-idle-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/network-idle.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/bootstrap-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/check-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/ctest-last.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/environment-x64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/native-check.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/native-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/network-idle-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/network-idle.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/bootstrap-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/build-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/check-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/ctest-last.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/environment-arm64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/native-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/native-check.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/network-idle-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/network-idle.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/bootstrap-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/build-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/check-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/ctest-last.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/environment-x64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/native-check.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/native-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/network-idle-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/network-idle.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/bootstrap-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/build-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/check-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/ctest-last.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/environment-arm64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/native-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/native-check.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/network-idle-arm64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/network-idle.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/bootstrap-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/build-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/check-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/cmake-cache-keys.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/ctest-last.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/environment-x64.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/native-check.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/native-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/network-idle-x64.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/network-idle.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/status.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/vcpkg-list.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/local-preflight-20261025.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-02/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-02/translucency-harness.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-02/ui-preview-session-tests.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-02/ui-translucency-tests.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-03/edge-matrix.csv",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-03/liquid-shell-harness.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-03/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-04/desktop-package-tests.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-04/independent-probe-green.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-04/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/arm64-network-idle.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/network-wait-harness.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/x64-network-idle.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-06/manifest-determinism.txt",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-06/result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/README.md",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/application-content.png",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/asan-completed.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/asan-exercise-result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/asan-restart-result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/black-background-before.png",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/cmake-fixtures.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/exercise-result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/final-exercise-result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/final-restart-result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/flutter-checks.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/macos-baseline.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/macos-dart-tests.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/macos-verification.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/native-capture-restart-result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/native-capture-result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/native-check.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/native-check.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/native-precheck.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/network-idle.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/network-integration-debug.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/network-integration.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/pe-tests.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/powershell-check.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/resource-samples.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/resources.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/restart-result.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/smoke-render-tests.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/smoke-x64.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/smoke-x64.png",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/source-manifest-tests.log",
+      "reason": "qa-evidence",
+      "tracked": false
+    },
+    {
+      "path": "doc/windows/qa/summary.json",
+      "reason": "qa-evidence",
+      "tracked": false
+    }
+  ],
+  "manifest_sha256": "de96d0acd8541c87756734be57d8a2624b9ffef77a4a301d3fa988bdc514e22e"
+}

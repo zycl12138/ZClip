@@ -1,0 +1,156 @@
+{
+  "checked_at": "2026-11-07T13:51:52.796170+00:00",
+  "source_count": 447,
+  "source_and_artifact_errors": [],
+  "changed_since_S00": [],
+  "manifest_reference_matches": true,
+  "tracked_diff_matches": true,
+  "S00_status": "pass",
+  "dependency_review_path": {
+    "raw": "../S00/attempt-03/review.json",
+    "from_attempt_exists": false,
+    "from_checkpoint_exists": true
+  },
+  "input_refs": [
+    {
+      "from": "S01.1.json",
+      "path": "doc/server/implementation-plan.md",
+      "resolved": [
+        "doc/server/implementation-plan.md"
+      ]
+    },
+    {
+      "from": "S01.1.json",
+      "path": "doc/architecture.md",
+      "resolved": [
+        "doc/architecture.md"
+      ]
+    },
+    {
+      "from": "S01.1.json",
+      "path": "AGENTS.md",
+      "resolved": [
+        "AGENTS.md"
+      ]
+    },
+    {
+      "from": "S01.1.json",
+      "path": "../S00/attempt-03/review.json",
+      "resolved": [
+        "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json"
+      ]
+    },
+    {
+      "from": "S01.1.json",
+      "path": "../S00/attempt-03/result.json",
+      "resolved": [
+        "doc/server/qa/impl-2026-11-07/S00/attempt-03/result.json"
+      ]
+    },
+    {
+      "from": "S01.1.json",
+      "path": "../S00/attempt-03/requirements.csv",
+      "resolved": [
+        "doc/server/qa/impl-2026-11-07/S00/attempt-03/requirements.csv"
+      ]
+    },
+    {
+      "from": "S01.2.json",
+      "path": "doc/server/implementation-plan.md",
+      "resolved": [
+        "doc/server/implementation-plan.md"
+      ]
+    },
+    {
+      "from": "S01.2.json",
+      "path": "doc/architecture.md",
+      "resolved": [
+        "doc/architecture.md"
+      ]
+    },
+    {
+      "from": "S01.2.json",
+      "path": "AGENTS.md",
+      "resolved": [
+        "AGENTS.md"
+      ]
+    },
+    {
+      "from": "S01.2.json",
+      "path": "../S00/attempt-03/review.json",
+      "resolved": [
+        "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json"
+      ]
+    },
+    {
+      "from": "S01.2.json",
+      "path": "../S00/attempt-03/result.json",
+      "resolved": [
+        "doc/server/qa/impl-2026-11-07/S00/attempt-03/result.json"
+      ]
+    },
+    {
+      "from": "S01.2.json",
+      "path": "../S00/attempt-03/requirements.csv",
+      "resolved": [
+        "doc/server/qa/impl-2026-11-07/S00/attempt-03/requirements.csv"
+      ]
+    },
+    {
+      "from": "S01.2.json",
+      "path": "S01.1.json",
+      "resolved": [
+        "doc/server/qa/impl-2026-11-07/S01/attempt-01/S01.1.json"
+      ]
+    },
+    {
+      "from": "S01.3.json",
+      "path": "doc/server/implementation-plan.md",
+      "resolved": [
+        "doc/server/implementation-plan.md"
+      ]
+    },
+    {
+      "from": "S01.3.json",
+      "path": "doc/architecture.md",
+      "resolved": [
+        "doc/architecture.md"
+      ]
+    },
+    {
+      "from": "S01.3.json",
+      "path": "AGENTS.md",
+      "resolved": [
+        "AGENTS.md"
+      ]
+    },
+    {
+      "from": "S01.3.json",
+      "path": "../S00/attempt-03/review.json",
+      "resolved": [
+        "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json"
+      ]
+    },
+    {
+      "from": "S01.3.json",
+      "path": "../S00/attempt-03/result.json",
+      "resolved": [
+        "doc/server/qa/impl-2026-11-07/S00/attempt-03/result.json"
+      ]
+    },
+    {
+      "from": "S01.3.json",
+      "path": "../S00/attempt-03/requirements.csv",
+      "resolved": [
+        "doc/server/qa/impl-2026-11-07/S00/attempt-03/requirements.csv"
+      ]
+    },
+    {
+      "from": "S01.3.json",
+      "path": "S01.2.json",
+      "resolved": [
+        "doc/server/qa/impl-2026-11-07/S01/attempt-01/S01.2.json"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+# Dart 验证
+Dart SDK version: 3.13.5 (stable) (Tue Sep 29 01:00:52 2026 -0700) on "macos_arm64"
+$ dart run bin/verify.dart protocol-vectors.json
+{"language":"dart","results":[{"id":"cbor:map-order","ok":true},{"id":"cbor:unicode","ok":true},{"id":"cbor:null","ok":true},{"id":"cbor:bytes","ok":true},{"id":"cbor:ints","ok":true},{"id":"cbor:nested","ok":true},{"id":"cbor:array-unicode","ok":true},{"id":"cbor:array-null","ok":true},{"id":"cbor:array-ints","ok":true},{"id":"ed25519:route-query","ok":true,"observed":true,"expected":true},{"id":"ed25519:cancel","ok":true,"observed":true,"expected":true},{"id":"ed25519:tampered","ok":true,"observed":false,"expected":false},{"id":"x25519:wrap-content-key","ok":true,"ciphertext_exact":true,"tag_bytes":16,"shared":true,"hkdf":true,"aead":true},{"id":"content:content","ok":true,"ciphertext_exact":true,"tag_bytes":16},{"id":"tamper:ciphertext","ok":true},{"id":"tamper:tag","ok":true},{"id":"tamper:aad","ok":true},{"id":"receipt:saved","ok":true,"observed":true,"expected":true},{"id":"receipt:cross-membership","ok":true,"observed":false,"expected":false}],"all_ok":true}
+[exit 0]

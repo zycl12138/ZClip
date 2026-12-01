@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 4,
+  "tiers": {
+    "protected_never_allow": [
+      "127.0.0.0/8",
+      "::1/128",
+      "169.254.0.0/16",
+      "fe80::/10",
+      "169.254.169.254",
+      "0.0.0.0/8",
+      "224.0.0.0/4",
+      "ff00::/8",
+      "ZCLIP_TURN_PROTECTED_CIDRS（服务自身与管理网段）"
+    ],
+    "default_deny_private": [
+      "10.0.0.0/8",
+      "172.16.0.0/12",
+      "192.168.0.0/16",
+      "fc00::/7"
+    ],
+    "explicit_allow": "ZCLIP_TURN_ALLOWED_PEERS，仅从 default_deny_private 扣除"
+  },
+  "validation": "allowed 与 protected 的交集非空时拒绝启动/拒绝生成配置，不做隐式裁剪",
+  "coturn_mapping": "denied-peer-ip 写入 protected 与 (private − allowed)；allowed-peer-ip 仅写 allowed；由于集合互斥，不依赖 allowed>denied 的优先级",
+  "loopback": "生产不启用 allow-loopback-peers；127/8 与 ::1 另行写入 denied-peer-ip；S09 固定 coturn 版本后核对选项名",
+  "enforcement": "最终由 coturn 或独立网络控制执行；Go 的签发前检查仅为辅助（RFC 8656 §10.2/§12.2）",
+  "cases": [
+    {
+      "id": "P1",
+      "scenario": "公网普通 peer",
+      "expected": "allow"
+    },
+    {
+      "id": "P2",
+      "scenario": "未放行的 10.0.0.1",
+      "expected": "deny"
+    },
+    {
+      "id": "P3",
+      "scenario": "放行 192.168.50.0/24，peer 192.168.50.10",
+      "expected": "allow"
+    },
+    {
+      "id": "P4",
+      "scenario": "放行 169.254.0.0/16 或含管理地址的 CIDR",
+      "expected": "配置被拒绝（与 protected 交集非空）"
+    },
+    {
+      "id": "P5",
+      "scenario": "取得凭据后改用 169.254.169.254",
+      "expected": "coturn 最终拒绝（denied-peer-ip）"
+    },
+    {
+      "id": "P6",
+      "scenario": "取得凭据后改用 127.0.0.1",
+      "expected": "coturn 最终拒绝（denied-peer-ip + 未启用 allow-loopback-peers）"
+    }
+  ]
+}

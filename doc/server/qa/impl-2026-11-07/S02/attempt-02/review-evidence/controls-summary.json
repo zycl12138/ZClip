@@ -1,0 +1,189 @@
+{
+  "dart": [
+    {
+      "case": "original",
+      "argv": [
+        "/Users/zhaoyu/develop/zyProject/ZClip/.tools/flutter/bin/dart",
+        "run",
+        "bin/verify.dart",
+        "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/protocol-vectors.json"
+      ],
+      "exit": 0,
+      "all_ok": true,
+      "failed": []
+    },
+    {
+      "case": "embedded-signature-mutant",
+      "argv": [
+        "/Users/zhaoyu/develop/zyProject/ZClip/.tools/flutter/bin/dart",
+        "run",
+        "bin/verify.dart",
+        "/private/tmp/zclip-s02-a02-controls/embedded-signature-mutant.json"
+      ],
+      "exit": 0,
+      "all_ok": true,
+      "failed": []
+    },
+    {
+      "case": "renamed-unknown-mutant",
+      "argv": [
+        "/Users/zhaoyu/develop/zyProject/ZClip/.tools/flutter/bin/dart",
+        "run",
+        "bin/verify.dart",
+        "/private/tmp/zclip-s02-a02-controls/renamed-unknown-mutant.json"
+      ],
+      "exit": 0,
+      "all_ok": false,
+      "failed": [
+        "negative:unknown-field"
+      ]
+    },
+    {
+      "case": "key-agreement-mutant",
+      "argv": [
+        "/Users/zhaoyu/develop/zyProject/ZClip/.tools/flutter/bin/dart",
+        "run",
+        "bin/verify.dart",
+        "/private/tmp/zclip-s02-a02-controls/key-agreement-mutant.json"
+      ],
+      "exit": 0,
+      "all_ok": true,
+      "failed": []
+    }
+  ],
+  "swift": [
+    {
+      "case": "original",
+      "argv": [
+        "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto/.build/release/verify",
+        "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/protocol-vectors.json"
+      ],
+      "exit": 0,
+      "all_ok": true,
+      "failed": []
+    },
+    {
+      "case": "embedded-signature-mutant",
+      "argv": [
+        "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto/.build/release/verify",
+        "/private/tmp/zclip-s02-a02-controls/embedded-signature-mutant.json"
+      ],
+      "exit": 0,
+      "all_ok": true,
+      "failed": []
+    },
+    {
+      "case": "renamed-unknown-mutant",
+      "argv": [
+        "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto/.build/release/verify",
+        "/private/tmp/zclip-s02-a02-controls/renamed-unknown-mutant.json"
+      ],
+      "exit": 0,
+      "all_ok": false,
+      "failed": [
+        "negative:unknown-field"
+      ]
+    },
+    {
+      "case": "key-agreement-mutant",
+      "argv": [
+        "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto/.build/release/verify",
+        "/private/tmp/zclip-s02-a02-controls/key-agreement-mutant.json"
+      ],
+      "exit": 0,
+      "all_ok": true,
+      "failed": []
+    }
+  ],
+  "go_schema_positive_control": {
+    "exit_code": 1,
+    "expected_reject": false,
+    "observed_reject": true,
+    "log": "go-schema-control.log"
+  },
+  "go_generator_regeneration": {
+    "exit_code": 0,
+    "byte_identical": true
+  },
+  "cache_source_bindings": {
+    "main.go": {
+      "cache_path": ".tools/qa/s02-go/main.go",
+      "matches_archive": true,
+      "sha256": "8fc5837899eb07b3c36d1aa727a85dce897856d43584243cc5d659875eb9b8f2"
+    },
+    "verify.dart": {
+      "cache_path": ".tools/qa/s02-dart/bin/verify.dart",
+      "matches_archive": true,
+      "sha256": "d381ff0e7ee3e2e755492d2deaee0d520b07edfbbf27fe9ceafa131e96958765"
+    },
+    "verify-swift.swift": {
+      "cache_path": ".tools/qa/s02-swift-proto/Sources/verify/main.swift",
+      "matches_archive": true,
+      "sha256": "49bcb361effeecfef19b9918fdffeeed6c80ed15119ac43ca448b44e72d18ab3"
+    }
+  },
+  "swift_existing_executable_sha256": "474502e4a11f9272836e6b1128aaf212ed4f7d90e116baa31911f051ae607145",
+  "audit": {
+    "checks": [
+      {
+        "embedded_signature_valid_under_document_unsigned_rule": true,
+        "id": "membershipGenesis",
+        "role": "root",
+        "sign_bytes_match_fixture": true
+      },
+      {
+        "embedded_signature_valid_under_document_unsigned_rule": true,
+        "id": "membershipGenesis",
+        "role": "subject",
+        "sign_bytes_match_fixture": true
+      },
+      {
+        "embedded_signature_valid_under_document_unsigned_rule": true,
+        "id": "membershipAdd",
+        "role": "inviter",
+        "sign_bytes_match_fixture": true
+      },
+      {
+        "embedded_signature_valid_under_document_unsigned_rule": true,
+        "id": "membershipAdd",
+        "role": "subject",
+        "sign_bytes_match_fixture": true
+      },
+      {
+        "embedded_signature_valid_under_document_unsigned_rule": true,
+        "id": "membershipApproval",
+        "role": "approver",
+        "sign_bytes_match_fixture": true
+      },
+      {
+        "embedded_signature_valid_under_document_unsigned_rule": true,
+        "id": "signedReceipt",
+        "role": "target",
+        "sign_bytes_match_fixture": true
+      },
+      {
+        "id": "receipt-target-device-binding",
+        "matches_sha256_signing_key": false
+      },
+      {
+        "embedded_signature_valid_under_document_unsigned_rule": true,
+        "id": "signedCancel",
+        "role": "source",
+        "sign_bytes_match_fixture": true
+      },
+      {
+        "embedded_signature_valid_under_document_unsigned_rule": false,
+        "id": "forwardedCancel",
+        "role": "relayer",
+        "sign_bytes_match_fixture": false
+      },
+      {
+        "embedded_signature_valid_under_document_unsigned_rule": true,
+        "id": "routeQueryRequest",
+        "role": "device",
+        "sign_bytes_match_fixture": true
+      }
+    ],
+    "purpose": "复现契约/验证器缺口，退出0不表示协议通过"
+  }
+}

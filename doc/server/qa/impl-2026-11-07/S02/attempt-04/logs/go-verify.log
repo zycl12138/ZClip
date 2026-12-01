@@ -1,0 +1,15 @@
+tag=go-verify
+cwd=/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go
+argv=env GOCACHE=/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go/.gocache GOTELEMETRY=off go run ./verify /Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/protocol-vectors.json 
+env=PATH=/Users/zhaoyu/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Library/Apple/usr/bin:/opt/homebrew/bin:/Users/zhaoyu/.local/bin:/opt/homebrew/sbin:/Users/zhaoyu/.cargo/bin
+input_path=/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/protocol-vectors.json
+input_sha256=d5ad666f9b466ea3ce6d4d99c011e68110a8c687cd438a2c4dee8fabeffffe89
+started_at=2026-11-08T10:36:04Z
+exit_code=0
+finished_at=2026-11-08T10:36:05Z
+stdout_path=/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/verification-go.json
+stdout_sha256=4e5ae8426ac2c0e53e7fed50f2e684294165781d15c8cd1b49ce700e566343e7
+stdout_bytes=83474
+stderr_path=/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/go-verify.stderr
+stderr_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+stderr_bytes=0

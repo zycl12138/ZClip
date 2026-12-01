@@ -1,0 +1,221 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S02",
+  "subcheck": "S02.3",
+  "attempt": 2,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review.json",
+      "sha256": "85a7e098271b8acef9197d4d7c6326d3de3841cd3b0c337bf86683181bd93986",
+      "role": "S01 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/source-manifest.json",
+      "sha256": "1e96ff3e7bef814972be37afaec70aa7cea73870b2c1e6be525cf8f4004eb184",
+      "role": "S01 源码清单"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/S02.2.json",
+      "sha256": "ec4236ba3097bb3136a8532c0bbd62746b6beacf2b1ce6abae503a980b895d56",
+      "role": "前序子检查"
+    }
+  ],
+  "expected_data": {
+    "protocol_vectors": true,
+    "three_language": true,
+    "negatives_executed": true,
+    "runner_archived": true
+  },
+  "actual_data": {
+    "protocol_objects": [
+      "membershipGenesis",
+      "membershipAdd",
+      "membershipApproval",
+      "signedReceipt",
+      "signedCancel",
+      "forwardedCancel",
+      "routeQueryRequest"
+    ],
+    "go": true,
+    "dart": true,
+    "swift": true,
+    "negative_executed": [
+      "duplicate-key",
+      "non-canonical-int",
+      "indefinite-array",
+      "trailing-bytes",
+      "unknown-field",
+      "uint64-max-encoded",
+      "negative-int"
+    ],
+    "tamper": {
+      "aad_rejected": true,
+      "ciphertext_rejected": true,
+      "roundtrip": true,
+      "tag_bytes": 16,
+      "tag_rejected": true
+    }
+  },
+  "assertions": [
+    {
+      "id": "S02.3-objects",
+      "expected": "完整协议对象（含 genesis/add/approval/receipt/cancel/forwarded/route）",
+      "actual": "7 组",
+      "status": "pass",
+      "evidence": [
+        "vectors/protocol-vectors.json"
+      ]
+    },
+    {
+      "id": "S02.3-langs",
+      "expected": "三语言从字段重建并验证",
+      "actual": "all_ok=true",
+      "status": "pass",
+      "evidence": [
+        "vectors/verification-go.json",
+        "vectors/verification-dart.json",
+        "vectors/verification-swift.json"
+      ]
+    },
+    {
+      "id": "S02.3-negative",
+      "expected": "逐例 observed/expected",
+      "actual": [
+        {
+          "expected_reject": true,
+          "id": "duplicate-key",
+          "observed_reject": true,
+          "reason": "non-canonical bytes"
+        },
+        {
+          "expected_reject": true,
+          "id": "non-canonical-int",
+          "observed_reject": true,
+          "reason": "non-canonical bytes"
+        },
+        {
+          "expected_reject": true,
+          "id": "indefinite-array",
+          "observed_reject": true,
+          "reason": "non-canonical bytes"
+        },
+        {
+          "expected_reject": true,
+          "id": "trailing-bytes",
+          "observed_reject": true,
+          "reason": "cbor decode: cbor: 1 bytes of extraneous data starting at index 1"
+        },
+        {
+          "expected_reject": true,
+          "id": "unknown-field",
+          "observed_reject": true,
+          "reason": "unknown field rejected by strict schema"
+        },
+        {
+          "expected_reject": true,
+          "id": "uint64-max-encoded",
+          "observed_reject": true,
+          "reason": "uint > int64 max"
+        },
+        {
+          "expected_reject": true,
+          "id": "negative-int",
+          "observed_reject": true,
+          "reason": "negative business int"
+        }
+      ],
+      "status": "pass",
+      "evidence": [
+        "vectors/verification-go.json"
+      ]
+    },
+    {
+      "id": "S02.3-runner",
+      "expected": "源码/锁文件/命令归档",
+      "actual": "vectors/runner + logs",
+      "status": "pass",
+      "evidence": [
+        "contract-manifest.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "logs/dart-run.log",
+      "format": "log",
+      "sha256": "705205df89dd5f6fc3dce8e3e4b02c71a39beb82fff8a78804353547ec21858b"
+    },
+    {
+      "path": "logs/failures.md",
+      "format": "json",
+      "sha256": "4a197e47e21b8924ce171f2ed0b2708d6322e032a03903d5658df6da7e53ec37"
+    },
+    {
+      "path": "logs/go-run.log",
+      "format": "log",
+      "sha256": "b5ed4b335167d094a9881b98678404a96081a6727f3fbd10083bee70f7211c44"
+    },
+    {
+      "path": "logs/manifest-run.log",
+      "format": "log",
+      "sha256": "780328e06c93c19d20266ca4bf17c31561921d3ccf27a04e295d2aab8cdaa5c9"
+    },
+    {
+      "path": "logs/swift-run.log",
+      "format": "log",
+      "sha256": "abcc1e1da30f19cc48a6cbf610c3cb44334ee84375c16ee448869a6d4bd74c57"
+    },
+    {
+      "path": "vectors/protocol-vectors.json",
+      "format": "json",
+      "sha256": "84520f5a34fec4f6bf0e3ecfbca60f6b9f4111b25d61cff3905781094ca8e4ca"
+    },
+    {
+      "path": "vectors/verification-dart.json",
+      "format": "json",
+      "sha256": "5e0baa86d97cd82ab278135f9110bcf50bf87c7e416a8e3b7774e85ad3b1c779"
+    },
+    {
+      "path": "vectors/verification-go.json",
+      "format": "json",
+      "sha256": "53b8294471857dd49dc62701ae97257233eee825b68da6d2fe42a1e0bceba0be"
+    },
+    {
+      "path": "vectors/verification-swift.json",
+      "format": "json",
+      "sha256": "23eeae261bb2bbfefa5b3cf1863689ee77be7ee62711a9689e678dec2eb8e1fd"
+    },
+    {
+      "path": "vectors/versions.json",
+      "format": "json",
+      "sha256": "ff68ec67da37ec2ae5e2e4c0cdbbcf5aab5474edc4a3e788dec0f113376953c0"
+    }
+  ],
+  "evidence": [
+    "vectors/",
+    "contract-manifest.json"
+  ],
+  "unverified": [
+    "Swift map 由本包规范编码器组装，SwiftCBOR 提供基本类型编码"
+  ]
+}

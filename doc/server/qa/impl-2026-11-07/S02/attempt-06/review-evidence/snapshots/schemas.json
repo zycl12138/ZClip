@@ -1,0 +1,458 @@
+{
+  "schema_version": 2,
+  "protocol": "zclip/peer/1",
+  "date": "2026-11-08",
+  "status": "S02 attempt-06 合同预审（scope=[S02.1,S02.2]，已按 attempt-05 复审 CP-S02-01..06 修规范/schema/macOS 接口与可解析结构样本；S02.3 未验证）",
+  "inherits": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review.json",
+  "encoding": {
+    "profile": "RFC 8949 §4.2.1 core deterministic",
+    "forbidden": ["§4.2.3 length-first", "indefinite length", "tag", "float", "duplicate map key", "invalid UTF-8", "non-shortest integer/length", "unknown field"],
+    "integer_domain": "通用 CBOR 允许 int64/uint64；所有业务 uint 字段取值 0..2^63-1，越界或负值 invalid_encoding",
+    "pre_signature_check": "验签前对 unsigned(object) 复编码并与收到的规范字节逐字节比对",
+    "limits": {"single_cbor_bytes": 65536, "page_bytes": 16777216, "page_size_max": 200, "depth_max": 8, "container_max": 1024, "body_bytes": 33554432}
+  },
+  "signing": {
+    "domain": "DOMAIN(kind) = ASCII(\"zclip/peer/1\") || \"/\" || ASCII(kind)",
+    "formula": "SIGN-BYTES(kind, role, object) = DOMAIN(kind) || 0x00 || ASCII(role) || 0x00 || canonical(unsigned(object))",
+    "unsigned_rule": "仅删除本对象 signing.slots 中具名的签名槽；删除后字段整体缺失（不得为 null）；嵌套签名对象原样保留其签名字节；禁止按字段名全局剥离",
+    "role_bytes": "固定 ASCII；多签对象按 roles 顺序分别签同一 unsigned 字节；角色名不进 unsigned",
+    "verify_key_source": "验签公钥必须由本对象签名字节之外的绑定字段或同包证书链/证明载体给出，禁止从向量旁路字段取得",
+    "no_payload_bypass": "向量中不设 sign_payload_hex 一类旁路签名字节；签名字节只能由 object_hex 与 schema 重建",
+    "objects": {
+      "SignedRequest": {"kind": "op", "roles": ["device"], "slots": ["signature"]},
+      "DeviceIdentity": {"kind": "device-identity", "roles": ["device"], "slots": ["signature"]},
+      "FounderCert": {"kind": "member-cert", "roles": ["root", "subject"], "slots": ["rootSignature", "subjectSignature"]},
+      "MemberCert": {"kind": "member-cert", "roles": ["issuer"], "slots": ["signature"]},
+      "MembershipGenesis": {"kind": "membership-genesis", "roles": ["subject"], "slots": ["subjectSignature"], "note": "根只签首份 founderCert（member-cert/root）；genesis 内嵌 founderCert 并仅由 subject 签。见 CR-S02-01：避免同一根对两个独立对象签名。"},
+      "MembershipAdd": {"kind": "membership-add", "roles": ["inviter", "subject"], "slots": ["inviterSignature", "subjectSignature"]},
+      "MembershipApproval": {"kind": "membership-approval", "roles": ["approver"], "slots": ["signature"]},
+      "MembershipRemove": {"kind": "membership-remove", "roles": ["actor"], "slots": ["signature"]},
+      "MembershipExit": {"kind": "membership-exit", "roles": ["member"], "slots": ["signature"]},
+      "GroupMerge": {"kind": "group-merge", "roles": ["initiator-a", "initiator-b"], "slots": ["signatures"], "note": "signatures 为长度 2 的数组；a/b 按 initiatorMemberships 字节升序对应；unsigned 删除整个 signatures 槽"},
+      "DeliveryDescriptor": {"kind": "delivery", "roles": ["source"], "slots": ["signature"]},
+      "UploadToken": {"kind": "upload-token", "roles": ["server"], "slots": ["serverSignature"]},
+      "SignedReceipt": {"kind": "receipt", "roles": ["target"], "slots": ["signature"]},
+      "SignedCancel": {"kind": "cancel", "roles": ["source", "target"], "slots": ["signature"]},
+      "RelayStatement": {"kind": "cancel-relay", "roles": ["relayer"], "slots": ["relaySignature"], "note": "originalCancel 为嵌套 SignedCancel，原样保留其 signature"},
+      "ForwardedCancel": {"kind": "cancel-relay-envelope", "roles": [], "slots": [], "nested": ["statement.relaySignature"], "note": "外层对象不签名；唯一转达签名由嵌套 statement 按 RelayStatement 规则生成；不得对外层再签或额外定义签名字节"},
+      "PairConfirm": {"kind": "pair-confirm", "roles": ["subject"], "slots": ["signature"]},
+      "JoinProof": {"kind": "join-proof", "roles": ["inviter", "subject"], "slots": ["signature"], "note": "首次 join 的独立加入会话身份证明：仅绑定此时已知的 bootstrapSessionId/受邀方ID/加入方双公钥与设备ID/一次性 nonce/iat/exp，不依赖尚未形成的 addDigest；role 由签名方角色（inviter|subject）区分"},
+      "CertRevocation": {"kind": "cert-revocation", "roles": ["issuer"], "slots": ["signature"]}
+    }
+  },
+  "types": {
+    "bstr16": {"type": "bstr", "bytes": 16},
+    "bstr24": {"type": "bstr", "bytes": 24},
+    "bstr32": {"type": "bstr", "bytes": 32},
+    "bstr64": {"type": "bstr", "bytes": 64},
+    "bstr104": {"type": "bstr", "bytes": 104},
+    "uint": {"type": "uint", "min": 0, "max": 9223372036854775807}
+  },
+  "objects": {
+    "RootCore": {
+      "fields": {
+        "version": {"type": "tstr", "required": true, "enum": ["zclip/peer/1"]},
+        "rootSigningPublicKey": {"type": "bstr", "bytes": 32, "required": true},
+        "groupEpoch": {"type": "uint", "required": true},
+        "createdAt": {"type": "uint", "required": true}
+      },
+      "note": "不含 groupId；groupId = SHA-256(canonical(rootCore))[0:16]"
+    },
+    "DeviceIdentity": {
+      "fields": {
+        "deviceId": {"type": "bstr", "bytes": 32, "required": true, "equals": "SHA-256(signingPublicKey)"},
+        "signingPublicKey": {"type": "bstr", "bytes": 32, "required": true},
+        "agreementPublicKey": {"type": "bstr", "bytes": 32, "required": true},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "signature": {"type": "bstr", "bytes": 64, "required": true}
+      }
+    },
+    "FounderCert": {
+      "fields": {
+        "certId": {"type": "bstr", "bytes": 16, "required": true},
+        "groupId": {"type": "bstr", "bytes": 16, "required": true},
+        "membershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "subjectDeviceId": {"type": "bstr", "bytes": 32, "required": true},
+        "subjectSigningKey": {"type": "bstr", "bytes": 32, "required": true},
+        "subjectAgreementKey": {"type": "bstr", "bytes": 32, "required": true},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "rootSignature": {"type": "bstr", "bytes": 64, "required": true},
+        "subjectSignature": {"type": "bstr", "bytes": 64, "required": true}
+      },
+      "note": "根私钥只在创世时签这一份证书；rootSignature 用 rootCore.rootSigningPublicKey 验，subjectSignature 用 subjectSigningKey 验"
+    },
+    "MemberCert": {
+      "fields": {
+        "certId": {"type": "bstr", "bytes": 16, "required": true},
+        "groupId": {"type": "bstr", "bytes": 16, "required": true},
+        "membershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "subjectDeviceId": {"type": "bstr", "bytes": 32, "required": true},
+        "subjectSigningKey": {"type": "bstr", "bytes": 32, "required": true},
+        "subjectAgreementKey": {"type": "bstr", "bytes": 32, "required": true},
+        "issuerCertId": {"type": "bstr", "bytes": 16, "required": true},
+        "keyBindingDigest": {"type": "bstr", "bytes": 32, "required": true},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "signature": {"type": "bstr", "bytes": 64, "required": true}
+      }
+    },
+    "CertBundle": {
+      "fields": {
+        "rootCore": {"type": "ref", "ref": "RootCore", "required": true},
+        "chain": {"type": "array", "items": "ref:FounderCert|MemberCert", "min": 1, "max": 16, "required": true},
+        "proofs": {"type": "ref", "ref": "MembershipProofBundle", "required": false, "nullable": true}
+      },
+      "note": "chain[0]=叶证书，末项=founderCert；issuerCertId 指向链中下一项（更靠近 founder）；普通成员证书必须带 proofs；创世证书可不带 proofs"
+    },
+    "MembershipProofBundle": {
+      "fields": {
+        "add": {"type": "ref", "ref": "MembershipAdd", "required": true},
+        "approvals": {"type": "array", "items": "ref:MembershipApproval", "min": 0, "max": 4, "required": true},
+        "approverCertBundles": {"type": "array", "items": "ref:CertBundle", "min": 0, "max": 4, "required": true},
+        "depsTranscript": {"type": "array", "items": "ref:MembershipAdd|MembershipApproval|MembershipRemove|MembershipGenesis|MembershipExit", "min": 0, "max": 16, "required": false, "nullable": true, "note": "承载可验原始记录（对象本身，携带各自签名），非仅摘要；供冷启动验证者自含取得 add/approval/remove/exit 因果材料。max=16 为单 bundle 传输承载条数上限（分页限制），区别于单记录 deps 上限"}
+      },
+      "note": "预算以 S01 为准并按对象区分：单记录 deps ≤16（每条 add/approval/remove/exit 各自直接依赖条数上限）；每组成员历史记录 ≤4096；证书链深 ≤16、整链 ≤16KiB；隔离记录 ≤256；CBOR 递归深度 ≤8、容器元素 ≤1024、对象编码 ≤64KiB。depsTranscript 为携带记录的受限传输路径：单 bundle ≤16 条、单对象 ≤64KiB、递归解析深度 ≤8 各自计量，**不新增因果图深度上限**（创世 G→A1→…→A9 的正常 10 层/10 条关系不因新限额拒绝）。当合法证明超过单包 16 条时：depsTranscript 通过多包分页携带，冷启动验证者维护累计组历史预算 ≤4096 条 / ≤64KiB 依赖记录集合总量，未取齐前标记 pending 并在可配置超时后释放缓存并返回缺材料错误（不永久拒绝、不 OOM）；approverCertBundles 与 approvals 同序，均按同一 deps 切面有效。proofs 内所有 add/approval/genesis/exit 必须携带其自身签名字段，冷启动验证者按 schema 验签；unsigned 对象不得作为证据。"
+    },
+    "MembershipGenesis": {
+      "fields": {
+        "opId": {"type": "bstr", "bytes": 16, "required": true},
+        "groupId": {"type": "bstr", "bytes": 16, "required": true},
+        "membershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "subjectDeviceId": {"type": "bstr", "bytes": 32, "required": true},
+        "subjectSigningKey": {"type": "bstr", "bytes": 32, "required": true},
+        "subjectAgreementKey": {"type": "bstr", "bytes": 32, "required": true},
+        "rootCore": {"type": "ref", "ref": "RootCore", "required": true},
+        "founderCert": {"type": "ref", "ref": "FounderCert", "required": true, "note": "内嵌首份 founderCert，根私钥经 member-cert/root 签名；genesis 不再单独 root 签"},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "subjectSignature": {"type": "bstr", "bytes": 64, "required": true}
+      }
+    },
+    "MembershipAdd": {
+      "fields": {
+        "opId": {"type": "bstr", "bytes": 16, "required": true},
+        "groupId": {"type": "bstr", "bytes": 16, "required": true},
+        "membershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "subjectDeviceId": {"type": "bstr", "bytes": 32, "required": true},
+        "subjectSigningKey": {"type": "bstr", "bytes": 32, "required": true},
+        "subjectAgreementKey": {"type": "bstr", "bytes": 32, "required": true},
+        "inviterMembershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "deps": {"type": "array", "items": "bstr32", "max": 16, "required": true},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "inviterSignature": {"type": "bstr", "bytes": 64, "required": true},
+        "subjectSignature": {"type": "bstr", "bytes": 64, "required": true}
+      },
+      "note": "本体无任何 approvals/approvalRefs/证明引用，消除摘要自引用；approval 以 targetAddDigest 单向指向本对象摘要"
+    },
+    "MembershipApproval": {
+      "fields": {
+        "opId": {"type": "bstr", "bytes": 16, "required": true},
+        "groupId": {"type": "bstr", "bytes": 16, "required": true},
+        "targetAddDigest": {"type": "bstr", "bytes": 32, "required": true},
+        "approverMembershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "deps": {"type": "array", "items": "bstr32", "max": 16, "required": true},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "signature": {"type": "bstr", "bytes": 64, "required": true}
+      }
+    },
+    "MembershipRemove": {
+      "fields": {
+        "opId": {"type": "bstr", "bytes": 16, "required": true},
+        "groupId": {"type": "bstr", "bytes": 16, "required": true},
+        "targetMembershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "actorMembershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "deps": {"type": "array", "items": "bstr32", "max": 16, "required": true},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "signature": {"type": "bstr", "bytes": 64, "required": true}
+      }
+    },
+    "MembershipExit": {
+      "fields": {
+        "opId": {"type": "bstr", "bytes": 16, "required": true},
+        "groupId": {"type": "bstr", "bytes": 16, "required": true},
+        "membershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "deps": {"type": "array", "items": "bstr32", "max": 16, "required": true},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "signature": {"type": "bstr", "bytes": 64, "required": true}
+      }
+    },
+    "GroupMerge": {
+      "fields": {
+        "opId": {"type": "bstr", "bytes": 16, "required": true},
+        "sourceRootCore": {"type": "ref", "ref": "RootCore", "required": true},
+        "targetRootCore": {"type": "ref", "ref": "RootCore", "required": true},
+        "sourceGroupId": {"type": "bstr", "bytes": 16, "required": true},
+        "targetGroupId": {"type": "bstr", "bytes": 16, "required": true},
+        "memberSnapshotDigest": {"type": "bstr", "bytes": 32, "required": true},
+        "deletionDigest": {"type": "bstr", "bytes": 32, "required": true},
+        "initiatorMemberships": {"type": "array", "items": "bstr16", "min": 2, "max": 2, "required": true},
+        "deps": {"type": "array", "items": "bstr32", "max": 16, "required": true},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "signatures": {"type": "array", "items": "bstr64", "min": 2, "max": 2, "required": true}
+      }
+    },
+    "WrappedKey": {
+      "fields": {
+        "targetMembershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "wrappedKey": {"type": "bstr", "bytes": 104, "required": true}
+      },
+      "note": "wrappedKey = ephPub32 || nonce24 || AEAD(wrapKey, nonce, contentKey32, aadW)，AEAD 输出 48 字节（32 明文+16 tag），合计 104"
+    },
+    "OriginContext": {
+      "fields": {
+        "originGroupId": {"type": "bstr", "bytes": 16, "required": true},
+        "originRootCore": {"type": "ref", "ref": "RootCore", "required": true},
+        "mergeCredential": {"type": "ref", "ref": "GroupMerge", "required": true},
+        "initiatorCertBundles": {"type": "array", "items": "ref:CertBundle", "min": 2, "max": 2, "required": true}
+      },
+      "note": "自包含：冷启动接收方用 originRootCore 派生 originGroupId，用 mergeCredential 双签 + 两条 initiatorCertBundles 验证旧锚点到当前组的关系；仅摘要不允许"
+    },
+    "DeliveryDescriptor": {
+      "fields": {
+        "eventId": {"type": "bstr", "bytes": 16, "required": true},
+        "originGroupId": {"type": "bstr", "bytes": 16, "required": true},
+        "sourceDeviceId": {"type": "bstr", "bytes": 32, "required": true},
+        "sourceMembershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "sourceSeq": {"type": "uint", "required": true},
+        "targets": {"type": "array", "items": "bstr16", "min": 1, "max": 15, "required": true},
+        "signedEventExp": {"type": "uint", "required": true},
+        "createdAt": {"type": "uint", "required": true},
+        "ciphertextDigest": {"type": "bstr", "bytes": 32, "required": true},
+        "ciphertextLength": {"type": "uint", "required": true},
+        "wrappedKeys": {"type": "array", "items": "ref:WrappedKey", "min": 1, "max": 15, "required": true},
+        "originContext": {"type": "ref", "ref": "OriginContext", "required": false, "nullable": true},
+        "signature": {"type": "bstr", "bytes": 64, "required": true}
+      },
+      "note": "ciphertextLength = len(body) = 明文长度 + 40（nonce24 计入）；wrappedKeys 数量必须等于 targets 数量且逐项 targetMembershipId 值相等"
+    },
+    "UploadToken": {
+      "fields": {
+        "tokenId": {"type": "bstr", "bytes": 16, "required": true},
+        "eventId": {"type": "bstr", "bytes": 16, "required": true},
+        "digest": {"type": "bstr", "bytes": 32, "required": true},
+        "length": {"type": "uint", "required": true},
+        "targetsDigest": {"type": "bstr", "bytes": 32, "required": true},
+        "sessionId": {"type": "bstr", "bytes": 16, "required": true, "note": "绑定签发它的已认证实例会话（外层 SignedRequest.sessionId），跨会话重放因此可被拒绝"},
+        "expiresAt": {"type": "uint", "required": true},
+        "serverSignature": {"type": "bstr", "bytes": 64, "required": true}
+      },
+      "note": "MAC 可编码字段集 = canonical({tokenId, eventId, digest, length, targetsDigest, sessionId, expiresAt})；serverSignature 覆盖以上字段。认证算法=HMAC-SHA256；密钥=实例上传令牌根密钥按 (instanceEpoch, tokenId) 派生的子密钥，epoch 在 head 携带（§9.4）；实例令牌公钥来自已认证实例会话的认证材料（不是任意请求带来）。一次性（≤600s）；targetsDigest 元素结构=SHA-256(canonical([targetMembershipId 按字典序…]))，元素为已 admit 捕获的逐目标 bstr16 列表。跨会话重放：serverSignature 已验证于当前 sessionId，signature 在场即已绑定该会话。"
+    },
+    "SignedRequest": {
+      "fields": {
+        "protocol": {"type": "tstr", "required": true, "enum": ["zclip/peer/1"]},
+        "op": {"type": "tstr", "required": true},
+        "requestId": {"type": "bstr", "bytes": 16, "required": true},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "nonce": {"type": "bstr", "bytes": 16, "required": true},
+        "sessionId": {"type": "bstr", "bytes": 16, "required": false, "nullable": true},
+        "certBundle": {"type": "ref", "ref": "CertBundle", "required": false, "nullable": true},
+        "body": {"type": "map", "required": true},
+        "signature": {"type": "bstr", "bytes": 64, "required": true}
+      }
+    },
+    "SignedReceipt": {
+      "fields": {
+        "opId": {"type": "bstr", "bytes": 16, "required": true},
+        "originGroupId": {"type": "bstr", "bytes": 16, "required": true},
+        "sourceDeviceId": {"type": "bstr", "bytes": 32, "required": true},
+        "sourceMembershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "targetDeviceId": {"type": "bstr", "bytes": 32, "required": true},
+        "targetMembershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "eventId": {"type": "bstr", "bytes": 16, "required": true},
+        "descriptorDigest": {"type": "bstr", "bytes": 32, "required": true},
+        "ciphertextDigest": {"type": "bstr", "bytes": 32, "required": true},
+        "phase": {"type": "tstr", "required": true, "enum": ["saved", "written"]},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "signature": {"type": "bstr", "bytes": 64, "required": true}
+      }
+    },
+    "SignedCancel": {
+      "fields": {
+        "opId": {"type": "bstr", "bytes": 16, "required": true},
+        "originGroupId": {"type": "bstr", "bytes": 16, "required": true},
+        "eventId": {"type": "bstr", "bytes": 16, "required": true},
+        "descriptorDigest": {"type": "bstr", "bytes": 32, "required": true},
+        "sourceMembershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "targetMembershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "reason": {"type": "tstr", "required": true, "enum": ["source_cancel", "recipient_reject"]},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "signature": {"type": "bstr", "bytes": 64, "required": true}
+      }
+    },
+    "RelayStatement": {
+      "fields": {
+        "originalCancel": {"type": "ref", "ref": "SignedCancel", "required": true},
+        "relayerDeviceId": {"type": "bstr", "bytes": 32, "required": true},
+        "relayIat": {"type": "uint", "required": true},
+        "relayExp": {"type": "uint", "required": true},
+        "relaySignature": {"type": "bstr", "bytes": 64, "required": true}
+      }
+    },
+    "ForwardedCancel": {
+      "fields": {
+        "statement": {"type": "ref", "ref": "RelayStatement", "required": true},
+        "originalSignerCertBundle": {"type": "ref", "ref": "CertBundle", "required": true},
+        "relayerCertBundle": {"type": "ref", "ref": "CertBundle", "required": true}
+      }
+    },
+    "PairConfirm": {
+      "fields": {
+        "sessionId": {"type": "bstr", "bytes": 16, "required": true},
+        "addDigest": {"type": "bstr", "bytes": 32, "required": true},
+        "subjectDeviceId": {"type": "bstr", "bytes": 32, "required": true},
+        "subjectMembershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "signature": {"type": "bstr", "bytes": 64, "required": true}
+      }
+    },
+    "JoinProof": {
+      "fields": {
+        "bootstrapSessionId": {"type": "bstr", "bytes": 16, "required": true, "note": "引导会话 ID，区别于外层认证会话 sessionId"},
+        "inviterDeviceId": {"type": "bstr", "bytes": 32, "required": true},
+        "inviterMembershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "subjectDeviceId": {"type": "bstr", "bytes": 32, "required": true},
+        "subjectSigningKey": {"type": "bstr", "bytes": 32, "required": true},
+        "subjectAgreementKey": {"type": "bstr", "bytes": 32, "required": true},
+        "nonce": {"type": "bstr", "bytes": 16, "required": true},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "signature": {"type": "bstr", "bytes": 64, "required": true}
+      },
+      "note": "首次 join 加入会话身份证明：只绑定此时已知的身份/会话/一次性 nonce/时间，不引入 addDigest 或正式成员证书；加入方用 subjectSigningKey 签（role=subject），邀请方用其成员签发（role=inviter）。对端经有限 relay 交换资料后再生成 MembershipAdd 与双 PairConfirm，避免因果循环。"
+    },
+    "CertRevocation": {
+      "fields": {
+        "certId": {"type": "bstr", "bytes": 16, "required": true},
+        "groupId": {"type": "bstr", "bytes": 16, "required": true},
+        "issuerMembershipId": {"type": "bstr", "bytes": 16, "required": true},
+        "reason": {"type": "tstr", "required": true, "enum": ["key_compromise", "membership_removed", "superseded"]},
+        "iat": {"type": "uint", "required": true},
+        "exp": {"type": "uint", "required": true},
+        "signature": {"type": "bstr", "bytes": 64, "required": true}
+      }
+    }
+  },
+  "time_domains": {
+    "request_freshness": "SignedRequest.iat/exp ≤300s；nonce 仅新鲜度，不作身份账本键",
+    "device_identity": "≤90 天；签发时绑定双公钥",
+    "member_cert": "≤90 天；过期只阻止新操作，不擦除历史效力",
+    "membership_records": "按签名与因果切面判定，无统一 exp 上限；iat/exp 仅记录自身有效性",
+    "signed_event": "signedEventExp 不可变，≤ createdAt+7 天",
+    "staging": "stagingExpiresAt = min(signedEventExp, firstAdmittedAt + stagingRetention)；不可延长",
+    "receipt_cancel": "iat/exp ≤300s；exp 后拒绝；同 opId 幂等",
+    "relay_statement": "relayExp-relayIat ≤300s，且 ≤ originalCancel.exp",
+    "bootstrap_session": "expiresAt ≤ create.iat+600s；pair.hello/proof/confirm 均绑定 bootstrapSessionId（区别于外层实例认证会话 sessionId）；joinProof 有效期 ≤300s",
+    "upload_token": "expiresAt ≤ 签发 +600s；一次性；绑定 eventId/digest/length/targetsDigest/sessionId，admit 就 targetCertBundles 捕获 targetsDigest 快照",
+    "turn_credentials": "ttl ≤600s",
+    "signal_payload": "expiresAt ≤ iat+60s",
+    "ledger_cleanup": "signedEventExp +300s 后清理；仅拒绝新接纳，不驱逐有效任务或安全状态",
+    "ws": "ping 30s / pong 10s；请求 30s、上传空闲 60s；upload token 会话绑定见 upload_token；在线剪贴板密文正文流（分帧、长度、背压与逐帧确认）见 blob.upload"
+  },
+  "verification_algorithm": {
+    "name": "cold_start_verify",
+    "inputs": ["CertBundle", "链上记录集合", "当前时间", "请求对象"],
+    "steps": [
+      "1. rootCore 派生 groupId；chain 非空，chain[0] 为叶、末项为 founderCert；每个 issuerCertId 等于链中下一项 certId；重复 certId 拒绝",
+      "2. founderCert.groupId 等于派生值；rootSignature 用 rootSigningPublicKey 验；subjectSignature 用 subjectSigningKey 验；subjectDeviceId = SHA-256(subjectSigningKey)",
+      "3. 每个 memberCert：signature 用链中下一证书 subjectSigningKey 验；groupId 与派生值一致；subjectDeviceId = SHA-256(subjectSigningKey)",
+      "4. 普通成员证书必须带 proofs；proofs 内每条记录必须携带其自身签名字段（add.inviterSignature/subjectSignature、approval.signature、genesis.subjectSignature），按 schema 验签，unsigned 不得作为证据；proofs.add 的 inviterSignature/subjectSignature 均验；subjectSigningKey/subjectAgreementKey 必须与 memberCert 完全相同",
+      "5. keyBindingDigest = SHA-256(canonical({deviceId, signingPublicKey, agreementPublicKey, membershipId, groupId}))，字段取自 proofs.add（续期时取自新的本人签名 MembershipAdd/DeviceIdentity）；缺失或不一致拒绝",
+      "6. proofs.approvals 每条 targetAddDigest 必须等于 SHA-256(canonical(unsigned add))；approver 的签名用 approverCertBundles 同序项的叶证书公钥验；批准人在该 deps 切面有效且早于该批准人的所有有效删除",
+      "7. deps 按 DAG 拓扑求值：单记录 deps ≤16 为每条 add/approval/remove/exit 各自直接依赖条数上限；整个切面对累计预算（组历史 ≤4096、依赖记录集合 ≤64KiB、递归解析深度 ≤8）计量，**不新增因果图深度上限**（10 层正常关系不因该预算拒绝）；depsTranscript 单包 ≤16 条为传输分页，未取齐时 pending 于累计预算内继续，超时释放；缺依赖、环、未知摘要、重复删除扩大权限均拒绝；无效/重复删除不扩权",
+      "8. certRevocation 在切面内则对应证书失效；历史效力按 §7 规则保留",
+      "9. 合并事件用 originContext 自包含材料验证：originRootCore 派生 originGroupId，mergeCredential 双签 + 两条 initiatorCertBundles 验证双方有效发起成员；缺任一材料拒绝",
+      "10. 全部通过后才用叶证书公钥验请求对象的内嵌签名；任何一步失败一律拒绝，不降级明文、不换通道"
+    ]
+  },
+  "operations": {
+    "auth.begin": {"method": "POST", "path": "/v1/auth/begin", "transport": "裸 CBOR（非 SignedRequest，首次无会话密钥）", "auth": "instancePassword + devicePublicKey", "request": "AuthBeginRequest", "response": "AuthBeginResponse", "idempotency": "requestId + clientNonce", "timeout_s": 5, "retryable": false, "cancel": "无", "signature": "无（本请求不签名）；首次验签公钥=body.signingPublicKey", "errors": ["auth_failed", "rate_limited", "instance_not_ready", "invalid_encoding"]},
+    "auth.finish": {"method": "POST", "path": "/v1/auth/finish", "transport": "裸 CBOR（SignedRequest 需要 sessionId，本步尚未产生）", "auth": "challengeTranscriptDigest + 设备签名", "request": "AuthFinishRequest", "response": "AuthFinishResponse", "idempotency": "challengeId", "timeout_s": 5, "retryable": false, "cancel": "无", "signature": "kind=op/role=device，unsigned 只删 signature；验签公钥=auth.begin 已绑定的 signingPublicKey（绑定 challengeId、instanceId、instanceEpoch、clientNonce）", "errors": ["challenge_expired", "auth_failed", "invalid_encoding"]},
+    "bootstrap.create": {"method": "POST", "path": "/v1/bootstrap/create", "transport": "SignedRequest", "auth": "已认证实例会话 + 邀请方证书链", "request": "BootstrapCreateRequest", "response": "BootstrapCreateResponse", "idempotency": "requestId", "timeout_s": 10, "retryable": false, "cancel": "bootstrap.cancel", "signature": "SignedRequest.signature；签发有限邀请定位材料（bootstrapSessionId, secret），不授予组内容/路由/历史权限", "errors": ["access_denied", "rate_limited", "invalid_encoding"]},
+    "bootstrap.join": {"method": "POST", "path": "/v1/bootstrap/join", "transport": "SignedRequest", "auth": "已认证实例会话（外层 sessionId）+ bootSession=inviter 材料", "request": "BootstrapJoinRequest", "response": "BootstrapJoinResponse", "idempotency": "requestId", "timeout_s": 10, "retryable": false, "cancel": "bootstrap.cancel", "signature": "外层 SignedRequest.signature（实例会话）+ body.joinProof.signature(kind=join-proof/role=subject，公钥=body.joinProof.subjectSigningKey，对象只含此步已知的 bootstrapSessionId/inviterDeviceId/inviterMembershipId/subjectDeviceId/subjectSigningKey/subjectAgreementKey/nonce/iat/exp)；不依赖尚未形成的 addDigest；join 阶段不登记正式成员、不校验 add", "errors": ["session_expired", "invalid_encoding", "access_denied"]},
+    "bootstrap.relay": {"method": "POST", "path": "/v1/bootstrap/relay", "transport": "SignedRequest", "auth": "会话成员（joined 表）+ 签名", "request": "BootstrapRelayRequest", "response": "BootstrapRelayResponse", "idempotency": "(sessionId, senderDeviceId, seq)", "timeout_s": 10, "retryable": true, "cancel": "bootstrap.cancel", "signature": "每类 payload 内签名按 §9.2 转录；非会话成员签名 access_denied；串会话：payload.sessionId 必须等于外层 sessionId", "errors": ["access_denied", "invalid_encoding", "session_expired"]},
+    "bootstrap.complete": {"method": "POST", "path": "/v1/bootstrap/complete", "transport": "SignedRequest", "auth": "已认证实例会话 + 双方 PairConfirm（inviter + subject）", "request": "BootstrapCompleteRequest", "response": "BootstrapCompleteResponse", "idempotency": "sessionId", "timeout_s": 10, "retryable": false, "cancel": "bootstrap.cancel", "signature": "两条 PairConfirm 均 kind=pair-confirm/role=subject，各自验签且 addDigest 相同、subjectMembershipId 与会话一致；缺任一方拒绝；确认后本会话再加入操作才签发证书/路由/枚举（此前权限关闭）", "errors": ["session_expired", "access_denied", "invalid_encoding"]},
+    "bootstrap.cancel": {"method": "POST", "path": "/v1/bootstrap/cancel", "transport": "SignedRequest", "auth": "发起方会话", "request": "BootstrapCancelRequest", "response": "BootstrapCancelResponse", "idempotency": "sessionId", "timeout_s": 10, "retryable": false, "cancel": "—", "signature": "SignedRequest.signature", "errors": ["session_expired", "access_denied"]},
+    "route.register": {"method": "POST", "path": "/v1/route/register", "transport": "SignedRequest", "auth": "自身证书链 + 同组", "request": "RouteRegisterRequest", "response": "RouteRegisterResponse", "idempotency": "routeId", "timeout_s": 10, "retryable": true, "cancel": "route.remove", "signature": "SignedRequest.signature", "errors": ["access_denied", "cert_expired", "invalid_encoding"]},
+    "route.query": {"method": "POST", "path": "/v1/route/query", "transport": "SignedRequest", "auth": "来源证书链 + 目标证书链 + descriptor.signature", "request": "RouteQueryRequest", "response": "RouteQueryResponse", "idempotency": "requestId", "timeout_s": 10, "retryable": true, "cancel": "cancelRequest(requestId)", "signature": "SignedRequest.signature + body.descriptor.signature(kind=delivery/role=source)", "errors": ["access_denied", "route_not_registered", "invalid_encoding"]},
+    "route.remove": {"method": "POST", "path": "/v1/route/remove", "transport": "SignedRequest", "auth": "自身证书链 + routeId 所有权", "request": "RouteRemoveRequest", "response": "RouteRemoveResponse", "idempotency": "routeId", "timeout_s": 10, "retryable": true, "cancel": "—", "signature": "SignedRequest.signature", "errors": ["access_denied"]},
+    "signal.send": {"method": "POST", "path": "/v1/signal/send", "transport": "SignedRequest", "auth": "双方证书链 + attemptId 绑定", "request": "SignalSendRequest", "response": "SignalSendResponse", "idempotency": "(attemptId, sourceDeviceId=bstr32, peerDeviceId=bstr32, seq)", "timeout_s": 10, "retryable": true, "cancel": "signal.cancel", "signature": "外层 SignedRequest.signature；seq 为发起方递增序号，身份键不含 payloadDigest——同 seq 同源/同目标（固定键）重复提交视为幂等重试；同 seq 同源/同目标但 payload 不同 → 摘要冲突（signal_conflict）拒绝，矛盾内容不得变新键绕过。双方证明来源：外层来源证书取自 SignedRequest.certBundle 且须与记载来源成员一致；目标材料取自 body.peerMembershipId 已登记的路由/成员证明（服务端登记的 target 证书链），不依赖请求方自报。payload ≤16KiB，非持久在线中转，服务端不落盘", "errors": ["access_denied", "invalid_encoding", "session_expired", "signal_conflict"]},
+    "signal.poll": {"method": "POST", "path": "/v1/signal/poll", "transport": "SignedRequest", "auth": "会话 + attemptId 成员", "request": "SignalPollRequest", "response": "SignalPollResponse", "idempotency": "(attemptId, cursor)", "timeout_s": 10, "retryable": true, "cancel": "signal.cancel", "signature": "SignedRequest.signature", "errors": ["access_denied"]},
+    "signal.cancel": {"method": "POST", "path": "/v1/signal/cancel", "transport": "SignedRequest", "auth": "会话 + attemptId 成员", "request": "SignalCancelRequest", "response": "SignalCancelResponse", "idempotency": "attemptId", "timeout_s": 10, "retryable": false, "cancel": "—", "signature": "SignedRequest.signature", "errors": ["access_denied"]},
+    "turn.credentials": {"method": "POST", "path": "/v1/turn/credentials", "transport": "SignedRequest", "auth": "自身证书链", "request": "TurnCredentialsRequest", "response": "TurnCredentialsResponse", "idempotency": "requestId", "timeout_s": 10, "retryable": true, "cancel": "cancelRequest(requestId)", "signature": "SignedRequest.signature", "errors": ["rate_limited", "access_denied"]},
+    "event.admit": {"method": "POST", "path": "/v1/events/admit", "transport": "SignedRequest", "auth": "来源证书链 + 逐目标证书链 + descriptor.signature", "request": "EventAdmitRequest", "response": "EventAdmitResponse", "idempotency": "(groupId, sourceMembershipId, sourceSeq)", "timeout_s": 30, "retryable": true, "cancel": "event.cancel", "signature": "SignedRequest.signature + descriptor.signature；AAD 见 §6；冲突：同 seq 不同 eventId → sequence_conflict，同 seq 同 eventId 同描述 → 幂等不延长；UploadToken.serverSignature(kind=upload-token/role=server) 绑定 eventId/digest/length/targetsDigest/sessionId；targetsDigest=SHA-256(canonical(按 targetMembershipId 字典序排序的目标列表))，由 admit 就 targetCertBundles 捕获快照", "errors": ["sequence_conflict", "quota_full", "content_too_large", "access_denied", "invalid_encoding"]},
+    "blob.upload": {"method": "PUT", "path": "/v1/blobs/{digest}", "transport": "原始密文二进制流（非 CBOR）；在线分帧、发端可选背压、按流长度推进，完成后逐条确认", "auth": "X-ZClip-Upload-Token（UploadToken + serverSignature）+ sessionId 绑定", "request": "BlobUploadRequest", "response": "BlobUploadResponse", "idempotency": "tokenId", "timeout_s": 60, "retryable": true, "cancel": "cancelRequest(requestId)", "signature": "UploadToken.serverSignature(kind=upload-token/role=server)；重试须用同一 token，完整性按 SHA-256(body)==digest 校验；X-ZClip-Length 与流长度一致；在线流完整指纹在最后一帧确认才能落 staging（符合 schema 的密文正文入口，而非以 signal.send 协商转递代替）", "errors": ["invalid_token", "content_too_large", "event_staging_expired"]},
+    "event.complete": {"method": "POST", "path": "/v1/events/{eventId}/complete", "transport": "SignedRequest", "auth": "来源证书链 + uploadToken", "request": "EventCompleteRequest", "response": "EventCompleteResponse", "idempotency": "eventId", "timeout_s": 30, "retryable": true, "cancel": "event.cancel", "signature": "SignedRequest.signature + uploadToken.serverSignature", "errors": ["storage_unavailable", "invalid_token", "event_staging_expired"]},
+    "backfill.list": {"method": "POST", "path": "/v1/backfill/list", "transport": "SignedRequest", "auth": "目标证书链 + 精确 targetMembershipId", "request": "BackfillListRequest", "response": "BackfillListResponse", "idempotency": "cursor", "timeout_s": 30, "retryable": true, "cancel": "cancelRequest(requestId)", "signature": "SignedRequest.signature；cursor 为服务端签名的不透明令牌，绑定 groupId/targetMembershipId/filter/serverSeq；单 item ≤64KiB、整页 ≤16MiB、pageSize ≤200", "errors": ["access_denied", "invalid_encoding"]},
+    "blob.download": {"method": "POST", "path": "/v1/blobs/{digest}/download", "transport": "SignedRequest 请求 + 原始密文流响应", "auth": "目标证书链 + wrappedKey 中本目标项 + descriptor.targets 含本 membershipId", "request": "BlobDownloadRequest", "response": "BlobDownloadResponse", "idempotency": "requestId", "timeout_s": 60, "retryable": true, "cancel": "cancelRequest(requestId)", "signature": "SignedRequest.signature + descriptor.signature；仅 digest+certBundle 不足以授权，必须核对本任务 wrappedKeys 的本目标项", "errors": ["access_denied", "event_expired", "invalid_encoding"]},
+    "receipt.submit": {"method": "POST", "path": "/v1/receipts", "transport": "SignedRequest", "auth": "目标证书链 + 事件绑定", "request": "ReceiptSubmitRequest", "response": "ReceiptSubmitResponse", "idempotency": "receipt.opId", "timeout_s": 10, "retryable": false, "cancel": "—", "signature": "receipt.signature(kind=receipt/role=target)；绑定 originGroupId/sourceMembershipId/targetMembershipId/eventId/descriptorDigest/ciphertextDigest；c2 不继承 c1 回执", "errors": ["access_denied", "invalid_encoding", "event_terminated"]},
+    "event.cancel": {"method": "POST", "path": "/v1/cancel", "transport": "SignedRequest", "auth": "来源/目标证书链；转达需两条证书链", "request": "CancelRequest", "response": "CancelResponse", "idempotency": "opId", "timeout_s": 10, "retryable": false, "cancel": "—", "signature": "SignedCancel.signature 或 ForwardedCancel.statement.relaySignature + 嵌套 originalCancel.signature；范围不得扩大", "errors": ["access_denied", "event_terminated", "invalid_encoding"]},
+    "merge.migrate": {"method": "POST", "path": "/v1/merge/migrate", "transport": "SignedRequest", "auth": "双方发起成员有效证书链 + mergeCredential 双签", "request": "MergeMigrateRequest", "response": "MergeMigrateResponse", "idempotency": "mergeCredential.opId", "timeout_s": 30, "retryable": true, "cancel": "cancelRequest(requestId)", "signature": "GroupMerge.signatures[0/1] 双验；仅一方签名 → invalid_encoding（唯一错误，非二选一）；只迁移远程路由/配额", "errors": ["migration_capacity_exceeded", "access_denied", "invalid_encoding"]}
+  },
+  "dto": {
+    "note": "以下为逐操作请求/响应/错误结构；字段名、类型、必填、可空、所有权在 data-dictionary.md §7 逐项列出，与本表同源。通用错误包 ErrorEnvelope = {code:tstr, retryable:bool, terminal:bool, requestId:bstr16, message?:tstr}；details 不含正文/凭据。可选与可空统一约定：字段后缀 `?` 表示【可选字段，未省略即不应为 null】的实体为判定上用到的概念（可省略=wire 上允许缺键；可空=wire 上键存在但值可为 null），本表用 `?` 统一表示“该键允许缺省”，读取时缺键与 null 等价处理；仅当字段语义要求“必须在且值也必须非空”时记为非 `?` 必填，并在 data-dictionary 标注。全部 22 个操作的成功/失败请求响应均已逐项列出（对 22 个 `operations` 键逐一对应）。",
+    "AuthBeginRequest": {"deviceId": "bstr32=SHA-256(signingPublicKey)", "signingPublicKey": "bstr32", "agreementPublicKey": "bstr32", "clientNonce": "bstr16", "instancePassword": "tstr", "requestId": "bstr16"},
+    "AuthBeginResponse": {"challengeId": "bstr16", "nonce": "bstr32", "instanceId": "bstr16", "instanceEpoch": "uint", "issuedAt": "uint", "expiresAt": "uint"},
+    "AuthFinishRequest": {"challengeId": "bstr16", "transcriptDigest": "bstr32", "deviceId": "bstr32", "signature": "bstr64", "requestId": "bstr16"},
+    "AuthFinishResponse": {"sessionId": "bstr16", "expiresAt": "uint", "instanceId": "bstr16"},
+    "BootstrapCreateRequest": {"expiresAt": "uint≤iat+600", "certBundle": "CertBundle?", "requestId": "bstr16"},
+    "BootstrapCreateResponse": {"sessionId": "bstr16", "secret": "bstr32", "expiresAt": "uint"},
+    "BootstrapJoinRequest": {"bootstrapSessionId": "bstr16", "secret": "bstr32", "joinProof": "JoinProof", "requestId": "bstr16"},
+    "BootstrapJoinResponse": {"joined": "bool", "expiresAt": "uint", "peerDeviceId": "bstr32<可选>", "note": "joined 与 expiresAt 必填；peerDeviceId 在 join 后经有限 relay 交换后可提供，未提供时缺省"},
+    "BootstrapRelayRequest": {"sessionId": "bstr16", "payloadType": "enum(pair.hello|pair.proof|pair.confirm)", "payload": "map≤16KiB", "senderDeviceId": "bstr32", "seq": "uint", "requestId": "bstr16"},
+    "BootstrapRelayResponse": {"delivered": "bool", "seq": "uint"},
+    "BootstrapCompleteRequest": {"bootstrapSessionId": "bstr16", "inviterConfirm": "PairConfirm", "subjectConfirm": "PairConfirm", "requestId": "bstr16"},
+    "BootstrapCompleteResponse": {"completed": "bool", "membershipId": "bstr16"},
+    "BootstrapCancelRequest": {"sessionId": "bstr16", "requestId": "bstr16"},
+    "BootstrapCancelResponse": {"canceled": "bool"},
+    "RouteRegisterRequest": {"routeId": "bstr16", "groupId": "bstr16", "membershipId": "bstr16", "certBundle": "CertBundle", "expiresAt": "uint", "requestId": "bstr16"},
+    "RouteRegisterResponse": {"registered": "bool", "expiresAt": "uint"},
+    "RouteQueryRequest": {"groupId": "bstr16", "targetMembershipId": "bstr16", "descriptor": "DeliveryDescriptor", "descriptorSignature": "bstr64", "sourceCertBundle": "CertBundle", "targetCertBundle": "CertBundle", "requestId": "bstr16"},
+    "RouteQueryResponse": {"route": {"targetDeviceId": "bstr32", "targetMembershipId": "bstr16", "endpointHint": "tstr?"}, "expiresAt": "uint"},
+    "RouteRemoveRequest": {"routeId": "bstr16", "certBundle": "CertBundle", "requestId": "bstr16"},
+    "RouteRemoveResponse": {"removed": "bool"},
+    "SignalSendRequest": {"attemptId": "bstr16", "peerDeviceId": "bstr32", "peerMembershipId": "bstr16", "seq": "uint", "payload": "bstr≤16384", "expiresAt": "uint≤iat+60", "certBundle": "CertBundle", "requestId": "bstr16"},
+    "SignalSendResponse": {"accepted": "bool"},
+    "SignalPollRequest": {"attemptId": "bstr16", "cursor": "bstr?", "requestId": "bstr16"},
+    "SignalPollResponse": {"messages": "[{seq:uint, payload:bstr}]", "nextCursor": "bstr?"},
+    "SignalCancelRequest": {"attemptId": "bstr16", "requestId": "bstr16"},
+    "SignalCancelResponse": {"canceled": "bool"},
+    "TurnCredentialsRequest": {"certBundle": "CertBundle", "requestedTtl": "uint≤600", "requestId": "bstr16"},
+    "TurnCredentialsResponse": {"username": "tstr", "credential": "tstr", "ttl": "uint", "urls": "[tstr]"},
+    "EventAdmitRequest": {"descriptor": "DeliveryDescriptor", "descriptorSignature": "bstr64", "sourceCertBundle": "CertBundle", "targetCertBundles": "[CertBundle]≤15", "sessionId": "bstr16", "requestId": "bstr16"},
+    "EventAdmitResponse": {"uploadToken": "UploadToken", "stagingExpiresAt": "uint", "status": "enum(staging|durable)"},
+    "BlobUploadRequest": {"headers": "X-ZClip-Upload-Token, X-ZClip-Length, Content-Type:application/octet-stream", "body": "原始密文流（在线分帧、可选背压，按流长度推进；非 CBOR 返回体）"},
+    "BlobUploadResponse": {"received": "bool", "digest": "bstr32", "length": "uint"},
+    "EventCompleteRequest": {"eventId": "bstr16", "digest": "bstr32", "length": "uint", "uploadToken": "UploadToken", "requestId": "bstr16"},
+    "EventCompleteResponse": {"durable": "bool", "stagingExpiresAt": "uint"},
+    "BackfillListRequest": {"cursor": "bstr?", "pageSize": "uint≤200", "certBundle": "CertBundle", "targetMembershipId": "bstr16", "filter": "map?", "requestId": "bstr16"},
+    "BackfillListResponse": {"items": "[BackfillItem{descriptor, descriptorSignature, sourceCertBundle, wrappedKey:bstr104, stagingExpiresAt:uint}]", "nextCursor": "bstr?"},
+    "BlobDownloadRequest": {"digest": "bstr32", "eventId": "bstr16", "certBundle": "CertBundle", "requestId": "bstr16"},
+    "BlobDownloadResponse": {"body": "原始密文流", "length": "uint", "digest": "bstr32"},
+    "ReceiptSubmitRequest": {"receipt": "SignedReceipt", "certBundle": "CertBundle", "requestId": "bstr16"},
+    "ReceiptSubmitResponse": {"accepted": "bool", "phase": "enum(saved|written)"},
+    "CancelRequest": {"cancel": "SignedCancel|ForwardedCancel", "certBundle": "CertBundle", "requestId": "bstr16"},
+    "CancelResponse": {"canceled": "bool", "scope": "{sourceMembershipId:bstr16, targetMembershipId:bstr16}"},
+    "MergeMigrateRequest": {"mergeCredential": "GroupMerge", "initiatorMemberships": "[bstr16,bstr16]", "initiatorCertBundles": "[CertBundle,CertBundle]", "requestId": "bstr16"},
+    "MergeMigrateResponse": {"migrated": "bool", "migrationId": "bstr16?"}
+  },
+  "aad": {
+    "content": "canonical({eventId:bstr16, originGroupId:bstr16, sourceDeviceId:bstr32, sourceMembershipId:bstr16, sourceSeq:uint, createdAt:uint})",
+    "wrap": "canonical({eventId:bstr16, originGroupId:bstr16, sourceDeviceId:bstr32, sourceMembershipId:bstr16, targetMembershipId:bstr16, ciphertextDigest:bstr32})",
+    "cipher": "XChaCha20-Poly1305（24 字节 nonce，16 字节 tag）",
+    "wrap_key": "HKDF-SHA256(shared=X25519(ephPriv,targetAgreementPublicKey), salt=eventId, info=ASCII(\"zclip/peer/1/wrap\")||targetMembershipId, L=32)",
+    "wrapped_key_bytes": 104,
+    "body_bytes": "nonce24 || AEAD 输出 = 明文长度 + 40"
+  }
+}

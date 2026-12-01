@@ -1,0 +1,204 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 2,
+  "checks": [
+    {
+      "id": "decisions",
+      "expected": "D01–D10 完整",
+      "actual": {
+        "missing": [],
+        "incomplete": []
+      },
+      "status": "pass"
+    },
+    {
+      "id": "user-answers",
+      "expected": "五项答复被引用",
+      "actual": {
+        "answers": [
+          "UA-2026-11-07-01",
+          "UA-2026-11-07-02",
+          "UA-2026-11-07-03",
+          "UA-S01-REVIEW-MERGE",
+          "UA-S01-REVIEW-PERF"
+        ],
+        "unresolved": []
+      },
+      "status": "pass"
+    },
+    {
+      "id": "limits-numeric",
+      "expected": "预算全为数字且有唯一超限行为",
+      "actual": {
+        "missing": [],
+        "duplicate_names": false,
+        "missing_on_exceed": []
+      },
+      "status": "pass"
+    },
+    {
+      "id": "arch-defaults",
+      "expected": "架构默认配额一致",
+      "actual": {},
+      "status": "pass"
+    },
+    {
+      "id": "devices-route-wording",
+      "expected": "组设备上限只约束路由登记，不裁决成员",
+      "actual": {
+        "measurement": "按 groupId 统计已验证的路由登记条数；不据此裁决成员",
+        "on_exceed": "拒绝第 17 条路由登记；客户端成员关系不受影响"
+      },
+      "status": "pass"
+    },
+    {
+      "id": "authorization-matrix",
+      "expected": "自签/无链/跨组/成员取消他人/仅密码均拒绝",
+      "actual": {
+        "deny_without_chain": true,
+        "self_signed_group": true,
+        "cross_group": true,
+        "member_cancels_other": true,
+        "password_only": true,
+        "same_group_query_allow": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "evaluation-cases",
+      "expected": "五组证据集与关键并发结论",
+      "actual": {
+        "cases": 5,
+        "concurrent_removal_quarantines_d1": true,
+        "supplemental_approval_activates": true,
+        "historical_approval_survives": true,
+        "permutations": 3
+      },
+      "status": "pass"
+    },
+    {
+      "id": "rollback",
+      "expected": "回滚状态表明确旧二进制不可恢复旧信任",
+      "actual": {
+        "states": 5,
+        "honest": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "design",
+      "expected": "设计覆盖新要求",
+      "actual": {
+        "missing_sections": [],
+        "target_terminal_states": true,
+        "blob_guards": true,
+        "merge_two_layers": true,
+        "container_listen": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "probe",
+      "expected": "libdatachannel 最小 macOS 探针可运行",
+      "actual": {
+        "schema_version": 1,
+        "checkpoint": "S01",
+        "attempt": 2,
+        "result": "ok",
+        "candidate": {
+          "name": "libdatachannel",
+          "tag": "v0.24.6",
+          "commit": "6b1e2e620f1e37f0eafeee702eaea0043cb305fd",
+          "license": "MPL-2.0（主库）",
+          "license_note": "依赖逐项登记，不合并表述"
+        },
+        "dependencies": [
+          {
+            "name": "libjuice",
+            "version": "v1.7.4",
+            "commit": "b89c792e3612faf2f12cf35bcc56857313a06be3",
+            "license": "MPL-2.0"
+          },
+          {
+            "name": "usrsctp",
+            "commit": "fec583d54493f879d2ae44a743423bf8a04371ab",
+            "license": "BSD-3-Clause"
+          },
+          {
+            "name": "libsrtp",
+            "commit": "24b3bf8f19b6f5ab4cd2bcceb4f4064efca86fd5",
+            "license": "BSD-3-Clause"
+          },
+          {
+            "name": "plog",
+            "commit": "94899e0b926ac1b0f4750bfbd495167b4a6ae9ef",
+            "license": "MIT"
+          },
+          {
+            "name": "json",
+            "commit": "55f93686c01528224f448c19128836e7df245f72",
+            "license": "MIT"
+          },
+          {
+            "name": "openssl",
+            "version": "3.5.9（Homebrew）",
+            "license": "Apache-2.0"
+          }
+        ],
+        "environment": {
+          "os": "macOS 26.7.1",
+          "darwin": "25.6.0",
+          "arch": "arm64",
+          "compiler": "Apple clang 21.0.0 (clang-2100.3.34.2)",
+          "cmake": "4.4.5"
+        },
+        "build": {
+          "configure": [
+            "cmake",
+            "-S",
+            ".tools/qa/libdatachannel",
+            "-B",
+            ".tools/qa/libdatachannel-build",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DNO_EXAMPLES=ON",
+            "-DNO_TESTS=ON",
+            "-DNO_WEBSOCKET=ON",
+            "-DOPENSSL_ROOT_DIR=/opt/homebrew/opt/openssl@3"
+          ],
+          "build": [
+            "cmake",
+            "--build",
+            ".tools/qa/libdatachannel-build",
+            "-j",
+            "8"
+          ],
+          "result": "BUILD_OK",
+          "log": "build.log",
+          "configure_log": "configure.log"
+        },
+        "link": {
+          "command": "clang++ -std=c++17 probe.cpp -I include -L build -ldatachannel -Wl,-rpath,build -o probe",
+          "backend": "OpenSSL + bundled libjuice/usrsctp/libsrtp",
+          "result": "COMPILE_OK"
+        },
+        "probe": {
+          "command": "./probe",
+          "stdout": [
+            "peer_state=1 dc_label=zclip-probe",
+            "probe_ok"
+          ],
+          "exit_code": 0,
+          "log": "probe.log"
+        },
+        "scope": "只证明编译、链接、创建 PeerConnection/DataChannel 与正常关闭；未验证 NAT、TURN、真实候选或内容路径",
+        "conclusion": "候选可在 arm64 macOS 上构建并运行最小 DataChannel 生命周期；真实穿透仍由 S09 验证，失败则重评 D05"
+      },
+      "status": "pass"
+    }
+  ],
+  "summary": {
+    "status": "pass",
+    "failed": []
+  }
+}

@@ -1,0 +1,167 @@
+{
+ "schema_version": 1,
+ "checkpoint": "S02",
+ "subcheck": "S02.3",
+ "attempt": 4,
+ "status": "submitted",
+ "path_base": {
+  "input_refs": "repository-root",
+  "produced_artifacts": "attempt-04"
+ },
+ "input_refs": [
+  {
+   "path": "doc/server/schemas.json",
+   "sha256": "b1b2439c4b096d349971b03b18c965edb8b64ad6e4c383363ecf245cbbcdab8c",
+   "role": "向量唯一规范输入"
+  },
+  {
+   "path": "doc/server/protocol.md",
+   "sha256": "312da8c2739270e4b8610d5263eea71227cc783aafc2d654addc56ad09522052",
+   "role": "协议"
+  },
+  {
+   "path": "doc/server/data-dictionary.md",
+   "sha256": "78f0d084454a28c4a6b90b12b7eeca3596d43d12a4714953686eaff9de1e2ab3",
+   "role": "数据字典"
+  }
+ ],
+ "expected_data": {
+  "protocol_vectors": true,
+  "three_language": true,
+  "negatives_executed": true,
+  "runner_archived": true,
+  "verify_key_source": true
+ },
+ "actual_data": {
+  "protocol_objects": [
+   "membershipGenesis",
+   "membershipAdd",
+   "membershipApproval",
+   "deliveryDescriptor",
+   "c2Descriptor",
+   "signedReceipt",
+   "expiredReceipt",
+   "replayReceipt",
+   "signedCancel",
+   "forwardedCancel",
+   "routeQueryRequest"
+  ],
+  "go": true,
+  "dart": true,
+  "swift": true,
+  "swift_cbor": true,
+  "checks": {
+   "go": 131,
+   "dart": 131,
+   "swift": 131,
+   "swift_cbor": 11
+  },
+  "verify_key_source": "验签公钥由证书材料推导，不从 public_keys 旁路",
+  "tamper": {
+   "embedded_signature_rejected": true,
+   "c1_c2_no_inherit": true,
+   "legal_target_wrong_digest_rejected": true,
+   "wire_prefix_tamper_rejected": true,
+   "empty_array_swift_80": true,
+   "empty_target_chain_rejected": true
+  }
+ },
+ "assertions": [
+  {
+   "id": "S02.3-objects",
+   "expected": "完整对象内嵌签名由规范字段生成非旁路，公钥由证书材料取得",
+   "actual": "11 对象 object_hex 解码→剔除全部签名槽→Canonical 重建签名字节→按角色用证书材料公钥验证；ForwardedCancel 原始+转达双验；SIGN-BYTES 只剔具名槽",
+   "status": "pass",
+   "evidence": [
+    "vectors/runner/",
+    "contract-manifest.json"
+   ]
+  },
+  {
+   "id": "S02.3-langs",
+   "expected": "Go/Dart/Swift/SwiftCBOR 全通过且无空集合 all_ok",
+   "actual": "go 131/dart 131/swift 131/swift-cbor 11 全 all_ok=true、零失败、退出码 0；三端检查集逐 ID 一致（Go==Dart==Swift 131 项）",
+   "status": "pass",
+   "evidence": [
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/verification-go.json",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/verification-dart.json",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/verification-swift.json",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/verification-swift-cbor.json"
+   ]
+  },
+  {
+   "id": "S02.3-cr04-controls",
+   "expected": "CR-S02-04 对照组逐项拒绝/接受正确",
+   "actual": "独立叶证书签名损坏→拒；合法来源重签外层目标链 issuer 损坏→拒；篡改 wrapped ephemeral/body nonce 前缀→拒；目标用真实私钥签错 descriptorDigest→拒（sig=true binding=false）；空数组 80 三端保持数组；空目标链→拒；对象内签名损坏→拒",
+   "status": "pass",
+   "evidence": [
+    "self-check.json",
+    "logs/failures.md"
+   ]
+  },
+  {
+   "id": "S02.3-runner",
+   "expected": "真实生成器+编排+三语言运行器+锁文件归档且可复现",
+   "actual": "vectors/runner 归档 generator.go（真实生成器）、run-orchestrate.sh（编排）、三语言 main 源码、go.sum/pubspec.lock/Package.resolved 锁文件、versions.json；RESTORE.md 从零复现步骤；归档与 live 逐字节一致",
+   "status": "pass",
+   "evidence": [
+    "vectors/runner/RESTORE.md",
+    "contract-manifest.json",
+    "vectors/runner/versions.json"
+   ]
+  }
+ ],
+ "produced_artifacts": [
+  {
+   "path": "vectors/protocol-vectors.json",
+   "format": "json",
+   "sha256": "d5ad666f9b466ea3ce6d4d99c011e68110a8c687cd438a2c4dee8fabeffffe89"
+  },
+  {
+   "path": "vectors/verification-go.json",
+   "format": "json",
+   "sha256": "4e5ae8426ac2c0e53e7fed50f2e684294165781d15c8cd1b49ce700e566343e7"
+  },
+  {
+   "path": "vectors/verification-dart.json",
+   "format": "json",
+   "sha256": "687171282f3022f54def9d6866f77521f6793fd51f188e0c46dae14213b65d89"
+  },
+  {
+   "path": "vectors/verification-swift.json",
+   "format": "json",
+   "sha256": "c927e5b7a95a6194ad0c65800300e36a9320bb0b79b59c6994fa2167aa721331"
+  },
+  {
+   "path": "vectors/verification-swift-cbor.json",
+   "format": "json",
+   "sha256": "071d2be7d22b8762eaea85e6ccfcf80976275efd72095c865379ab2dee07ffa3"
+  },
+  {
+   "path": "contract-manifest.json",
+   "format": "json",
+   "sha256": "b845ada6b172eae9940b7bf8c8b12e5c1a31daf2e0157b13f873700d6143f3ef"
+  },
+  {
+   "path": "logs/failures.md",
+   "format": "md",
+   "sha256": "4e58c84c4430164cee1168cc352f8d2cd2c64a54b23c9f46fb734a700c9568bf"
+  },
+  {
+   "path": "logs/summary.json",
+   "format": "json",
+   "sha256": "71bff3cc2324cb471b6426fdf5a4be4e71fca60fe91057715ec188f1771c340a"
+  }
+ ],
+ "evidence": [
+  "vectors/",
+  "contract-manifest.json",
+  "logs/failures.md",
+  "self-check.json"
+ ],
+ "unverified": [
+  "本机加密/私有文件保护（S03/S05/S15/S19/S20 承载 R13）",
+  "在线密文正文在线流（S10 承载）",
+  "真实 NAT/TURN（S09 承载）"
+ ]
+}

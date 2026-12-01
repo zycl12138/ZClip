@@ -1,0 +1,27 @@
+{
+  "checked_on": "2026-11-07",
+  "scope": "仅核对本轮TURN策略映射与执行层；未部署coturn",
+  "sources": [
+    {
+      "url": "https://github.com/coturn/coturn/blob/master/examples/etc/turnserver.conf",
+      "publisher": "coturn官方仓库",
+      "claims": [
+        "同时命中allowed-peer-ip与denied-peer-ip时，允许规则优先。",
+        "当前示例将旧no-loopback-peers替换为allow-loopback-peers；生产应保持回环禁止。"
+      ],
+      "implication": "需明确私网例外不能覆盖基础设施的交集处理，并与拟使用版本对应。"
+    },
+    {
+      "url": "https://www.rfc-editor.org/rfc/rfc8656.html",
+      "publisher": "RFC Editor",
+      "sections": [
+        "10.2",
+        "12.2"
+      ],
+      "claims": [
+        "peer地址由TURN请求中的XOR-PEER-ADDRESS提供，TURN服务器可以对其限制并拒绝。"
+      ],
+      "implication": "Go签发凭据前检查不能替代TURN或网络执行层对实际peer的限制。"
+    }
+  ]
+}

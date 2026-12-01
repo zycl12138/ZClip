@@ -1,0 +1,26 @@
+{
+  "c2_fixture": {
+    "different_event_id": true,
+    "same_target_memberships": true
+  },
+  "receipt_target_device_matches_certificate": false,
+  "root_signs_two_different_objects": {
+    "founder_valid": true,
+    "genesis_valid": true,
+    "same_root_public_key": true
+  },
+  "source_certificate_has_proofs": false,
+  "source_membership_matches_certificate": false,
+  "standalone_bundle": {
+    "chain_count": 2,
+    "leaf_is_member_cert": true,
+    "proofs_present": false
+  },
+  "target_certificate_has_proofs": false,
+  "target_membership_matches_certificate": false,
+  "wire_cert_chain_types": {
+    "schema_requires": "array of FounderCert|MemberCert maps",
+    "source": "bstr",
+    "target": "bstr"
+  }
+}

@@ -1,0 +1,28 @@
+id,actor,operation,resource,proof_presented,expected,reason
+M01,合法成员 X（有效链）,route.query,同组目标 B（双方链有效）,X 链 + B 链 + 来源签名描述,allow,--
+M02,合法实例会话 X,route.query,已知 B 的 groupId/membershipId,仅自己签名的描述，无证书链,deny,无关系证明
+M03,X,route.register,任意 groupId,自签证书/自造组根,deny,groupId 与根摘要不符
+M04,X,route.register,他组成员证书,跨组证书链,deny,groupId 不一致
+M05,X,任意业务,同组资源,过期证书,deny,证书过期
+M06,X,任意业务,同组资源,已吊销证书,deny,吊销缓存命中
+M07,未配对邀请方/被邀请方,bootstrap 握手,本次会话,sessionId + secret,allow,仅握手
+M08,未配对设备,内容/路由/枚举,任意,仅有引导会话,deny,引导不授予业务权限
+M09,过期/已取消引导会话,bootstrap 握手,本次会话,原 secret,deny,会话失效
+M10,来源,upload,同组目标集合,来源链 + 目标链（去重）+ 描述,allow,--
+M11,来源,upload,含跨组目标,目标链 groupId 不一致,deny,跨组
+M12,新入组 c2,backfill,c1 的旧事件,c2 链,deny,membership 不匹配
+M13,目标 B,backfill/download,自己的任务,B 链,allow,范围仅自身
+M14,目标 B,download,他人任务,B 链 + 他人 membershipId,deny,范围不匹配
+M15,任意设备,receipt,未投递给自己的事件,自身链,deny,目标不匹配
+M16,来源 A,cancel,自己事件的目标,A 链 + 精确事件/目标,allow,--
+M17,收件人 B,cancel,自己的投递,B 链 + 精确事件/自身目标,allow,--
+M18,成员 C,cancel,A→B 的任务,C 链 + 自签原因,deny,不开放成员取消他人任务
+M19,转达者 D,cancel,A 的原始取消,原签名 + D 链,allow,范围不变
+M20,迁移发起方,migrate,容量足够,双方各一名发起成员的证书链 + 签名合并凭证（不要求组根）,allow,仅远程迁移
+M21,迁移发起方,migrate,容量不足,双方组根签名凭证,deny,受控拒绝，保持原归属
+M22,仅一名发起成员签名,migrate,任意,单方签名,deny,需双方发起成员各自签名
+M23,仅持实例密码,auth.finish,任意,无设备私钥,deny,设备认证失败
+M24,X,任意业务,已吊销证书,缓存命中的旧验证结果,deny,收到吊销后缓存立即失效
+M25,C（B 曾合法邀请并获存续认可）,route/upload/download,同组资源,C 证书 + 独立 approval；B 已删除,allow,历史合法认可不因 B 删除级联失效
+M26,D（B 并发邀请，无存续认可）,route/upload,同组资源,B 签发的证书，B 已被删除,deny,无独立 approval，签发者被删除
+M27,C,证书续期,自身 membershipId,任一有效成员签发的新证书 + 新 approval,allow,续期不需要被删除/离线的祖先签名

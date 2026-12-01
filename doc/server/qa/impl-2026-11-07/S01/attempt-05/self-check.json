@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 5,
+  "checks": [
+    {
+      "id": "decisions",
+      "expected": "D01–D10",
+      "actual": 10,
+      "status": "pass"
+    },
+    {
+      "id": "model",
+      "expected": "E1–E7 全绿",
+      "actual": {
+        "failed": []
+      },
+      "status": "pass"
+    },
+    {
+      "id": "time-model",
+      "expected": "四类时间与清理截止分开",
+      "actual": {
+        "in_decision": true,
+        "in_design": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "time-cases",
+      "expected": "新请求携带旧事件、短暂存长有效期、清理边界",
+      "actual": {
+        "cases": [
+          "C1-fresh-request-for-canceled-event",
+          "C10-short-exp-long-staging",
+          "C2-fresh-request-after-staging-before-exp",
+          "C3-after-ledger-cleanup",
+          "C4-legal-low-seq-gap",
+          "C5-ledger-full",
+          "C6-idempotent-before-staging-expiry",
+          "C7-seq-conflict-pending",
+          "C8-seq-conflict-terminal",
+          "C9-short-staging-long-exp"
+        ]
+      },
+      "status": "pass"
+    },
+    {
+      "id": "identity-consistency",
+      "expected": "同 seq 不同 eventId 在 pending/terminal 均冲突",
+      "actual": {
+        "pending": true,
+        "terminal": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "ledger-bounds",
+      "expected": "96B/组10万/实例100万，保留 7d+300s",
+      "actual": {
+        "entry_bytes": 96,
+        "per_group": 100000,
+        "per_instance": 1000000,
+        "retention_max_s": 605100
+      },
+      "status": "pass"
+    },
+    {
+      "id": "limits",
+      "expected": "配置矛盾 0；含 event_max_lifetime；满额不驱逐",
+      "actual": {
+        "contradictions": [],
+        "negative": {
+          "injected": {
+            "name": "negative-control",
+            "default": 5,
+            "hard_limit": 10,
+            "config_range": [
+              1,
+              30
+            ]
+          },
+          "detected": true,
+          "valid_case_detected": false
+        },
+        "event_max": true,
+        "ledger_entries": [
+          "identity_ledger_entry_bytes",
+          "identity_ledger_entries_per_group",
+          "identity_ledger_entries_per_instance",
+          "identity_ledger_cleanup_skew_s"
+        ]
+      },
+      "status": "pass"
+    },
+    {
+      "id": "stale-wording",
+      "expected": "无旧五组/某条删除/no-loopback-peers/Go 主执行",
+      "actual": {
+        "五组": false,
+        "某条删除": false,
+        "no-loopback-peers": false
+      },
+      "status": "pass"
+    },
+    {
+      "id": "probe",
+      "expected": "探针复用",
+      "actual": "ok",
+      "status": "pass"
+    }
+  ],
+  "summary": {
+    "status": "pass",
+    "failed": []
+  }
+}

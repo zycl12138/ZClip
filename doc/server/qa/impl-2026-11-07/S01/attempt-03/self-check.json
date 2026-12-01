@@ -1,0 +1,207 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 3,
+  "checks": [
+    {
+      "id": "decisions",
+      "expected": "D01–D10 完整",
+      "actual": {
+        "count": 10
+      },
+      "status": "pass"
+    },
+    {
+      "id": "user-answers",
+      "expected": "五项答复被引用",
+      "actual": {
+        "answers": [
+          "UA-2026-11-07-01",
+          "UA-2026-11-07-02",
+          "UA-2026-11-07-03",
+          "UA-S01-REVIEW-PERF",
+          "UA-S01-REVIEW-MERGE"
+        ]
+      },
+      "status": "pass"
+    },
+    {
+      "id": "limits-numeric",
+      "expected": "预算为数字且有唯一超限行为",
+      "actual": {
+        "missing": []
+      },
+      "status": "pass"
+    },
+    {
+      "id": "config-ranges",
+      "expected": "config_range 上界不超过 hard_limit 且 default 在范围内",
+      "actual": {
+        "contradictions": [],
+        "negative_control": {
+          "injected": {
+            "name": "negative-control",
+            "default": 5,
+            "hard_limit": 10,
+            "config_range": [
+              1,
+              30
+            ]
+          },
+          "detected": true,
+          "valid_case_detected": false
+        }
+      },
+      "status": "pass"
+    },
+    {
+      "id": "argon2-combination",
+      "expected": "仅允许单一组合，独立范围不能产生更弱组合",
+      "actual": {
+        "allowed": [
+          [
+            19456,
+            2,
+            1
+          ]
+        ],
+        "ranges": {
+          "argon2_memory_kib": [
+            19456,
+            19456
+          ],
+          "argon2_time": [
+            2,
+            2
+          ],
+          "argon2_parallelism": [
+            1,
+            1
+          ],
+          "argon2_salt_bytes": [
+            16,
+            16
+          ],
+          "argon2_output_bytes": [
+            32,
+            32
+          ]
+        }
+      },
+      "status": "pass"
+    },
+    {
+      "id": "arch-defaults",
+      "expected": "架构默认配额一致",
+      "actual": {
+        "groups": 10,
+        "devices": 16,
+        "events": 1000,
+        "bytes": 536870912
+      },
+      "status": "pass"
+    },
+    {
+      "id": "cbor-on-exceed",
+      "expected": "超限行为唯一（按 HTTP/WS 分开且无二选一）",
+      "actual": "HTTP 请求体返回 400 invalid_encoding；WS 消息关闭码 4400",
+      "status": "pass"
+    },
+    {
+      "id": "design",
+      "expected": "包含 rootCore、成员发起合并、吊销不级联、状态守卫",
+      "actual": {
+        "rootCore": true,
+        "member_merge": true,
+        "non_cascade": true,
+        "guards": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "evaluation-model",
+      "expected": "E1–E5 参考模型输出与预期一致",
+      "actual": {
+        "matches": [
+          "E1",
+          "E2",
+          "E3",
+          "E4",
+          "E5"
+        ],
+        "failed": []
+      },
+      "status": "pass"
+    },
+    {
+      "id": "authorization-matrix",
+      "expected": "吊销立即生效/非级联/并发邀请拒绝/续期无需祖先",
+      "actual": {
+        "M24": true,
+        "M25": true,
+        "M26": true,
+        "M27": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "probe",
+      "expected": "最小探针结果复用且一致",
+      "actual": "ok",
+      "status": "pass"
+    },
+    {
+      "id": "timing",
+      "expected": "ready 时间阶段有明确起点与包含项",
+      "actual": {
+        "origin": "网络恢复时刻",
+        "stages": [
+          {
+            "stage": "service_ready",
+            "deadline_s": 5,
+            "includes": [
+              "TLS",
+              "实例认证"
+            ]
+          },
+          {
+            "stage": "p2p_attack",
+            "deadline_s": 10,
+            "includes": [
+              "ICE 收集（软预算 5s）",
+              "DTLS",
+              "首条应用确认"
+            ]
+          },
+          {
+            "stage": "backoff",
+            "deadline_s": [
+              1,
+              2
+            ]
+          },
+          {
+            "stage": "p2p_ready",
+            "deadline_s": 35,
+            "includes": [
+              "3 次尝试",
+              "退避"
+            ]
+          },
+          {
+            "stage": "fallback_ready",
+            "deadline_s": 45,
+            "includes": [
+              "第 3 次失败后 relay 建连与认证"
+            ]
+          }
+        ]
+      },
+      "status": "pass"
+    }
+  ],
+  "summary": {
+    "status": "pass",
+    "failed": []
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "checked_at": "2026-11-08T05:04:46.600155+00:00",
+  "source_count": 450,
+  "source_manifest_sha256": "22a7c234874323bc72cef4b56b3073ae87ead7dc5983fe579c6ed658ec6ea280",
+  "source_changes_since_S01": [
+    "doc/mocos/remote-interface.md",
+    "doc/server/data-dictionary.md",
+    "doc/server/protocol.md"
+  ],
+  "input_artifact_errors": [
+    "S02.3.json:vectors/versions.json"
+  ],
+  "artifact_references_checked": 39,
+  "input_references_checked": 17,
+  "contract_errors": [
+    {
+      "path": "contract-manifest.json",
+      "expected": "16e3676798593920cf521945b148a13d823624c559f1808e9e4a481729d738e7",
+      "actual": "30b35c77fd7b0fbb1b2d92d77430129332a5251a2ef9b5e1d102e9a81a80cf48"
+    },
+    {
+      "path": "result.json",
+      "expected": "02e855dfa765e10b8e3b7b0fea9f05e2b90d9a39c597e43bcb96da37c2088706",
+      "actual": "d831b5fb1b44dea95d1db1ac1c770c0a027cbaf13bc7c4797f0f5f067f9a2aae"
+    }
+  ],
+  "manifest_contains_itself": true,
+  "previous_evidence_errors": [],
+  "tracked_patch_sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474",
+  "tracked_patch_matches_archive": true
+}

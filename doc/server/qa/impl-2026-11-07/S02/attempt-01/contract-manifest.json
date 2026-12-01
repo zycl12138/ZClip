@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "protocol": "zclip/peer/1",
+  "checkpoint": "S02",
+  "attempt": 1,
+  "final_docs": {
+    "doc/server/protocol.md": "3eeedea201e411a6e6ddd4546496b21aa66c4fb9da252ec97926348ae8cc30ed",
+    "doc/server/data-dictionary.md": "5c83c51353a6f0c17c45c6bda923e91d6e4077ffe21a7fda4901bf6b3ed2b299",
+    "doc/mocos/remote-interface.md": "7ad1f062ca203417c037f2088e58caa74ff6d80b556b5b6814e4e4214b07cc66"
+  },
+  "artifacts": {
+    "S02.1.json": "4aec669bb504154cd61a27379a7bb1d0b45b08bd08d70db98140ad36fc0cc390",
+    "S02.2.json": "1f98adc506015bca6ea58921149f2b71584e9ba8eef3888a8c1263960c497af0",
+    "S02.3.json": "1350b2f6f6ad8c1079bbba96b2bc08b648df7ea24f7c4b5804ec6660941154eb",
+    "contract-manifest.json": "16e3676798593920cf521945b148a13d823624c559f1808e9e4a481729d738e7",
+    "data-dictionary.md": "5c83c51353a6f0c17c45c6bda923e91d6e4077ffe21a7fda4901bf6b3ed2b299",
+    "interface-map.csv": "6b756ac20db0e86830f6b0140b0a60b6a9d80d446e7f347baa7646970b79f843",
+    "logs/dart-aead-notes.md": "aefaa9667546c3e24259e85e8e5d359af286dcfe99072106bd3aa8885bde951d",
+    "logs/dart-run.log": "a91c02aeddc00399a2133fb70c02e4c5d233cc531b6ab68da58b7afedd07da90",
+    "logs/go-run.log": "fd5664c4c860f2ff69569b1e6b57b773174cb1a5bf85c446dd22cc317633458d",
+    "logs/manifest-run.log": "92fe2ddc9801d6f36d355857e7299870a49f37f1a053e282754a247251f55f91",
+    "logs/swift-cbor-run.log": "ca49ce837e5602c16ffffc2e0a662722ee3a5bccaf44e43f241563c6faaf3c0e",
+    "logs/swift-run.log": "4c5764951f557d68b67fe3656f0dc6ee2b6f000e1f5a174bd8da704ceedf9d87",
+    "permission-matrix.csv": "3a4d3eff253e28ef289499800b7f3ce6145af6bc5326b94de43495e670edbab0",
+    "protocol.md": "3eeedea201e411a6e6ddd4546496b21aa66c4fb9da252ec97926348ae8cc30ed",
+    "remote-interface.md": "7ad1f062ca203417c037f2088e58caa74ff6d80b556b5b6814e4e4214b07cc66",
+    "result.json": "02e855dfa765e10b8e3b7b0fea9f05e2b90d9a39c597e43bcb96da37c2088706",
+    "self-check.json": "4782fcc7eafe4d8cf7e8cd16fd4129203bd9b4ec21a67dd9750b00ce392b775d",
+    "source-manifest.json": "22a7c234874323bc72cef4b56b3073ae87ead7dc5983fe579c6ed658ec6ea280",
+    "vectors/protocol-vectors.json": "6e1d176b0f0dfb60e342fa273015e508283d12442cdd012a4e9049a60fa4bdf6",
+    "vectors/verification-dart.json": "5e1ec65e545b911338d0fa48a93c5f50eb132c320cf04215a0a5ed8b15d7bd38",
+    "vectors/verification-go.json": "b48e2766438e0271f35d3ea49fe95a0c796f26005860c3f0df8585abf818f241",
+    "vectors/verification-swift-cbor.json": "98c1ee663ddf8e04cf12eff066bb59a567c59b00e77088a7dbe5c5151c968a3e",
+    "vectors/verification-swift.json": "b5290aef3775f175fc1074655f7af6c36685d5a1c3cc1b23b7650a4ec369be7f",
+    "vectors/versions.json": "08507fef62dba1cb7879ec6bf235e0843c988b055cdd45df7c6da87e94dd3ac1"
+  },
+  "verification": {
+    "go": {
+      "all_ok": true,
+      "cbor": true,
+      "ed25519": true,
+      "x25519_hkdf": true,
+      "xchacha_aead": true,
+      "tag_bytes": 16,
+      "tamper": true
+    },
+    "dart": {
+      "all_ok": true,
+      "ed25519": true,
+      "x25519_hkdf": true,
+      "xchacha_aead": true,
+      "tag_bytes": 16,
+      "tamper": true
+    },
+    "swift": {
+      "all_ok": true,
+      "ed25519": true,
+      "x25519_hkdf": true,
+      "xchacha_aead": true,
+      "tag_bytes": 16,
+      "tamper": true
+    },
+    "swift_cbor": {
+      "all_ok": true,
+      "library": "SwiftCBOR",
+      "cases": [
+        "cbor:array-unicode",
+        "cbor:array-null",
+        "cbor:array-ints"
+      ]
+    },
+    "unverified": [
+      "Swift 侧仅编码 array/Unicode/null/整数边界；map 键序仍由 Go/Dart 覆盖"
+    ]
+  },
+  "vector_seeds": "合成固定字节（0x01..0x08），不是生产秘密"
+}

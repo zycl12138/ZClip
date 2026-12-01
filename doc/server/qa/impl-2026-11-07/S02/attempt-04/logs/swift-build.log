@@ -1,0 +1,15 @@
+tag=swift-build
+cwd=/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto
+argv=env swift build -c release 
+env=PATH=/Users/zhaoyu/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Library/Apple/usr/bin:/opt/homebrew/bin:/Users/zhaoyu/.local/bin:/opt/homebrew/sbin:/Users/zhaoyu/.cargo/bin
+input_path=/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto/Sources/verify/main.swift
+input_sha256=fbb498dd406c2cd82fef943666aadad5d2b3fff11ce0a83d67c48f5064a1fb6d
+started_at=2026-11-08T10:36:06Z
+exit_code=0
+finished_at=2026-11-08T10:36:06Z
+stdout_path=/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/swift-build.stdout
+stdout_sha256=4c1fd15b17ade3b0986f0321c43fc305321e234599f996322186e1bef1984bde
+stdout_bytes=53
+stderr_path=/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/swift-build.stderr
+stderr_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+stderr_bytes=0

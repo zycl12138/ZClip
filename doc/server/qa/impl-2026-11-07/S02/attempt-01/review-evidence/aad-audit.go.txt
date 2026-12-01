@@ -1,0 +1,65 @@
+package main
+
+import (
+ "bytes"
+ "encoding/hex"
+ "encoding/json"
+ "fmt"
+ "os"
+ "sort"
+ "github.com/fxamacker/cbor/v2"
+ "golang.org/x/crypto/chacha20poly1305"
+)
+
+// main 仅复核冻结稿与现有向量的AAD字段名，不实现产品协议。
+func main() {
+ raw, err := os.ReadFile(os.Args[1]); if err != nil { panic(err) }
+ var all map[string]json.RawMessage
+ if err = json.Unmarshal(raw, &all); err != nil { panic(err) }
+ var wraps []map[string]string
+ if err = json.Unmarshal(all["x25519_wrap"], &wraps); err != nil { panic(err) }
+ v := wraps[0]
+ oldAAD, err := hex.DecodeString(v["aad_hex"]); if err != nil { panic(err) }
+ var obj map[string]any
+ if err = cbor.Unmarshal(oldAAD, &obj); err != nil { panic(err) }
+ _, oldField := obj["contentDigest"]
+ _, newField := obj["ciphertextDigest"]
+ obj["ciphertextDigest"] = obj["contentDigest"]
+ delete(obj, "contentDigest")
+ mode, err := cbor.CoreDetEncOptions().EncMode(); if err != nil { panic(err) }
+ newAAD, err := mode.Marshal(obj); if err != nil { panic(err) }
+ key, err := hex.DecodeString(v["wrap_key_hex"]); if err != nil { panic(err) }
+ nonce, err := hex.DecodeString(v["nonce_hex"]); if err != nil { panic(err) }
+ ct, err := hex.DecodeString(v["ciphertext_hex"]); if err != nil { panic(err) }
+ aead, err := chacha20poly1305.NewX(key); if err != nil { panic(err) }
+ _, oldErr := aead.Open(nil, nonce, ct, oldAAD)
+ _, newErr := aead.Open(nil, nonce, ct, newAAD)
+ out := map[string]any{
+   "kind":"isolated-vector-audit-not-product-test",
+   "vector_has_contentDigest":oldField,
+   "vector_has_ciphertextDigest":newField,
+   "original_aad_decrypts":oldErr == nil,
+   "document_aad_decrypts":newErr == nil,
+   "original_aad_hex":hex.EncodeToString(oldAAD),
+   "document_aad_hex":hex.EncodeToString(newAAD),
+ }
+ payloads := []map[string]any{}
+ for _, family := range []string{"ed25519", "receipt"} {
+   var entries []map[string]any
+   if err = json.Unmarshal(all[family], &entries); err != nil { panic(err) }
+   for _, entry := range entries {
+     message, err := hex.DecodeString(entry["message_hex"].(string)); if err != nil { panic(err) }
+     split := bytes.IndexByte(message, 0); if split < 0 { panic("missing domain separator") }
+     var payload map[string]any
+     if err = cbor.Unmarshal(message[split+1:], &payload); err != nil { panic(err) }
+     names := []string{}
+     for name := range payload { names = append(names, name) }
+     sort.Strings(names)
+     payloads = append(payloads, map[string]any{"family":family,"id":entry["id"],"domain":string(message[:split]),"payload_fields":names})
+   }
+ }
+ out["signed_payloads"] = payloads
+ encoded, err := json.MarshalIndent(out,"","  "); if err != nil { panic(err) }
+ fmt.Println(string(encoded))
+ if !oldField || newField || oldErr != nil || newErr == nil { os.Exit(1) }
+}

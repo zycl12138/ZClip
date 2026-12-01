@@ -1,0 +1,2 @@
+/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-cbor/Package.swift: verify-product: ld: warning: search path '/Library/Developer/CommandLineTools/Developer/usr/lib' not found
+/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-cbor/Package.swift: verify-product: ld: warning: search path '/Library/Developer/CommandLineTools/Developer/Library/Frameworks' not found

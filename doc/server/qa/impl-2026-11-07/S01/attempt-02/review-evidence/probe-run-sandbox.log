@@ -1,0 +1,6 @@
+2026-11-07 22:29:13.572 WARN  [8336237] [rtc::impl::IceTransport::LogCallback@391] juice: UDP socket binding failed, errno=1
+2026-11-07 22:29:13.572 WARN  [8336237] [rtc::impl::IceTransport::LogCallback@391] juice: UDP socket binding failed, errno=1
+2026-11-07 22:29:13.572 ERROR [8336237] [rtc::impl::IceTransport::LogCallback@391] juice: UDP socket opening failed
+2026-11-07 22:29:13.572 ERROR [8336237] [rtc::impl::IceTransport::LogCallback@391] juice: UDP socket creation failed
+2026-11-07 22:29:13.573 FATAL [8336237] [rtc::impl::IceTransport::LogCallback@391] juice: Connection creation for agent failed
+libc++abi: terminating due to uncaught exception of type std::runtime_error: Failed to gather local ICE candidates

@@ -1,0 +1,21 @@
+{
+  "counts": {
+    "artifacts": 48,
+    "produced_artifacts": 12,
+    "input_refs": 27,
+    "bound_inputs": 12,
+    "runner_sources": 11
+  },
+  "mismatches": [],
+  "source_entries": 451,
+  "source_mismatches": [],
+  "source_changes": [
+    "doc/mocos/remote-interface.md",
+    "doc/server/data-dictionary.md",
+    "doc/server/protocol.md",
+    "doc/server/schemas.json"
+  ],
+  "worktree_patch_matches": true,
+  "manifest_sha256": "f790643ebb7e1315a2eb4dba0bfc95db9a0eaf10e2d133a576c1e7a6455a80cc",
+  "contract_sha256": "e21ca68d3d5f04a6e94d5e9ca68c676da80c8be885c8435387a7aeb51b5bf7f4"
+}

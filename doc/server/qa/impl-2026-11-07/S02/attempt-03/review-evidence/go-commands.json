@@ -1,0 +1,156 @@
+[
+  {
+    "case": "original",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go",
+    "argv": [
+      "/opt/homebrew/bin/go",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/main.go",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/protocol-vectors.json"
+    ],
+    "env": {
+      "GOCACHE": "/private/tmp/zclip-s02-a03-go-cache",
+      "GOTELEMETRY": "off"
+    },
+    "started_at": "2026-11-08T17:12:00.958997+08:00",
+    "finished_at": "2026-11-08T17:12:01.021753+08:00",
+    "exit_code": 0,
+    "all_ok": true,
+    "failed_ids": []
+  },
+  {
+    "case": "certificate-signature-mutant",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go",
+    "argv": [
+      "/opt/homebrew/bin/go",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/main.go",
+      "/private/tmp/zclip-s02-a03-controls/certificate-signature-mutant.json"
+    ],
+    "env": {
+      "GOCACHE": "/private/tmp/zclip-s02-a03-go-cache",
+      "GOTELEMETRY": "off"
+    },
+    "started_at": "2026-11-08T17:12:01.022568+08:00",
+    "finished_at": "2026-11-08T17:12:01.084752+08:00",
+    "exit_code": 0,
+    "all_ok": true,
+    "failed_ids": []
+  },
+  {
+    "case": "wire-prefix-mutant",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go",
+    "argv": [
+      "/opt/homebrew/bin/go",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/main.go",
+      "/private/tmp/zclip-s02-a03-controls/wire-prefix-mutant.json"
+    ],
+    "env": {
+      "GOCACHE": "/private/tmp/zclip-s02-a03-go-cache",
+      "GOTELEMETRY": "off"
+    },
+    "started_at": "2026-11-08T17:12:01.086109+08:00",
+    "finished_at": "2026-11-08T17:12:01.150021+08:00",
+    "exit_code": 0,
+    "all_ok": true,
+    "failed_ids": []
+  },
+  {
+    "case": "empty-target-chain-mutant",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go",
+    "argv": [
+      "/opt/homebrew/bin/go",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/main.go",
+      "/private/tmp/zclip-s02-a03-controls/empty-target-chain-mutant.json"
+    ],
+    "env": {
+      "GOCACHE": "/private/tmp/zclip-s02-a03-go-cache",
+      "GOTELEMETRY": "off"
+    },
+    "started_at": "2026-11-08T17:12:01.151187+08:00",
+    "finished_at": "2026-11-08T17:12:01.220411+08:00",
+    "exit_code": 0,
+    "all_ok": true,
+    "failed_ids": []
+  },
+  {
+    "case": "target-certificate-signature-mutant",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go",
+    "argv": [
+      "/opt/homebrew/bin/go",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/main.go",
+      "/private/tmp/zclip-s02-a03-controls/target-certificate-signature-mutant.json"
+    ],
+    "env": {
+      "GOCACHE": "/private/tmp/zclip-s02-a03-go-cache",
+      "GOTELEMETRY": "off"
+    },
+    "started_at": "2026-11-08T17:12:01.221318+08:00",
+    "finished_at": "2026-11-08T17:12:01.285741+08:00",
+    "exit_code": 0,
+    "all_ok": true,
+    "failed_ids": []
+  },
+  {
+    "case": "empty-array-positive-control",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go",
+    "argv": [
+      "/opt/homebrew/bin/go",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/main.go",
+      "/private/tmp/zclip-s02-a03-controls/empty-array-positive-control.json"
+    ],
+    "env": {
+      "GOCACHE": "/private/tmp/zclip-s02-a03-go-cache",
+      "GOTELEMETRY": "off"
+    },
+    "started_at": "2026-11-08T17:12:01.286596+08:00",
+    "finished_at": "2026-11-08T17:12:01.347549+08:00",
+    "exit_code": 0,
+    "all_ok": true,
+    "failed_ids": []
+  },
+  {
+    "case": "signed-wrong-descriptor-digest",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go",
+    "argv": [
+      "/opt/homebrew/bin/go",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/main.go",
+      "/private/tmp/zclip-s02-a03-controls/signed-wrong-descriptor-digest.json"
+    ],
+    "env": {
+      "GOCACHE": "/private/tmp/zclip-s02-a03-go-cache",
+      "GOTELEMETRY": "off"
+    },
+    "started_at": "2026-11-08T17:12:01.348360+08:00",
+    "finished_at": "2026-11-08T17:12:01.406014+08:00",
+    "exit_code": 0,
+    "all_ok": true,
+    "failed_ids": []
+  },
+  {
+    "case": "embedded-signature-mutant",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go",
+    "argv": [
+      "/opt/homebrew/bin/go",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/main.go",
+      "/private/tmp/zclip-s02-a03-controls/embedded-signature-mutant.json"
+    ],
+    "env": {
+      "GOCACHE": "/private/tmp/zclip-s02-a03-go-cache",
+      "GOTELEMETRY": "off"
+    },
+    "started_at": "2026-11-08T17:12:01.406809+08:00",
+    "finished_at": "2026-11-08T17:12:01.466528+08:00",
+    "exit_code": 1,
+    "all_ok": false,
+    "failed_ids": [
+      "signature:signedReceipt:target"
+    ]
+  }
+]

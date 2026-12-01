@@ -1,0 +1,9 @@
+name: s02_verify
+description: ZClip S02 向量独立验证（隔离 QA）
+publish_to: none
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+dependencies:
+  cryptography: ^2.7.0
+  cbor: ^6.0.0
+  ffi: ^2.1.0

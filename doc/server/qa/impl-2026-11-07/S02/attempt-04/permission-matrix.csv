@@ -1,0 +1,37 @@
+id,actor,operation,proof,decision,reason,protocol_ref
+P01,实例未认证设备,auth.begin,instancePassword+devicePublicKey,allow,限流,protocol §9.1
+P02,持有密码但签名错误,auth.finish,密码正确、签名无效,deny,auth_failed,protocol §9.1
+P03,合法会话,route.register,自身证书链,allow,仅登记自身路由,protocol §9.3
+P04,合法会话+已知目标ID,route.query,无目标证书链,deny,access_denied,protocol §9.3
+P05,合法成员,route.query,自身链+目标链+来源签名描述,allow,同组精确目标,protocol §9.3
+P06,跨组证书,route.query,链 groupId 不一致,deny,access_denied,protocol §7
+P07,未配对设备,bootstrap.create/join/relay,secret+签名,allow,仅握手,protocol §9.2
+P08,未配对设备,内容/路由/枚举,仅引导会话,deny,access_denied,protocol §9.2
+P09,过期引导会话,bootstrap.*,原 secret,deny,session_expired,protocol §12
+P10,合法成员,signal.send,双方链+attemptId,allow,仅转递,protocol §9.3
+P11,第三方,signal.send,无链/错误 attemptId,deny,access_denied,protocol §9.3
+P12,合法成员,turn.credentials,自身链,allow,TTL≤600s,protocol §9.3
+P13,合法来源,event.admit,来源链+目标链+描述签名,allow,预留后接纳,protocol §9.4
+P14,同 seq 不同 eventId,event.admit,合法签名,deny,sequence_conflict,protocol §9.4
+P15,同 seq 同 eventId 同描述,event.admit,合法签名,allow,幂等，不延长,protocol §9.4
+P16,新入组 c2,backfill.list,c2 链,deny,旧 c1 事件不可见,protocol §9.4
+P17,目标,backfill.list,自身链,allow,仅自身范围,protocol §9.4
+P18,合法目标,receipt.submit,自身链+事件绑定,allow,阶段独立,protocol §9.5
+P19,非目标设备,receipt.submit,自身链,deny,access_denied,protocol §9.5
+P20,来源,event.cancel,来源链+精确范围,allow,终止对应目标,protocol §9.5
+P21,收件人,event.cancel,目标链+自身目标,allow,拒收,protocol §9.5
+P22,其他成员,event.cancel,自身链,deny,不开放,protocol §9.5
+P23,转达者,event.cancel,RelayStatement 单签+原取消签名+两条非空证书链,allow,范围不变,protocol §9.5
+P24,双方发起成员,merge.migrate,双方链+签名凭证,allow,容量足够,protocol §9.6
+P25,容量不足,merge.migrate,双方链+签名凭证,deny,migration_capacity_exceeded,protocol §9.6
+P26,仅一方签名,merge.migrate,单方凭证,deny,invalid_encoding（唯一错误，非二选一）,protocol §9.6
+P27,旧协议客户端,任意,legacy/1,deny,version_incompatible,protocol §1
+P28,普通成员证书,certBundle 无 proofs,缺原始 add/approval 与批准人证书链,deny,access_denied,protocol §7
+P29,替换他人 agreementKey,无本人签名的 keyBindingDigest,只有 issuer 签名,deny,access_denied,protocol §7
+P30,合并后旧事件,仅 mergeCredentialDigest,缺 originRootCore/mergeCredential/initiatorCertBundles,deny,access_denied,protocol §8
+P31,下载请求,仅 digest+certBundle,缺本任务 wrappedKey 项,deny,access_denied,protocol §9.4
+P32,c2 目标,c1 回执,回执绑定 c1 eventId,deny,不继承,protocol §9.5
+P33,过期回执,exp<now,签名有效,deny,拒绝推进,protocol §12
+P34,重放冲突,同 opId 不同绑定,两条有效签名回执,deny,检测冲突不扩权,protocol §9.5
+P35,未知字段,任意对象,schema 外字段（任意键名）,deny,invalid_encoding,protocol §3
+P36,内嵌签名篡改,任意对象,object_hex 内签名位翻转,deny,验签失败,protocol §2

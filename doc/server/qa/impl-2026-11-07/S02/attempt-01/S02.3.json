@@ -1,0 +1,231 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S02",
+  "subcheck": "S02.3",
+  "attempt": 1,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review.json",
+      "sha256": "85a7e098271b8acef9197d4d7c6326d3de3841cd3b0c337bf86683181bd93986",
+      "role": "S01 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/source-manifest.json",
+      "sha256": "1e96ff3e7bef814972be37afaec70aa7cea73870b2c1e6be525cf8f4004eb184",
+      "role": "S01 源码清单"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/S02.2.json",
+      "sha256": "1f98adc506015bca6ea58921149f2b71584e9ba8eef3888a8c1263960c497af0",
+      "role": "前序子检查"
+    }
+  ],
+  "expected_data": {
+    "vectors": true,
+    "three_language": true,
+    "swift_cbor": true,
+    "negative": true
+  },
+  "actual_data": {
+    "go": {
+      "language": "go",
+      "checks": {
+        "content_roundtrip": true,
+        "content_tag_bytes": 16,
+        "ed25519_verify": true,
+        "tamper_rejected": true,
+        "wrap_roundtrip": true,
+        "wrap_tag_bytes": 16,
+        "x25519_shared": true
+      },
+      "all_ok": true
+    },
+    "dart": {
+      "all_ok": true
+    },
+    "swift": {
+      "all_ok": true
+    },
+    "swift_cbor": {
+      "all_ok": true
+    },
+    "negative": [
+      "duplicate-key",
+      "non-canonical-int",
+      "indefinite-array",
+      "trailing-bytes",
+      "unknown-field",
+      "uint64-max-encoded",
+      "negative-int"
+    ],
+    "contract": {
+      "go": {
+        "all_ok": true,
+        "cbor": true,
+        "ed25519": true,
+        "x25519_hkdf": true,
+        "xchacha_aead": true,
+        "tag_bytes": 16,
+        "tamper": true
+      },
+      "dart": {
+        "all_ok": true,
+        "ed25519": true,
+        "x25519_hkdf": true,
+        "xchacha_aead": true,
+        "tag_bytes": 16,
+        "tamper": true
+      },
+      "swift": {
+        "all_ok": true,
+        "ed25519": true,
+        "x25519_hkdf": true,
+        "xchacha_aead": true,
+        "tag_bytes": 16,
+        "tamper": true
+      },
+      "swift_cbor": {
+        "all_ok": true,
+        "library": "SwiftCBOR",
+        "cases": [
+          "cbor:array-unicode",
+          "cbor:array-null",
+          "cbor:array-ints"
+        ]
+      },
+      "unverified": [
+        "Swift 侧仅编码 array/Unicode/null/整数边界；map 键序仍由 Go/Dart 覆盖"
+      ]
+    }
+  },
+  "assertions": [
+    {
+      "id": "S02.3-vectors",
+      "expected": "CBOR/签名/封装/AEAD/回执/取消向量",
+      "actual": "cbor 9、ed25519 3、wrap/content/receipt",
+      "status": "pass",
+      "evidence": [
+        "vectors/protocol-vectors.json"
+      ]
+    },
+    {
+      "id": "S02.3-langs",
+      "expected": "Go/Dart/Swift 真实库验证",
+      "actual": "all_ok=true",
+      "status": "pass",
+      "evidence": [
+        "vectors/verification-go.json",
+        "vectors/verification-dart.json",
+        "vectors/verification-swift.json"
+      ]
+    },
+    {
+      "id": "S02.3-cbor",
+      "expected": "Swift 成熟库编码",
+      "actual": "SwiftCBOR 字节一致",
+      "status": "pass",
+      "evidence": [
+        "vectors/verification-swift-cbor.json",
+        "logs/swift-cbor-run.log"
+      ]
+    },
+    {
+      "id": "S02.3-aead",
+      "expected": "密文/tag/AAD/篡改断言",
+      "actual": "tag_bytes=16；ct/tag/aad 篡改拒绝",
+      "status": "pass",
+      "evidence": [
+        "vectors/verification-dart.json",
+        "vectors/verification-swift.json",
+        "vectors/verification-go.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "logs/dart-run.log",
+      "format": "log",
+      "sha256": "a91c02aeddc00399a2133fb70c02e4c5d233cc531b6ab68da58b7afedd07da90"
+    },
+    {
+      "path": "logs/go-run.log",
+      "format": "log",
+      "sha256": "fd5664c4c860f2ff69569b1e6b57b773174cb1a5bf85c446dd22cc317633458d"
+    },
+    {
+      "path": "logs/manifest-run.log",
+      "format": "log",
+      "sha256": "92fe2ddc9801d6f36d355857e7299870a49f37f1a053e282754a247251f55f91"
+    },
+    {
+      "path": "logs/swift-cbor-run.log",
+      "format": "log",
+      "sha256": "ca49ce837e5602c16ffffc2e0a662722ee3a5bccaf44e43f241563c6faaf3c0e"
+    },
+    {
+      "path": "logs/swift-run.log",
+      "format": "log",
+      "sha256": "4c5764951f557d68b67fe3656f0dc6ee2b6f000e1f5a174bd8da704ceedf9d87"
+    },
+    {
+      "path": "vectors/protocol-vectors.json",
+      "format": "json",
+      "sha256": "6e1d176b0f0dfb60e342fa273015e508283d12442cdd012a4e9049a60fa4bdf6"
+    },
+    {
+      "path": "vectors/verification-dart.json",
+      "format": "json",
+      "sha256": "5e1ec65e545b911338d0fa48a93c5f50eb132c320cf04215a0a5ed8b15d7bd38"
+    },
+    {
+      "path": "vectors/verification-go.json",
+      "format": "json",
+      "sha256": "b48e2766438e0271f35d3ea49fe95a0c796f26005860c3f0df8585abf818f241"
+    },
+    {
+      "path": "vectors/verification-swift-cbor.json",
+      "format": "json",
+      "sha256": "98c1ee663ddf8e04cf12eff066bb59a567c59b00e77088a7dbe5c5151c968a3e"
+    },
+    {
+      "path": "vectors/verification-swift.json",
+      "format": "json",
+      "sha256": "b5290aef3775f175fc1074655f7af6c36685d5a1c3cc1b23b7650a4ec369be7f"
+    },
+    {
+      "path": "vectors/versions.json",
+      "format": "json",
+      "sha256": "7a87832ebcc08c698967658943a53013dd6d32754653a7f69a215e6b699daa76"
+    }
+  ],
+  "evidence": [
+    "vectors/protocol-vectors.json",
+    "vectors/verification-dart.json",
+    "vectors/verification-swift.json",
+    "vectors/verification-swift-cbor.json",
+    "contract-manifest.json"
+  ],
+  "unverified": [
+    "Swift map 键序未由 SwiftCBOR 覆盖"
+  ]
+}

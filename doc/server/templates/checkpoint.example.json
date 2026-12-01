@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "run_id": "example-only",
+  "checkpoint": "S00",
+  "attempt": 1,
+  "status": "unverified",
+  "depends_on": [],
+  "baseline": {
+    "head": null,
+    "source_manifest": null,
+    "source_manifest_sha256": null,
+    "contract_sha256": null
+  },
+  "requirements": ["R01"],
+  "subchecks": [
+    {
+      "id": "S00.1",
+      "status": "unverified",
+      "expected": "保存基线及用户原有改动，能定位实际待审源码",
+      "actual": null,
+      "evidence": []
+    },
+    {
+      "id": "S00.2",
+      "status": "unverified",
+      "expected": "需求场景完整映射到代码落点、检查点和测试",
+      "actual": null,
+      "evidence": []
+    },
+    {
+      "id": "S00.3",
+      "status": "unverified",
+      "expected": "保存工具链、环境、基线检查及真实缺失项",
+      "actual": null,
+      "evidence": []
+    }
+  ],
+  "artifacts": [],
+  "commands": [],
+  "tests": {
+    "unit": {"status": "unverified", "evidence": []},
+    "integration": {"status": "unverified", "evidence": []},
+    "system": {"status": "unverified", "evidence": []}
+  },
+  "metrics": {},
+  "deviations": [],
+  "open_questions": [],
+  "unverified": ["仅为模板，尚未执行"],
+  "review": {"status": "pending", "path": null},
+  "next_allowed": []
+}

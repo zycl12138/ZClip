@@ -1,0 +1,7 @@
+# libdatachannel 最小 macOS 探针（2026-11-07T14:11:02Z UTC）
+# host: Darwin 25.6.0 arm64
+# compiler: Apple clang version 21.0.0 (clang-2100.3.34.2)
+$ ./probe
+peer_state=1 dc_label=zclip-probe
+probe_ok
+[exit 0]

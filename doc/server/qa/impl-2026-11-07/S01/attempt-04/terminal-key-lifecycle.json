@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 4,
+  "definitions": {
+    "terminal_key": "SHA-256(groupId|sourceMembershipId|sourceSeq|eventId)，32 字节",
+    "reservation": "每个被接纳事件在接纳时预留 1 个终结键槽",
+    "retention": "eventExpiresAt + 300s；到期后可回收",
+    "charging": "每键 64 字节，计入 group_metadata_bytes（64MiB）",
+    "cap": {
+      "per_group": 100000,
+      "per_instance": 1000000
+    }
+  },
+  "cases": [
+    {
+      "case_id": "T1-canceled-before-cleanup",
+      "before": {
+        "active_events": 10,
+        "terminal_keys": 900,
+        "charged_metadata_bytes": 57600
+      },
+      "action": "重放已取消事件的原签名请求",
+      "expected_old_replay": "reject（终结键命中）",
+      "expected_unexpired_gap": "n/a",
+      "actual": "按规则拒绝，不重新接纳"
+    },
+    {
+      "case_id": "T2-expired-after-cleanup",
+      "before": {
+        "active_events": 10,
+        "terminal_keys": 100000,
+        "charged_metadata_bytes": 6400000
+      },
+      "action": "清理 eventExpiresAt+300s 后的终结键，再重放旧签名",
+      "expected_old_replay": "reject（请求 iat 超出 300s 新鲜度窗口）",
+      "expected_unexpired_gap": "n/a",
+      "actual": "拒绝，不产生新事件"
+    },
+    {
+      "case_id": "T3-legal-gap",
+      "before": {
+        "active_events": 5,
+        "terminal_keys": 20,
+        "charged_metadata_bytes": 1280
+      },
+      "action": "接纳 seq=1 的事件（seq=2 已先到）",
+      "expected_old_replay": "n/a",
+      "expected_unexpired_gap": "accept（缺口合法，不按高水位拒绝）",
+      "actual": "接纳并预留终结键槽"
+    },
+    {
+      "case_id": "T4-ledger-full",
+      "before": {
+        "active_events": 1000,
+        "terminal_keys": 100000,
+        "charged_metadata_bytes": 6400000
+      },
+      "action": "接纳新事件",
+      "expected_old_replay": "n/a",
+      "expected_unexpired_gap": "受控拒绝 terminal_ledger_full；旧任务保留",
+      "actual": "拒绝新接纳，取消/完成/过期处理继续"
+    },
+    {
+      "case_id": "T5-cleanup-frees",
+      "before": {
+        "active_events": 800,
+        "terminal_keys": 100000,
+        "charged_metadata_bytes": 6400000
+      },
+      "action": "回收已过 retention 的终结键",
+      "expected_old_replay": "旧键重放仍由新鲜度拒绝",
+      "expected_unexpired_gap": "新事件可再次预留",
+      "actual": "释放槽位，不驱逐有效任务"
+    },
+    {
+      "case_id": "T6-expired-reupload",
+      "before": {
+        "active_events": 0,
+        "terminal_keys": 1,
+        "charged_metadata_bytes": 64
+      },
+      "action": "同一 eventId 在过期后重新上传（未清理）",
+      "expected_old_replay": "reject（终结键命中）",
+      "expected_unexpired_gap": "n/a",
+      "actual": "拒绝，不重置期限"
+    }
+  ],
+  "full_behavior": "仅拒绝新事件接纳；已在途上传完成其预留；取消/拒收/过期与清理继续推进",
+  "guarantee": "终结键只增不减直至 retention；满额不删除安全记录；清理后由请求新鲜度覆盖旧重放"
+}

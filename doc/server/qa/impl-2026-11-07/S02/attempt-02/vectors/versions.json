@@ -1,0 +1,20 @@
+{
+  "go": "go1.27.3",
+  "dart": "3.13.5",
+  "swift": "6.4",
+  "libsodium": "1.0.22",
+  "packages": {
+    "go": {
+      "github.com/fxamacker/cbor/v2": "v2.8.0",
+      "golang.org/x/crypto": "v0.41.0"
+    },
+    "dart": {
+      "cryptography": "2.9.0",
+      "ffi": "2.1.3"
+    },
+    "swift": {
+      "SwiftCBOR": "0.6.0"
+    }
+  },
+  "note": "全部种子为固定合成夹具；运行器源码与锁文件已归档在 vectors/runner"
+}

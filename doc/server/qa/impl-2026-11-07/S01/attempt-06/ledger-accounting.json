@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 6,
+  "accounting": {
+    "logical_entry_bytes": 128,
+    "key": {
+      "groupId": 16,
+      "sourceMembershipId": 16,
+      "sourceSeq": 8,
+      "subtotal": 40
+    },
+    "value": {
+      "eventId": 16,
+      "descriptorDigestSha256": 32,
+      "status": 1,
+      "firstAdmittedAt": 8,
+      "stagingExpiresAt": 8,
+      "cleanupAt": 8,
+      "subtotal": 73
+    },
+    "minimum_bytes": 113,
+    "logical_billing_unit": "向上取整到 128 字节（对齐与实现余量 15 字节）",
+    "capacity": {
+      "per_group_entries": 100000,
+      "per_group_logical_bytes": 12800000,
+      "per_instance_entries": 1000000,
+      "per_instance_logical_bytes": 128000000
+    },
+    "budget_fit": {
+      "group_metadata_budget_bytes": 67108864,
+      "per_group_ledger_share": 0.1907,
+      "instance_metadata_budget_bytes": 671088640
+    },
+    "physical_vs_logical": {
+      "quota": "按 128 字节/条逻辑计费",
+      "sqlite_row_and_index": "S05 实测并单独报告，不重复计入配额，但纳入磁盘与 RSS 总预算",
+      "memory_working_set": "S18 实测并纳入 Go RSS 预算"
+    },
+    "on_full": "identity_ledger_full：只拒绝新事件接纳；取消/完成/过期与清理继续；不删除有效任务或安全状态"
+  }
+}

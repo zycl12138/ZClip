@@ -1,0 +1,50 @@
+{
+  "kind": "design-analysis-not-product-test",
+  "checked_at": "2026-11-08T04:05:24.626915+00:00",
+  "fresh_wrapper_counterexample": {
+    "assumption_to_resolve": "eventExpiresAt is interpreted as effective staging expiry, not the original signed event exp",
+    "configured_staging_retention_days": 1,
+    "event_created_at": 1800000000,
+    "signed_event_exp": 1800604800,
+    "first_admission_at": 1800000000,
+    "canceled_at": 1800000060,
+    "effective_staging_expiry": 1800086400,
+    "terminal_cleanup_at": 1800086700,
+    "reupload_at": 1800172800,
+    "new_request_iat": 1800172800,
+    "request_freshness_rejects": false,
+    "original_event_expired": false,
+    "terminal_would_be_cleaned": true,
+    "event_age_within_seven_days": true,
+    "required_outcome": "reject old canceled event",
+    "conclusion": "Request freshness does not prove rejection after terminal-key cleanup. Define the expiry used for ledger retention and retain a check on the original immutable event."
+  },
+  "terminal_identity_analysis": {
+    "declared_terminal_key_fields": [
+      "groupId",
+      "sourceMembershipId",
+      "sourceSeq",
+      "eventId"
+    ],
+    "conflict_identity_fields": [
+      "groupId",
+      "sourceMembershipId",
+      "sourceSeq"
+    ],
+    "first_event": {
+      "groupId": "g",
+      "sourceMembershipId": "m",
+      "sourceSeq": 1,
+      "eventId": "A",
+      "state": "pending"
+    },
+    "second_event": {
+      "groupId": "g",
+      "sourceMembershipId": "m",
+      "sourceSeq": 1,
+      "eventId": "B"
+    },
+    "declared_branch": "未达终结键 → 幂等接纳",
+    "issue": "Different event IDs are different events. No terminal-key hit does not prove idempotency, and hashing the full tuple does not by itself detect a conflict in the shorter sequence identity."
+  }
+}

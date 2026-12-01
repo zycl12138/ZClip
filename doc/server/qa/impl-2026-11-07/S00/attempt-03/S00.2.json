@@ -1,0 +1,194 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S00",
+  "subcheck": "S00.2",
+  "attempt": 3,
+  "status": "submitted",
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "本轮执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章对等模型"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "当前有效仓库强制规范（本轮重新绑定）"
+    },
+    {
+      "path": "server/go.mod",
+      "sha256": "cb730518da6df88a9a35a2c84626f1f232d11ea256c9d75d37a02429b949846b",
+      "role": "服务端模块与 Go 版本"
+    },
+    {
+      "path": ".go-version",
+      "sha256": "55a45ba2851dc159876cb8854f80bf67b9eae781e67ce179708ea2e4f990fcd8",
+      "role": "Go 工具链锁定版本"
+    },
+    {
+      "path": ".flutter-version",
+      "sha256": "36624ffc793e4781653fd24f39327679fd70140f4ea673a8aea2cba188aa2a2a",
+      "role": "Flutter 工具链锁定版本"
+    }
+  ],
+  "expected_data": {
+    "requirement_ids": [
+      "R01",
+      "R17"
+    ],
+    "unmapped_count": 0,
+    "required_ranges_covered": true,
+    "entry_points_exist": true,
+    "change_types_classified": true,
+    "self_check_passed": true
+  },
+  "actual_data": {
+    "requirement_ids": [
+      "R01",
+      "R02",
+      "R03",
+      "R04",
+      "R05",
+      "R06",
+      "R07",
+      "R08",
+      "R09",
+      "R10",
+      "R11",
+      "R12",
+      "R13",
+      "R14",
+      "R15",
+      "R16",
+      "R17"
+    ],
+    "scenario_count": 106,
+    "unmapped_count": 0,
+    "self_check": {
+      "path": "self-check.json",
+      "status": "pass",
+      "gaps": 5,
+      "failed_checks": 0,
+      "negative_control": {
+        "description": "对 R14-07 断言一个不存在的用例编号，检查器必须判定缺失",
+        "row": "R14-07",
+        "probe_test_id": "crash-matrix:nonexistent-probe",
+        "detected_missing": true
+      }
+    },
+    "change_type_counts": {
+      "复用": 6,
+      "修改": 23,
+      "新增（提案）": 74,
+      "待验证": 3
+    },
+    "added_rows": [
+      "R08-05",
+      "R08-06",
+      "R09-05",
+      "R09-06",
+      "R09-07",
+      "R09-08",
+      "R05-04",
+      "R05-05",
+      "R14-07",
+      "R14-08",
+      "R14-09",
+      "R14-10",
+      "R14-11"
+    ],
+    "bad_macos_path_rows": 0,
+    "macos_rows_using_zclip_desktop": 0,
+    "historical_evidence_reused_as_current": false
+  },
+  "assertions": [
+    {
+      "id": "S00.2-crash-consistency",
+      "expected": "覆盖文件落盘后/DB 提交后中断、磁盘满、提交失败",
+      "actual": "R14-07~R14-10，逐点 test_id 见 self-check",
+      "status": "pass",
+      "evidence": [
+        "self-check.json"
+      ]
+    },
+    {
+      "id": "S00.2-pagination",
+      "expected": "分页并发新增/删除不永久漏项，游标错绑被拒绝",
+      "actual": "R14-11 含 concurrent-add-delete / cursor-scope-mismatch / no-permanent-omission",
+      "status": "pass",
+      "evidence": [
+        "self-check.json"
+      ]
+    },
+    {
+      "id": "S00.2-auth-challenge",
+      "expected": "挑战过期/重放/跨实例/跨会话与公钥替换均拒绝",
+      "actual": "R05-04、R05-05 覆盖五项",
+      "status": "pass",
+      "evidence": [
+        "self-check.json"
+      ]
+    },
+    {
+      "id": "S00.2-dual-macos-paths",
+      "expected": "两套 macOS 的跨网 P2P、Go 中转、补收、回切均为 system 层级",
+      "actual": "R09-05~R09-08，level=system，S20",
+      "status": "pass",
+      "evidence": [
+        "self-check.json"
+      ]
+    },
+    {
+      "id": "S00.2-duplicate-delivery",
+      "expected": "同通道与双通道重复送达独立于上传幂等冲突",
+      "actual": "R08-05、R08-06 与 R08-01、R08-02 分列",
+      "status": "pass",
+      "evidence": [
+        "self-check.json"
+      ]
+    },
+    {
+      "id": "S00.2-self-check",
+      "expected": "自查按行 ID 精确匹配自身 test_ids，且有负向对照",
+      "actual": "5 个缺口、0 失败；负向对照 detected_missing=True",
+      "status": "pass",
+      "evidence": [
+        "self-check.json"
+      ]
+    },
+    {
+      "id": "S00.2-all-requirements",
+      "expected": "R01～R17 每条至少一个场景",
+      "actual": "106 行覆盖 R01～R17",
+      "status": "pass",
+      "evidence": [
+        "requirements.csv"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "requirements.csv",
+      "format": "csv",
+      "sha256": "e0ce18e64d51c5f35c39e69c00e268c5f7b7b47a23d3774bc295ee60f04707f8"
+    },
+    {
+      "path": "self-check.json",
+      "format": "json",
+      "sha256": "3d1d62c7a02a0036e653f2867d1e46376fe3ff8500e9073746fafe9456bbad98"
+    }
+  ],
+  "evidence": [
+    "requirements.csv",
+    "self-check.json"
+  ],
+  "unverified": [
+    "测试编号为计划值，尚未实现",
+    "双 macOS 场景沿用 S20 环境缺口"
+  ]
+}

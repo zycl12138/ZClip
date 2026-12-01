@@ -1,0 +1,17 @@
+// 最小探针：验证 libdatachannel 可链接、可创建 PeerConnection/DataChannel 并可正常关闭。
+#include <rtc/rtc.hpp>
+#include <iostream>
+#include <memory>
+
+int main() {
+  rtc::InitLogger(rtc::LogLevel::Warning);
+  rtc::Configuration config;
+  auto pc = std::make_shared<rtc::PeerConnection>(config);
+  auto dc = pc->createDataChannel("zclip-probe");
+  std::cout << "peer_state=" << static_cast<int>(pc->state())
+            << " dc_label=" << dc->label() << std::endl;
+  dc->close();
+  pc->close();
+  std::cout << "probe_ok" << std::endl;
+  return 0;
+}

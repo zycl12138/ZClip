@@ -1,0 +1,250 @@
+{
+  "schema_version": 1,
+  "run_id": "impl-2026-11-07",
+  "checkpoint": "S01",
+  "attempt": 4,
+  "status": "submitted",
+  "path_base": {
+    "depends_on": "repository-root",
+    "artifacts": "package",
+    "source_manifest": "package"
+  },
+  "depends_on": [
+    {
+      "checkpoint": "S00",
+      "review": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "source_manifest_sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6"
+    }
+  ],
+  "baseline": {
+    "head": "a672aba0e857bc8af68133539e2e68339a5cc44c",
+    "source_manifest": "source-manifest.json",
+    "source_manifest_sha256": "ff88cb605d925ce939d8955ab632b26e286dc22f7c5842d0f7623d5e7199c54c",
+    "contract_sha256": null
+  },
+  "supersedes": {
+    "attempt": 3,
+    "review": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review.json",
+    "addressed_findings": [
+      "CR-S01-02",
+      "CR-S01-04",
+      "CR-S01-06"
+    ]
+  },
+  "requirements": [
+    "R01",
+    "R02",
+    "R03",
+    "R04",
+    "R05",
+    "R06",
+    "R07",
+    "R08",
+    "R09",
+    "R10",
+    "R11",
+    "R12",
+    "R13",
+    "R14",
+    "R15",
+    "R16",
+    "R17"
+  ],
+  "subchecks": [
+    {
+      "id": "S01.1",
+      "status": "submitted",
+      "expected": "D01–D10 候选完整",
+      "actual": "E1–E7 参考模型全绿；E6/E7 隔离；终结键 T1–T6；TURN P1–P6",
+      "evidence": [
+        "S01.1.json",
+        "evaluation-model-output.json",
+        "terminal-key-lifecycle.json",
+        "turn-peer-cases.json"
+      ]
+    },
+    {
+      "id": "S01.2",
+      "status": "submitted",
+      "expected": "设计覆盖三项修订",
+      "actual": "有效删除谓词、终结键账本、TURN 三层策略入设计",
+      "evidence": [
+        "S01.2.json",
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.3",
+      "status": "submitted",
+      "expected": "预算合同",
+      "actual": "90 项；矛盾 0；终结键 4 项；TURN 分层",
+      "evidence": [
+        "S01.3.json",
+        "limits.json",
+        "self-check.json"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "authorization-matrix.csv",
+      "format": "csv",
+      "sha256": "f6a95bfc243db861bcd3c80df64acba58ad58f74ea3e13b55ac1dac1692b535a"
+    },
+    {
+      "path": "decision-register.json",
+      "format": "json",
+      "sha256": "b12d7a38375056cca367e64203121b98a88a3717d248b7631a1da33b8d6c0b6d"
+    },
+    {
+      "path": "design.md",
+      "format": "md",
+      "sha256": "041818ff23048ed84288c9935cf4b7757f386e56c5602b203d86bbc1679a3c68"
+    },
+    {
+      "path": "evaluation-cases.json",
+      "format": "json",
+      "sha256": "953c9ddc2deb6f1a42c28fa6c8f53afef54298e3a8362f2d02c2a3f9379e1766"
+    },
+    {
+      "path": "evaluation-model-output.json",
+      "format": "json",
+      "sha256": "d48e8327c2a6f3467a158d8d7d77d4c2f646d1970ba1c36dbec6a6b5865127b5"
+    },
+    {
+      "path": "evaluation-model.py",
+      "format": "py",
+      "sha256": "56a2c15f16e10f5f3167971d47df7628e009e4ec5ca3f8197723607118b5091c"
+    },
+    {
+      "path": "limits.json",
+      "format": "json",
+      "sha256": "fbb5aa0f779a08fd19cd387dcc908bb2b107cb568c3f5ccb3d2c01d200d09110"
+    },
+    {
+      "path": "logs/manifest-run.log",
+      "format": "log",
+      "sha256": "fef0f367f9df84080c3a30a8a095088417476d1b425f047da5587efb5c61434c"
+    },
+    {
+      "path": "patches/staged.patch",
+      "format": "patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/status.txt",
+      "format": "status",
+      "sha256": "fc32411f5ec9e520530568ad199cf5862840c342e6e1ddbd1d8209b7d21f8a94"
+    },
+    {
+      "path": "patches/worktree.patch",
+      "format": "patch",
+      "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+    },
+    {
+      "path": "probe/build.log",
+      "format": "log",
+      "sha256": "6b4771b5dc8bea589b0fe0a9593ef961b20df844af2a734fab6d409e5a937107"
+    },
+    {
+      "path": "probe/configure.log",
+      "format": "log",
+      "sha256": "2d2ed5302feabaa086e813f4da81fc31e84082d548296b45b9cb487499b1d63d"
+    },
+    {
+      "path": "probe/macos-probe.json",
+      "format": "json",
+      "sha256": "d05a9f826dc82996aa470f8da2ae5efb251a44103dce7ec45f4f03f889d46823"
+    },
+    {
+      "path": "probe/probe.log",
+      "format": "log",
+      "sha256": "57acab04834525aa6cc991fdde419e51ead8e7519c697efb12fa8ebe348cb2b7"
+    },
+    {
+      "path": "rollback-table.json",
+      "format": "json",
+      "sha256": "877f51e4cd6a0b6a28522896571d2469e80a4dc51d6053afb537d467eae57958"
+    },
+    {
+      "path": "self-check.json",
+      "format": "json",
+      "sha256": "ab6ec6c039e0fbed5bd44c97354328ebd9e3f6249d4d99ecdcb3859b8320ed5a"
+    },
+    {
+      "path": "source-manifest.json",
+      "format": "json",
+      "sha256": "ff88cb605d925ce939d8955ab632b26e286dc22f7c5842d0f7623d5e7199c54c"
+    },
+    {
+      "path": "terminal-key-lifecycle.json",
+      "format": "json",
+      "sha256": "0fafcfd7dba232eee3dcff7ebf99b35862661022d3643e5f3b29a7fd3b05cc45"
+    },
+    {
+      "path": "turn-peer-cases.json",
+      "format": "json",
+      "sha256": "6e97330c498991db3173486ac34701e8d0afca796c49749140eb4d92678cb8b9"
+    }
+  ],
+  "commands": [
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-I",
+        "scripts/qa-source-manifest.py",
+        "--run-id",
+        "impl-2026-11-07",
+        "--out",
+        "doc/server/qa/impl-2026-11-07/S01/attempt-04/source-manifest.json",
+        "--patches-dir",
+        "doc/server/qa/impl-2026-11-07/S01/attempt-04/patches"
+      ],
+      "exit_code": 0,
+      "log": "logs/manifest-run.log",
+      "started_at": "2026-11-07T15:45:04Z",
+      "finished_at": "2026-11-07T15:45:05Z"
+    }
+  ],
+  "tests": {
+    "unit": {
+      "status": "not_applicable",
+      "evidence": [
+        "self-check.json",
+        "evaluation-model-output.json"
+      ]
+    },
+    "integration": {
+      "status": "not_applicable",
+      "evidence": []
+    },
+    "system": {
+      "status": "not_applicable",
+      "evidence": []
+    }
+  },
+  "metrics": {
+    "decisions": 10,
+    "limits": 90,
+    "evaluation_cases": 7,
+    "terminal_cases": 6,
+    "turn_cases": 6,
+    "config_contradictions": 0
+  },
+  "deviations": [
+    "S01 为设计检查点；探针与 attempt-02/03 字节一致，按摘要复用。",
+    "参考模型仅验证设计规则，不接入产品。"
+  ],
+  "open_questions": [],
+  "unverified": [
+    "D05 真实 NAT/TURN 由 S09 验证",
+    "预算由 S18 实测",
+    "S02 冻结逐字段格式"
+  ],
+  "review": {
+    "status": "pending",
+    "path": null
+  },
+  "next_allowed": []
+}

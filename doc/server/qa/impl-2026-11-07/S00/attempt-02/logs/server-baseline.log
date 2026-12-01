@@ -1,0 +1,40 @@
+# 服务端基线检查
+# host: Darwin 25.6.0 arm64
+
+# command: gofmt -l cmd internal
+# cwd: server
+# started: 2026-11-07T13:15:58Z
+[exit 0]
+# finished: 2026-11-07T13:15:58Z
+
+# command: go vet ./...
+# cwd: server
+# started: 2026-11-07T13:15:58Z
+[exit 0]
+# finished: 2026-11-07T13:15:58Z
+
+# command: go test -count=1 ./...
+# cwd: server
+# started: 2026-11-07T13:15:58Z
+?   	zclip/server/cmd/zclip-server	[no test files]
+ok  	zclip/server/internal/app	0.888s
+?   	zclip/server/internal/auth	[no test files]
+ok  	zclip/server/internal/config	1.275s
+ok  	zclip/server/internal/httpapi	0.479s
+?   	zclip/server/internal/maintenance	[no test files]
+?   	zclip/server/internal/membership	[no test files]
+?   	zclip/server/internal/queue	[no test files]
+?   	zclip/server/internal/relay	[no test files]
+?   	zclip/server/internal/session	[no test files]
+?   	zclip/server/internal/signaling	[no test files]
+?   	zclip/server/internal/storage	[no test files]
+?   	zclip/server/internal/traversal	[no test files]
+[exit 0]
+# finished: 2026-11-07T13:15:59Z
+
+# command: go build ./...
+# cwd: server
+# started: 2026-11-07T13:15:59Z
+[exit 0]
+# finished: 2026-11-07T13:15:59Z
+

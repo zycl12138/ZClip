@@ -1,0 +1,27 @@
+id,caller,callee,input,output,error,owner,test_id
+I01,MacController,MacServices,"settings{address,password}",saved|error,invalid_input|save_failed,macos,settings-cases:save-restore
+I02,MacController,MacServices,"remote.authenticate{address,password,deviceKeyHandle}","sessionId,expiresAt",auth_failed|version_incompatible|network,macos,macos-interface-cases:auth
+I03,SyncEngine,RemoteTransport,send(envelope),per-target sent|server_stored,content_too_large|quota_full|sequence_conflict,core,mixed-target-traces:per-target
+I04,SyncEngine,RemoteTransport,backfill(cursor),"items,nextCursor",access_denied|event_expired,core,recovery-traces:backfill
+I05,SyncEngine,RemoteTransport,submitReceipt(receipt),accepted,access_denied|event_terminated,core,receipt-negative-cases:valid-receipt
+I06,SyncEngine,RemoteTransport,cancel(request),"canceled,scope",access_denied|already_terminal,core,cancel-matrix:source-cancel
+I07,SyncEngine,RemoteTransport,migrate(mergeCredential),migrated|capacity,migration_capacity_exceeded,core,merge-route-cases:old-targets-unchanged
+I08,SynсEngine,RemoteTransport,events stream,RemoteEvent,stream_error,core,route-transitions:per-target
+I09,RemoteTransport,NativeBridge,"remote.sign{domain,payload}",signature,crypto_failed,native,macos-crypto-vectors:sign
+I10,RemoteTransport,NativeBridge,remote.verify,valid,crypto_failed,native,macos-crypto-vectors:verify
+I11,RemoteTransport,NativeBridge,remote.wrap,wrapped[],crypto_failed,native,macos-crypto-vectors:wrap
+I12,RemoteTransport,NativeBridge,remote.open,contentKey,crypto_failed,native,macos-crypto-vectors:open
+I13,RemoteTransport,NativeBridge,remote.begin,sessionId,auth_failed,native,macos-interface-cases:auth
+I14,RemoteTransport,NativeBridge,remote.send,status,protocol_error,native,macos-interface-cases:send
+I15,RemoteTransport,NativeBridge,"remote.upload{file,digest,length}","durable,stagingExpiresAt",content_too_large|quota_full,native,macos-interface-cases:upload
+I16,RemoteTransport,NativeBridge,remote.backfill,items,access_denied,native,macos-interface-cases:backfill
+I17,RemoteTransport,NativeBridge,remote.receipt,accepted,access_denied,native,macos-interface-cases:receipt
+I18,RemoteTransport,NativeBridge,remote.cancel,canceled,access_denied,native,macos-interface-cases:cancel
+I19,RemoteTransport,NativeBridge,remote.turn,"credential,urls",rate_limited,native,macos-interface-cases:turn
+I20,MacController,MacServices,remote.close,released,—,macos,macos-lifecycle-cases:exit
+I21,MacController,StorageV2,settings/remote,persisted,storage_failed,macos,macos-migration-cases:no-auto-grant
+I22,SyncEngine,StorageV2,target/{eventId}/{membershipId},persisted,storage_failed,core,binding-cases:c1-c2-no-inherit
+I23,SyncEngine,StorageV2,cursor/{membershipId},persisted,storage_failed,core,recovery-traces:restart-matrix
+I24,MacServices,MacController,delivery.state event,UI state,—,macos,ui-state-map:phases
+I25,FloatingController,MacController,snapshot/command proxy,snapshot,—,macos,macos-lifecycle-cases:single-engine
+I26,Old clients,zclip_core,Transport/CryptoProvider interfaces,unchanged compile,remote_unavailable（不支持时）,core,clients-check:all-platforms

@@ -1,0 +1,13 @@
+?   	zclip/server/cmd/zclip-server	[no test files]
+ok  	zclip/server/internal/app	(cached)
+?   	zclip/server/internal/auth	[no test files]
+ok  	zclip/server/internal/config	(cached)
+ok  	zclip/server/internal/httpapi	(cached)
+?   	zclip/server/internal/maintenance	[no test files]
+?   	zclip/server/internal/membership	[no test files]
+?   	zclip/server/internal/queue	[no test files]
+?   	zclip/server/internal/relay	[no test files]
+?   	zclip/server/internal/session	[no test files]
+?   	zclip/server/internal/signaling	[no test files]
+?   	zclip/server/internal/storage	[no test files]
+?   	zclip/server/internal/traversal	[no test files]

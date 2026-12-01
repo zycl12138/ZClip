@@ -1,0 +1,135 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.3",
+  "attempt": 1,
+  "status": "submitted",
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "本轮执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "当前有效仓库规范"
+    },
+    {
+      "path": "../S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论（硬依赖）"
+    },
+    {
+      "path": "../S00/attempt-03/result.json",
+      "sha256": "7d60f3da5b8b23e0370424b8e762b638e71858d7a9ab6bcd46e57e8d725d0374",
+      "role": "S00 交付基线"
+    },
+    {
+      "path": "../S00/attempt-03/requirements.csv",
+      "sha256": "e0ce18e64d51c5f35c39e69c00e268c5f7b7b47a23d3774bc295ee60f04707f8",
+      "role": "需求矩阵"
+    },
+    {
+      "path": "S01.2.json",
+      "sha256": "c4714ae71410a6f337a159527faa58230ec8d10a986b52e0c5a39cfa7ea872f9",
+      "role": "前序子检查"
+    }
+  ],
+  "expected_data": {
+    "limits_file": "limits.json",
+    "missing_numeric_budgets": [],
+    "architecture_defaults_match": true
+  },
+  "actual_data": {
+    "limits_file": "limits.json",
+    "limit_count": 57,
+    "missing_numeric_budgets": [],
+    "duplicate_names": false,
+    "architecture_defaults_match": true,
+    "mismatch": {},
+    "environment": {
+      "host": "Apple M4",
+      "cpu_count": 10,
+      "memory_bytes": 25769803776,
+      "os": "macOS 26.7.1",
+      "sampling": "空闲 5–10 分钟中位数；峰值取冻结负载全程最大值",
+      "load_profile": "10 组 × 16 台、256 连接、混合文字与 16MiB 图片、慢端与重连"
+    },
+    "self_check": {
+      "status": "pass",
+      "failed": []
+    }
+  },
+  "assertions": [
+    {
+      "id": "S01.3-numeric",
+      "expected": "所有预算为数字，无占位符",
+      "actual": "missing=[]",
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    },
+    {
+      "id": "S01.3-hard-limits",
+      "expected": "每项有硬上限（吞吐为下限）",
+      "actual": "57 项全部填写",
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    },
+    {
+      "id": "S01.3-arch-defaults",
+      "expected": "架构默认配额一致",
+      "actual": "mismatch={}",
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    },
+    {
+      "id": "S01.3-measurement",
+      "expected": "每项有测量方法与通过线",
+      "actual": "measurement/pass_rule 非空",
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    },
+    {
+      "id": "S01.3-self-check",
+      "expected": "自查通过",
+      "actual": "pass",
+      "status": "pass",
+      "evidence": [
+        "self-check.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "limits.json",
+      "format": "json",
+      "sha256": "dffb0f1dd450b2731d98629b307f0de1c68f6eb95001f75f251fe11567ce1595"
+    },
+    {
+      "path": "self-check.json",
+      "format": "json",
+      "sha256": "6e55f3b4849a46c5671741a6f8ac2b8745624460d688c28633fe60a4872e04bb"
+    }
+  ],
+  "evidence": [
+    "limits.json",
+    "self-check.json"
+  ],
+  "unverified": [
+    "数值为预算，S18 才实测"
+  ]
+}

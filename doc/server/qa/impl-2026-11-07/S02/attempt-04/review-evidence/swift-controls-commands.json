@@ -1,0 +1,40 @@
+[
+  {
+    "case": "certificate-signature-mutant",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto",
+    "argv": [
+      "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto/.build/release/verify",
+      "/private/tmp/zclip-s02-a04-controls/certificate-signature-mutant.json"
+    ],
+    "env": {},
+    "started_at": "2026-11-08T18:57:08.888675+08:00",
+    "finished_at": "2026-11-08T18:57:08.920284+08:00",
+    "exit_code": 1,
+    "all_ok": false,
+    "failed_ids": [
+      "bundle:chain"
+    ]
+  },
+  {
+    "case": "wire-prefix-mutant",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto",
+    "argv": [
+      "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto/.build/release/verify",
+      "/private/tmp/zclip-s02-a04-controls/wire-prefix-mutant.json"
+    ],
+    "env": {},
+    "started_at": "2026-11-08T18:57:08.921485+08:00",
+    "finished_at": "2026-11-08T18:57:08.951004+08:00",
+    "exit_code": 1,
+    "all_ok": false,
+    "failed_ids": [
+      "x25519:wire-prefix-ephemeral",
+      "x25519:hkdf",
+      "x25519:wire-prefix-decrypt",
+      "x25519:wire-prefix-tamper",
+      "content:wire-nonce",
+      "content:decrypt",
+      "content:nonce-tamper"
+    ]
+  }
+]

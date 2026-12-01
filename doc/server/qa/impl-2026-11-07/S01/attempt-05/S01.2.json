@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.2",
+  "attempt": 5,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/source-manifest.json",
+      "sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6",
+      "role": "S00 源码清单"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review.json",
+      "sha256": "63f58568b76533bae8759c9421862fe7a6916f4c63ab3249ea65cec39b38b362",
+      "role": "本轮返修依据"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/S01.1.json",
+      "sha256": "ec2f326c2ba2d14638664c93da0ab6f5f3100d2737cfe0b9878e9b54bf8c962c",
+      "role": "前序子检查"
+    }
+  ],
+  "expected_data": {
+    "time_section": true,
+    "seven_cases": true,
+    "turn_final_enforcement": true
+  },
+  "actual_data": {
+    "design": "design.md",
+    "turn_cases": 9,
+    "matrix_rows": 27,
+    "addressed_findings": [
+      "CR-S01-04"
+    ]
+  },
+  "assertions": [
+    {
+      "id": "S01.2-time",
+      "expected": "设计含 §5.3 时间模型",
+      "actual": "signed_event_exp/first_admitted_at/staging_expires_at/ledger_cleanup_at",
+      "status": "pass",
+      "evidence": [
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.2-seven",
+      "expected": "§4.2 为七组证据",
+      "actual": "E1–E7",
+      "status": "pass",
+      "evidence": [
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.2-turn",
+      "expected": "最终执行层为 coturn/网络",
+      "actual": "Go 仅辅助",
+      "status": "pass",
+      "evidence": [
+        "design.md",
+        "limits.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "design.md",
+      "format": "md",
+      "sha256": "5bdf42e15d2dd64f9b6d69a0153dd819d6aeebc331f2b89efe375e9b62bf9e8e"
+    },
+    {
+      "path": "authorization-matrix.csv",
+      "format": "csv",
+      "sha256": "f6a95bfc243db861bcd3c80df64acba58ad58f74ea3e13b55ac1dac1692b535a"
+    },
+    {
+      "path": "rollback-table.json",
+      "format": "json",
+      "sha256": "877f51e4cd6a0b6a28522896571d2469e80a4dc51d6053afb537d467eae57958"
+    }
+  ],
+  "evidence": [
+    "design.md",
+    "authorization-matrix.csv"
+  ],
+  "unverified": [
+    "实现落地留 S05/S12"
+  ]
+}

@@ -1,0 +1,49 @@
+package main
+
+import (
+ "crypto/ed25519"
+ "crypto/sha256"
+ "encoding/hex"
+ "encoding/json"
+ "fmt"
+ "os"
+ "reflect"
+ "github.com/fxamacker/cbor/v2"
+)
+
+var enc,_=cbor.CoreDetEncOptions().EncMode()
+var dec,_=cbor.DecOptions{DefaultMapType:reflect.TypeOf(map[string]any{})}.DecMode()
+// unhex 解码合成夹具字节。
+func unhex(v string) []byte { b,e:=hex.DecodeString(v);if e!=nil{panic(e)};return b }
+// canonical 按冻结 CBOR profile 编码，不根据字符串内容推断类型。
+func canonical(v any) []byte { b,e:=enc.Marshal(v);if e!=nil{panic(e)};return b }
+// decode 解码真实 object_hex，而非旁路 JSON 的猜测表示。
+func decode(b []byte) map[string]any { var m map[string]any;if e:=dec.Unmarshal(b,&m);e!=nil{panic(e)};return m }
+// sha 计算完整 32 字节 SHA-256。
+func sha(b []byte) []byte { d:=sha256.Sum256(b);return d[:] }
+// unsigned 仅删除调用者指定的本对象签名槽。
+func unsigned(o map[string]any,slots ...string) map[string]any { m:=map[string]any{};for k,v:=range o{m[k]=v};for _,s:=range slots{delete(m,s)};return m }
+// sb 从唯一规范对象构造签名字节。
+func sb(kind,role string,o map[string]any) []byte { b:=append([]byte("zclip/peer/1/"+kind),0);b=append(b,role...);b=append(b,0);return append(b,canonical(o)...)}
+// main 对 schema 中精确字节长度、完整摘要、时间域和呈现证明进行独立核验。
+func main(){
+ raw,e:=os.ReadFile(os.Args[1]);if e!=nil{panic(e)};var v map[string]any;if e=json.Unmarshal(raw,&v);e!=nil{panic(e)}
+ raw,e=os.ReadFile(os.Args[2]);if e!=nil{panic(e)};var schema map[string]any;if e=json.Unmarshal(raw,&schema);e!=nil{panic(e)}
+ objs:=map[string]map[string]any{};bad:=[]any{}
+ for _,it:=range v["protocol"].([]any){p:=it.(map[string]any);o:=decode(unhex(p["object_hex"].(string)));objs[p["id"].(string)]=o
+  specs:=schema["objects"].(map[string]any)[p["schema"].(string)].(map[string]any)["fields"].(map[string]any)
+  for name,specAny:=range specs{spec:=specAny.(map[string]any);x,exists:=o[name];if !exists{continue};if spec["type"]=="bstr"{if n,ok:=spec["bytes"].(float64);ok{b,okB:=x.([]byte);if !okB||len(b)!=int(n){bad=append(bad,map[string]any{"object":p["id"],"field":name,"expected_bytes":int(n),"actual_type":fmt.Sprintf("%T",x),"actual_bytes":len(b)})}}}}
+ }
+ add:=objs["membershipAdd"];desc:=objs["deliveryDescriptor"];receipt:=objs["signedReceipt"];approval:=objs["membershipApproval"]
+ addHash:=sha(canonical(unsigned(add,"inviterSignature","subjectSignature")));descHash:=sha(canonical(unsigned(desc,"signature")))
+ proof:=v["cert_bundle"].(map[string]any)["proofs"].(map[string]any);proofAdd:=proof["add"].(map[string]any)
+ proofFacts:=map[string]any{"add_has_inviter_signature":proofAdd["inviterSignature"]!=nil,"add_has_subject_signature":proofAdd["subjectSignature"]!=nil}
+ apps:=proof["approvals"].([]any);if len(apps)>0{proofFacts["approval_has_signature"]=apps[0].(map[string]any)["signature"]!=nil}
+ records:=proof["depsTranscript"].([]any);if len(records)>0{proofFacts["genesis_has_subject_signature"]=records[0].(map[string]any)["subjectSignature"]!=nil}
+ fwd:=objs["forwardedCancel"];st:=fwd["statement"].(map[string]any);original:=st["originalCancel"].(map[string]any);bundle:=fwd["originalSignerCertBundle"].(map[string]any);leaf:=bundle["chain"].([]any)[0].(map[string]any)
+ originalSig:=original["signature"].([]byte);leafKey:=leaf["subjectSigningKey"].([]byte)
+ origValid:=ed25519.Verify(leafKey,sb("cancel","source",unsigned(original,"signature")),originalSig)
+ ids:=map[string]any{"cancel_source_membership":hex.EncodeToString(original["sourceMembershipId"].([]byte)),"presented_signer_membership":hex.EncodeToString(leaf["membershipId"].([]byte)),"signature_valid_using_presented_leaf":origValid}
+ out:=map[string]any{"purpose":"独立规范审计；不是对作者 all_ok 的复述","schema_byte_length_violations":bad,"approval_add_digest":map[string]any{"actual":hex.EncodeToString(approval["targetAddDigest"].([]byte)),"expected_full_sha256":hex.EncodeToString(addHash)},"receipt_descriptor_digest":map[string]any{"actual":hex.EncodeToString(receipt["descriptorDigest"].([]byte)),"expected_full_sha256_unsigned":hex.EncodeToString(descHash)},"proofs_missing_signed_records":proofFacts,"forwarded_original_signer":ids,"positive_receipt_lifetime_seconds":receipt["exp"].(uint64)-receipt["iat"].(uint64),"positive_cancel_lifetime_seconds":objs["signedCancel"]["exp"].(uint64)-objs["signedCancel"]["iat"].(uint64)}
+ b,_:=json.MarshalIndent(out,"","  ");fmt.Println(string(b))
+}

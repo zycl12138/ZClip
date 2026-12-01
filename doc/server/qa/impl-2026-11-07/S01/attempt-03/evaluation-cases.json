@@ -1,0 +1,326 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 3,
+  "notation": "tag 为记录标签；deps 为直接因果依赖；参考模型见 evaluation-model.py，输出见 evaluation-model-output.json",
+  "rules": {
+    "state": "state(S) 在记录子集上求值；每条记录的 cut = state(closure(deps))",
+    "remove": "remove/exit 操作人在其 cut 中 active 时有效；删除精确命中同一 membershipId",
+    "add": "genesis(inviter 空) 直接 active；否则要求邀请人在 cut 中 active，且邀请人未被最终删除，或存在显式 approval",
+    "approval": "批准人在其 cut 中 active；若批准人已被删除，仅当删除记录在因果上依赖该 approval 时保留历史效力",
+    "final": "成员同时被删除时以删除为准；隔离成员不授予内容权限"
+  },
+  "cases": [
+    {
+      "id": "E1",
+      "title": "认可在删除前可证明",
+      "records": [
+        {
+          "tag": "add-a1",
+          "type": "add",
+          "membership": "a1",
+          "inviter": null,
+          "deps": []
+        },
+        {
+          "tag": "add-b1",
+          "type": "add",
+          "membership": "b1",
+          "inviter": "a1",
+          "deps": [
+            "add-a1"
+          ]
+        },
+        {
+          "tag": "approve-b1",
+          "type": "approval",
+          "target": "add-b1",
+          "approver": "a1",
+          "deps": [
+            "add-b1"
+          ]
+        },
+        {
+          "tag": "remove-a1",
+          "type": "remove",
+          "target": "a1",
+          "actor": "b1",
+          "deps": [
+            "approve-b1"
+          ]
+        }
+      ],
+      "derivation": "remove-a1 的 cut 含 approve-b1，b1 在该切面有效；b1 的 approval 在删除的因果祖先中，保留效力",
+      "expected": {
+        "active": [
+          "b1"
+        ],
+        "quarantined": [],
+        "removed": [
+          "a1"
+        ]
+      }
+    },
+    {
+      "id": "E2",
+      "title": "删除在邀请前可证明",
+      "records": [
+        {
+          "tag": "add-a1",
+          "type": "add",
+          "membership": "a1",
+          "inviter": null,
+          "deps": []
+        },
+        {
+          "tag": "add-a2",
+          "type": "add",
+          "membership": "a2",
+          "inviter": "a1",
+          "deps": [
+            "add-a1"
+          ]
+        },
+        {
+          "tag": "approve-a2",
+          "type": "approval",
+          "target": "add-a2",
+          "approver": "a1",
+          "deps": [
+            "add-a2"
+          ]
+        },
+        {
+          "tag": "remove-a2",
+          "type": "remove",
+          "target": "a2",
+          "actor": "a1",
+          "deps": [
+            "add-a2",
+            "approve-a2"
+          ]
+        },
+        {
+          "tag": "add-b1",
+          "type": "add",
+          "membership": "b1",
+          "inviter": "a2",
+          "deps": [
+            "add-a2",
+            "approve-a2",
+            "remove-a2"
+          ]
+        }
+      ],
+      "derivation": "add-b1 的 cut 包含 remove-a2，a2 在该切面已被删除，邀请人无效且无显式认可 → 隔离",
+      "expected": {
+        "active": [
+          "a1"
+        ],
+        "quarantined": [
+          "b1"
+        ],
+        "removed": [
+          "a2"
+        ]
+      }
+    },
+    {
+      "id": "E3",
+      "title": "邀请与删除并发（被移除邀请者）",
+      "records": [
+        {
+          "tag": "add-a1",
+          "type": "add",
+          "membership": "a1",
+          "inviter": null,
+          "deps": []
+        },
+        {
+          "tag": "add-b1",
+          "type": "add",
+          "membership": "b1",
+          "inviter": "a1",
+          "deps": [
+            "add-a1"
+          ]
+        },
+        {
+          "tag": "approve-b1",
+          "type": "approval",
+          "target": "add-b1",
+          "approver": "a1",
+          "deps": [
+            "add-b1"
+          ]
+        },
+        {
+          "tag": "add-d1",
+          "type": "add",
+          "membership": "d1",
+          "inviter": "b1",
+          "deps": [
+            "add-b1"
+          ]
+        },
+        {
+          "tag": "remove-b1",
+          "type": "remove",
+          "target": "b1",
+          "actor": "a1",
+          "deps": [
+            "add-b1"
+          ]
+        }
+      ],
+      "derivation": "add-d1 的 cut 不含 remove-b1，邀请人在切面有效；但 b1 在最终集合被删除且 d1 无显式 approval → 隔离",
+      "expected": {
+        "active": [
+          "a1"
+        ],
+        "quarantined": [
+          "d1"
+        ],
+        "removed": [
+          "b1"
+        ]
+      }
+    },
+    {
+      "id": "E4",
+      "title": "存续成员补充认可",
+      "records": [
+        {
+          "tag": "add-a1",
+          "type": "add",
+          "membership": "a1",
+          "inviter": null,
+          "deps": []
+        },
+        {
+          "tag": "add-b1",
+          "type": "add",
+          "membership": "b1",
+          "inviter": "a1",
+          "deps": [
+            "add-a1"
+          ]
+        },
+        {
+          "tag": "add-d1",
+          "type": "add",
+          "membership": "d1",
+          "inviter": "b1",
+          "deps": [
+            "add-b1"
+          ]
+        },
+        {
+          "tag": "remove-b1",
+          "type": "remove",
+          "target": "b1",
+          "actor": "a1",
+          "deps": [
+            "add-b1"
+          ]
+        },
+        {
+          "tag": "approve-d1",
+          "type": "approval",
+          "target": "add-d1",
+          "approver": "a1",
+          "deps": [
+            "add-d1",
+            "remove-b1"
+          ]
+        }
+      ],
+      "derivation": "approve-d1 的批准人 a1 在切面有效且未被删除；d1 由显式认可激活",
+      "expected": {
+        "active": [
+          "a1",
+          "d1"
+        ],
+        "quarantined": [],
+        "removed": [
+          "b1"
+        ]
+      }
+    },
+    {
+      "id": "E5",
+      "title": "历史邀请人后来退出",
+      "records": [
+        {
+          "tag": "add-a1",
+          "type": "add",
+          "membership": "a1",
+          "inviter": null,
+          "deps": []
+        },
+        {
+          "tag": "add-b1",
+          "type": "add",
+          "membership": "b1",
+          "inviter": "a1",
+          "deps": [
+            "add-a1"
+          ]
+        },
+        {
+          "tag": "approve-b1",
+          "type": "approval",
+          "target": "add-b1",
+          "approver": "a1",
+          "deps": [
+            "add-b1"
+          ]
+        },
+        {
+          "tag": "exit-a1",
+          "type": "exit",
+          "membership": "a1",
+          "deps": [
+            "approve-b1"
+          ]
+        }
+      ],
+      "derivation": "exit-a1 因果上晚于 approve-b1；b1 的历史认可保留",
+      "expected": {
+        "active": [
+          "b1"
+        ],
+        "quarantined": [],
+        "removed": [
+          "a1"
+        ]
+      }
+    }
+  ],
+  "arrival_orders": [
+    "A：按 tag 顺序",
+    "B：将所有删除/退出提前到 add 之前",
+    "C：将所有 approval 放到最后"
+  ],
+  "opid_conflict_cases": [
+    {
+      "id": "C1",
+      "title": "无授权主体复用 opId 不得隔离合法记录",
+      "variants": [
+        "合法记录 R（签名属于声明 actor a1）",
+        "伪造记录 R'（同一 opId，签名者 X 不在组内）"
+      ],
+      "expected": "保留 R，拒绝 R'；R 不被隔离",
+      "rule": "按声明 actor 的设备公钥验签；验签失败或主体无证书链的变体直接拒绝"
+    },
+    {
+      "id": "C2",
+      "title": "同一 actor 对同一 opId 签署不同内容",
+      "variants": [
+        "R1 与 R2 均由 a1 签名但内容不同"
+      ],
+      "expected": "两者都隔离并标记 conflict，不自动择一",
+      "rule": "同一主体歧义签名视为 equivocation"
+    }
+  ]
+}

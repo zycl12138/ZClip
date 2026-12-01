@@ -1,0 +1,178 @@
+{
+  "schema_version": 1,
+  "run_id": "impl-2026-11-07",
+  "attempt": 2,
+  "collected_at": "2026-11-07T13:16:54Z",
+  "host": {
+    "os": "macOS",
+    "os_version": "26.7.1",
+    "darwin": "25.6.0",
+    "arch": "arm64",
+    "cpu": "Apple M4",
+    "cpu_count": 10,
+    "memory_bytes": 25769803776,
+    "free_disk_bytes": 763740803072
+  },
+  "toolchains": {
+    "go": {
+      "path": "/opt/homebrew/bin/go",
+      "version": "go1.27.3",
+      "pinned": "1.27.3",
+      "matches_pin": true,
+      "cgo_enabled": "1",
+      "note": "本轮按用户授权用 Homebrew 安装；版本与 .go-version 一致"
+    },
+    "flutter": {
+      "path": ".tools/flutter/bin/flutter",
+      "version": "3.47.7",
+      "pinned": "3.47.7",
+      "matches_pin": true
+    },
+    "dart": {
+      "version": "3.13.5"
+    },
+    "swift": {
+      "version": "6.4"
+    },
+    "xcode": {
+      "version": "27.1",
+      "build": "27A9275",
+      "path": "/Applications/Xcode.app"
+    },
+    "python": {
+      "system": "3.9.6",
+      "homebrew": "3.12"
+    }
+  },
+  "resources": {
+    "second_macos_device": false,
+    "docker": false,
+    "coturn": false,
+    "public_domain_or_nat": false,
+    "windows_host": false,
+    "android_device": false,
+    "ios_device": false,
+    "network_disruption_fixture": false
+  },
+  "baseline_commands": [
+    {
+      "cwd": "server",
+      "argv": [
+        "gofmt",
+        "-l",
+        "cmd",
+        "internal"
+      ],
+      "exit_code": 0,
+      "log": "logs/server-baseline.log"
+    },
+    {
+      "cwd": "server",
+      "argv": [
+        "go",
+        "vet",
+        "./..."
+      ],
+      "exit_code": 0,
+      "log": "logs/server-baseline.log"
+    },
+    {
+      "cwd": "server",
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "./..."
+      ],
+      "exit_code": 0,
+      "log": "logs/server-baseline.log"
+    },
+    {
+      "cwd": "server",
+      "argv": [
+        "go",
+        "build",
+        "./..."
+      ],
+      "exit_code": 0,
+      "log": "logs/server-baseline.log"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "bash",
+        "scripts/check.sh",
+        "clients"
+      ],
+      "exit_code": 0,
+      "log": "logs/clients-baseline.log"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-I",
+        "scripts/tests/qa_source_manifest_test.py"
+      ],
+      "exit_code": 0,
+      "log": "logs/manifest-tool-test-python3.log"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "/opt/homebrew/bin/python3.12",
+        "-I",
+        "scripts/tests/qa_source_manifest_test.py"
+      ],
+      "exit_code": 0,
+      "log": "logs/manifest-tool-test-python3.12.log"
+    }
+  ],
+  "baseline_failures": [],
+  "missing_environments": [
+    {
+      "name": "docker",
+      "impact": [
+        "S18 容器资源采样",
+        "S19 Compose 部署与备份恢复"
+      ],
+      "recovery": "安装 Docker Desktop 或 colima 后重新执行对应检查点"
+    },
+    {
+      "name": "coturn",
+      "impact": [
+        "S09 TURN 凭据与穿透探针"
+      ],
+      "recovery": "安装 coturn，使用隔离配置与测试凭据启动"
+    },
+    {
+      "name": "second-macos-device",
+      "impact": [
+        "S20 双 macOS 真实系统验收"
+      ],
+      "recovery": "准备第二套 macOS 系统实例（实体机或虚拟机）"
+    },
+    {
+      "name": "public-network-nat",
+      "impact": [
+        "S09 强制 TURN 验证",
+        "S20 跨网 P2P 与中转路径"
+      ],
+      "recovery": "准备具备公网入口与 NAT 的测试网络、域名及证书"
+    },
+    {
+      "name": "network-disruption-fixture",
+      "impact": [
+        "S16/S20 网络切换与回切实测"
+      ],
+      "recovery": "准备可编程断网/限速夹具或在双机环境手动切换网络"
+    }
+  ],
+  "notes": [
+    "go test -count=1 覆盖 config、httpapi、app；其余包只有职责说明。",
+    "服务端默认检查通过不代表业务能力已实现。",
+    "clients 检查覆盖 dart format、flutter analyze 与各包测试。",
+    "本机 CGO 默认开启；Dockerfile 使用 CGO_ENABLED=0，S05 选择 SQLite 驱动时必须核对该差异。",
+    "attempt-01 的日志与本次无源码相关性冲突，本次全部重跑并记录实际起止时间。"
+  ]
+}

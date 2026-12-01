@@ -1,0 +1,255 @@
+{
+  "schema_version": 1,
+  "run_id": "impl-2026-11-07",
+  "checkpoint": "S00",
+  "attempt": 1,
+  "status": "submitted",
+  "depends_on": [],
+  "baseline": {
+    "head": "a672aba0e857bc8af68133539e2e68339a5cc44c",
+    "source_manifest": "source-manifest.json",
+    "source_manifest_sha256": "9901da8e042a67831f57ffd7cc3a21ba127b3250b6e15422f3ecff180696e360",
+    "contract_sha256": null
+  },
+  "requirements": [
+    "R01",
+    "R02",
+    "R03",
+    "R04",
+    "R05",
+    "R06",
+    "R07",
+    "R08",
+    "R09",
+    "R10",
+    "R11",
+    "R12",
+    "R13",
+    "R14",
+    "R15",
+    "R16",
+    "R17"
+  ],
+  "subchecks": [
+    {
+      "id": "S00.1",
+      "status": "submitted",
+      "expected": "保存基线及用户原有改动，能定位实际待审源码",
+      "actual": "清单 447 个文件（未跟踪 119），dirty=true",
+      "evidence": [
+        "S00.1.json",
+        "source-manifest.json"
+      ]
+    },
+    {
+      "id": "S00.2",
+      "status": "submitted",
+      "expected": "需求场景完整映射到代码落点、检查点和测试",
+      "actual": "72 个场景覆盖 R01～R17，未映射 0",
+      "evidence": [
+        "S00.2.json",
+        "requirements.csv"
+      ]
+    },
+    {
+      "id": "S00.3",
+      "status": "submitted",
+      "expected": "保存工具链、环境、基线检查及真实缺失项",
+      "actual": "基线检查全部退出码 0；缺失 docker/coturn/双机/公网 NAT",
+      "evidence": [
+        "S00.3.json",
+        "environment.json"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "source-manifest.json",
+      "format": "json",
+      "sha256": "9901da8e042a67831f57ffd7cc3a21ba127b3250b6e15422f3ecff180696e360"
+    },
+    {
+      "path": "requirements.csv",
+      "format": "csv",
+      "sha256": "2ca34bbf6084393142407260a39104834dbcbd7ca98b19c6d6fc3fd8278fdddc"
+    },
+    {
+      "path": "environment.json",
+      "format": "json",
+      "sha256": "d9b55137e55ad19749f4f7b02ac81e4211d481b95479e725cf07d43d8662694c"
+    },
+    {
+      "path": "logs/server-baseline.log",
+      "format": "log",
+      "sha256": "51bf343399b371c816f1e26fae01023078b25a1fb5ffd41864c26c0f47481e7f"
+    },
+    {
+      "path": "logs/clients-baseline.log",
+      "format": "log",
+      "sha256": "1169214d21c0a03d60225ea798b567c2d9201fb3e4c837b1c723cb4b688cd0e5"
+    },
+    {
+      "path": "logs/manifest-tool-test.log",
+      "format": "log",
+      "sha256": "ae88fac9bae0444a694fe53d253d129e8b17552b415b400abeb6fcc32b6b3975"
+    },
+    {
+      "path": "logs/codegraph-locate.log",
+      "format": "log",
+      "sha256": "7f66ef1e6bf13041d7b2c58fef46855c51f62bde0ff20c081fdff92008709f44"
+    }
+  ],
+  "commands": [
+    {
+      "cwd": "server",
+      "argv": [
+        "gofmt",
+        "-l",
+        "cmd",
+        "internal"
+      ],
+      "exit_code": 0,
+      "log": "logs/server-baseline.log",
+      "started_at": "2026-11-07T12:56:09Z",
+      "finished_at": "2026-11-07T12:56:10Z"
+    },
+    {
+      "cwd": "server",
+      "argv": [
+        "go",
+        "vet",
+        "./..."
+      ],
+      "exit_code": 0,
+      "log": "logs/server-baseline.log",
+      "started_at": "2026-11-07T12:56:09Z",
+      "finished_at": "2026-11-07T12:56:10Z"
+    },
+    {
+      "cwd": "server",
+      "argv": [
+        "go",
+        "test",
+        "./..."
+      ],
+      "exit_code": 0,
+      "log": "logs/server-baseline.log",
+      "started_at": "2026-11-07T12:56:09Z",
+      "finished_at": "2026-11-07T12:56:10Z"
+    },
+    {
+      "cwd": "server",
+      "argv": [
+        "go",
+        "build",
+        "./..."
+      ],
+      "exit_code": 0,
+      "log": "logs/server-baseline.log",
+      "started_at": "2026-11-07T12:56:09Z",
+      "finished_at": "2026-11-07T12:56:10Z"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "bash",
+        "scripts/check.sh",
+        "clients"
+      ],
+      "exit_code": 0,
+      "log": "logs/clients-baseline.log",
+      "started_at": "2026-11-07T12:56:36Z",
+      "finished_at": "2026-11-07T12:56:37Z"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-I",
+        "scripts/tests/qa_source_manifest_test.py"
+      ],
+      "exit_code": 0,
+      "log": "logs/manifest-tool-test.log",
+      "started_at": "2026-11-07T12:56:47Z",
+      "finished_at": "2026-11-07T12:56:48Z"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-I",
+        "scripts/qa-source-manifest.py",
+        "--run-id",
+        "impl-2026-11-07",
+        "--out",
+        "doc/server/qa/impl-2026-11-07/S00/attempt-01/source-manifest.json"
+      ],
+      "exit_code": 0,
+      "log": "logs/manifest-tool-test.log",
+      "started_at": "2026-11-07T12:56:47Z",
+      "finished_at": "2026-11-07T12:56:48Z"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "codegraph",
+        "sync"
+      ],
+      "exit_code": 0,
+      "log": "logs/codegraph-locate.log",
+      "started_at": "2026-11-07T12:59:02Z",
+      "finished_at": "2026-11-07T12:59:03Z"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "codegraph",
+        "explore",
+        "server app Run config Load httpapi NewHandler"
+      ],
+      "exit_code": 0,
+      "log": "logs/codegraph-locate.log",
+      "started_at": "2026-11-07T12:59:02Z",
+      "finished_at": "2026-11-07T12:59:03Z"
+    }
+  ],
+  "tests": {
+    "unit": {
+      "status": "pass",
+      "evidence": [
+        "logs/manifest-tool-test.log",
+        "logs/server-baseline.log",
+        "logs/clients-baseline.log"
+      ]
+    },
+    "integration": {
+      "status": "not_applicable",
+      "evidence": []
+    },
+    "system": {
+      "status": "not_applicable",
+      "evidence": []
+    }
+  },
+  "metrics": {
+    "included_files": 447,
+    "excluded_files": 281,
+    "requirement_scenarios": 72
+  },
+  "deviations": [
+    "S00 为基线检查点，不执行存储、协议或系统级集成测试，故 integration/system 记为 not_applicable。",
+    "Go 工具链本轮按用户授权用 Homebrew 安装，版本与 .go-version 一致（1.27.3）。"
+  ],
+  "open_questions": [],
+  "unverified": [
+    "S20 双 macOS 真实验收所需第二台设备缺失",
+    "S09/S19 所需 coturn 与 Docker 缺失",
+    "S09/S16/S20 所需公网/NAT 与断网夹具缺失",
+    "S02 契约尚未冻结，S01/S02 及其下游未开始"
+  ],
+  "review": {
+    "status": "pending",
+    "path": null
+  },
+  "next_allowed": []
+}

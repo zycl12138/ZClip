@@ -1,0 +1,93 @@
+package main
+
+import (
+ "bytes"
+ "crypto/ed25519"
+ "crypto/sha256"
+ "encoding/base64"
+ "encoding/hex"
+ "encoding/json"
+ "fmt"
+ "os"
+ "reflect"
+ "github.com/fxamacker/cbor/v2"
+)
+
+var encoder,_=cbor.CoreDetEncOptions().EncMode()
+var decoder,_=cbor.DecOptions{DefaultMapType:reflect.TypeOf(map[string]any{})}.DecMode()
+
+// hx 把合成夹具中的字节编码为十六进制。
+func hx(b []byte) string { return hex.EncodeToString(b) }
+// unhex 解码合成夹具的十六进制。
+func unhex(s string) []byte { b,e:=hex.DecodeString(s);if e!=nil{panic(e)};return b }
+// canonical 使用成熟库按冻结编码序列化。
+func canonical(v any) []byte { b,e:=encoder.Marshal(v);if e!=nil{panic(e)};return b }
+// decode 解码对象并保留文本键和字节类型。
+func decode(b []byte) map[string]any { var m map[string]any;if e:=decoder.Unmarshal(b,&m);e!=nil{panic(e)};return m }
+// digest 返回字节的 SHA-256。
+func digest(b []byte) []byte { d:=sha256.Sum256(b);return d[:] }
+// fresh 为每个独立对照恢复原始向量。
+func fresh(raw []byte) map[string]any { var m map[string]any;if e:=json.Unmarshal(raw,&m);e!=nil{panic(e)};return m }
+// locate 按 ID 获取向量和实际 CBOR 对象。
+func locate(v map[string]any,id string) (map[string]any,map[string]any) {
+ for _,q:=range v["protocol"].([]any){p:=q.(map[string]any);if p["id"]==id{return p,decode(unhex(p["object_hex"].(string)))}}
+ panic("missing "+id)
+}
+// save 保存不会覆盖作者原始产物的独立篡改输入。
+func save(dir,name string,v any) { b,e:=json.MarshalIndent(v,"","  ");if e!=nil{panic(e)};if e=os.WriteFile(dir+"/"+name,b,0600);e!=nil{panic(e)} }
+// sign 按冻结域与角色构建签名，使用公开声明的合成测试种子。
+func sign(kind,role string,obj map[string]any,key ed25519.PrivateKey) []byte {
+ b:=append([]byte("zclip/peer/1/"+kind),0);b=append(b,role...);b=append(b,0);b=append(b,canonical(obj)...);return ed25519.Sign(key,b)
+}
+// leaf 读取按值对象或字节串表示的第一份证书，同时记录线上类型。
+func leaf(bundle map[string]any) (map[string]any,string) {
+ a:=bundle["chain"].([]any);if len(a)==0{return nil,"empty"}
+ switch x:=a[0].(type){case []byte:return decode(x),"bstr";case map[string]any:return x,"map";default:return nil,fmt.Sprintf("%T",x)}
+}
+// main 独立核对证书、成员与描述绑定，并构造真实线上字段对照。
+func main(){
+ raw,e:=os.ReadFile(os.Args[1]);if e!=nil{panic(e)};dir:=os.Args[2];v:=fresh(raw)
+ audit:=map[string]any{};_,req:=locate(v,"routeQueryRequest");_,desc:=locate(v,"deliveryDescriptor");_,c2:=locate(v,"c2Descriptor");_,receipt:=locate(v,"signedReceipt")
+ body:=req["body"].(map[string]any)
+ sb:=body["sourceCertBundle"].(map[string]any);tb:=body["targetCertBundle"].(map[string]any)
+ sl,st:=leaf(sb);tl,tt:=leaf(tb)
+ audit["wire_cert_chain_types"]=map[string]any{"source":st,"target":tt,"schema_requires":"array of FounderCert|MemberCert maps"}
+ audit["source_membership_matches_certificate"]=bytes.Equal(desc["sourceMembershipId"].([]byte),sl["membershipId"].([]byte))
+ audit["target_membership_matches_certificate"]=bytes.Equal(receipt["targetMembershipId"].([]byte),tl["membershipId"].([]byte))
+ audit["receipt_target_device_matches_certificate"]=bytes.Equal(receipt["targetDeviceId"].([]byte),tl["subjectDeviceId"].([]byte))
+ audit["source_certificate_has_proofs"]=sb["proofs"]!=nil
+ audit["target_certificate_has_proofs"]=tb["proofs"]!=nil
+ audit["c2_fixture"]=map[string]any{"same_target_memberships":bytes.Equal(canonical(desc["targets"]),canonical(c2["targets"])),"different_event_id":!bytes.Equal(desc["eventId"].([]byte),c2["eventId"].([]byte))}
+ cb:=v["cert_bundle"].(map[string]any);chain:=cb["chain"].([]any);cert:=decode(unhex(chain[0].(string)))
+ audit["standalone_bundle"]=map[string]any{"chain_count":len(chain),"proofs_present":cb["proofs"]!=nil,"leaf_is_member_cert":cert["issuerCertId"]!=nil}
+ rc:=cb["rootCore"].(map[string]any);rp,e:=base64.StdEncoding.DecodeString(rc["rootSigningPublicKey"].(string));if e!=nil{panic(e)}
+ _,gen:=locate(v,"membershipGenesis");gu:=map[string]any{};for k,x:=range gen{if k!="rootSignature"&&k!="subjectSignature"{gu[k]=x}}
+ founder:=decode(unhex(chain[len(chain)-1].(string)));fu:=map[string]any{};for k,x:=range founder{if k!="rootSignature"&&k!="subjectSignature"{fu[k]=x}}
+ verify:=func(kind,role string,obj map[string]any,sig []byte) bool { b:=append([]byte("zclip/peer/1/"+kind),0);b=append(b,role...);b=append(b,0);b=append(b,canonical(obj)...);return ed25519.Verify(rp,b,sig) }
+ audit["root_signs_two_different_objects"]=map[string]any{"genesis_valid":verify("membership-genesis","root",gu,gen["rootSignature"].([]byte)),"founder_valid":verify("member-cert","root",fu,founder["rootSignature"].([]byte)),"same_root_public_key":true}
+ save(dir,"audit.json",audit)
+ // 仅损坏独立证书包的证书签名，不修改公钥或 keyBindingDigest。
+ mv:=fresh(raw);mc:=mv["cert_bundle"].(map[string]any);ma:=mc["chain"].([]any);ml:=decode(unhex(ma[0].(string)));sig:=append([]byte{},ml["signature"].([]byte)...);sig[0]^=1;ml["signature"]=sig;ma[0]=hx(canonical(ml));save(dir,"certificate-signature-mutant.json",mv)
+ // 修改真实线上封装/正文的前缀，保留向量旁路 nonce 与公钥，以识别未使用线上字段的验证器。
+ mv=fresh(raw)
+ for _,section:=range []string{"x25519_wrap","content_aead"}{w:=mv[section].([]any)[0].(map[string]any);b:=unhex(w["ciphertext_hex"].(string));b[0]^=1;w["ciphertext_hex"]=hx(b)}
+ save(dir,"wire-prefix-mutant.json",mv)
+ // 来源合法签名，但所请求目标的证书链为空；按完整授权协议必须拒绝。
+ mv=fresh(raw);p,o:=locate(mv,"routeQueryRequest");o["body"].(map[string]any)["targetCertBundle"].(map[string]any)["chain"]=[]any{}
+ pub:=unhex(p["public_keys"].(map[string]any)["device"].(string));var key ed25519.PrivateKey
+ for n:=1;n<256;n++{k:=ed25519.NewKeyFromSeed(bytes.Repeat([]byte{byte(n)},32));if bytes.Equal(k.Public().(ed25519.PublicKey),pub){key=k;break}}
+ if key==nil{panic("synthetic seed not found")};delete(o,"signature");p["unsigned_hex"]=hx(canonical(o));o["signature"]=sign(p["kind"].(string),"device",o,key);p["object_hex"]=hx(canonical(o));save(dir,"empty-target-chain-mutant.json",mv)
+ // 目标链仍非空，但签发者签名损坏；来源以自己的合法夹具私钥重新签外层。
+ mv=fresh(raw);p,o=locate(mv,"routeQueryRequest");ta:=o["body"].(map[string]any)["targetCertBundle"].(map[string]any)["chain"].([]any)
+ targetLeaf:=decode(ta[0].([]byte));targetSig:=append([]byte{},targetLeaf["signature"].([]byte)...);targetSig[0]^=1;targetLeaf["signature"]=targetSig;ta[0]=canonical(targetLeaf)
+ delete(o,"signature");p["unsigned_hex"]=hx(canonical(o));o["signature"]=sign(p["kind"].(string),"device",o,key);p["object_hex"]=hx(canonical(o));save(dir,"target-certificate-signature-mutant.json",mv)
+ // 空数组是普通 CBOR 正例，用于验证常见空 deps 的跨语言编码。
+ mv=fresh(raw);mv["cbor"]=append(mv["cbor"].([]any),map[string]any{"id":"review-empty-array","canonical_hex":"80"});save(dir,"empty-array-positive-control.json",mv)
+ // 目标使用自己的合法私钥签署错误的描述摘要，必须由任务绑定校验拒绝，不能只依赖验签。
+ mv=fresh(raw);p,o=locate(mv,"signedReceipt");pub=unhex(p["public_keys"].(map[string]any)["target"].(string));key=nil
+ for n:=1;n<256;n++{k:=ed25519.NewKeyFromSeed(bytes.Repeat([]byte{byte(n)},32));if bytes.Equal(k.Public().(ed25519.PublicKey),pub){key=k;break}}
+ if key==nil{panic("target synthetic seed not found")};o["descriptorDigest"]=bytes.Repeat([]byte{0xee},32);delete(o,"signature");p["unsigned_hex"]=hx(canonical(o));o["signature"]=sign(p["kind"].(string),"target",o,key);p["object_hex"]=hx(canonical(o));save(dir,"signed-wrong-descriptor-digest.json",mv)
+ // 内嵌签名对照应被本轮已经修复的验证器拒绝。
+ mv=fresh(raw);p,o=locate(mv,"signedReceipt");sig=append([]byte{},o["signature"].([]byte)...);sig[0]^=1;o["signature"]=sig;p["object_hex"]=hx(canonical(o));save(dir,"embedded-signature-mutant.json",mv)
+ b,_:=json.MarshalIndent(audit,"","  ");fmt.Println(string(b))
+}

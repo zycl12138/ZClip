@@ -1,0 +1,1462 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 6,
+  "environment": {
+    "server_acceptance": {
+      "vcpu": 2,
+      "memory_bytes": 2147483648,
+      "disk": "SSD",
+      "network": "1Gbps 测试链路"
+    },
+    "development": {
+      "host": "Apple M4",
+      "cpu_count": 10,
+      "memory_bytes": 25769803776,
+      "os": "macOS 26.7.1",
+      "note": "仅开发与功能验证，不作为服务端预算判定环境"
+    },
+    "macos_client": {
+      "note": "客户端硬件在 S18/S20 单独登记"
+    }
+  },
+  "load_profile": {
+    "duration_s": 1800,
+    "warmup_s": 120,
+    "connections": 256,
+    "devices": 160,
+    "groups": 10,
+    "message_rate_per_second": 50,
+    "content_mix": {
+      "text": 0.7,
+      "image": 0.3
+    },
+    "image_size_bytes": {
+      "p50": 2097152,
+      "p95": 16777216
+    },
+    "slow_peer_ratio": 0.1,
+    "slow_peer_read_rate_bytes_per_s": 65536,
+    "rtt_ms": {
+      "lan": 1,
+      "regional": 20,
+      "cross_region": 80
+    },
+    "loss_percent": [
+      0,
+      1
+    ],
+    "reconnect_events": 20,
+    "sampling_interval_s": 5,
+    "percentile_window": "全程 30 分钟，热身后开始；p95/p99 按全部采样分位",
+    "steady_state_rule": "任意连续 5 分钟窗口均值用于吞吐判定；峰值取全程最大值"
+  },
+  "components": {
+    "go": "业务与存储",
+    "caddy": "TLS/反向代理",
+    "coturn": "TURN",
+    "system": "内核/页缓存/容器运行时"
+  },
+  "limits": [
+    {
+      "name": "groups_per_instance",
+      "unit": "个",
+      "default": 10,
+      "hard_limit": 10,
+      "scope": "实例",
+      "source": "总体架构 6.9",
+      "measurement": "创建组成功后计数",
+      "pass_rule": "等于上限后拒绝新组",
+      "on_exceed": "拒绝新组注册",
+      "config_range": [
+        1,
+        10
+      ]
+    },
+    {
+      "name": "devices_per_group",
+      "unit": "条路由登记",
+      "default": 16,
+      "hard_limit": 16,
+      "scope": "组",
+      "source": "总体架构 6.9；服务端只限制路由登记资源",
+      "measurement": "按 groupId 统计已验证的路由登记条数；不据此裁决成员",
+      "pass_rule": "第 17 条路由登记被拒绝；客户端成员关系不受影响",
+      "on_exceed": "拒绝第 17 条路由登记；客户端成员关系不受影响",
+      "config_range": [
+        1,
+        16
+      ]
+    },
+    {
+      "name": "staging_retention_days",
+      "unit": "天",
+      "default": 7,
+      "hard_limit": 7,
+      "scope": "组",
+      "source": "总体架构 6.9",
+      "measurement": "接纳时间 + 7 天与事件 exp 取较早",
+      "pass_rule": "超过最终到期进入 reclaiming",
+      "on_exceed": "进入 reclaiming",
+      "config_range": [
+        1,
+        7
+      ]
+    },
+    {
+      "name": "events_per_group",
+      "unit": "个",
+      "default": 1000,
+      "hard_limit": 1000,
+      "scope": "组",
+      "source": "总体架构 6.9",
+      "measurement": "唯一事件计数",
+      "pass_rule": "超限拒绝新事件",
+      "on_exceed": "返回 quota_full，保留旧任务",
+      "config_range": [
+        1,
+        1000
+      ]
+    },
+    {
+      "name": "group_ciphertext_bytes",
+      "unit": "字节",
+      "default": 536870912,
+      "hard_limit": 536870912,
+      "scope": "组",
+      "source": "总体架构 6.9",
+      "measurement": "blob 引用字节汇总",
+      "pass_rule": "超限拒绝新接纳",
+      "on_exceed": "返回 quota_full",
+      "config_range": [
+        1048576,
+        536870912
+      ]
+    },
+    {
+      "name": "instance_ciphertext_bytes",
+      "unit": "字节",
+      "default": 5368709120,
+      "hard_limit": 5368709120,
+      "scope": "实例",
+      "source": "总体架构 6.9",
+      "measurement": "全部组用量汇总",
+      "pass_rule": "超限拒绝新接纳",
+      "on_exceed": "返回 quota_full",
+      "config_range": [
+        1048576,
+        5368709120
+      ]
+    },
+    {
+      "name": "group_metadata_bytes",
+      "unit": "字节",
+      "default": 67108864,
+      "hard_limit": 67108864,
+      "scope": "组",
+      "source": "本设计",
+      "measurement": "目标/回执/路由元数据累计",
+      "pass_rule": "超限拒绝新目标",
+      "on_exceed": "返回 metadata_quota_full",
+      "config_range": [
+        1048576,
+        67108864
+      ]
+    },
+    {
+      "name": "plaintext_text_default_bytes",
+      "unit": "字节",
+      "default": 1048576,
+      "hard_limit": 4194304,
+      "scope": "macOS 本机",
+      "source": "现有 CapacityPolicy（models.dart:146/162）",
+      "measurement": "本机采集容量",
+      "pass_rule": "保持现有本机能力，不因远程限额降低",
+      "on_exceed": "本机现有拒绝行为",
+      "config_range": [
+        1048576,
+        4194304
+      ]
+    },
+    {
+      "name": "plaintext_image_default_bytes",
+      "unit": "字节",
+      "default": 20971520,
+      "hard_limit": 25165824,
+      "scope": "macOS 本机",
+      "source": "现有 CapacityPolicy（models.dart:147/163）",
+      "measurement": "本机采集容量",
+      "pass_rule": "保持现有本机能力",
+      "on_exceed": "本机现有拒绝行为",
+      "config_range": [
+        20971520,
+        25165824
+      ]
+    },
+    {
+      "name": "remote_ciphertext_body_default_bytes",
+      "unit": "字节",
+      "default": 16777216,
+      "hard_limit": 33554432,
+      "scope": "事件",
+      "source": "本设计",
+      "measurement": "密文 body 字节（明文 + AEAD tag + 头部）",
+      "pass_rule": "超过 default 返回 content_too_large；提高配置需 ≤ hard",
+      "on_exceed": "返回 content_too_large，本机历史保留",
+      "config_range": [
+        1048576,
+        33554432
+      ]
+    },
+    {
+      "name": "target_wrapper_overhead_bytes",
+      "unit": "字节",
+      "default": 65536,
+      "hard_limit": 65536,
+      "scope": "目标",
+      "source": "本设计",
+      "measurement": "每目标密钥封装+签名+元数据编码后字节",
+      "pass_rule": "超过拒绝该目标",
+      "on_exceed": "拒绝接纳",
+      "config_range": [
+        4096,
+        65536
+      ]
+    },
+    {
+      "name": "cbor_depth",
+      "unit": "层",
+      "default": 8,
+      "hard_limit": 8,
+      "scope": "解析",
+      "source": "D08",
+      "measurement": "解析器递归深度",
+      "pass_rule": "超过即拒绝对象",
+      "on_exceed": "HTTP 请求体返回 400 invalid_encoding；WS 消息关闭码 4400",
+      "config_range": [
+        4,
+        8
+      ]
+    },
+    {
+      "name": "cbor_container_items",
+      "unit": "个",
+      "default": 1024,
+      "hard_limit": 1024,
+      "scope": "解析",
+      "source": "D08",
+      "measurement": "数组/映射元素计数",
+      "pass_rule": "超过即拒绝",
+      "on_exceed": "拒绝对象",
+      "config_range": [
+        64,
+        1024
+      ]
+    },
+    {
+      "name": "object_bytes",
+      "unit": "字节",
+      "default": 65536,
+      "hard_limit": 65536,
+      "scope": "解析",
+      "source": "D08",
+      "measurement": "单个非正文对象编码长度",
+      "pass_rule": "超过即拒绝",
+      "on_exceed": "拒绝对象",
+      "config_range": [
+        1024,
+        65536
+      ]
+    },
+    {
+      "name": "map_key_bytes",
+      "unit": "字节",
+      "default": 64,
+      "hard_limit": 64,
+      "scope": "解析",
+      "source": "D08",
+      "measurement": "映射键编码长度",
+      "pass_rule": "超过即拒绝",
+      "on_exceed": "拒绝对象",
+      "config_range": [
+        16,
+        64
+      ]
+    },
+    {
+      "name": "targets_per_event",
+      "unit": "个",
+      "default": 15,
+      "hard_limit": 15,
+      "scope": "事件",
+      "source": "组内设备上限推导",
+      "measurement": "目标集合计数",
+      "pass_rule": "第 16 个目标拒绝",
+      "on_exceed": "拒绝事件",
+      "config_range": [
+        1,
+        15
+      ]
+    },
+    {
+      "name": "member_records_per_group",
+      "unit": "条",
+      "default": 4096,
+      "hard_limit": 4096,
+      "scope": "组",
+      "source": "D08",
+      "measurement": "客户端持久化的不可变记录数",
+      "pass_rule": "超限阻塞新的成员操作",
+      "on_exceed": "blocked_member_state_full",
+      "config_range": [
+        256,
+        4096
+      ]
+    },
+    {
+      "name": "deps_per_record",
+      "unit": "条",
+      "default": 16,
+      "hard_limit": 16,
+      "scope": "记录",
+      "source": "D08",
+      "measurement": "依赖摘要计数",
+      "pass_rule": "超过拒绝记录",
+      "on_exceed": "拒绝记录",
+      "config_range": [
+        1,
+        16
+      ]
+    },
+    {
+      "name": "cert_chain_depth",
+      "unit": "层",
+      "default": 16,
+      "hard_limit": 16,
+      "scope": "证书",
+      "source": "D04",
+      "measurement": "证书链节点数",
+      "pass_rule": "超过拒绝",
+      "on_exceed": "拒绝请求",
+      "config_range": [
+        1,
+        16
+      ]
+    },
+    {
+      "name": "cert_chain_bytes",
+      "unit": "字节",
+      "default": 16384,
+      "hard_limit": 16384,
+      "scope": "证书",
+      "source": "D04",
+      "measurement": "整链编码长度",
+      "pass_rule": "超过拒绝",
+      "on_exceed": "拒绝请求",
+      "config_range": [
+        1024,
+        16384
+      ]
+    },
+    {
+      "name": "quarantined_records",
+      "unit": "条",
+      "default": 256,
+      "hard_limit": 256,
+      "scope": "组",
+      "source": "D08",
+      "measurement": "隔离记录数",
+      "pass_rule": "超限阻塞新成员操作",
+      "on_exceed": "blocked_member_state_full",
+      "config_range": [
+        16,
+        256
+      ]
+    },
+    {
+      "name": "pending_verify_per_device",
+      "unit": "条",
+      "default": 64,
+      "hard_limit": 64,
+      "scope": "设备",
+      "source": "D08",
+      "measurement": "待验证队列长度",
+      "pass_rule": "超限丢弃最旧未验证并记录",
+      "on_exceed": "backpressure",
+      "config_range": [
+        8,
+        64
+      ]
+    },
+    {
+      "name": "in_flight_requests_per_connection",
+      "unit": "个",
+      "default": 8,
+      "hard_limit": 8,
+      "scope": "连接",
+      "source": "D08",
+      "measurement": "未完成请求数",
+      "pass_rule": "超限新请求快速失败",
+      "on_exceed": "返回 rate_limited",
+      "config_range": [
+        1,
+        8
+      ]
+    },
+    {
+      "name": "argon2_memory_kib",
+      "unit": "KiB",
+      "default": 19456,
+      "hard_limit": 19456,
+      "scope": "认证",
+      "source": "OWASP Password Storage Cheat Sheet 最低配置候选（非 RFC 9106 推荐组合）；2GiB 实例预算",
+      "measurement": "Argon2id 工作区",
+      "pass_rule": "峰值 2×19MiB=38MiB 纳入预算",
+      "on_exceed": "拒绝启动（配置越界）",
+      "config_range": [
+        19456,
+        19456
+      ]
+    },
+    {
+      "name": "argon2_time",
+      "unit": "次",
+      "default": 2,
+      "hard_limit": 2,
+      "scope": "认证",
+      "source": "同上",
+      "measurement": "迭代次数",
+      "pass_rule": "与内存参数联合固定",
+      "on_exceed": "拒绝启动",
+      "config_range": [
+        2,
+        2
+      ]
+    },
+    {
+      "name": "argon2_parallelism",
+      "unit": "线程",
+      "default": 1,
+      "hard_limit": 1,
+      "scope": "认证",
+      "source": "同上",
+      "measurement": "并行度",
+      "pass_rule": "固定为 1",
+      "on_exceed": "拒绝启动",
+      "config_range": [
+        1,
+        1
+      ]
+    },
+    {
+      "name": "argon2_salt_bytes",
+      "unit": "字节",
+      "default": 16,
+      "hard_limit": 16,
+      "scope": "认证",
+      "source": "RFC 9106",
+      "measurement": "随机盐长度",
+      "pass_rule": "固定",
+      "on_exceed": "拒绝启动",
+      "config_range": [
+        16,
+        16
+      ]
+    },
+    {
+      "name": "argon2_output_bytes",
+      "unit": "字节",
+      "default": 32,
+      "hard_limit": 32,
+      "scope": "认证",
+      "source": "RFC 9106",
+      "measurement": "派生输出长度",
+      "pass_rule": "固定",
+      "on_exceed": "拒绝启动",
+      "config_range": [
+        32,
+        32
+      ]
+    },
+    {
+      "name": "auth_concurrent_verifications",
+      "unit": "个",
+      "default": 2,
+      "hard_limit": 2,
+      "scope": "实例",
+      "source": "D03",
+      "measurement": "同时进行的 Argon2id 校验",
+      "pass_rule": "超出排队，不并发执行",
+      "on_exceed": "排队，队满拒绝",
+      "config_range": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "auth_queue",
+      "unit": "个",
+      "default": 4,
+      "hard_limit": 4,
+      "scope": "实例",
+      "source": "D03",
+      "measurement": "等待校验的请求",
+      "pass_rule": "队满立即拒绝",
+      "on_exceed": "返回 rate_limited",
+      "config_range": [
+        1,
+        4
+      ]
+    },
+    {
+      "name": "preauth_requests_per_instance",
+      "unit": "个",
+      "default": 32,
+      "hard_limit": 32,
+      "scope": "实例",
+      "source": "D03",
+      "measurement": "未认证并发请求",
+      "pass_rule": "超出立即拒绝",
+      "on_exceed": "返回 rate_limited",
+      "config_range": [
+        8,
+        32
+      ]
+    },
+    {
+      "name": "preauth_requests_per_ip",
+      "unit": "个",
+      "default": 8,
+      "hard_limit": 8,
+      "scope": "IP",
+      "source": "D03",
+      "measurement": "未认证并发请求",
+      "pass_rule": "超出立即拒绝",
+      "on_exceed": "返回 rate_limited",
+      "config_range": [
+        1,
+        8
+      ]
+    },
+    {
+      "name": "auth_verify_timeout_s",
+      "unit": "秒",
+      "default": 5,
+      "hard_limit": 5,
+      "scope": "认证",
+      "source": "D03",
+      "measurement": "单次校验耗时",
+      "pass_rule": "超时视为失败",
+      "on_exceed": "返回 auth_failed",
+      "config_range": [
+        1,
+        5
+      ]
+    },
+    {
+      "name": "auth_challenge_ttl_s",
+      "unit": "秒",
+      "default": 60,
+      "hard_limit": 60,
+      "scope": "认证",
+      "source": "D03",
+      "measurement": "签发到消耗",
+      "pass_rule": "过期拒绝",
+      "on_exceed": "返回 auth_failed",
+      "config_range": [
+        10,
+        60
+      ]
+    },
+    {
+      "name": "session_idle_timeout_h",
+      "unit": "小时",
+      "default": 24,
+      "hard_limit": 24,
+      "scope": "会话",
+      "source": "D03",
+      "measurement": "最后活动时间",
+      "pass_rule": "超时要求重新认证",
+      "on_exceed": "session_expired",
+      "config_range": [
+        1,
+        24
+      ]
+    },
+    {
+      "name": "auth_failures_per_5min",
+      "unit": "次",
+      "default": 5,
+      "hard_limit": 5,
+      "scope": "设备/IP",
+      "source": "D03",
+      "measurement": "滑动窗口失败计数",
+      "pass_rule": "超出退避 15 分钟",
+      "on_exceed": "返回 rate_limited",
+      "config_range": [
+        1,
+        5
+      ]
+    },
+    {
+      "name": "bootstrap_session_ttl_s",
+      "unit": "秒",
+      "default": 600,
+      "hard_limit": 600,
+      "scope": "引导会话",
+      "source": "D04",
+      "measurement": "签发时间",
+      "pass_rule": "过期拒绝",
+      "on_exceed": "session_expired",
+      "config_range": [
+        60,
+        600
+      ]
+    },
+    {
+      "name": "connections_default",
+      "unit": "个",
+      "default": 256,
+      "hard_limit": 1024,
+      "scope": "实例",
+      "source": "D08",
+      "measurement": "已认证连接数",
+      "pass_rule": "超出拒绝新连接",
+      "on_exceed": "拒绝连接",
+      "config_range": [
+        16,
+        1024
+      ]
+    },
+    {
+      "name": "connections_per_device",
+      "unit": "个",
+      "default": 2,
+      "hard_limit": 4,
+      "scope": "设备",
+      "source": "D08",
+      "measurement": "同一 deviceId 连接数",
+      "pass_rule": "超出关闭最旧",
+      "on_exceed": "关闭最旧连接",
+      "config_range": [
+        1,
+        4
+      ]
+    },
+    {
+      "name": "inbound_buffer_per_connection",
+      "unit": "字节",
+      "default": 262144,
+      "hard_limit": 1048576,
+      "scope": "连接",
+      "source": "D08",
+      "measurement": "读缓冲字节",
+      "pass_rule": "超出背压",
+      "on_exceed": "停止读取，超时断开",
+      "config_range": [
+        65536,
+        1048576
+      ]
+    },
+    {
+      "name": "outbound_buffer_per_connection",
+      "unit": "字节",
+      "default": 262144,
+      "hard_limit": 1048576,
+      "scope": "连接",
+      "source": "D08",
+      "measurement": "写队列字节",
+      "pass_rule": "超出显式失败",
+      "on_exceed": "丢弃消息并断开",
+      "config_range": [
+        65536,
+        1048576
+      ]
+    },
+    {
+      "name": "global_buffer_bytes",
+      "unit": "字节",
+      "default": 67108864,
+      "hard_limit": 268435456,
+      "scope": "实例",
+      "source": "D08",
+      "measurement": "所有连接缓冲汇总",
+      "pass_rule": "超出拒绝新消息",
+      "on_exceed": "拒绝新消息",
+      "config_range": [
+        8388608,
+        268435456
+      ]
+    },
+    {
+      "name": "concurrent_uploads",
+      "unit": "个",
+      "default": 64,
+      "hard_limit": 64,
+      "scope": "实例",
+      "source": "D08",
+      "measurement": "进行中上传",
+      "pass_rule": "超出快速失败",
+      "on_exceed": "返回 rate_limited",
+      "config_range": [
+        4,
+        64
+      ]
+    },
+    {
+      "name": "concurrent_downloads",
+      "unit": "个",
+      "default": 32,
+      "hard_limit": 32,
+      "scope": "实例",
+      "source": "D08",
+      "measurement": "进行中下载",
+      "pass_rule": "超出快速失败",
+      "on_exceed": "返回 rate_limited",
+      "config_range": [
+        4,
+        32
+      ]
+    },
+    {
+      "name": "concurrent_crypto_ops",
+      "unit": "个",
+      "default": 8,
+      "hard_limit": 8,
+      "scope": "实例",
+      "source": "R14",
+      "measurement": "并发密码运算",
+      "pass_rule": "超出排队且有界",
+      "on_exceed": "排队，队满拒绝",
+      "config_range": [
+        1,
+        8
+      ]
+    },
+    {
+      "name": "signaling_attempt_deadline_s",
+      "unit": "秒",
+      "default": 10,
+      "hard_limit": 10,
+      "scope": "P2P 尝试",
+      "source": "D05",
+      "measurement": "尝试开始到失败",
+      "pass_rule": "到期转下一路径",
+      "on_exceed": "转 relay",
+      "config_range": [
+        5,
+        10
+      ]
+    },
+    {
+      "name": "ice_gather_s",
+      "unit": "秒",
+      "default": 5,
+      "hard_limit": 5,
+      "scope": "P2P 尝试",
+      "source": "D05",
+      "measurement": "候选收集",
+      "pass_rule": "到期带已有候选继续",
+      "on_exceed": "继续",
+      "config_range": [
+        1,
+        5
+      ]
+    },
+    {
+      "name": "p2p_attempts",
+      "unit": "次",
+      "default": 3,
+      "hard_limit": 3,
+      "scope": "逐目标路由",
+      "source": "D05",
+      "measurement": "尝试计数",
+      "pass_rule": "用尽后转 relay",
+      "on_exceed": "转 relay",
+      "config_range": [
+        1,
+        3
+      ]
+    },
+    {
+      "name": "turn_credential_ttl_s",
+      "unit": "秒",
+      "default": 600,
+      "hard_limit": 600,
+      "scope": "TURN",
+      "source": "D05/D10",
+      "measurement": "凭据有效期",
+      "pass_rule": "过期后新分配失败",
+      "on_exceed": "credential_expired",
+      "config_range": [
+        60,
+        600
+      ]
+    },
+    {
+      "name": "heartbeat_interval_s",
+      "unit": "秒",
+      "default": 30,
+      "hard_limit": 30,
+      "scope": "连接",
+      "source": "D08",
+      "measurement": "ping 间隔",
+      "pass_rule": "连续两次无 pong 断开",
+      "on_exceed": "断开",
+      "config_range": [
+        10,
+        30
+      ]
+    },
+    {
+      "name": "pong_timeout_s",
+      "unit": "秒",
+      "default": 10,
+      "hard_limit": 10,
+      "scope": "连接",
+      "source": "D08",
+      "measurement": "ping 到 pong",
+      "pass_rule": "超时断开",
+      "on_exceed": "断开",
+      "config_range": [
+        1,
+        10
+      ]
+    },
+    {
+      "name": "shutdown_grace_s",
+      "unit": "秒",
+      "default": 10,
+      "hard_limit": 10,
+      "scope": "进程",
+      "source": "D10",
+      "measurement": "SIGTERM 到退出",
+      "pass_rule": "超出强制关闭",
+      "on_exceed": "强制关闭",
+      "config_range": [
+        1,
+        10
+      ]
+    },
+    {
+      "name": "skew_allowance_s",
+      "unit": "秒",
+      "default": 300,
+      "hard_limit": 300,
+      "scope": "协议时间",
+      "source": "D07",
+      "measurement": "iat/exp 允许偏斜",
+      "pass_rule": "超出窗口拒绝",
+      "on_exceed": "返回 clock_skew",
+      "config_range": [
+        60,
+        300
+      ]
+    },
+    {
+      "name": "go_rss_peak_bytes",
+      "unit": "字节",
+      "default": 536870912,
+      "hard_limit": 536870912,
+      "scope": "Go 进程",
+      "source": "D10",
+      "measurement": "冻结负载全程 RSS 峰值（不含页缓存）",
+      "pass_rule": "超过目标不通过",
+      "on_exceed": "不适用（验收指标）",
+      "config_range": null
+    },
+    {
+      "name": "go_container_memory_limit_bytes",
+      "unit": "字节",
+      "default": 805306368,
+      "hard_limit": 805306368,
+      "scope": "Go 容器",
+      "source": "D10",
+      "measurement": "cgroup memory.max",
+      "pass_rule": "容器不得 OOM",
+      "on_exceed": "OOM 即不通过",
+      "config_range": null
+    },
+    {
+      "name": "caddy_rss_peak_bytes",
+      "unit": "字节",
+      "default": 134217728,
+      "hard_limit": 134217728,
+      "scope": "Caddy 进程",
+      "source": "D10",
+      "measurement": "冻结负载峰值",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "coturn_rss_peak_bytes",
+      "unit": "字节",
+      "default": 67108864,
+      "hard_limit": 67108864,
+      "scope": "coturn 进程",
+      "source": "D10",
+      "measurement": "冻结负载峰值",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "host_free_memory_reserve_bytes",
+      "unit": "字节",
+      "default": 1073741824,
+      "hard_limit": 1073741824,
+      "scope": "宿主",
+      "source": "D10",
+      "measurement": "2GiB 减去三个组件预算后的保留量",
+      "pass_rule": "低于保留量不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "goroutines_idle_max",
+      "unit": "个",
+      "default": 512,
+      "hard_limit": 512,
+      "scope": "进程",
+      "source": "D10",
+      "measurement": "空闲 5 分钟中位数",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "goroutines_peak_max",
+      "unit": "个",
+      "default": 4096,
+      "hard_limit": 4096,
+      "scope": "进程",
+      "source": "D10",
+      "measurement": "冻结负载峰值",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "fd_idle_max",
+      "unit": "个",
+      "default": 256,
+      "hard_limit": 256,
+      "scope": "进程",
+      "source": "D10",
+      "measurement": "空闲采样",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "fd_peak_max",
+      "unit": "个",
+      "default": 1024,
+      "hard_limit": 1024,
+      "scope": "进程",
+      "source": "D10",
+      "measurement": "峰值采样",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "server_cpu_idle_max_percent",
+      "unit": "百分比",
+      "default": 5,
+      "hard_limit": 5,
+      "scope": "Go 进程",
+      "source": "D10",
+      "measurement": "空闲 5 分钟中位数",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "server_cpu_peak_cores",
+      "unit": "核",
+      "default": 1.5,
+      "hard_limit": 2,
+      "scope": "Go 进程",
+      "source": "D10",
+      "measurement": "2 vCPU 环境峰值",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "relay_aggregate_egress_goodput_min_bytes_per_s",
+      "unit": "字节/秒",
+      "default": 20971520,
+      "hard_limit": null,
+      "scope": "实例",
+      "source": "D10",
+      "measurement": "服务端到客户端的密文应用层聚合 goodput（单向）",
+      "pass_rule": "30 分钟稳态，任意 5 分钟窗口均值低于下限不通过",
+      "on_exceed": "不适用（下限）",
+      "config_range": null
+    },
+    {
+      "name": "relay_latency_p95_ms",
+      "unit": "毫秒",
+      "default": 150,
+      "hard_limit": 150,
+      "scope": "实例",
+      "source": "D10",
+      "measurement": "同区域应用层往返时延",
+      "pass_rule": "p95 超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "relay_latency_p99_ms",
+      "unit": "毫秒",
+      "default": 300,
+      "hard_limit": 300,
+      "scope": "实例",
+      "source": "D10",
+      "measurement": "同上",
+      "pass_rule": "p99 超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "upload_commit_latency_p95_ms",
+      "unit": "毫秒",
+      "default": 200,
+      "hard_limit": 200,
+      "scope": "实例",
+      "source": "D10",
+      "measurement": "上传完成到 durable 确认",
+      "pass_rule": "p95 超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "reservation_residual_max_ratio",
+      "unit": "比例",
+      "default": 0.01,
+      "hard_limit": 0.01,
+      "scope": "实例",
+      "source": "R10",
+      "measurement": "预留账本与物理占用差异/总配额",
+      "pass_rule": "超过 1% 不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "reservation_reclaim_max_s",
+      "unit": "秒",
+      "default": 60,
+      "hard_limit": 60,
+      "scope": "实例",
+      "source": "R10",
+      "measurement": "超时预留回收时间",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "macos_idle_memory_delta_max_bytes",
+      "unit": "字节",
+      "default": 52428800,
+      "hard_limit": 52428800,
+      "scope": "macOS 进程",
+      "source": "D10",
+      "measurement": "空闲 10 分钟相对基线中位数",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "macos_peak_memory_delta_max_bytes",
+      "unit": "字节",
+      "default": 157286400,
+      "hard_limit": 157286400,
+      "scope": "macOS 进程",
+      "source": "D10",
+      "measurement": "冻结负载峰值",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "macos_idle_cpu_max_percent",
+      "unit": "百分比",
+      "default": 1,
+      "hard_limit": 1,
+      "scope": "macOS 进程",
+      "source": "D10",
+      "measurement": "空闲 10 分钟中位数",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "macos_event_loop_stall_max_ms",
+      "unit": "毫秒",
+      "default": 100,
+      "hard_limit": 100,
+      "scope": "macOS 主线程",
+      "source": "D10",
+      "measurement": "主线程卡顿 p99",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "macos_service_ready_s",
+      "unit": "秒",
+      "default": 5,
+      "hard_limit": 5,
+      "scope": "macOS 客户端",
+      "source": "D10",
+      "measurement": "从网络恢复起算到 TLS+认证可用",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "macos_p2p_ready_s",
+      "unit": "秒",
+      "default": 35,
+      "hard_limit": 35,
+      "scope": "macOS 客户端",
+      "source": "D10",
+      "measurement": "从网络恢复起算，含 3 次各 10s 尝试（ICE 收集计入）与 1s/2s 退避",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "macos_fallback_ready_s",
+      "unit": "秒",
+      "default": 45,
+      "hard_limit": 45,
+      "scope": "macOS 客户端",
+      "source": "D10",
+      "measurement": "从网络恢复起算，第 3 次尝试失败后 relay 建连与认证 ≤12s",
+      "pass_rule": "超过不通过",
+      "on_exceed": "不适用",
+      "config_range": null
+    },
+    {
+      "name": "batch_ops",
+      "unit": "条",
+      "default": 64,
+      "hard_limit": 64,
+      "scope": "控制消息",
+      "source": "D08",
+      "measurement": "单条控制消息内操作数",
+      "pass_rule": "超过拒绝整条消息",
+      "on_exceed": "拒绝整条消息",
+      "config_range": [
+        1,
+        64
+      ]
+    },
+    {
+      "name": "page_size",
+      "unit": "条",
+      "default": 50,
+      "hard_limit": 200,
+      "scope": "补收分页",
+      "source": "D08",
+      "measurement": "单页返回条数",
+      "pass_rule": "超过硬上限按 200 截断并返回继续游标",
+      "on_exceed": "截断到硬上限",
+      "config_range": [
+        1,
+        200
+      ]
+    },
+    {
+      "name": "pagination_scan_max_rows",
+      "unit": "行",
+      "default": 5000,
+      "hard_limit": 5000,
+      "scope": "查询",
+      "source": "D08",
+      "measurement": "单请求扫描行数",
+      "pass_rule": "超过返回部分页并要求继续游标",
+      "on_exceed": "返回部分页",
+      "config_range": [
+        100,
+        5000
+      ]
+    },
+    {
+      "name": "requests_per_second_per_device",
+      "unit": "次/秒",
+      "default": 30,
+      "hard_limit": 30,
+      "scope": "设备",
+      "source": "D08",
+      "measurement": "令牌桶稳态速率",
+      "pass_rule": "超出返回 rate_limited",
+      "on_exceed": "rate_limited",
+      "config_range": [
+        1,
+        30
+      ]
+    },
+    {
+      "name": "request_burst_per_device",
+      "unit": "次",
+      "default": 60,
+      "hard_limit": 60,
+      "scope": "设备",
+      "source": "D08",
+      "measurement": "令牌桶容量",
+      "pass_rule": "超出返回 rate_limited",
+      "on_exceed": "rate_limited",
+      "config_range": [
+        1,
+        60
+      ]
+    },
+    {
+      "name": "outstanding_challenges_per_connection",
+      "unit": "个",
+      "default": 1,
+      "hard_limit": 1,
+      "scope": "连接",
+      "source": "D03",
+      "measurement": "未消耗 challenge 计数",
+      "pass_rule": "同一连接只能有一个未消耗挑战",
+      "on_exceed": "拒绝新的 auth.begin",
+      "config_range": [
+        1,
+        1
+      ]
+    },
+    {
+      "name": "outstanding_challenges_per_instance",
+      "unit": "个",
+      "default": 32,
+      "hard_limit": 32,
+      "scope": "实例",
+      "source": "D03",
+      "measurement": "全部未认证连接持有的挑战数",
+      "pass_rule": "不超过未认证请求上限",
+      "on_exceed": "拒绝 auth.begin",
+      "config_range": [
+        8,
+        32
+      ]
+    },
+    {
+      "name": "bootstrap_sessions_per_device",
+      "unit": "个",
+      "default": 1,
+      "hard_limit": 1,
+      "scope": "设备",
+      "source": "D04",
+      "measurement": "未完成引导会话计数",
+      "pass_rule": "同一设备最多一个",
+      "on_exceed": "拒绝新引导",
+      "config_range": [
+        1,
+        1
+      ]
+    },
+    {
+      "name": "bootstrap_sessions_per_instance",
+      "unit": "个",
+      "default": 64,
+      "hard_limit": 64,
+      "scope": "实例",
+      "source": "D04",
+      "measurement": "未完成引导会话计数",
+      "pass_rule": "≤64；每会话约 512B，总计 ≤32KiB",
+      "on_exceed": "拒绝新引导",
+      "config_range": [
+        8,
+        64
+      ]
+    },
+    {
+      "name": "identity_ledger_entry_bytes",
+      "unit": "字节",
+      "default": 128,
+      "hard_limit": 128,
+      "scope": "终结键",
+      "source": "D07",
+      "measurement": "逻辑计费单位：键40B+值73B=113B，向上取整128B（对齐与余量15B）；物理实占另由 S05/S18 测量",
+      "pass_rule": "固定 128 字节/条的账本逻辑计费",
+      "on_exceed": "拒绝启动（配置越界）",
+      "config_range": [
+        128,
+        128
+      ]
+    },
+    {
+      "name": "identity_ledger_entries_per_group",
+      "unit": "个",
+      "default": 100000,
+      "hard_limit": 100000,
+      "scope": "组",
+      "source": "D07",
+      "measurement": "身份账本条目数；100000×128B=12.8MiB，计入 group_metadata_bytes(64MiB) 的 19.1%",
+      "pass_rule": "满额拒绝新事件接纳",
+      "on_exceed": "identity_ledger_full；旧任务保留，取消/清理继续",
+      "config_range": [
+        1000,
+        100000
+      ]
+    },
+    {
+      "name": "identity_ledger_entries_per_instance",
+      "unit": "个",
+      "default": 1000000,
+      "hard_limit": 1000000,
+      "scope": "实例",
+      "source": "D07",
+      "measurement": "全部组账本条目汇总；1000000×128B=128MiB，纳入实例元数据总预算",
+      "pass_rule": "满额拒绝新接纳",
+      "on_exceed": "identity_ledger_full",
+      "config_range": [
+        10000,
+        1000000
+      ]
+    },
+    {
+      "name": "identity_ledger_cleanup_skew_s",
+      "unit": "秒",
+      "default": 300,
+      "hard_limit": 300,
+      "scope": "终结键",
+      "source": "D07",
+      "measurement": "signed_event_exp + 300s 后可回收",
+      "pass_rule": "早于该时刻不得删除",
+      "on_exceed": "不适用（保留更久）",
+      "config_range": [
+        300,
+        300
+      ]
+    },
+    {
+      "name": "event_max_lifetime_s",
+      "unit": "秒",
+      "default": 604800,
+      "hard_limit": 604800,
+      "scope": "事件",
+      "source": "D07",
+      "measurement": "signed_event_exp - 事件 iat",
+      "pass_rule": "超过 7 天的事件拒绝",
+      "on_exceed": "返回 event_expired",
+      "config_range": [
+        86400,
+        604800
+      ]
+    }
+  ],
+  "notes": [
+    "hard_limit=null 仅用于吞吐下限，表示判定方向为“不得低于”。",
+    "所有 config_range 之外的配置在启动时拒绝；提高上限需要新的测量报告与方案修订。",
+    "devices_per_group 只约束服务端路由登记资源，不代表服务端裁决成员关系。",
+    "体积口径：本机明文文本/图片维持现有能力；远程序列化 body 以密文计，含 AEAD tag 与头部，不含每目标封装元数据。",
+    "20MiB PNG 的密文约 20MiB+少量开销，低于 32MiB hard；默认 16MiB 时会受控拒绝并保留本机历史。",
+    "身份账本按 (groupId, sourceMembershipId, sourceSeq) 建立；保留至 signed_event_exp+300s，满额只拒绝新接纳。",
+    "身份账本按 128B/条逻辑计费；SQLite 行/索引实占与 Go 内存工作集分别由 S05/S18 实测并纳入总预算。"
+  ],
+  "argon2_allowed_combinations": [
+    [
+      19456,
+      2,
+      1
+    ]
+  ],
+  "turn_peer_policy": {
+    "default_deny": [
+      "127.0.0.0/8",
+      "::1/128",
+      "169.254.0.0/16",
+      "fe80::/10",
+      "169.254.169.254",
+      "224.0.0.0/4",
+      "ff00::/8",
+      "10.0.0.0/8",
+      "172.16.0.0/12",
+      "192.168.0.0/16",
+      "fc00::/7",
+      "0.0.0.0/8"
+    ],
+    "allow": "默认仅公网单播；部署配置 ZCLIP_TURN_ALLOWED_PEERS 可显式放行私有 CIDR",
+    "enforcement": "最终由 coturn 或独立网络控制执行；Go 签发前检查仅为辅助，不为主执行层",
+    "verification": "S09 用隔离 coturn 验证：环回/元数据/私网 peer 拒绝，公网允许，显式放行生效",
+    "quota": {
+      "max_allocations": 200,
+      "credentials_per_device_per_minute": 10,
+      "credential_ttl_s": 600,
+      "bandwidth_per_allocation_bytes_per_s": 2097152
+    },
+    "tiers": {
+      "protected_never_allow": [
+        "127.0.0.0/8",
+        "::1/128",
+        "169.254.0.0/16",
+        "fe80::/10",
+        "169.254.169.254",
+        "0.0.0.0/8",
+        "224.0.0.0/4",
+        "ff00::/8",
+        "ZCLIP_TURN_PROTECTED_CIDRS（服务自身与管理网段）"
+      ],
+      "default_deny_private": [
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "fc00::/7"
+      ],
+      "explicit_allow": "ZCLIP_TURN_ALLOWED_PEERS，仅从 default_deny_private 扣除"
+    },
+    "validation": "allowed ∩ protected 非空 → 拒绝启动/拒绝生成配置；不依赖 coturn 优先级",
+    "loopback": "不启用 allow-loopback-peers；127/8、::1 写入 denied-peer-ip"
+  },
+  "timing": {
+    "origin": "网络恢复时刻",
+    "stages": [
+      {
+        "stage": "service_ready",
+        "deadline_s": 5,
+        "includes": [
+          "TLS",
+          "实例认证"
+        ]
+      },
+      {
+        "stage": "p2p_attempt",
+        "deadline_s": 10,
+        "includes": [
+          "ICE 收集（软预算 5s）",
+          "DTLS",
+          "首条应用确认"
+        ]
+      },
+      {
+        "stage": "backoff",
+        "deadline_s": [
+          1,
+          2
+        ]
+      },
+      {
+        "stage": "p2p_ready",
+        "deadline_s": 35,
+        "includes": [
+          "3 次尝试",
+          "退避"
+        ]
+      },
+      {
+        "stage": "fallback_ready",
+        "deadline_s": 45,
+        "includes": [
+          "第 3 次失败后 relay 建连与认证"
+        ]
+      }
+    ]
+  }
+}

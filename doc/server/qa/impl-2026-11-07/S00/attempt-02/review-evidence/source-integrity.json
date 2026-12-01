@@ -1,0 +1,196 @@
+{
+  "counts": {
+    "tracked": 328,
+    "untracked": 437,
+    "included": 447,
+    "excluded": 318
+  },
+  "integrity_errors": [],
+  "patches": [
+    {
+      "kind": "worktree",
+      "bytes": 53591,
+      "hash_matches": true
+    },
+    {
+      "kind": "staged",
+      "bytes": 0,
+      "hash_matches": true
+    },
+    {
+      "kind": "status",
+      "bytes": 29735,
+      "hash_matches": true
+    }
+  ],
+  "tracked_diff_matches": true,
+  "manifest_sha_matches": true,
+  "missing_docstrings": {
+    "scripts/qa-source-manifest.py": [],
+    "scripts/tests/qa_source_manifest_test.py": []
+  },
+  "matrix": {
+    "rows": 93,
+    "ids_unique": true,
+    "requirements": [
+      "R01",
+      "R02",
+      "R03",
+      "R04",
+      "R05",
+      "R06",
+      "R07",
+      "R08",
+      "R09",
+      "R10",
+      "R11",
+      "R12",
+      "R13",
+      "R14",
+      "R15",
+      "R16",
+      "R17"
+    ],
+    "missing_fields": [],
+    "missing_existing_paths": [],
+    "proposed_paths": [
+      [
+        "R01-03",
+        "提案:packages/zclip_core/lib/src/membership/"
+      ],
+      [
+        "R01-04",
+        "提案:packages/zclip_core/lib/src/membership/"
+      ],
+      [
+        "R01-05",
+        "提案:packages/zclip_core/lib/src/transport/routing/"
+      ],
+      [
+        "R02-02",
+        "提案:packages/zclip_core/lib/src/membership/"
+      ],
+      [
+        "R02-03",
+        "提案:packages/zclip_core/lib/src/crypto/"
+      ],
+      [
+        "R02-04",
+        "提案:packages/zclip_core/lib/src/membership/"
+      ],
+      [
+        "R02-05",
+        "提案:packages/zclip_core/lib/src/membership/"
+      ],
+      [
+        "R02-07",
+        "提案:server/internal/session"
+      ],
+      [
+        "R02-07",
+        "提案:packages/zclip_core/lib/src/pairing/"
+      ],
+      [
+        "R02-08",
+        "提案:server/internal/session"
+      ],
+      [
+        "R02-09",
+        "提案:server/internal/signaling"
+      ],
+      [
+        "R02-10",
+        "提案:server/internal/session"
+      ],
+      [
+        "R02-11",
+        "提案:packages/zclip_core/lib/src/membership/"
+      ],
+      [
+        "R02-12",
+        "提案:packages/zclip_core/lib/src/membership/"
+      ],
+      [
+        "R02-13",
+        "提案:packages/zclip_core/lib/src/membership/"
+      ],
+      [
+        "R02-14",
+        "提案:packages/zclip_core/lib/src/membership/"
+      ],
+      [
+        "R02-15",
+        "提案:packages/zclip_core/lib/src/membership/"
+      ],
+      [
+        "R02-16",
+        "提案:packages/zclip_core/lib/src/membership/"
+      ],
+      [
+        "R03-01",
+        "提案:packages/zclip_core/lib/src/events/"
+      ],
+      [
+        "R03-01",
+        "提案:server/internal/relay"
+      ],
+      [
+        "R04-05",
+        "提案:packages/zclip_core/lib/src/crypto/"
+      ],
+      [
+        "R09-01",
+        "提案:packages/zclip_core/lib/src/transport/routing/"
+      ],
+      [
+        "R09-04",
+        "提案:packages/zclip_core/lib/src/transport/routing/"
+      ]
+    ],
+    "keyword_hits": {
+      "中断": [],
+      "落盘": [],
+      "磁盘满": [],
+      "分页": [
+        {
+          "id": "R14-02",
+          "scenario": "热路径查询与分页",
+          "expected": "有索引、批量查询，不在循环内逐条查询",
+          "checkpoint": "S05",
+          "level": "integration"
+        }
+      ],
+      "重放": [
+        {
+          "id": "R11-01",
+          "scenario": "来源取消自己事件的未完成目标",
+          "expected": "按事件与目标精确终止",
+          "checkpoint": "S13",
+          "level": "integration"
+        }
+      ],
+      "挑战": [],
+      "跨实例": [],
+      "跨网": [],
+      "P2P": [
+        {
+          "id": "R01-05",
+          "scenario": "服务端停止后既有 LAN/P2P 投递",
+          "expected": "有效直连不因远程服务故障关闭",
+          "checkpoint": "S16",
+          "level": "integration"
+        },
+        {
+          "id": "R09-01",
+          "scenario": "逐目标 LAN→P2P→中转",
+          "expected": "每个目标独立路径与阶段",
+          "checkpoint": "S16",
+          "level": "unit"
+        }
+      ],
+      "双通道": [],
+      "7 天": [],
+      "7天": []
+    }
+  }
+}

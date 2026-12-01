@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.2",
+  "attempt": 3,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/result.json",
+      "sha256": "7d60f3da5b8b23e0370424b8e762b638e71858d7a9ab6bcd46e57e8d725d0374",
+      "role": "S00 基线"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review.json",
+      "sha256": "2f11e2bb107448172a5b23c1465683f1a6fcd3f31f70ff95f98fb19bce717966",
+      "role": "本轮返修依据"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/S01.1.json",
+      "sha256": "9cd6aa5a7f998ad0d36af5e24248c16552111e654d66d2334605d0386924f5b2",
+      "role": "前序子检查"
+    }
+  ],
+  "expected_data": {
+    "trust_boundary_defined": true,
+    "no_authoritative_membership_service": true,
+    "merge_by_members": true
+  },
+  "actual_data": {
+    "design": "design.md",
+    "matrix_rows": 27,
+    "rollback_states": 5,
+    "target_states": 10,
+    "blob_states": 4,
+    "root_anchor": "rootCore",
+    "merge_signers": "双方各一名有效发起成员",
+    "revocation": "不级联 + 缓存立即失效",
+    "addressed_findings": [
+      "CR-S01-10",
+      "CR-S01-06"
+    ]
+  },
+  "assertions": [
+    {
+      "id": "S01.2-root-anchor",
+      "expected": "根仅历史锚点，groupId 无自引用",
+      "actual": "rootCore 派生",
+      "status": "pass",
+      "evidence": [
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.2-merge",
+      "expected": "合并签名者不是创始设备",
+      "actual": "双方发起成员签名",
+      "status": "pass",
+      "evidence": [
+        "design.md",
+        "decision-register.json"
+      ]
+    },
+    {
+      "id": "S01.2-revocation",
+      "expected": "吊销立即生效且不级联",
+      "actual": "M24/M25/M26 覆盖",
+      "status": "pass",
+      "evidence": [
+        "authorization-matrix.csv",
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.2-guards",
+      "expected": "目标与共享对象状态守卫完整",
+      "actual": "10/4 状态",
+      "status": "pass",
+      "evidence": [
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.2-turn-policy",
+      "expected": "TURN peer 默认拒绝清单与放行规则",
+      "actual": "D10.turn_peer_policy + limits.turn_peer_policy",
+      "status": "pass",
+      "evidence": [
+        "decision-register.json",
+        "limits.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "design.md",
+      "format": "md",
+      "sha256": "f208b74aec9def499c71caf4f96b296a45c70debec46876cfefaeb82c070815e"
+    },
+    {
+      "path": "authorization-matrix.csv",
+      "format": "csv",
+      "sha256": "704671807b2c74c8cc06f2e047f0bc6d3b3a2cddb5cb9482ff204569154d6f8c"
+    },
+    {
+      "path": "rollback-table.json",
+      "format": "json",
+      "sha256": "877f51e4cd6a0b6a28522896571d2469e80a4dc51d6053afb537d467eae57958"
+    }
+  ],
+  "evidence": [
+    "design.md",
+    "authorization-matrix.csv",
+    "rollback-table.json"
+  ],
+  "unverified": [
+    "状态机与吊销语义在 S03/S13 实现验证"
+  ]
+}

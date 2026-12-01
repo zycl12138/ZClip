@@ -1,0 +1,128 @@
+{
+  "kind": "design-rule-traces-not-product-tests",
+  "cases": [
+    {
+      "id": "C1-fresh-request-for-canceled-event",
+      "expected": "reject",
+      "derived": "reject",
+      "basis": "event_terminated",
+      "match": true,
+      "time_relations_match": true,
+      "request_fresh": true
+    },
+    {
+      "id": "C2-fresh-request-after-staging-before-exp",
+      "expected": "reject",
+      "derived": "reject",
+      "basis": "event_staging_expired",
+      "match": true,
+      "time_relations_match": true,
+      "request_fresh": true
+    },
+    {
+      "id": "C3-after-ledger-cleanup",
+      "expected": "reject",
+      "derived": "reject",
+      "basis": "event_expired",
+      "match": true,
+      "time_relations_match": true,
+      "request_fresh": true
+    },
+    {
+      "id": "C4-legal-low-seq-gap",
+      "expected": "accept",
+      "derived": "accept",
+      "basis": "unbound-valid-event",
+      "match": true,
+      "time_relations_match": true,
+      "request_fresh": true
+    },
+    {
+      "id": "C5-ledger-full",
+      "expected": "reject",
+      "derived": "reject",
+      "basis": "identity_ledger_full",
+      "match": true,
+      "time_relations_match": true,
+      "request_fresh": true
+    },
+    {
+      "id": "C6-idempotent-before-staging-expiry",
+      "expected": "idempotent-accept",
+      "derived": "idempotent-accept",
+      "basis": "same-binding-deadline-unchanged",
+      "match": true,
+      "time_relations_match": true,
+      "request_fresh": true
+    },
+    {
+      "id": "C7-seq-conflict-pending",
+      "expected": "reject",
+      "derived": "reject",
+      "basis": "sequence_conflict",
+      "match": true,
+      "time_relations_match": true,
+      "request_fresh": true
+    },
+    {
+      "id": "C8-seq-conflict-terminal",
+      "expected": "reject",
+      "derived": "reject",
+      "basis": "sequence_conflict",
+      "match": true,
+      "time_relations_match": true,
+      "request_fresh": true
+    },
+    {
+      "id": "C9-short-staging-long-exp",
+      "expected": "reject",
+      "derived": "reject",
+      "basis": "event_staging_expired",
+      "match": true,
+      "time_relations_match": true,
+      "request_fresh": true
+    },
+    {
+      "id": "C10-short-exp-long-staging",
+      "expected": "reject",
+      "derived": "reject",
+      "basis": "event_expired",
+      "match": true,
+      "time_relations_match": true,
+      "request_fresh": true
+    }
+  ],
+  "ledger_accounting": {
+    "declared_row": {
+      "name": "identity_ledger_entry_bytes",
+      "unit": "字节",
+      "default": 96,
+      "hard_limit": 96,
+      "scope": "终结键",
+      "source": "D07",
+      "measurement": "键 40B + 值 56B（eventId/摘要/状态/时间）",
+      "pass_rule": "固定 64 字节",
+      "on_exceed": "拒绝启动（配置越界）",
+      "config_range": [
+        96,
+        96
+      ]
+    },
+    "raw_field_bytes": {
+      "key_group_membership_sequence": 40,
+      "value_event_id": 16,
+      "value_descriptor_sha256": 32,
+      "value_status_min": 1,
+      "value_three_times": 24
+    },
+    "minimum_uncompressed_key_value_bytes": 113,
+    "claimed_entry_bytes": 96,
+    "pass_rule_claim_bytes": 64,
+    "issue": "Default/hard=96 but pass_rule=64. The declared key40/value56 layout also cannot hold the listed fixed-width IDs, digest, status and three timestamps without a different documented representation."
+  },
+  "turn_reference_resolution": {
+    "text_reference": "turn-peer-cases.json",
+    "exists_in_package": false,
+    "previous_available_path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/turn-peer-cases.json"
+  }
+}

@@ -1,0 +1,7 @@
+=== RUN   TestSchemaPositiveControl
+    schema_control_test.go:20: expected_reject=false observed_reject=true reason=unknown field rejected by strict schema
+    schema_control_test.go:21: 完整创世正例被原始 schema 分支无条件拒绝
+--- FAIL: TestSchemaPositiveControl (0.00s)
+FAIL
+exit status 1
+FAIL	s02vectors	0.413s

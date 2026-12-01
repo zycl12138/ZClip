@@ -1,0 +1,63 @@
+{
+  "scope": "设计反例和预算计算，不是运行代码PoC或生产测试",
+  "unauthorized_route": {
+    "actor": "实例认证有效的X，持有自己的合法设备私钥",
+    "target": "已登记但未授权X的B",
+    "source_signature_valid": true,
+    "target_registered": true,
+    "relationship_proof_present": false,
+    "proposal_listed_checks_satisfied": true,
+    "required_result": "拒绝查询，不能仅凭X自身签名授予访问"
+  },
+  "causal_order": {
+    "parent_operation_id": "f000",
+    "child_operation_id": "1000",
+    "child_depends_on_parent": true,
+    "lexical_sort": [
+      "1000",
+      "f000"
+    ],
+    "conclusion": "按随机ID顺序单遍执行不保证依赖先完成；需明确定义拓扑或递归求值及授权谓词"
+  },
+  "partial_cancel": {
+    "blob_targets_before": [
+      "b1",
+      "c1"
+    ],
+    "cancelled_target": "b1",
+    "remaining_valid_refs": 1,
+    "required_blob_delete": false,
+    "required_result": "只结束b1任务，c1和共享密文仍有效，物理回收还须无引用和租约"
+  },
+  "argon_memory_example": {
+    "assumed_mib_per_call": 64,
+    "assumed_concurrency": 8,
+    "workspace_total_mib": 512,
+    "go_rss_target_mib": 512,
+    "conclusion": "仅为预算反例，不要求采用该参数；须另计Go基础开销和缓冲"
+  },
+  "throughput_conversion": {
+    "goodput_bytes_per_s": 20971520,
+    "bits_per_s": 167772160,
+    "decimal_mbit_per_s": 167.77216,
+    "conclusion": "链路预算可容纳该目标，不代表应用性能已验证"
+  },
+  "turn_ports": {
+    "first": 49160,
+    "last": 49200,
+    "inclusive_count": 41,
+    "conclusion": "需结合实际版本/地址族/分配和复用模式核算，不能直接等同256个Go连接"
+  },
+  "rollback": {
+    "old_store_contains": [
+      "旧group",
+      "旧pending任务",
+      "旧sync设置"
+    ],
+    "old_core_paths": [
+      "sync_engine.dart:150-168",
+      "sync_engine.dart:211-226"
+    ],
+    "required_result": "回滚不能未经核对恢复旧授权和旧待发，文件未损坏不等于安全恢复"
+  }
+}

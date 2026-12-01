@@ -1,0 +1,173 @@
+{
+  "schema_version": 1,
+  "run_id": "impl-2026-11-07",
+  "checkpoint": "S01",
+  "attempt": 1,
+  "status": "submitted",
+  "depends_on": [
+    {
+      "checkpoint": "S00",
+      "review": "../S00/attempt-03/review.json",
+      "source_manifest_sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6"
+    }
+  ],
+  "baseline": {
+    "head": "a672aba0e857bc8af68133539e2e68339a5cc44c",
+    "source_manifest": "source-manifest.json",
+    "source_manifest_sha256": "d74873cfc110fda4de473faa6177fe9b6d41e3961647ddf9446475117bec194b",
+    "contract_sha256": null
+  },
+  "requirements": [
+    "R01",
+    "R02",
+    "R03",
+    "R04",
+    "R05",
+    "R06",
+    "R07",
+    "R08",
+    "R09",
+    "R10",
+    "R11",
+    "R12",
+    "R13",
+    "R14",
+    "R15",
+    "R16",
+    "R17"
+  ],
+  "subchecks": [
+    {
+      "id": "S01.1",
+      "status": "submitted",
+      "expected": "冻结 D01～D10 的候选、取舍与阻断范围",
+      "actual": "10 项全部登记；3 项业务取向已由用户确认",
+      "evidence": [
+        "S01.1.json",
+        "decision-register.json"
+      ]
+    },
+    {
+      "id": "S01.2",
+      "status": "submitted",
+      "expected": "服务端模块、信任边界、状态机、故障与恢复",
+      "actual": "7 个设计章节、3 个状态机、6 类信任边界、5 个故障点",
+      "evidence": [
+        "S01.2.json",
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.3",
+      "status": "submitted",
+      "expected": "固定性能环境、配额、硬上限、超时与测量方法",
+      "actual": "57 项数值预算，架构默认值全部一致",
+      "evidence": [
+        "S01.3.json",
+        "limits.json"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "decision-register.json",
+      "format": "json",
+      "sha256": "0452d2f2b9e8382f2948277382edb8169cbac124fb603c5021c04029ace2fd55"
+    },
+    {
+      "path": "design.md",
+      "format": "md",
+      "sha256": "0f5f4b6ca6fc8f932fef352e612bc30e52f14f40a8d18fc77800f2776de3f6f6"
+    },
+    {
+      "path": "limits.json",
+      "format": "json",
+      "sha256": "dffb0f1dd450b2731d98629b307f0de1c68f6eb95001f75f251fe11567ce1595"
+    },
+    {
+      "path": "logs/manifest-run.log",
+      "format": "log",
+      "sha256": "79d9193395097efdc8b2f378f7ab73a2545d6a4743283afbc5288cfe1ee01d67"
+    },
+    {
+      "path": "patches/staged.patch",
+      "format": "patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/status.txt",
+      "format": "status",
+      "sha256": "2532947afa302915f51ec2dc4f338fd6554df04572e3d263584f446562afa78c"
+    },
+    {
+      "path": "patches/worktree.patch",
+      "format": "patch",
+      "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+    },
+    {
+      "path": "self-check.json",
+      "format": "json",
+      "sha256": "6e55f3b4849a46c5671741a6f8ac2b8745624460d688c28633fe60a4872e04bb"
+    },
+    {
+      "path": "source-manifest.json",
+      "format": "json",
+      "sha256": "d74873cfc110fda4de473faa6177fe9b6d41e3961647ddf9446475117bec194b"
+    }
+  ],
+  "commands": [
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-I",
+        "scripts/qa-source-manifest.py",
+        "--run-id",
+        "impl-2026-11-07",
+        "--out",
+        "doc/server/qa/impl-2026-11-07/S01/attempt-01/source-manifest.json",
+        "--patches-dir",
+        "doc/server/qa/impl-2026-11-07/S01/attempt-01/patches"
+      ],
+      "started_at": "2026-11-07T13:42:14Z",
+      "finished_at": "2026-11-07T13:42:14Z",
+      "exit_code": 0,
+      "log": "logs/manifest-run.log"
+    }
+  ],
+  "tests": {
+    "unit": {
+      "status": "not_applicable",
+      "evidence": [
+        "self-check.json"
+      ]
+    },
+    "integration": {
+      "status": "not_applicable",
+      "evidence": []
+    },
+    "system": {
+      "status": "not_applicable",
+      "evidence": []
+    }
+  },
+  "metrics": {
+    "decisions": 10,
+    "limits": 57,
+    "design_sections": 7
+  },
+  "deviations": [
+    "S01 为设计检查点，无产品代码变更；测试记为 not_applicable，自查结果见 self-check.json。"
+  ],
+  "open_questions": [],
+  "unverified": [
+    "具体库版本与许可证在 S02/S05/S09 登记来源与日期",
+    "D05 P2P 选型需 S09 探针验证",
+    "全部数值预算需 S18 实测"
+  ],
+  "review": {
+    "status": "pending",
+    "path": null
+  },
+  "next_allowed": []
+}

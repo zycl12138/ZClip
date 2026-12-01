@@ -1,0 +1,15 @@
+tag=swift-cbor-build
+cwd=/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-cbor
+argv=env swift build -c release 
+env=PATH=/Users/zhaoyu/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Library/Apple/usr/bin:/opt/homebrew/bin:/Users/zhaoyu/.local/bin:/opt/homebrew/sbin:/Users/zhaoyu/.cargo/bin
+input_path=/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-cbor/Sources/verify/main.swift
+input_sha256=1516fc53f8edb72bb665125e9187551df20ca8b29eee2f3ad7a6ec322bf00b5b
+started_at=2026-11-08T10:36:06Z
+exit_code=0
+finished_at=2026-11-08T10:36:11Z
+stdout_path=/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/swift-cbor-build.stdout
+stdout_sha256=2dd0050883ebed26556ad32d946737f26d5b531da74fe26a8c56c710cfba3a8b
+stdout_bytes=209
+stderr_path=/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/swift-cbor-build.stderr
+stderr_sha256=eac1a86e1d42e875ad8903c058d764667323f61236147396b0dd0ba89bb5a506
+stderr_bytes=381

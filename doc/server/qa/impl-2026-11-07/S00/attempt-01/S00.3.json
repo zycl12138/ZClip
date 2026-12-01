@@ -1,0 +1,286 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S00",
+  "subcheck": "S00.3",
+  "attempt": 1,
+  "status": "submitted",
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "本轮执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章对等模型"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "ac48ca98ccdcdf354cf996c473776bad7d5b0a0db4bab4a4479c0252d013c8f8",
+      "role": "仓库强制规范"
+    },
+    {
+      "path": "server/go.mod",
+      "sha256": "cb730518da6df88a9a35a2c84626f1f232d11ea256c9d75d37a02429b949846b",
+      "role": "服务端模块与 Go 版本"
+    },
+    {
+      "path": ".go-version",
+      "sha256": "55a45ba2851dc159876cb8854f80bf67b9eae781e67ce179708ea2e4f990fcd8",
+      "role": "Go 工具链锁定版本"
+    },
+    {
+      "path": ".flutter-version",
+      "sha256": "36624ffc793e4781653fd24f39327679fd70140f4ea673a8aea2cba188aa2a2a",
+      "role": "Flutter 工具链锁定版本"
+    }
+  ],
+  "expected_data": {
+    "toolchains": {
+      "go": "1.27.3",
+      "flutter": "3.47.7",
+      "swift": "6.4"
+    },
+    "baseline_failures": [],
+    "missing_environments": [
+      "填写实际缺失项"
+    ]
+  },
+  "actual_data": {
+    "schema_version": 1,
+    "run_id": "impl-2026-11-07",
+    "collected_at": "2026-11-07T12:58:12Z",
+    "host": {
+      "os": "macOS",
+      "os_version": "26.7.1",
+      "darwin": "25.6.0",
+      "arch": "arm64",
+      "cpu": "Apple M4",
+      "cpu_count": 10,
+      "memory_bytes": 25769803776,
+      "free_disk_bytes": 763614003200
+    },
+    "toolchains": {
+      "go": {
+        "path": "/opt/homebrew/bin/go",
+        "version": "go1.27.3",
+        "pinned": "1.27.3",
+        "matches_pin": true,
+        "cgo_enabled": "1",
+        "note": "本轮按用户授权用 Homebrew 安装；仓库未跟踪 .go-version 之外的变更"
+      },
+      "flutter": {
+        "path": ".tools/flutter/bin/flutter",
+        "version": "3.47.7",
+        "pinned": "3.47.7",
+        "matches_pin": true
+      },
+      "dart": {
+        "version": "3.13.5"
+      },
+      "swift": {
+        "version": "6.4"
+      },
+      "xcode": {
+        "version": "27.1",
+        "build": "27A9275",
+        "path": "/Applications/Xcode.app",
+        "note": "工具链脚本在 Xcode.app 存在时设置 DEVELOPER_DIR"
+      },
+      "python": {
+        "system": "3.9.6",
+        "homebrew": "3.12"
+      }
+    },
+    "resources": {
+      "second_macos_device": false,
+      "docker": false,
+      "coturn": false,
+      "public_domain_or_nat": false,
+      "windows_host": false,
+      "android_device": false,
+      "ios_device": false,
+      "network_disruption_fixture": false
+    },
+    "baseline_commands": [
+      {
+        "cwd": "server",
+        "argv": [
+          "gofmt",
+          "-l",
+          "cmd",
+          "internal"
+        ],
+        "exit_code": 0,
+        "log": "logs/server-baseline.log"
+      },
+      {
+        "cwd": "server",
+        "argv": [
+          "go",
+          "vet",
+          "./..."
+        ],
+        "exit_code": 0,
+        "log": "logs/server-baseline.log"
+      },
+      {
+        "cwd": "server",
+        "argv": [
+          "go",
+          "test",
+          "./..."
+        ],
+        "exit_code": 0,
+        "log": "logs/server-baseline.log"
+      },
+      {
+        "cwd": "server",
+        "argv": [
+          "go",
+          "build",
+          "./..."
+        ],
+        "exit_code": 0,
+        "log": "logs/server-baseline.log"
+      },
+      {
+        "cwd": ".",
+        "argv": [
+          "bash",
+          "scripts/check.sh",
+          "clients"
+        ],
+        "exit_code": 0,
+        "log": "logs/clients-baseline.log"
+      },
+      {
+        "cwd": ".",
+        "argv": [
+          "python3",
+          "-I",
+          "scripts/tests/qa_source_manifest_test.py"
+        ],
+        "exit_code": 0,
+        "log": "logs/manifest-tool-test.log"
+      }
+    ],
+    "baseline_failures": [],
+    "missing_environments": [
+      {
+        "name": "docker",
+        "impact": [
+          "S18 容器资源采样",
+          "S19 Compose 部署与备份恢复"
+        ],
+        "recovery": "安装 Docker Desktop 或 colima 后重新执行对应检查点"
+      },
+      {
+        "name": "coturn",
+        "impact": [
+          "S09 TURN 凭据与穿透探针"
+        ],
+        "recovery": "安装 coturn，使用隔离配置与测试凭据启动"
+      },
+      {
+        "name": "second-macos-device",
+        "impact": [
+          "S20 双 macOS 真实系统验收"
+        ],
+        "recovery": "准备第二套 macOS 系统实例（实体机或虚拟机）"
+      },
+      {
+        "name": "public-network-nat",
+        "impact": [
+          "S09 强制 TURN 验证",
+          "S20 跨网 P2P 与中转路径"
+        ],
+        "recovery": "准备具备公网入口与 NAT 的测试网络、域名及证书"
+      },
+      {
+        "name": "network-disruption-fixture",
+        "impact": [
+          "S16/S20 网络切换与回切实测"
+        ],
+        "recovery": "准备可编程断网/限速夹具或在双机环境手动切换网络"
+      }
+    ],
+    "notes": [
+      "go test ./... 当前仅覆盖 config、httpapi、app；其余包只有职责说明。",
+      "服务端默认 gofmt/vet/test/build 均通过，不代表业务能力已实现。",
+      "clients 检查覆盖 dart format、flutter analyze 与各包测试，全部通过。",
+      "本机 CGO 默认开启；Dockerfile 使用 CGO_ENABLED=0，S05 选择 SQLite 驱动时必须核对该差异。"
+    ]
+  },
+  "assertions": [
+    {
+      "id": "S00.3-toolchains",
+      "expected": "记录工具链路径、版本与是否匹配锁定文件",
+      "actual": "go 1.27.3 匹配 .go-version；flutter 3.47.7 匹配 .flutter-version；Xcode 27.1；Swift 6.4",
+      "status": "pass",
+      "evidence": [
+        "environment.json"
+      ]
+    },
+    {
+      "id": "S00.3-baseline-green",
+      "expected": "现有基线检查全部通过或有明确归属",
+      "actual": "server gofmt/vet/test/build 与 clients 检查退出码均为 0",
+      "status": "pass",
+      "evidence": [
+        "logs/server-baseline.log",
+        "logs/clients-baseline.log"
+      ]
+    },
+    {
+      "id": "S00.3-missing-environments",
+      "expected": "缺失环境如实列出并给出恢复命令",
+      "actual": "docker、coturn、第二台 macOS、公网/NAT、断网夹具均缺失",
+      "status": "pass",
+      "evidence": [
+        "environment.json"
+      ]
+    },
+    {
+      "id": "S00.3-no-secret",
+      "expected": "环境记录不含凭据",
+      "actual": "未记录任何连接密码、私钥或令牌",
+      "status": "pass",
+      "evidence": [
+        "environment.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "environment.json",
+      "format": "json",
+      "sha256": "d9b55137e55ad19749f4f7b02ac81e4211d481b95479e725cf07d43d8662694c"
+    },
+    {
+      "path": "logs/server-baseline.log",
+      "format": "log",
+      "sha256": "51bf343399b371c816f1e26fae01023078b25a1fb5ffd41864c26c0f47481e7f"
+    },
+    {
+      "path": "logs/clients-baseline.log",
+      "format": "log",
+      "sha256": "1169214d21c0a03d60225ea798b567c2d9201fb3e4c837b1c723cb4b688cd0e5"
+    },
+    {
+      "path": "logs/manifest-tool-test.log",
+      "format": "log",
+      "sha256": "ae88fac9bae0444a694fe53d253d129e8b17552b415b400abeb6fcc32b6b3975"
+    }
+  ],
+  "evidence": [
+    "environment.json",
+    "logs/server-baseline.log",
+    "logs/clients-baseline.log",
+    "logs/manifest-tool-test.log"
+  ],
+  "unverified": [
+    "Docker/coturn/双机/公网 NAT 相关检查点（S09、S18、S19、S20）当前为 blocked 条件"
+  ]
+}

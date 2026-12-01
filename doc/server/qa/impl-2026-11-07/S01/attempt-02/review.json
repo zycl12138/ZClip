@@ -1,0 +1,673 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 2,
+  "reviewer": "本会话 Codex 独立设计复审",
+  "status": "fail",
+  "contract_sha256": null,
+  "path_base": {
+    "depends_on": "repository-root",
+    "artifacts": "package",
+    "report": "package"
+  },
+  "source_manifest_sha256": "fab09426fa4c32e9ff57d2edc2b0664784a5adb81a8789fb17c04fd18bf26dd2",
+  "scope": [
+    "D01–D10 返修复核",
+    "服务端与 macOS 信任、成员求值、回滚、回收和合并边界",
+    "82 项预算及测量合同",
+    "提交附件与 447 个源码条目的摘要校验",
+    "隔离的既有 C++ 探针独立编译及运行"
+  ],
+  "findings": [
+    {
+      "id": "CR-S01-10",
+      "severity": "P1",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-02/decision-register.json",
+      "line": 56,
+      "decision": "D02/D04",
+      "title": "根签名及凭证链引入对等权限回归",
+      "trigger": "合并要求双方原组根签名，根又绑定创始设备；链中祖先的撤销/过期如何不连带失效合法后代尚未定义。",
+      "impact": "可能依赖已退出或不可用的创始私钥，或使历史合法成员连带丧失接入能力，违反现行对等架构。",
+      "requested_fix": "明确历史公开锚点与本次有效发起成员签名的区别；定义祖先撤销、续期与缓存失效；明确 groupId 哈希前像及创世凭证基例。",
+      "status": "open",
+      "classification": "设计评审发现，非已运行产品中的漏洞",
+      "recheck": [
+        "S01.1",
+        "S01.2",
+        "S01.3"
+      ],
+      "evidence": [
+        "review.md",
+        "review-evidence/design-checks.json"
+      ],
+      "acceptance": [
+        "创始设备均不可用时，有效普通成员仍可按双方发起成员授权合并。",
+        "B 被移除后历史已合法认可的 C 继续有效；B 并发未被存续成员认可的 D 保持隔离。",
+        "服务器取得有效撤销后，相关缓存不能继续放行；传播窗口与实际允许操作如实描述。",
+        "根哈希不含未定义的自引用；首份凭证可按明确基例验证。"
+      ],
+      "expected_outputs": [
+        {
+          "path": "decision-register.json",
+          "format": "json",
+          "required": [
+            "D02.merge",
+            "D04.group_root",
+            "D04.member_cert",
+            "D04.revocation",
+            "D04.per_operation.migrate"
+          ]
+        },
+        {
+          "path": "authorization-matrix.csv",
+          "format": "csv",
+          "required": [
+            "场景标识",
+            "实际签名者",
+            "先决证据",
+            "操作",
+            "allow/deny",
+            "理由"
+          ],
+          "example": {
+            "case_id": "root-unavailable-member-merge",
+            "signers": [
+              "group-a-valid-member",
+              "group-b-valid-member"
+            ],
+            "expected": "allow"
+          }
+        },
+        {
+          "path": "design.md",
+          "format": "markdown",
+          "required": [
+            "根与当前权限分离",
+            "非级联撤销及续期",
+            "已知撤销的缓存失效"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "CR-S01-02",
+      "severity": "P1",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-02/design.md",
+      "line": 75,
+      "decision": "D02",
+      "title": "成员求值规则不能导出所交案例预期",
+      "trigger": "E3 的 add-d1 切面中 b1 有效，最终 remove 又只精确删除 b1，依现规则 d1 仍 active；E2 中 d1 从所有预期集合消失。",
+      "impact": "实现者仍需猜测并发删除、历史认可和补充认可的授权谓词，无法据此冻结协议。",
+      "requested_fix": "统一并发与历史规则，修正 E2；补逐案例切面、实际到达序列、规则命中与结果，并覆盖 genesis/exit 和可信主体作用域内的 opId 冲突。",
+      "status": "open",
+      "classification": "设计评审发现，非已运行产品中的漏洞",
+      "recheck": [
+        "S01.1",
+        "S01.2",
+        "S01.3"
+      ],
+      "evidence": [
+        "review.md",
+        "review-evidence/design-checks.json"
+      ],
+      "acceptance": [
+        "同证据集各到达顺序终态一致，且所写规则逐步导出 expected。",
+        "E3 的 d1 未获存续认可时隔离，E4 补充认可后激活。",
+        "E1/E5 历史合法认可不级联失效；E2 输入、解释、预期一致。",
+        "未授权主体不能仅用同一 opId 的另一条记录隔离已合法记录。"
+      ],
+      "expected_outputs": [
+        {
+          "path": "evaluation-cases.json",
+          "format": "json",
+          "required": [
+            "records",
+            "arrival_orders",
+            "steps",
+            "expected"
+          ],
+          "example": {
+            "case_id": "E3",
+            "steps": [
+              {
+                "record": "add-d1",
+                "cut": [
+                  "add-a1",
+                  "add-b1"
+                ],
+                "rule": "待修订的并发授权谓词",
+                "derived_state": "quarantined"
+              }
+            ],
+            "expected": {
+              "active": [
+                "a1"
+              ],
+              "quarantined": [
+                "d1"
+              ],
+              "removed": [
+                "b1"
+              ]
+            }
+          }
+        },
+        {
+          "path": "design.md",
+          "format": "markdown+pseudocode",
+          "required": [
+            "基例",
+            "邀请与认可谓词",
+            "并发删除判断",
+            "补充证据再求值",
+            "最终折叠",
+            "exit",
+            "opId 作用域"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "CR-S01-04",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-02/decision-register.json",
+      "line": 78,
+      "decision": "D03/D07/D08",
+      "title": "临时状态容量和重放高水位语义未闭合",
+      "trigger": "并发请求槽不能自动约束返回响应后仍留存的挑战/引导状态；每来源单一高水位没有乱序缺口与推进语义。",
+      "impact": "未能证明未认证状态内存有界，也可能把仍有效的迟到投递误拒为重放。",
+      "requested_fix": "给出状态容量或与既有槽的可靠绑定、准入和释放规则；定义 sourceSeq 作用域/推进/缺口/重入组；区分请求与事件时间；修正 Argon2 参数来源。",
+      "status": "open",
+      "classification": "设计评审发现，非已运行产品中的漏洞",
+      "recheck": [
+        "S01.1",
+        "S01.2",
+        "S01.3"
+      ],
+      "evidence": [
+        "review.md",
+        "review-evidence/design-checks.json"
+      ],
+      "acceptance": [
+        "连续签发后仍留存的挑战和引导状态具有明确实例级上界，超限与释放可断言。",
+        "seq2 先完成后，合法且未过期的 seq1 缺口仍可受理；已取消/过期旧签名不可重新接纳。",
+        "重新入组不继承旧 membership 的进度；三百秒偏斜不直接禁止七天内的合法历史事件补收。",
+        "19MiB/t2/p1 准确归属于 OWASP 候选配置，不再称为 RFC 9106 第二推荐。"
+      ],
+      "expected_outputs": [
+        {
+          "path": "limits.json",
+          "format": "json",
+          "required": [
+            "临时状态准入上界或槽绑定",
+            "清理与超限行为"
+          ]
+        },
+        {
+          "path": "design.md",
+          "format": "markdown",
+          "required": [
+            "sourceSeq 作用域与推进",
+            "缺口与清理",
+            "请求/事件时间区分",
+            "合法迟到与旧签名拒绝推演"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "CR-S01-05",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-02/limits.json",
+      "line": 407,
+      "decision": "D08",
+      "title": "九项配置范围越过硬上限且时间口径不一致",
+      "trigger": "九项 config_range 上界大于 hard_limit；cbor_depth 超限行为仍写断开或拒绝；ready 总预算缺阶段计时定义。",
+      "impact": "合法配置与拒绝条件无法唯一断言，其他 AI 会自行选择相互矛盾的数字和行为。",
+      "requested_fix": "校正 default/hard_limit/config_range；Argon2 使用允许组合；按协议阶段明确超限行为及 ready 起止和总时间；补自查与负向对照。",
+      "status": "open",
+      "classification": "设计评审发现，非已运行产品中的漏洞",
+      "recheck": [
+        "S01.1",
+        "S01.2",
+        "S01.3"
+      ],
+      "evidence": [
+        "review.md",
+        "review-evidence/design-checks.json"
+      ],
+      "acceptance": [
+        "九项范围矛盾归零；可配置默认值均在合法范围内且不超过技术硬上限。",
+        "Argon2 合法参数组合不弱于已选择的安全基线。",
+        "每种传输/阶段超限只有一个可断言结果。",
+        "服务恢复、ICE、三次尝试、退避及总 ready 预算有共同且一致的计时起点或明确分段。",
+        "自查能拒绝至少一个故意越过硬上限的配置。"
+      ],
+      "expected_outputs": [
+        {
+          "path": "limits.json",
+          "format": "json",
+          "required": [
+            "default",
+            "hard_limit",
+            "config_range",
+            "on_exceed",
+            "measurement",
+            "pass_rule"
+          ]
+        },
+        {
+          "path": "self-check.json",
+          "format": "json",
+          "required": [
+            "config_consistency",
+            "negative_control"
+          ],
+          "example": {
+            "negative_control": {
+              "name": "range_exceeds_hard_limit",
+              "expected": "reject",
+              "actual": "reject"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "CR-S01-06",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-02/decision-register.json",
+      "line": 218,
+      "decision": "D10",
+      "title": "TURN peer 目的地址限制仍缺失",
+      "trigger": "拓扑和分配容量已改正，但 TURN 对回环、服务管理入口、云元数据/链路本地及内部服务目的地址的规则未定义。",
+      "impact": "临时 TURN 凭据可能成为访问服务内网的通用转发入口；部署执行者缺少可验收的允许/拒绝策略。",
+      "requested_fix": "补默认允许/禁止目的范围、确需私有 peer 的显式例外及允许/拒绝用例；实际组件验证仍在 S09/S19。",
+      "status": "open",
+      "classification": "设计评审发现，非已运行产品中的漏洞",
+      "recheck": [
+        "S01.1",
+        "S01.2",
+        "S01.3"
+      ],
+      "evidence": [
+        "review.md",
+        "review-evidence/design-checks.json"
+      ],
+      "acceptance": [
+        "回环/自身管理、链路本地/元数据及内部服务范围有明确默认处理。",
+        "若业务需要私有 peer，例外按明确范围开放且不覆盖禁止的基础设施目的地址。",
+        "策略有允许/拒绝案例和后续验证节点，不要求当前部署防火墙或提前完成 S09。"
+      ],
+      "expected_outputs": [
+        {
+          "path": "decision-register.json",
+          "format": "json",
+          "required": [
+            "D10 TURN peer 策略"
+          ]
+        },
+        {
+          "path": "design.md",
+          "format": "markdown table",
+          "required": [
+            "目的类别",
+            "默认动作",
+            "例外约束",
+            "预期结果",
+            "验证节点"
+          ]
+        }
+      ]
+    }
+  ],
+  "rechecked_findings": [
+    {
+      "id": "CR-S01-01",
+      "status": "closed",
+      "reason": "原仅自身签名反例已被同组凭证链与会话绑定阻断；引入的新权限兼容性问题单列 CR-S01-10。"
+    },
+    {
+      "id": "CR-S01-02",
+      "status": "open",
+      "reason": "切面求值方向改正，但规则与 E2/E3 不一致。"
+    },
+    {
+      "id": "CR-S01-03",
+      "status": "closed",
+      "reason": "既有 C++ 最小探针独立编译并在允许本机 UDP bind 的执行环境中运行成功；不代表完整 P2P/Swift 可用。"
+    },
+    {
+      "id": "CR-S01-04",
+      "status": "open",
+      "reason": "参数与解析预算已补；临时状态和高水位边界待补。"
+    },
+    {
+      "id": "CR-S01-05",
+      "status": "open",
+      "reason": "环境与测量 profile 已补；九项范围矛盾和部分唯一断言待补。"
+    },
+    {
+      "id": "CR-S01-06",
+      "status": "open",
+      "reason": "监听与容量已补；peer 地址策略缺失。"
+    },
+    {
+      "id": "CR-S01-07",
+      "status": "closed",
+      "reason": "设计层面明确 S3 后旧二进制不可联网，保留历史及重建信任；实测由 S15 负责。"
+    },
+    {
+      "id": "CR-S01-08",
+      "status": "closed",
+      "reason": "设计层面分离逐目标终态与共享对象回收守卫；并发实测由 S13 负责。"
+    },
+    {
+      "id": "CR-S01-09",
+      "status": "closed",
+      "reason": "已按用户实际答复拆分局域网成员合并与远程路由/配额迁移。"
+    }
+  ],
+  "subcheck_assessments": [
+    {
+      "id": "S01.1",
+      "status": "fail",
+      "reason": "D02/D04 尚不能冻结为与架构一致的可执行授权规则。"
+    },
+    {
+      "id": "S01.2",
+      "status": "fail",
+      "reason": "成员状态、凭证历史效力和 TURN 目的访问策略待闭合。"
+    },
+    {
+      "id": "S01.3",
+      "status": "fail",
+      "reason": "合法配置、临时状态和计时合同仍不一致。"
+    }
+  ],
+  "decision_assessments": [
+    {
+      "id": "D01",
+      "status": "direction_accepted",
+      "decision": "继续确定性 CBOR 方向；字段、精确 profile 和三语言向量留在 S02。"
+    },
+    {
+      "id": "D02",
+      "status": "revise"
+    },
+    {
+      "id": "D03",
+      "status": "revise"
+    },
+    {
+      "id": "D04",
+      "status": "revise"
+    },
+    {
+      "id": "D05",
+      "status": "candidate_feasibility_accepted",
+      "decision": "最小 C++ 生命周期探针已独立通过；Swift 桥及真实网络由 S09 验证。"
+    },
+    {
+      "id": "D06",
+      "status": "direction_accepted"
+    },
+    {
+      "id": "D07",
+      "status": "revise",
+      "decision": "合并容量边界已闭合；重放高水位语义待补。"
+    },
+    {
+      "id": "D08",
+      "status": "revise"
+    },
+    {
+      "id": "D09",
+      "status": "design_accepted",
+      "decision": "回滚策略设计关闭，S15 验证实际切换与恢复。"
+    },
+    {
+      "id": "D10",
+      "status": "revise",
+      "decision": "拓扑和 TURN 分配容量接受，补 peer 策略。"
+    }
+  ],
+  "user_answers": [
+    {
+      "id": "UA-S01-REVIEW-PERF",
+      "source": "用户实际异步答复，继续有效",
+      "answer": "按 2 vCPU / 2GiB、SSD、1Gbps 测试链路制定，M4 只作开发机"
+    },
+    {
+      "id": "UA-S01-REVIEW-MERGE",
+      "source": "用户实际异步答复，继续有效",
+      "answer": "仅拒绝远程路由/配额迁移；纯局域网合并独立进行"
+    }
+  ],
+  "depends_on": [
+    {
+      "checkpoint": "S00",
+      "review": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "status": "pass",
+      "source_manifest_sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6",
+      "review_sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442"
+    }
+  ],
+  "commands": [
+    {
+      "cwd": ".",
+      "argv": [
+        "clang++",
+        "-std=c++17",
+        ".tools/qa/probe.cpp",
+        "-I",
+        ".tools/qa/libdatachannel/include",
+        "-L",
+        ".tools/qa/libdatachannel-build",
+        "-ldatachannel",
+        "-Wl,-rpath,/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/libdatachannel-build",
+        "-o",
+        "/private/tmp/zclip-s01-a02-review-probe"
+      ],
+      "exit_code": 0,
+      "purpose": "独立重新编译已有最小探针",
+      "log": "review-evidence/probe-build.log"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "/private/tmp/zclip-s01-a02-review-probe"
+      ],
+      "sandbox": "workspace-write",
+      "exit_code": 134,
+      "purpose": "首次运行；本机 UDP bind 被沙箱拒绝",
+      "log": "review-evidence/probe-run-sandbox.log",
+      "classification": "执行环境限制"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "/private/tmp/zclip-s01-a02-review-probe"
+      ],
+      "sandbox": "require_escalated",
+      "approval": "自动审批允许",
+      "exit_code": 0,
+      "purpose": "允许本机 UDP bind 后原探针运行",
+      "log": "review-evidence/probe-run-approved.log"
+    }
+  ],
+  "tests": {
+    "unit": {
+      "status": "not_applicable",
+      "reason": "本次无产品代码变更；没有重复无关客户端或服务基线。"
+    },
+    "feasibility_probe": {
+      "status": "pass",
+      "evidence": "review-evidence/probe-independent.json"
+    },
+    "integration": {
+      "status": "unverified",
+      "reason": "C++ 生命周期探针不证明 Swift/C 桥、端到端连接或数据传输。"
+    },
+    "system": {
+      "status": "unverified",
+      "reason": "真实 NAT/TURN、双 macOS 及性能验收仍属 S09/S18/S19/S20。"
+    }
+  },
+  "numeric_assessments": {
+    "environment": "2 vCPU / 2GiB、SSD、1Gbps；M4 仅开发",
+    "accepted_as_proposed_targets": {
+      "server_go_rss_peak_bytes": 536870912,
+      "instance_relay_aggregate_goodput_min_bytes_per_s": 20971520,
+      "macos_idle_memory_delta_bytes": 52428800
+    },
+    "verified_performance": false,
+    "config_contradictions": 9
+  },
+  "coverage": {
+    "decisions_reviewed": 10,
+    "limits_reviewed": 82,
+    "authorization_rows_reviewed": 23,
+    "evaluation_cases_reviewed": 5,
+    "source_entries_verified": 447,
+    "product_code_changes": 0,
+    "original_findings_closed": 5,
+    "original_findings_open": 4,
+    "new_findings": 1,
+    "findings_P1": 2,
+    "findings_P2": 3
+  },
+  "next_allowed": [],
+  "report": "review.md",
+  "independent_validation": "review-evidence/source-integrity.json",
+  "required_resubmission": "新建 S01/attempt-03；修订五项剩余设计及相关自查/摘要；可明确复用已关闭项、最小探针与无变化基线；复审通过前不进入 S02。",
+  "unverified": [
+    "完整 Swift/macOS 接口尚在后续节点",
+    "真实网络、密码协议、长期资源及预算实测尚未交付",
+    "本次仅验证设计与隔离探针，不宣称业务实现已通过"
+  ],
+  "notes": [
+    "作者 result.json 保持 submitted；未修改作者候选决策及历史证据。",
+    "路径声明残留作非阻断整理项处理，不单独新增返修编号。",
+    "根哈希及创世规则只需在本阶段无语义歧义，精确线字段仍可在 S02 冻结。"
+  ],
+  "reviewed_at": "2026-11-07T14:50:22.713657+00:00",
+  "artifacts": [
+    {
+      "path": "S01.1.json",
+      "sha256": "b40dbc8f898e9d2c24eb02b2bd92a6be495fc3b9def8ce62008c13b6c2e1bd5b"
+    },
+    {
+      "path": "S01.2.json",
+      "sha256": "65be72a797548279c108dcd7bceb53e31b642402340967213a8d71bfa7714c8a"
+    },
+    {
+      "path": "S01.3.json",
+      "sha256": "a43ca02a220f1f8fce1c51e340b7027d970a34478270182971405b57f301faf0"
+    },
+    {
+      "path": "authorization-matrix.csv",
+      "sha256": "1230af9d286b1694d0b055aced1266b2aabe783796205d6dbd0900c2d46a3174"
+    },
+    {
+      "path": "decision-register.json",
+      "sha256": "f49e672e95b4b2281230ef768f925b927fd5c01067bc91ee4092bbf6962f1998"
+    },
+    {
+      "path": "design.md",
+      "sha256": "e24423363af5239f1b0c567f075c830148774540126865a792bf2a05f05518fc"
+    },
+    {
+      "path": "evaluation-cases.json",
+      "sha256": "4f8cc3cf1d3ec25d07cab55a1959d78c24d41dd67691a14e95cf04215100f307"
+    },
+    {
+      "path": "limits.json",
+      "sha256": "1eff442815e40a42e9e13b9e8e5d0646df29121df2b8505dcf938e068e5cbbb9"
+    },
+    {
+      "path": "logs/manifest-run.log",
+      "sha256": "d062039922a20a1e64aa604111f7bfcbfa0e53bec0ed65df01ddb5dfbc295477"
+    },
+    {
+      "path": "patches/staged.patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/status.txt",
+      "sha256": "a3fa4f037f7264783fdcb2899330c685c7641842464d4817aeda7ebbdb08dd01"
+    },
+    {
+      "path": "patches/worktree.patch",
+      "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+    },
+    {
+      "path": "probe/build.log",
+      "sha256": "6b4771b5dc8bea589b0fe0a9593ef961b20df844af2a734fab6d409e5a937107"
+    },
+    {
+      "path": "probe/configure.log",
+      "sha256": "2d2ed5302feabaa086e813f4da81fc31e84082d548296b45b9cb487499b1d63d"
+    },
+    {
+      "path": "probe/macos-probe.json",
+      "sha256": "d05a9f826dc82996aa470f8da2ae5efb251a44103dce7ec45f4f03f889d46823"
+    },
+    {
+      "path": "probe/probe.log",
+      "sha256": "57acab04834525aa6cc991fdde419e51ead8e7519c697efb12fa8ebe348cb2b7"
+    },
+    {
+      "path": "result.json",
+      "sha256": "47fe55ee16fcca9be26c2b0f63f35cc3290b897d63efeceeb0131dd66112da8b"
+    },
+    {
+      "path": "review-evidence/design-checks.json",
+      "sha256": "b608571a34c422ea65ebb4776e91917212f34743406633ad7e2e6b64bb0ef095"
+    },
+    {
+      "path": "review-evidence/official-sources.json",
+      "sha256": "933416318b0967d8db5b4cf8adc02d5bb23a929f7b3e6fba06d196feec8c54ec"
+    },
+    {
+      "path": "review-evidence/probe-build.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "review-evidence/probe-independent.json",
+      "sha256": "5320ab79a6d956ba0da93fd9f155eda67396bff994c517426e82231d05810c29"
+    },
+    {
+      "path": "review-evidence/probe-run-approved.log",
+      "sha256": "a2cd011261b1bfc49080eb869806f1c8c4c7e2328f1e0b7105d3e4680f011177"
+    },
+    {
+      "path": "review-evidence/probe-run-sandbox.log",
+      "sha256": "5438b9de277e2839be2e86ec28fee6f10f05dda8280dbaa9c1e308cb267010c7"
+    },
+    {
+      "path": "review-evidence/probe-source.cpp.txt",
+      "sha256": "61bc313248b3870008282849dc6996eaa6af8dfa2d4b0827f32f341938bf9c68"
+    },
+    {
+      "path": "review-evidence/source-integrity.json",
+      "sha256": "17acf6f37c6ad2362f24ab5cdd4a3c39bdf6dde0ceb613636be448a4f40213f6"
+    },
+    {
+      "path": "review.md",
+      "sha256": "773b6a531f49fe763906eaeca648587a766bf24e80429d35fe86d2236981e58f"
+    },
+    {
+      "path": "rollback-table.json",
+      "sha256": "877f51e4cd6a0b6a28522896571d2469e80a4dc51d6053afb537d467eae57958"
+    },
+    {
+      "path": "self-check.json",
+      "sha256": "c17dcdab4ed5770411d219c52087c31fb5c051ea5d529b88fa63a4593262c06e"
+    },
+    {
+      "path": "source-manifest.json",
+      "sha256": "fab09426fa4c32e9ff57d2edc2b0664784a5adb81a8789fb17c04fd18bf26dd2"
+    }
+  ]
+}

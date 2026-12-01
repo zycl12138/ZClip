@@ -1,0 +1,441 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 1,
+  "reviewer": "本会话Codex独立设计评审",
+  "status": "fail",
+  "contract_sha256": null,
+  "scope": [
+    "D01-D10候选决策",
+    "服务端/macOS信任与状态设计",
+    "57项限额/性能预算",
+    "S00依赖与源码/附件绑定"
+  ],
+  "findings": [
+    {
+      "id": "CR-S01-01",
+      "severity": "P1",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-01/decision-register.json",
+      "line": 94,
+      "decision": "D04",
+      "title": "自身签名被当作路由授权",
+      "trigger": "合法实例设备X可自行签名命名B的描述，当前只检验X签名及B已登记，没有源与目标关系证明。",
+      "impact": "未授权路由查询、登记或资源操作缺少拒绝依据。",
+      "requested_fix": "给出经授权主体签发/认可的精确访问材料、验证规则及逐操作允许/拒绝矩阵；自身签名只能证明来源。",
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "decision-register.json",
+        "review-evidence/design-counterexamples.json"
+      ],
+      "recheck": [
+        "S01.1",
+        "S01.2",
+        "S01.3"
+      ],
+      "classification": "设计级阻断项，非已运行代码漏洞"
+    },
+    {
+      "id": "CR-S01-02",
+      "severity": "P1",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-01/decision-register.json",
+      "line": 45,
+      "decision": "D02",
+      "title": "成员授权求值不完整",
+      "trigger": "随机operationId排序不保证依赖先于子记录；认可在因果删除、并发删除和历史退出中的有效性未定义。",
+      "impact": "到达顺序无关不能代替授权合法性，后续实现者仍需自行推导安全规则。",
+      "requested_fix": "补依赖求值伪代码、认可谓词、冲突/缺依赖/再求值规则及完整证据推演；S03再实现纯内存测试。",
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "decision-register.json",
+        "review-evidence/design-counterexamples.json"
+      ],
+      "recheck": [
+        "S01.1",
+        "S01.2",
+        "S01.3"
+      ],
+      "classification": "设计级阻断项，非已运行代码漏洞"
+    },
+    {
+      "id": "CR-S01-03",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-01/decision-register.json",
+      "line": 113,
+      "decision": "D05",
+      "title": "选型可行性证据全部后移",
+      "trigger": "只写S09将交付探针，没有设计阶段macOS最小可运行证据；MIT/MPL未区分主库与依赖。",
+      "impact": "尚不能确认本项目Swift封装、架构、后端及依赖可用。",
+      "requested_fix": "补固定tag/commit、依赖与许可、编译链接和创建/关闭最小探针；S09仍负责完整网络实测。",
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "decision-register.json",
+        "review-evidence/design-counterexamples.json"
+      ],
+      "recheck": [
+        "S01.1",
+        "S01.2",
+        "S01.3"
+      ],
+      "classification": "设计级阻断项，非已运行代码漏洞"
+    },
+    {
+      "id": "CR-S01-04",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-01/decision-register.json",
+      "line": 67,
+      "decision": "D03/D08",
+      "title": "认证和解析资源预算不闭合",
+      "trigger": "Argon2参数/并发成本、全局准入、挑战/引导/待验证状态容量、CBOR深度及取消重放窗口等缺明确边界。",
+      "impact": "失败限流和帧字节数无法单独证明CPU/内存/安全状态有界。",
+      "requested_fix": "补m/t/p等参数及最坏资源核算，开销前准入和状态容量/超时/拒绝，明确取消清理后仍拒绝旧请求的依据。",
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "decision-register.json",
+        "review-evidence/design-counterexamples.json"
+      ],
+      "recheck": [
+        "S01.1",
+        "S01.2",
+        "S01.3"
+      ],
+      "classification": "设计级阻断项，非已运行代码漏洞"
+    },
+    {
+      "id": "CR-S01-05",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-01/limits.json",
+      "line": 25,
+      "decision": "D08/D10",
+      "title": "数值与验收口径不足",
+      "trigger": "环境仍为M4；负载与统计口径不完整；有效成员求值混入服务配额；16MiB密文与业务上限混淆；部分通过条件互斥。",
+      "impact": "其他AI仍需猜测如何测量和断言，预算不能冻结为可执行合同。",
+      "requested_fix": "按本轮2vCPU/2GiB规格补负载/采样/组件总预算、指标范围、准入和唯一错误行为；澄清配额及体积口径。",
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "limits.json",
+        "review-evidence/design-counterexamples.json"
+      ],
+      "recheck": [
+        "S01.1",
+        "S01.2",
+        "S01.3"
+      ],
+      "classification": "设计级阻断项，非已运行代码漏洞"
+    },
+    {
+      "id": "CR-S01-06",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-01/decision-register.json",
+      "line": 213,
+      "decision": "D10",
+      "title": "容器拓扑与TURN容量未闭合",
+      "trigger": "独立Compose服务下Go仅监听自身回环使Caddy不可达；41个UDP relay端口未与分配数/复用模式/负载对应。",
+      "impact": "默认部署可能不连通，TURN容量和网络限制无法按所列负载验收。",
+      "requested_fix": "明确内部服务监听与代理地址、不发布Go宿主端口；补TURN端口/分配配额/peer限制/NAT与过载行为。",
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "decision-register.json",
+        "review-evidence/design-counterexamples.json"
+      ],
+      "recheck": [
+        "S01.1",
+        "S01.2",
+        "S01.3"
+      ],
+      "classification": "设计级阻断项，非已运行代码漏洞"
+    },
+    {
+      "id": "CR-S01-07",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-01/decision-register.json",
+      "line": 198,
+      "decision": "D09",
+      "title": "文件回滚缺安全状态约束",
+      "trigger": "旧程序继续读取原文件可恢复旧group/tasks和网络泵送，只读保留文件不阻止旧授权和任务恢复。",
+      "impact": "无法证明回滚不复活已失效关系或旧待发。",
+      "requested_fix": "补迁移阶段和安全回滚状态表、旧网络阻断及历史只读边界；不支持的旧二进制回滚如实限制。",
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "decision-register.json",
+        "review-evidence/design-counterexamples.json"
+      ],
+      "recheck": [
+        "S01.1",
+        "S01.2",
+        "S01.3"
+      ],
+      "classification": "设计级阻断项，非已运行代码漏洞"
+    },
+    {
+      "id": "CR-S01-08",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-01/design.md",
+      "line": 97,
+      "decision": "D06/D07",
+      "title": "终态与共享文件回收守卫缺失",
+      "trigger": "过期/冲突被写为任务状态不变；取消/到期/引用归零并列进入回收，未明确目标任务与共享blob的区别。",
+      "impact": "可能形成永久重试或错误回收其他有效目标仍需的密文。",
+      "requested_fix": "分开目标与blob生命周期，明确终态和refs为零且无租约的物理回收守卫，给部分取消等推演。",
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "design.md",
+        "review-evidence/design-counterexamples.json"
+      ],
+      "recheck": [
+        "S01.1",
+        "S01.2",
+        "S01.3"
+      ],
+      "classification": "设计级阻断项，非已运行代码漏洞"
+    },
+    {
+      "id": "CR-S01-09",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-01/decision-register.json",
+      "line": 166,
+      "decision": "D07/D10",
+      "title": "合并需按本轮答复修正边界",
+      "trigger": "现文仍写容量不足保持两组隔离，而用户本轮明确只拒绝远程路由/配额迁移，LAN合并独立。",
+      "impact": "服务端资源准入与客户端组级合并状态发生混淆。",
+      "requested_fix": "更新业务答复来源、状态/时序及拒绝迁移后的原路由、队列、配额和重试；不撤销本机已验证合并。",
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "decision-register.json",
+        "review-evidence/design-counterexamples.json"
+      ],
+      "recheck": [
+        "S01.1",
+        "S01.2",
+        "S01.3"
+      ],
+      "classification": "设计级阻断项，非已运行代码漏洞"
+    }
+  ],
+  "rechecked_findings": [],
+  "subcheck_assessments": [
+    {
+      "id": "S01.1",
+      "status": "fail",
+      "reason": "D02/D04安全规则及D05选型前置尚不满足冻结条件"
+    },
+    {
+      "id": "S01.2",
+      "status": "fail",
+      "reason": "授权、生命周期、回滚、合并和部署需修订"
+    },
+    {
+      "id": "S01.3",
+      "status": "fail",
+      "reason": "验收环境与预算口径需按本轮答复完善"
+    }
+  ],
+  "decision_assessments": [
+    {
+      "id": "D01",
+      "status": "direction_accepted",
+      "decision": "接受RFC8949确定性CBOR候选方向；完整profile与三端向量由S02冻结；明确XChaCha实际库路径"
+    },
+    {
+      "id": "D02",
+      "status": "revise"
+    },
+    {
+      "id": "D03",
+      "status": "revise"
+    },
+    {
+      "id": "D04",
+      "status": "revise"
+    },
+    {
+      "id": "D05",
+      "status": "candidate_only",
+      "decision": "libdatachannel可继续考察，须补设计阶段最小macOS探针和准确依赖许可"
+    },
+    {
+      "id": "D06",
+      "status": "direction_accepted",
+      "decision": "接受CGo-free驱动及文件先落盘设计起点，版本与崩溃验证由S05交付"
+    },
+    {
+      "id": "D07",
+      "status": "revise"
+    },
+    {
+      "id": "D08",
+      "status": "revise"
+    },
+    {
+      "id": "D09",
+      "status": "revise"
+    },
+    {
+      "id": "D10",
+      "status": "revise"
+    }
+  ],
+  "user_answers": [
+    {
+      "id": "UA-S01-REVIEW-PERF",
+      "source": "本轮异步问题的用户实际答复",
+      "answer": "按 2 vCPU / 2GiB、SSD、1Gbps 测试链路制定，M4 只作开发机（推荐）",
+      "applies_to": [
+        "D08",
+        "D10"
+      ]
+    },
+    {
+      "id": "UA-S01-REVIEW-MERGE",
+      "source": "本轮异步问题的用户实际答复",
+      "answer": "仅拒绝远程路由/配额迁移；纯局域网合并独立进行（符合现架构）",
+      "applies_to": [
+        "D07",
+        "D10"
+      ]
+    }
+  ],
+  "numeric_assessments": {
+    "accepted_as_proposed_targets": {
+      "server_go_rss_peak_bytes": 536870912,
+      "instance_relay_aggregate_goodput_min_bytes_per_s": 20971520,
+      "macos_idle_memory_delta_bytes": 52428800
+    },
+    "verified_performance": false,
+    "ciphertext_body_bytes": "需与文本/图片/协议开销和既有本机能力区分后再冻结",
+    "environment": "2vCPU/2GiB/SSD/1Gbps；不以M4服务器测量替代"
+  },
+  "next_allowed": [],
+  "unverified": [
+    "无D05真实macOS最小探针",
+    "库版本/构建路径尚未落实为可验证依赖清单",
+    "性能数值尚未实测；本轮只评设计与可执行验收合同",
+    "业务实现和完整密码/网络/系统验证仍属后续节点"
+  ],
+  "notes": [
+    "本次仅新增审查资料，未修改候选决议、产品代码或历史证据。",
+    "源码和附件绑定核实通过，问题不在是否跑过既有单元测试；本轮没有重复无关产品测试。",
+    "S01用户确认项已明确，返修按答复落文，不需要重复询问同一选择。"
+  ],
+  "report": "review.md",
+  "independent_validation": "review-evidence/source-integrity.json",
+  "required_resubmission": "新建S01/attempt-02，修订决策/设计/预算、自查与来源，补隔离的最小可行性证据，保留本次原文；复审S01通过后再进入S02。",
+  "reviewed_at": "2026-11-07T14:05:01.586304+00:00",
+  "source_manifest_sha256": "d74873cfc110fda4de473faa6177fe9b6d41e3961647ddf9446475117bec194b",
+  "depends_on": [
+    {
+      "checkpoint": "S00",
+      "review": "../../S00/attempt-03/review.json",
+      "status": "pass",
+      "source_manifest_sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6",
+      "review_sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442"
+    }
+  ],
+  "commands": [
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-"
+      ],
+      "exit_code": 0,
+      "purpose": "Read-only source/artifact integrity and dependency resolution audit",
+      "log": "review-evidence/source-integrity.json"
+    }
+  ],
+  "tests": {
+    "unit": {
+      "status": "not_applicable",
+      "reason": "No product code changed; S01 reviewed as a design and verification-contract checkpoint"
+    },
+    "integration": {
+      "status": "unverified",
+      "reason": "D05 minimum feasibility evidence absent; no product integration test claimed"
+    },
+    "system": {
+      "status": "not_applicable",
+      "reason": "Full network and performance tests belong to S09/S18/S20"
+    }
+  },
+  "coverage": {
+    "decisions_reviewed": [
+      "D01",
+      "D02",
+      "D03",
+      "D04",
+      "D05",
+      "D06",
+      "D07",
+      "D08",
+      "D09",
+      "D10"
+    ],
+    "limits_reviewed": 57,
+    "source_entries_verified": 447,
+    "product_code_changes": 0,
+    "findings_P1": 2,
+    "findings_P2": 7
+  },
+  "artifacts": [
+    {
+      "path": "result.json",
+      "sha256": "1ac59016bf6426920d1727817ae07f8b99ab27e7adeffa5a9c29227fd5eca90d"
+    },
+    {
+      "path": "S01.1.json",
+      "sha256": "401b474b512ec36137ed107e1312104ea13850dcdbaf0bff9b7aefb1553b3814"
+    },
+    {
+      "path": "S01.2.json",
+      "sha256": "c4714ae71410a6f337a159527faa58230ec8d10a986b52e0c5a39cfa7ea872f9"
+    },
+    {
+      "path": "S01.3.json",
+      "sha256": "9690bef15cf1cb003d2a104eb5aa0e3d41a94bcb86c4a630e1bcad4f3ced962a"
+    },
+    {
+      "path": "decision-register.json",
+      "sha256": "0452d2f2b9e8382f2948277382edb8169cbac124fb603c5021c04029ace2fd55"
+    },
+    {
+      "path": "design.md",
+      "sha256": "0f5f4b6ca6fc8f932fef352e612bc30e52f14f40a8d18fc77800f2776de3f6f6"
+    },
+    {
+      "path": "limits.json",
+      "sha256": "dffb0f1dd450b2731d98629b307f0de1c68f6eb95001f75f251fe11567ce1595"
+    },
+    {
+      "path": "self-check.json",
+      "sha256": "6e55f3b4849a46c5671741a6f8ac2b8745624460d688c28633fe60a4872e04bb"
+    },
+    {
+      "path": "source-manifest.json",
+      "sha256": "d74873cfc110fda4de473faa6177fe9b6d41e3961647ddf9446475117bec194b"
+    },
+    {
+      "path": "review.md",
+      "sha256": "59f0246758cec578283216b53ad0f3d5614eec968510e989d611e51ecc80ffe0"
+    },
+    {
+      "path": "review-evidence/design-counterexamples.json",
+      "sha256": "0683a13ebb6685f5d6949f6169ca4d7e5790477075e15897b5802c7a7a4676f6"
+    },
+    {
+      "path": "review-evidence/official-sources.json",
+      "sha256": "8efc8ca3985775fb08c35ca1ceb3c84accfc92b2bb9f31c07e743bcc07f8255a"
+    },
+    {
+      "path": "review-evidence/source-integrity.json",
+      "sha256": "54d6546a8b3fd2d02205f61f2541625dc892ff3239bf39ad792aff4a468f4bc9"
+    }
+  ]
+}

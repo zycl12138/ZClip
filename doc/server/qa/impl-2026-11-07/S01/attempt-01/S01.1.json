@@ -1,0 +1,153 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.1",
+  "attempt": 1,
+  "status": "submitted",
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "本轮执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "当前有效仓库规范"
+    },
+    {
+      "path": "../S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论（硬依赖）"
+    },
+    {
+      "path": "../S00/attempt-03/result.json",
+      "sha256": "7d60f3da5b8b23e0370424b8e762b638e71858d7a9ab6bcd46e57e8d725d0374",
+      "role": "S00 交付基线"
+    },
+    {
+      "path": "../S00/attempt-03/requirements.csv",
+      "sha256": "e0ce18e64d51c5f35c39e69c00e268c5f7b7b47a23d3774bc295ee60f04707f8",
+      "role": "需求矩阵"
+    }
+  ],
+  "expected_data": {
+    "decisions": [
+      {
+        "id": "D01..D10",
+        "state": "proposed"
+      }
+    ],
+    "unresolved_business_questions": []
+  },
+  "actual_data": {
+    "decision_count": 10,
+    "ids": [
+      "D01",
+      "D02",
+      "D03",
+      "D04",
+      "D05",
+      "D06",
+      "D07",
+      "D08",
+      "D09",
+      "D10"
+    ],
+    "statuses": {
+      "D01": "proposed",
+      "D02": "proposed",
+      "D03": "proposed",
+      "D04": "proposed",
+      "D05": "proposed",
+      "D06": "proposed",
+      "D07": "proposed",
+      "D08": "proposed",
+      "D09": "proposed",
+      "D10": "proposed"
+    },
+    "user_answers": [
+      {
+        "id": "UA-2026-11-07-01",
+        "topic": "合并后超额",
+        "answer": "拒绝合并：容量不足时不执行合并，保持两组隔离，不驱逐有效任务",
+        "applies_to": [
+          "D07",
+          "D10"
+        ]
+      },
+      {
+        "id": "UA-2026-11-07-02",
+        "topic": "成员取消他人任务",
+        "answer": "不开放：仅来源取消、收件人拒收、转达原始签名",
+        "applies_to": [
+          "D04"
+        ]
+      },
+      {
+        "id": "UA-2026-11-07-03",
+        "topic": "实例密码轮换",
+        "answer": "配置 + 重启进程生效，不新增在线管理接口",
+        "applies_to": [
+          "D03"
+        ]
+      }
+    ],
+    "unresolved_business_questions": [],
+    "protocol_family": "zclip/peer/1（与历史 adminKey 协议 1 无兼容关系）"
+  },
+  "assertions": [
+    {
+      "id": "S01.1-coverage",
+      "expected": "D01～D10 全部登记",
+      "actual": "missing=[]",
+      "status": "pass",
+      "evidence": [
+        "decision-register.json"
+      ]
+    },
+    {
+      "id": "S01.1-fields",
+      "expected": "每项含 proposal/alternatives/rationale/evidence/blocking",
+      "actual": "incomplete=[]",
+      "status": "pass",
+      "evidence": [
+        "decision-register.json"
+      ]
+    },
+    {
+      "id": "S01.1-user-answers",
+      "expected": "三项业务取向已由用户确认并引用",
+      "actual": "UA-2026-11-07-01/02/03 分别绑定 D07、D04、D03",
+      "status": "pass",
+      "evidence": [
+        "decision-register.json"
+      ]
+    },
+    {
+      "id": "S01.1-no-unresolved",
+      "expected": "执行路径无未决业务问题",
+      "actual": "unresolved=[]",
+      "status": "pass",
+      "evidence": [
+        "decision-register.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "decision-register.json",
+      "format": "json",
+      "sha256": "0452d2f2b9e8382f2948277382edb8169cbac124fb603c5021c04029ace2fd55"
+    }
+  ],
+  "evidence": [
+    "decision-register.json"
+  ],
+  "unverified": []
+}

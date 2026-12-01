@@ -1,0 +1,92 @@
+[
+  {
+    "case": "original",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-dart",
+    "argv": [
+      "/Users/zhaoyu/develop/zyProject/ZClip/.tools/flutter/bin/dart",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/protocol-vectors.json"
+    ],
+    "env": {
+      "PUB_CACHE": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/pub-cache"
+    },
+    "started_at": "2026-11-08T17:09:26.536697+08:00",
+    "finished_at": "2026-11-08T17:09:26.819857+08:00",
+    "exit_code": 254,
+    "all_ok": null,
+    "failed_ids": []
+  },
+  {
+    "case": "certificate-signature-mutant",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-dart",
+    "argv": [
+      "/Users/zhaoyu/develop/zyProject/ZClip/.tools/flutter/bin/dart",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart",
+      "/private/tmp/zclip-s02-a03-controls/certificate-signature-mutant.json"
+    ],
+    "env": {
+      "PUB_CACHE": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/pub-cache"
+    },
+    "started_at": "2026-11-08T17:09:26.820591+08:00",
+    "finished_at": "2026-11-08T17:09:27.063276+08:00",
+    "exit_code": 254,
+    "all_ok": null,
+    "failed_ids": []
+  },
+  {
+    "case": "wire-prefix-mutant",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-dart",
+    "argv": [
+      "/Users/zhaoyu/develop/zyProject/ZClip/.tools/flutter/bin/dart",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart",
+      "/private/tmp/zclip-s02-a03-controls/wire-prefix-mutant.json"
+    ],
+    "env": {
+      "PUB_CACHE": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/pub-cache"
+    },
+    "started_at": "2026-11-08T17:09:27.063986+08:00",
+    "finished_at": "2026-11-08T17:09:27.276189+08:00",
+    "exit_code": 254,
+    "all_ok": null,
+    "failed_ids": []
+  },
+  {
+    "case": "empty-target-chain-mutant",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-dart",
+    "argv": [
+      "/Users/zhaoyu/develop/zyProject/ZClip/.tools/flutter/bin/dart",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart",
+      "/private/tmp/zclip-s02-a03-controls/empty-target-chain-mutant.json"
+    ],
+    "env": {
+      "PUB_CACHE": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/pub-cache"
+    },
+    "started_at": "2026-11-08T17:09:27.276915+08:00",
+    "finished_at": "2026-11-08T17:09:27.514342+08:00",
+    "exit_code": 254,
+    "all_ok": null,
+    "failed_ids": []
+  },
+  {
+    "case": "embedded-signature-mutant",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-dart",
+    "argv": [
+      "/Users/zhaoyu/develop/zyProject/ZClip/.tools/flutter/bin/dart",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart",
+      "/private/tmp/zclip-s02-a03-controls/embedded-signature-mutant.json"
+    ],
+    "env": {
+      "PUB_CACHE": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/pub-cache"
+    },
+    "started_at": "2026-11-08T17:09:27.515081+08:00",
+    "finished_at": "2026-11-08T17:09:27.761553+08:00",
+    "exit_code": 254,
+    "all_ok": null,
+    "failed_ids": []
+  }
+]

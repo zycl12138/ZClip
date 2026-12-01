@@ -1,0 +1,71 @@
+{
+  "checks": [
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-05/contract-review.md",
+      "expected": "c8be63d7c375c1a0dc9f8c014398e05cf1b25ece25de47d8ba590bc3a6aa5cd3",
+      "actual": "c8be63d7c375c1a0dc9f8c014398e05cf1b25ece25de47d8ba590bc3a6aa5cd3",
+      "match": true
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-05/contract-review.json",
+      "expected": "c19cd49ab18005086450386d5f15e35323eb635a79affbd2bcd98d15a8801e21",
+      "actual": "c19cd49ab18005086450386d5f15e35323eb635a79affbd2bcd98d15a8801e21",
+      "match": true
+    },
+    {
+      "path": "doc/server/schemas.json",
+      "expected": "bdcdebf11ed7c900338d876529c79e106a3c2672286f38e21fad9cc4597bab53",
+      "actual": "bdcdebf11ed7c900338d876529c79e106a3c2672286f38e21fad9cc4597bab53",
+      "match": true
+    },
+    {
+      "path": "doc/server/protocol.md",
+      "expected": "56a29f976db1b36a1e9e0584363c0fca3da7ba23f9e6a55f3e7e91aff6da8d77",
+      "actual": "56a29f976db1b36a1e9e0584363c0fca3da7ba23f9e6a55f3e7e91aff6da8d77",
+      "match": true
+    },
+    {
+      "path": "doc/server/data-dictionary.md",
+      "expected": "04aadab78f438856d6f2dee6a82fa2470076e361359b3b6d3315dbe538f8bedf",
+      "actual": "04aadab78f438856d6f2dee6a82fa2470076e361359b3b6d3315dbe538f8bedf",
+      "match": true
+    },
+    {
+      "path": "doc/mocos/remote-interface.md",
+      "expected": "fc09a9fdb3b61a4b549cd9e6a347ed4554867c75124668000f8942f57e83b37a",
+      "actual": "fc09a9fdb3b61a4b549cd9e6a347ed4554867c75124668000f8942f57e83b37a",
+      "match": true
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/examples-contract.md",
+      "expected": "7c992ccb66b8ecbb70d98de35a1517752849d01fa2af03454af3ef11beb4b945",
+      "actual": "7c992ccb66b8ecbb70d98de35a1517752849d01fa2af03454af3ef11beb4b945",
+      "match": true
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/review-evidence/snapshots/schemas.json",
+      "expected": "bdcdebf11ed7c900338d876529c79e106a3c2672286f38e21fad9cc4597bab53",
+      "actual": "bdcdebf11ed7c900338d876529c79e106a3c2672286f38e21fad9cc4597bab53",
+      "match": true
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/review-evidence/snapshots/protocol.md",
+      "expected": "56a29f976db1b36a1e9e0584363c0fca3da7ba23f9e6a55f3e7e91aff6da8d77",
+      "actual": "56a29f976db1b36a1e9e0584363c0fca3da7ba23f9e6a55f3e7e91aff6da8d77",
+      "match": true
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/review-evidence/snapshots/data-dictionary.md",
+      "expected": "04aadab78f438856d6f2dee6a82fa2470076e361359b3b6d3315dbe538f8bedf",
+      "actual": "04aadab78f438856d6f2dee6a82fa2470076e361359b3b6d3315dbe538f8bedf",
+      "match": true
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/review-evidence/snapshots/remote-interface.md",
+      "expected": "fc09a9fdb3b61a4b549cd9e6a347ed4554867c75124668000f8942f57e83b37a",
+      "actual": "fc09a9fdb3b61a4b549cd9e6a347ed4554867c75124668000f8942f57e83b37a",
+      "match": true
+    }
+  ],
+  "all_match": true
+}

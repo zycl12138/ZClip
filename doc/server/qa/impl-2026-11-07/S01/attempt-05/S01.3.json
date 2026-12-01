@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.3",
+  "attempt": 5,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/source-manifest.json",
+      "sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6",
+      "role": "S00 源码清单"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review.json",
+      "sha256": "63f58568b76533bae8759c9421862fe7a6916f4c63ab3249ea65cec39b38b362",
+      "role": "本轮返修依据"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/S01.2.json",
+      "sha256": "303054bd2c43a63e872d747b76849b1297d4d324037d983e10124eea15bf7ccf",
+      "role": "前序子检查"
+    }
+  ],
+  "expected_data": {
+    "limits_file": "limits.json",
+    "config_contradictions": [],
+    "ledger_retention_matches_event_max": true
+  },
+  "actual_data": {
+    "limit_count": 91,
+    "config_contradictions": [],
+    "negative_control": {
+      "injected": {
+        "name": "negative-control",
+        "default": 5,
+        "hard_limit": 10,
+        "config_range": [
+          1,
+          30
+        ]
+      },
+      "detected": true,
+      "valid_case_detected": false
+    },
+    "identity_ledger": [
+      {
+        "name": "identity_ledger_entry_bytes",
+        "unit": "字节",
+        "default": 96,
+        "hard_limit": 96,
+        "scope": "终结键",
+        "source": "D07",
+        "measurement": "键 40B + 值 56B（eventId/摘要/状态/时间）",
+        "pass_rule": "固定 64 字节",
+        "on_exceed": "拒绝启动（配置越界）",
+        "config_range": [
+          96,
+          96
+        ]
+      },
+      {
+        "name": "identity_ledger_entries_per_group",
+        "unit": "个",
+        "default": 100000,
+        "hard_limit": 100000,
+        "scope": "组",
+        "source": "D07",
+        "measurement": "身份账本条目数，计入 group_metadata_bytes",
+        "pass_rule": "满额拒绝新事件接纳",
+        "on_exceed": "identity_ledger_full；旧任务保留",
+        "config_range": [
+          1000,
+          100000
+        ]
+      },
+      {
+        "name": "identity_ledger_entries_per_instance",
+        "unit": "个",
+        "default": 1000000,
+        "hard_limit": 1000000,
+        "scope": "实例",
+        "source": "D07",
+        "measurement": "全部组账本条目汇总",
+        "pass_rule": "满额拒绝新接纳",
+        "on_exceed": "identity_ledger_full",
+        "config_range": [
+          10000,
+          1000000
+        ]
+      },
+      {
+        "name": "identity_ledger_cleanup_skew_s",
+        "unit": "秒",
+        "default": 300,
+        "hard_limit": 300,
+        "scope": "终结键",
+        "source": "D07",
+        "measurement": "signed_event_exp + 300s 后可回收",
+        "pass_rule": "早于该时刻不得删除",
+        "on_exceed": "不适用（保留更久）",
+        "config_range": [
+          300,
+          300
+        ]
+      }
+    ],
+    "event_max_lifetime": [
+      {
+        "name": "event_max_lifetime_s",
+        "unit": "秒",
+        "default": 604800,
+        "hard_limit": 604800,
+        "scope": "事件",
+        "source": "D07",
+        "measurement": "signed_event_exp - 事件 iat",
+        "pass_rule": "超过 7 天的事件拒绝",
+        "on_exceed": "返回 event_expired",
+        "config_range": [
+          86400,
+          604800
+        ]
+      }
+    ],
+    "staging_retention": {
+      "name": "staging_retention_days",
+      "unit": "天",
+      "default": 7,
+      "hard_limit": 7,
+      "scope": "组",
+      "source": "总体架构 6.9",
+      "measurement": "接纳时间 + 7 天与事件 exp 取较早",
+      "pass_rule": "超过最终到期进入 reclaiming",
+      "on_exceed": "进入 reclaiming",
+      "config_range": [
+        1,
+        7
+      ]
+    }
+  },
+  "assertions": [
+    {
+      "id": "S01.3-config",
+      "expected": "无矛盾且负向对照有效",
+      "actual": {
+        "injected": {
+          "name": "negative-control",
+          "default": 5,
+          "hard_limit": 10,
+          "config_range": [
+            1,
+            30
+          ]
+        },
+        "detected": true,
+        "valid_case_detected": false
+      },
+      "status": "pass",
+      "evidence": [
+        "limits.json",
+        "self-check.json"
+      ]
+    },
+    {
+      "id": "S01.3-retention",
+      "expected": "账本保留上界与事件最大有效期一致",
+      "actual": "604800+300",
+      "status": "pass",
+      "evidence": [
+        "limits.json",
+        "terminal-key-lifecycle.json"
+      ]
+    },
+    {
+      "id": "S01.3-full",
+      "expected": "满额只拒新接纳",
+      "actual": "identity_ledger_full",
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "limits.json",
+      "format": "json",
+      "sha256": "1059894dcdc2608426bc844881e3a48a9b46f47fc412b763b1d5979ddc510bc4"
+    },
+    {
+      "path": "self-check.json",
+      "format": "json",
+      "sha256": "60f50578cc3ab33578b0d81aa41cd8ffa694b167ed1d7a9d470b7af2ce87e795"
+    }
+  ],
+  "evidence": [
+    "limits.json",
+    "self-check.json"
+  ],
+  "unverified": [
+    "数值由 S18 实测"
+  ]
+}

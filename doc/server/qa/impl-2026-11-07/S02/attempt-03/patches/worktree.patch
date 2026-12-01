@@ -1,0 +1,1267 @@
+diff --git a/.gitignore b/.gitignore
+index 39f9552..37b7e3f 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -30,10 +30,12 @@ __pycache__/
+ *.pyc
+ *.pyo
+ 
+-# 原型、设计、验收证据和 GitHub 工作流不进入业务仓库。
+-/doc/
++# GitHub 工作流沿用现有管理策略。
+ /.github/
+-README.md
++
++# 手写文档、原型与验收资料随源码管理，不得按非业务文件排除。
++# 仅允许文档验收目录中的证据日志纳入版本管理，其他运行日志仍忽略。
++!/doc/**/qa/**/*.log
+ 
+ # Flutter、Dart 的依赖缓存、构建输出和生成文档。
+ # pubspec.lock 与各模块 pubspec.yaml 需要纳入版本管理。
+@@ -110,4 +112,3 @@ vcpkg_installed/
+ *.mobileprovision
+ *.provisionprofile
+ 
+-AGENTS.md
+diff --git a/clients/windows/lib/platform/windows_services.dart b/clients/windows/lib/platform/windows_services.dart
+index 592059b..fb13fcc 100644
+--- a/clients/windows/lib/platform/windows_services.dart
++++ b/clients/windows/lib/platform/windows_services.dart
+@@ -1,5 +1,26 @@
++import 'package:flutter/services.dart';
++import 'package:zclip_core/zclip_core.dart';
+ import 'package:zclip_desktop/zclip_desktop.dart';
+ 
++/// 仅在启动时等待原生通道注册；真实平台错误直接上抛，不绕过安全失败。
++Future<void> waitForWindowsBridge(
++  String channelName,
++  String method, {
++  int attempts = 200,
++  Duration retryDelay = const Duration(milliseconds: 25),
++}) async {
++  final channel = MethodChannel(channelName);
++  for (var attempt = 0; attempt < attempts; attempt++) {
++    try {
++      await channel.invokeMethod<dynamic>(method);
++      return;
++    } on MissingPluginException {
++      if (attempt + 1 < attempts) await Future<void>.delayed(retryDelay);
++    }
++  }
++  throw const ZClipException('native', 'Windows 原生通道未能就绪，请重新启动应用');
++}
++
+ /// Windows 主引擎原生服务装配；副引擎不创建该对象。
+ class WindowsServices extends MethodChannelDesktopServices {
+   /// 使用 Windows Runner 注册的方法通道和事件通道。
+@@ -18,11 +39,14 @@ class WindowsController extends DesktopController {
+         platform: services,
+         bridge: services,
+         defaults: DesktopDefaults.windows(),
++        prepareBridge: () =>
++            waitForWindowsBridge('zclip/native', 'desktop.ready'),
+       );
+ }
+ 
+ /// Windows 独立浮窗控制器，只代理快照和命令。
+ class WindowsFloatingController extends DesktopFloatingController {
+   /// 使用主副窗口共享通道创建代理。
+-  WindowsFloatingController();
++  WindowsFloatingController()
++    : super(prepareBridge: () => waitForWindowsBridge('zclip/ui', 'snapshot'));
+ }
+diff --git a/clients/windows/native/CMakeLists.txt b/clients/windows/native/CMakeLists.txt
+index f55a2df..37dfb9e 100644
+--- a/clients/windows/native/CMakeLists.txt
++++ b/clients/windows/native/CMakeLists.txt
+@@ -24,6 +24,7 @@ target_include_directories(zclip_mdns PUBLIC
+ # 原生服务保持 C++17，静态链接密码、SQLite 与 JSON 依赖。
+ add_library(zclip_native STATIC
+   "src/clipboard_service.cpp"
++  "src/clipboard_formats.cpp"
+   "src/copy_feedback_state.cpp"
+   "src/crypto_service.cpp"
+   "src/encrypted_store.cpp"
+@@ -31,7 +32,9 @@ add_library(zclip_native STATIC
+   "src/frame_decoder.cpp"
+   "src/json_util.cpp"
+   "src/liquid_shell.cpp"
++  "src/main_thread_tasks.cpp"
+   "src/network_service.cpp"
++  "src/network_address.cpp"
+   "src/network_wait.cpp"
+   "src/platform_identity.cpp"
+   "src/platform_util.cpp"
+@@ -93,6 +96,7 @@ target_link_libraries(zclip_native PUBLIC
+   wbemuuid
+   shlwapi
+   windowscodecs
++  winhttp
+   imm32
+   comctl32
+   shell32
+@@ -108,7 +112,11 @@ if(BUILD_TESTING)
+     "tests/crypto_service_test.cpp"
+     "tests/secret_vault_test.cpp"
+     "tests/liquid_shell_test.cpp"
++    "tests/main_thread_tasks_test.cpp"
+     "tests/network_wait_test.cpp"
++    "tests/network_address_test.cpp"
++    "tests/clipboard_formats_test.cpp"
++    "tests/clipboard_image_test.cpp"
+     "tests/translucency_preview_test.cpp"
+   )
+   target_compile_features(zclip_native_tests PRIVATE cxx_std_17)
+@@ -135,4 +143,11 @@ if(BUILD_TESTING)
+     _HAS_EXCEPTIONS=1
+   )
+   target_link_libraries(zclip_network_idle_probe PRIVATE zclip_native)
++
++  # 显式运行的集成探针使用真实回环网络；不作为不绑定端口的单元测试执行。
++  add_executable(zclip_network_integration_probe "tests/network_integration_probe.cpp")
++  target_compile_features(zclip_network_integration_probe PRIVATE cxx_std_17)
++  target_compile_options(zclip_network_integration_probe PRIVATE /W4 /utf-8 /EHsc)
++  target_compile_definitions(zclip_network_integration_probe PRIVATE NOMINMAX _WIN32_WINNT=0x0A00)
++  target_link_libraries(zclip_network_integration_probe PRIVATE zclip_native)
+ endif()
+diff --git a/clients/windows/native/include/zclip/native/network_wait.h b/clients/windows/native/include/zclip/native/network_wait.h
+index 6158ede..d5fd584 100644
+--- a/clients/windows/native/include/zclip/native/network_wait.h
++++ b/clients/windows/native/include/zclip/native/network_wait.h
+@@ -8,6 +8,20 @@
+ 
+ namespace zclip::native {
+ 
++/// TLS 操作下一次需要的套接字事件；未等待时允许首次尝试。
++enum class TlsWait { kNone, kRead, kWrite };
++
++/// 一个会话实际需要订阅的套接字读写事件。
++struct SessionInterest {
++  bool read = false;
++  bool write = false;
++};
++
++/// 根据 TLS 背压方向选择事件，避免握手等待读取时被可写事件反复唤醒。
++SessionInterest ComputeSessionInterest(bool connecting, bool handshaking,
++                                       bool pending_write, TlsWait handshake,
++                                       TlsWait reading, TlsWait writing);
++
+ /// 网络线程本轮等待所需的纯状态输入，时间统一为单调毫秒。
+ struct NetworkWaitInputs {
+   /// 是否启用发现和发布。
+@@ -39,7 +53,7 @@ struct NetworkWaitDecision {
+ };
+ 
+ /// 计算无固定轮询的最近等待截止时间；空闲时返回 active=false。
+-NetworkWaitDecision ComputeNetworkWait(const NetworkWaitInputs& inputs,
++NetworkWaitDecision ComputeNetworkWait(const NetworkWaitInputs &inputs,
+                                        std::int64_t now);
+ 
+ }  // namespace zclip::native
+diff --git a/clients/windows/native/src/clipboard_service.cpp b/clients/windows/native/src/clipboard_service.cpp
+index 9f77463..41a4fdd 100644
+--- a/clients/windows/native/src/clipboard_service.cpp
++++ b/clients/windows/native/src/clipboard_service.cpp
+@@ -24,6 +24,7 @@
+ #include <vector>
+ 
+ #include "zclip/native/error.h"
++#include "zclip/native/clipboard_formats.h"
+ #include "zclip/native/platform_identity.h"
+ #include "zclip/native/platform_util.h"
+ 
+@@ -80,18 +81,21 @@ std::optional<Bytes> BytesFromClipboard(UINT format) {
+ }
+ 
+ /// 从剪贴板读取 Unicode 文本。
+-std::optional<std::wstring> TextFromClipboard() {
++std::optional<std::wstring> TextFromClipboard(std::size_t limit) {
+   HANDLE handle = GetClipboardData(CF_UNICODETEXT);
+   if (handle == nullptr) return std::nullopt;
+   const SIZE_T size = GlobalSize(handle);
+   if (size < sizeof(wchar_t)) return std::nullopt;
+   const void* data = GlobalLock(handle);
+   if (data == nullptr) return std::nullopt;
+-  const auto* text = static_cast<const wchar_t*>(data);
+-  std::wstring value(text, size / sizeof(wchar_t));
+-  GlobalUnlock(handle);
+-  while (!value.empty() && value.back() == L'\0') value.pop_back();
+-  return value;
++  try {
++    const auto value = DecodeClipboardText(static_cast<const wchar_t*>(data), size, limit);
++    GlobalUnlock(handle);
++    return value;
++  } catch (...) {
++    GlobalUnlock(handle);
++    throw;
++  }
+ }
+ 
+ /// 判断并裁剪首尾空白。
+@@ -103,26 +107,6 @@ std::wstring Trim(const std::wstring& value) {
+   return value.substr(begin, end - begin);
+ }
+ 
+-/// 判断完整 HTTP/HTTPS 链接。
+-bool LooksLikeLink(const std::wstring& value) {
+-  for (const wchar_t character : value) {
+-    if (iswspace(character) || iswcntrl(character)) return false;
+-  }
+-  auto lower = value;
+-  std::transform(lower.begin(), lower.end(), lower.begin(),
+-                 [](wchar_t character) { return std::towlower(character); });
+-  std::size_t prefix = 0;
+-  if (lower.rfind(L"https://", 0) == 0) {
+-    prefix = 8;
+-  } else if (lower.rfind(L"http://", 0) == 0) {
+-    prefix = 7;
+-  } else {
+-    return false;
+-  }
+-  const std::size_t end = lower.find_first_of(L"/?#", prefix);
+-  return end != prefix;
+-}
+-
+ /// 校验图片尺寸，阻断解码资源失控。
+ void ValidateSize(UINT width, UINT height) {
+   if (width == 0 || height == 0 || width > 32768 || height > 32768 ||
+@@ -172,7 +156,25 @@ ComPtr<IWICBitmapSource> DecodeContainer(IWICImagingFactory* factory,
+   return source;
+ }
+ 
+-/// 将 DIB 转换为 WIC 位图源。
++/// 校验颜色掩码非空、连续且未超出像素位宽。
++bool ValidColorMask(DWORD mask, UINT bits) {
++  if (mask == 0 || (bits == 16 && (mask >> 16) != 0)) return false;
++  while ((mask & 1) == 0) mask >>= 1;
++  return (static_cast<std::uint64_t>(mask) &
++          (static_cast<std::uint64_t>(mask) + 1)) == 0;
++}
++
++/// 将连续位掩码表示的颜色分量缩放到八位，兼容非标准 BGRA 掩码。
++BYTE DibChannel(DWORD pixel, DWORD mask) {
++  while ((mask & 1) == 0) {
++    pixel >>= 1;
++    mask >>= 1;
++  }
++  return static_cast<BYTE>((static_cast<std::uint64_t>(pixel & mask) * 255 +
++                            mask / 2) / mask);
++}
++
++/// 将 DIB 转换为 WIC 位图源，并保留明确声明的透明通道。
+ ComPtr<IWICBitmapSource> DecodeDib(IWICImagingFactory* factory,
+                                    const Bytes& dib) {
+   if (dib.size() < sizeof(BITMAPINFOHEADER)) {
+@@ -180,17 +182,26 @@ ComPtr<IWICBitmapSource> DecodeDib(IWICImagingFactory* factory,
+   }
+   const auto* header = reinterpret_cast<const BITMAPINFOHEADER*>(dib.data());
+   if (header->biSize < sizeof(BITMAPINFOHEADER) || header->biSize > dib.size() ||
+-      header->biWidth <= 0 || header->biHeight == 0 ||
++      header->biWidth <= 0 || header->biHeight == 0 || header->biPlanes != 1 ||
++      (header->biCompression != BI_RGB && header->biCompression != BI_BITFIELDS) ||
+       (header->biBitCount != 1 && header->biBitCount != 4 &&
+        header->biBitCount != 8 && header->biBitCount != 16 &&
+        header->biBitCount != 24 && header->biBitCount != 32)) {
+     Fail(ErrorCode::kInvalid, "DIB 头无效");
+   }
++  // 先用宽整数处理负高度，再检查资源限制，避免 INT_MIN 取绝对值溢出。
++  const auto height = static_cast<UINT>(header->biHeight < 0
++      ? -static_cast<std::int64_t>(header->biHeight) : header->biHeight);
++  const auto width = static_cast<UINT>(header->biWidth);
++  ValidateSize(width, height);
+   std::size_t palette = 0;
+   if (header->biBitCount <= 8) {
+     const DWORD colors = header->biClrUsed == 0
+                              ? (1u << header->biBitCount)
+                              : header->biClrUsed;
++    if (colors > (1u << header->biBitCount)) {
++      Fail(ErrorCode::kInvalid, "DIB 调色板无效");
++    }
+     palette = static_cast<std::size_t>(colors) * 4;
+   } else if (header->biCompression == BI_BITFIELDS &&
+              header->biSize == sizeof(BITMAPINFOHEADER)) {
+@@ -200,10 +211,58 @@ ComPtr<IWICBitmapSource> DecodeDib(IWICImagingFactory* factory,
+   const std::size_t row =
+       ((static_cast<std::size_t>(header->biWidth) * header->biBitCount + 31) / 32) *
+       4;
+-  const std::size_t pixels = row * std::abs(header->biHeight);
++  const std::size_t pixels = row * height;
+   if (offset > dib.size() || pixels > dib.size() - offset) {
+     Fail(ErrorCode::kInvalid, "DIB 像素数据不完整");
+   }
++  // 显式声明透明掩码的 V4/V5 图片直接交给 WIC，避免 GDI 转换丢弃透明通道。
++  if (header->biSize >= sizeof(BITMAPV4HEADER) &&
++      (header->biBitCount == 16 || header->biBitCount == 32)) {
++    const auto* v4 = reinterpret_cast<const BITMAPV4HEADER*>(dib.data());
++    if (v4->bV4AlphaMask != 0) {
++      DWORD used = 0;
++      for (const DWORD mask : {v4->bV4RedMask, v4->bV4GreenMask,
++                               v4->bV4BlueMask, v4->bV4AlphaMask}) {
++        if (!ValidColorMask(mask, header->biBitCount) || (used & mask) != 0) {
++          Fail(ErrorCode::kInvalid, "DIB 颜色掩码无效");
++        }
++        used |= mask;
++      }
++      const UINT stride = width * 4;
++      const UINT buffer_size = stride * height;
++      Bytes top_down(buffer_size);
++      for (UINT y = 0; y < height; ++y) {
++        const UINT source_y = header->biHeight > 0 ? height - 1 - y : y;
++        const auto* source = dib.data() + offset + source_y * row;
++        if (header->biBitCount == 32 && v4->bV4RedMask == 0x00FF0000 &&
++            v4->bV4GreenMask == 0x0000FF00 && v4->bV4BlueMask == 0x000000FF &&
++            v4->bV4AlphaMask == 0xFF000000) {
++          std::memcpy(top_down.data() + y * stride, source, stride);
++          continue;
++        }
++        for (UINT x = 0; x < width; ++x) {
++          DWORD pixel = 0;
++          std::memcpy(&pixel, source + x * (header->biBitCount / 8),
++                      header->biBitCount / 8);
++          auto* target = top_down.data() + y * stride + x * 4;
++          target[0] = DibChannel(pixel, v4->bV4BlueMask);
++          target[1] = DibChannel(pixel, v4->bV4GreenMask);
++          target[2] = DibChannel(pixel, v4->bV4RedMask);
++          target[3] = DibChannel(pixel, v4->bV4AlphaMask);
++        }
++      }
++      ComPtr<IWICBitmap> bitmap;
++      if (FAILED(factory->CreateBitmapFromMemory(
++              width, height, GUID_WICPixelFormat32bppBGRA,
++              stride, buffer_size,
++              top_down.data(), &bitmap))) {
++        Fail(ErrorCode::kInvalid, "DIB 透明图片转换失败");
++      }
++      ComPtr<IWICBitmapSource> result;
++      if (FAILED(bitmap.As(&result))) Fail(ErrorCode::kInvalid, "DIB 转换失败");
++      return result;
++    }
++  }
+   HDC screen = GetDC(nullptr);
+   if (screen == nullptr) Fail(ErrorCode::kInvalid, "无法读取 DIB");
+   HBITMAP bitmap = CreateDIBitmap(
+@@ -251,7 +310,11 @@ Bytes EncodePng(IWICImagingFactory* factory, IWICBitmapSource* source,
+   if (FAILED(GetHGlobalFromStream(stream.Get(), &memory)) || memory == nullptr) {
+     Fail(ErrorCode::kStorage, "无法读取 PNG 输出");
+   }
+-  const SIZE_T size = GlobalSize(memory);
++  STATSTG statistics{};
++  if (FAILED(stream->Stat(&statistics, STATFLAG_NONAME))) {
++    Fail(ErrorCode::kStorage, "无法读取 PNG 长度");
++  }
++  const auto size = statistics.cbSize.QuadPart;
+   if (size == 0 || size > limit) {
+     Fail(ErrorCode::kInvalid, "图片超过当前大小限制");
+   }
+@@ -523,7 +586,7 @@ struct ClipboardService::Impl {
+         return;
+       }
+       if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+-        const auto text = TextFromClipboard();
++        const auto text = TextFromClipboard(text_limit.load());
+         if (!text.has_value()) {
+           CloseClipboard();
+           pending_read.reset();
+@@ -582,7 +645,7 @@ struct ClipboardService::Impl {
+          {{"boot", boot}, {"count", static_cast<std::int64_t>(request.count)}}},
+         {"reason", request.reason},
+         {"content",
+-         {{"kind", LooksLikeLink(trimmed) ? "link" : "text"}, {"text", utf8}}},
++         {{"kind", IsHttpLink(trimmed) ? "link" : "text"}, {"text", utf8}}},
+     });
+   }
+ 
+@@ -1085,9 +1148,11 @@ Bytes ClipboardService::NormalizePng(const Bytes& encoded, bool is_png,
+   const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+   const bool uninitialize = SUCCEEDED(com);
+   try {
+-    const auto factory = CreateWicFactory();
+-    const Bytes result = NormalizeWithFactory(factory.Get(), encoded, is_png, limit,
+-                                              container);
++    Bytes result;
++    {
++      const auto factory = CreateWicFactory();
++      result = NormalizeWithFactory(factory.Get(), encoded, is_png, limit, container);
++    }
+     if (uninitialize) CoUninitialize();
+     return result;
+   } catch (...) {
+diff --git a/clients/windows/native/src/network_service.cpp b/clients/windows/native/src/network_service.cpp
+index 607974d..a56d5b0 100644
+--- a/clients/windows/native/src/network_service.cpp
++++ b/clients/windows/native/src/network_service.cpp
+@@ -40,6 +40,7 @@
+ #include "mdns.h"
+ #include "zclip/native/error.h"
+ #include "zclip/native/frame_decoder.h"
++#include "zclip/native/network_address.h"
+ #include "zclip/native/network_wait.h"
+ #include "zclip/native/platform_util.h"
+ 
+@@ -235,6 +236,9 @@ struct NetworkService::Impl {
+     std::deque<Bytes> send_queue;
+     std::size_t send_bytes = 0;
+     std::int64_t handshake_deadline = 0;
++    TlsWait handshake_wait = TlsWait::kNone;
++    TlsWait read_wait = TlsWait::kNone;
++    TlsWait write_wait = TlsWait::kNone;
+   };
+ 
+   /// 已发现候选，仅用于建立连接。
+@@ -335,6 +339,11 @@ struct NetworkService::Impl {
+     inputs.last_purge = last_purge;
+     for (const auto& retry : retries) inputs.deadlines.push_back(retry.due);
+     for (const auto& item : sessions) {
++      // OpenSSL 可能已经解密了下一块，不能只等待底层套接字的新数据。
++      if (item.second && item.second->state == State::kReady &&
++          SSL_pending(item.second->ssl.get()) > 0) {
++        inputs.deadlines.push_back(now);
++      }
+       if (item.second && item.second->state != State::kReady &&
+           item.second->handshake_deadline > 0) {
+         inputs.deadlines.push_back(item.second->handshake_deadline);
+@@ -358,13 +367,13 @@ struct NetworkService::Impl {
+       for (const auto& item : sessions) {
+         if (!item.second) continue;
+         Conn& session = *item.second;
+-        FD_SET(session.socket, &readable);
+         FD_SET(session.socket, &exceptional);
+-        if (session.state == State::kConnecting ||
+-            session.state == State::kHandshaking ||
+-            (session.state == State::kReady && !session.send_queue.empty())) {
+-          FD_SET(session.socket, &writable);
+-        }
++        const auto interest = ComputeSessionInterest(
++            session.state == State::kConnecting,
++            session.state == State::kHandshaking, !session.send_queue.empty(),
++            session.handshake_wait, session.read_wait, session.write_wait);
++        if (interest.read) FD_SET(session.socket, &readable);
++        if (interest.write) FD_SET(session.socket, &writable);
+       }
+     }
+ 
+@@ -603,6 +612,8 @@ struct NetworkService::Impl {
+       Fail(ErrorCode::kNetwork, "局域网连接数量已达上限");
+     }
+     const Candidate& candidate = found->second;
++    const sockaddr_storage endpoint =
++        ServiceAddress(candidate.address, candidate.address_length, candidate.port);
+     SOCKET client =
+         socket(candidate.address.ss_family, SOCK_STREAM, IPPROTO_TCP);
+     if (client == INVALID_SOCKET) {
+@@ -623,7 +634,7 @@ struct NetworkService::Impl {
+     session->state = State::kConnecting;
+     session->handshake_deadline = MonotonicMillis() + 5000;
+     const int result =
+-        connect(client, reinterpret_cast<const sockaddr*>(&candidate.address),
++        connect(client, reinterpret_cast<const sockaddr*>(&endpoint),
+                 candidate.address_length);
+     if (result != 0 && WSAGetLastError() != WSAEWOULDBLOCK) {
+       CloseSocket(client);
+@@ -706,6 +717,8 @@ struct NetworkService::Impl {
+         return;
+       }
+       const int error = SSL_get_error(session.ssl.get(), result);
++      session.handshake_wait = error == SSL_ERROR_WANT_WRITE
++                                   ? TlsWait::kWrite : TlsWait::kRead;
+       if (error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) {
+         const bool security = error == SSL_ERROR_SSL;
+         Close(session.id, !security, security,
+@@ -731,6 +744,7 @@ struct NetworkService::Impl {
+       const int written =
+           SSL_write(session.ssl.get(), chunk.data(), static_cast<int>(chunk.size()));
+       if (written > 0) {
++        session.write_wait = TlsWait::kNone;
+         global_send -= static_cast<std::size_t>(written);
+         session.send_bytes -= static_cast<std::size_t>(written);
+         if (static_cast<std::size_t>(written) == chunk.size()) {
+@@ -741,6 +755,8 @@ struct NetworkService::Impl {
+         continue;
+       }
+       const int error = SSL_get_error(session.ssl.get(), written);
++      session.write_wait = error == SSL_ERROR_WANT_READ
++                               ? TlsWait::kRead : TlsWait::kWrite;
+       if (error == SSL_ERROR_WANT_WRITE || error == SSL_ERROR_WANT_READ) return;
+       Close(session.id, true, false, nullptr);
+       return;
+@@ -755,6 +771,7 @@ struct NetworkService::Impl {
+       const int received = SSL_read(session.ssl.get(), buffer.data(),
+                                     static_cast<int>(buffer.size()));
+       if (received > 0) {
++        session.read_wait = TlsWait::kNone;
+         const std::size_t before = session.decoder.buffered();
+         std::vector<Bytes> frames;
+         try {
+@@ -792,6 +809,8 @@ struct NetworkService::Impl {
+         return;
+       }
+       const int error = SSL_get_error(session.ssl.get(), received);
++      session.read_wait = error == SSL_ERROR_WANT_WRITE
++                              ? TlsWait::kWrite : TlsWait::kRead;
+       if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) return;
+       Close(session.id, true, false, nullptr);
+       return;
+@@ -1501,6 +1520,7 @@ Json NetworkService::Statistics() {
+         {"discover", impl_->discover},
+         {"enabled", impl_->enabled},
+         {"listener", impl_->listener != INVALID_SOCKET},
++        {"listen_port", impl_->listen_port},
+         {"mdns_sockets", impl_->mdns_sockets.size()},
+         {"sessions", impl_->sessions.size()},
+         {"retries", impl_->retries.size()},
+diff --git a/clients/windows/native/src/network_wait.cpp b/clients/windows/native/src/network_wait.cpp
+index b20f904..6f6f602 100644
+--- a/clients/windows/native/src/network_wait.cpp
++++ b/clients/windows/native/src/network_wait.cpp
+@@ -4,7 +4,20 @@
+ 
+ namespace zclip::native {
+ 
+-NetworkWaitDecision ComputeNetworkWait(const NetworkWaitInputs& inputs,
++SessionInterest ComputeSessionInterest(bool connecting, bool handshaking,
++                                       bool pending_write, TlsWait handshake,
++                                       TlsWait reading, TlsWait writing) {
++  if (connecting) return {false, true};
++  if (handshaking) {
++    return {handshake == TlsWait::kRead, handshake != TlsWait::kRead};
++  }
++  return {reading != TlsWait::kWrite ||
++              (pending_write && writing == TlsWait::kRead),
++          reading == TlsWait::kWrite ||
++              (pending_write && writing != TlsWait::kRead)};
++}
++
++NetworkWaitDecision ComputeNetworkWait(const NetworkWaitInputs &inputs,
+                                        std::int64_t now) {
+   const bool active = inputs.discover || inputs.has_listener ||
+                       inputs.mdns_sockets > 0 || inputs.sessions > 0 ||
+diff --git a/clients/windows/native/tests/network_wait_test.cpp b/clients/windows/native/tests/network_wait_test.cpp
+index f30b61b..652aada 100644
+--- a/clients/windows/native/tests/network_wait_test.cpp
++++ b/clients/windows/native/tests/network_wait_test.cpp
+@@ -1,12 +1,57 @@
++#include "zclip/native/network_wait.h"
++
+ #include <gtest/gtest.h>
+ 
+ #include <cstdint>
+ #include <vector>
+ 
+-#include "zclip/native/network_wait.h"
+-
+ using zclip::native::ComputeNetworkWait;
++using zclip::native::ComputeSessionInterest;
+ using zclip::native::NetworkWaitInputs;
++using zclip::native::TlsWait;
++
++/// 握手等待读取时不再订阅持续就绪的可写事件。
++TEST(NetworkWaitTest, HandshakeWantsReadWithoutWritableWakeups) {
++  const auto interest = ComputeSessionInterest(
++      false, true, false, TlsWait::kRead, TlsWait::kNone, TlsWait::kNone);
++  EXPECT_TRUE(interest.read);
++  EXPECT_FALSE(interest.write);
++}
++
++/// 握手等待写入和首次发起握手均可由可写事件推进。
++TEST(NetworkWaitTest, HandshakeWantsWriteAndInitialConnect) {
++  for (const auto waiting : {TlsWait::kNone, TlsWait::kWrite}) {
++    const auto interest = ComputeSessionInterest(
++        false, true, false, waiting, TlsWait::kNone, TlsWait::kNone);
++    EXPECT_FALSE(interest.read);
++    EXPECT_TRUE(interest.write);
++  }
++  const auto interest = ComputeSessionInterest(
++      true, false, false, TlsWait::kNone, TlsWait::kNone, TlsWait::kNone);
++  EXPECT_TRUE(interest.write);
++}
++
++/// 写入等待读取时必须停止监听可写，读取等待写入时必须保留可写事件。
++TEST(NetworkWaitTest, FollowsTlsReadWriteBackpressure) {
++  const auto writing = ComputeSessionInterest(
++      false, false, true, TlsWait::kNone, TlsWait::kRead, TlsWait::kRead);
++  EXPECT_TRUE(writing.read);
++  EXPECT_FALSE(writing.write);
++  const auto reading = ComputeSessionInterest(
++      false, false, false, TlsWait::kNone, TlsWait::kWrite, TlsWait::kNone);
++  EXPECT_FALSE(reading.read);
++  EXPECT_TRUE(reading.write);
++}
++
++/// 待发送消息立即监听写入，正常空闲连接只监听读取。
++TEST(NetworkWaitTest, WatchesWritableOnlyWhenNeeded) {
++  for (const bool queued : {false, true}) {
++    const auto interest = ComputeSessionInterest(
++        false, false, queued, TlsWait::kNone, TlsWait::kRead, TlsWait::kNone);
++    EXPECT_TRUE(interest.read);
++    EXPECT_EQ(interest.write, queued);
++  }
++}
+ 
+ /// 无组、无监听、无连接时不安排任何网络唤醒。
+ TEST(NetworkWaitTest, IdleHasNoDeadline) {
+diff --git a/clients/windows/windows/CMakeLists.txt b/clients/windows/windows/CMakeLists.txt
+index 7388bdf..29c3abb 100644
+--- a/clients/windows/windows/CMakeLists.txt
++++ b/clients/windows/windows/CMakeLists.txt
+@@ -3,6 +3,9 @@ cmake_minimum_required(VERSION 3.20)
+ 
+ # 使用仓库脚本准备的 vcpkg 静态依赖；未设置时不修改开发者环境。
+ if(DEFINED ENV{VCPKG_ROOT})
++  if(DEFINED ENV{VCPKG_INSTALLED_DIR} AND NOT DEFINED VCPKG_INSTALLED_DIR)
++    set(VCPKG_INSTALLED_DIR "$ENV{VCPKG_INSTALLED_DIR}" CACHE PATH "vcpkg 安装根目录")
++  endif()
+   if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+     set(CMAKE_TOOLCHAIN_FILE
+       "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
+diff --git a/clients/windows/windows/runner/app_host.cpp b/clients/windows/windows/runner/app_host.cpp
+index b2c2895..ffaa558 100644
+--- a/clients/windows/windows/runner/app_host.cpp
++++ b/clients/windows/windows/runner/app_host.cpp
+@@ -52,6 +52,11 @@ bool AppHost::Initialize() {
+   RegisterPlugins(main_controller_->engine());
+   desktop_->AttachMainView(main_controller_->view()->GetNativeWindow());
+ 
++  // 先注册主通道，再创建副引擎，避免副引擎初始化期间主入口请求落空。
++  bridge_ = std::make_unique<NativeBridge>(
++      desktop_.get(), desktop_->main_window(), main_controller_->engine(),
++      main_controller_->engine()->messenger());
++
+   flutter::DartProject floating_project(L"data");
+   floating_project.set_dart_entrypoint("floatingMain");
+   floating_controller_ = std::make_unique<flutter::FlutterViewController>(
+@@ -63,9 +68,6 @@ bool AppHost::Initialize() {
+   RegisterPlugins(floating_controller_->engine());
+   desktop_->AttachFloatingView(floating_controller_->view()->GetNativeWindow());
+ 
+-  bridge_ = std::make_unique<NativeBridge>(
+-      desktop_.get(), desktop_->main_window(), main_controller_->engine(),
+-      main_controller_->engine()->messenger());
+   bridge_->RegisterFloating(floating_controller_->engine()->messenger());
+   ShowMainWhenReady();
+   return true;
+diff --git a/clients/windows/windows/runner/desktop_service.cpp b/clients/windows/windows/runner/desktop_service.cpp
+index a9136fa..d502c64 100644
+--- a/clients/windows/windows/runner/desktop_service.cpp
++++ b/clients/windows/windows/runner/desktop_service.cpp
+@@ -234,8 +234,10 @@ bool SetBackdrop(HWND window, int type, bool dark) {
+   DwmSetWindowAttribute(window, 20, &dark_mode, sizeof(dark_mode));
+   const int corner = 1;  // DWMWCP_DONOTROUND：由窗口区域提供 16 DIP 圆角。
+   DwmSetWindowAttribute(window, 33, &corner, sizeof(corner));
+-  const MARGINS margins{1, 1, 1, 1};
+-  DwmExtendFrameIntoClientArea(window, &margins);
++  // Flutter 透明场景需要整片客户区玻璃；仅扩展一像素会让其余区域合成为黑底。
++  const MARGINS margins = type == 0 ? MARGINS{1, 1, 1, 1}
++                                   : MARGINS{-1, -1, -1, -1};
++  if (FAILED(DwmExtendFrameIntoClientArea(window, &margins))) return false;
+   if (type == 0) {
+     const int none = 1;  // DWMSBT_NONE
+     const HRESULT result = DwmSetWindowAttribute(window, 38, &none, sizeof(none));
+@@ -294,7 +296,10 @@ class BackdropLayer {
+ 
+   /// 释放遮罩窗口。
+   ~BackdropLayer() {
+-    if (hwnd_ != nullptr) DestroyWindow(hwnd_);
++    if (hwnd_ != nullptr) {
++      SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
++      DestroyWindow(hwnd_);
++    }
+   }
+ 
+   /// 创建分层子窗口并置于兄弟窗口底部。
+@@ -353,6 +358,10 @@ class BackdropLayer {
+     }
+     if (layer == nullptr) return DefWindowProcW(window, message, wparam, lparam);
+     switch (message) {
++      case WM_NCDESTROY:
++        SetWindowLongPtrW(window, GWLP_USERDATA, 0);
++        layer->hwnd_ = nullptr;
++        return DefWindowProcW(window, message, wparam, lparam);
+       case WM_NCHITTEST:
+         return HTTRANSPARENT;
+       case WM_ERASEBKGND:
+@@ -388,17 +397,26 @@ class ChromeBar {
+ 
+   /// 释放字体和子按钮。
+   ~ChromeBar() {
+-    if (font_ != nullptr) DeleteObject(font_);
+-    for (HWND button : buttons_) {
+-      if (button != nullptr) DestroyWindow(button);
++    // 父窗口稍后才销毁；必须先解绑并销毁栏窗口，防止它回调已经释放的对象。
++    if (hwnd_ != nullptr) {
++      SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
++      DestroyWindow(hwnd_);
++      hwnd_ = nullptr;
+     }
++    if (font_ != nullptr) DeleteObject(font_);
+   }
+ 
+   /// 创建子窗口与按钮。
+   bool Create(HINSTANCE instance) {
+-    hwnd_ = CreateWindowExW(0, kBarClass, L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0,
++    // 完整玻璃客户区会使用像素 alpha；让 GDI 顶部栏独立合成为不透明层，保留文字和按钮。
++    hwnd_ = CreateWindowExW(WS_EX_LAYERED, kBarClass, L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0,
+                             parent_, nullptr, instance, this);
+     if (hwnd_ == nullptr) return false;
++    if (!SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA)) {
++      DestroyWindow(hwnd_);
++      hwnd_ = nullptr;
++      return false;
++    }
+     font_ = CreateUiFont(hwnd_, 12, false);
+     font_dpi_ = DpiOf(hwnd_);
+     if (floating_) {
+@@ -468,23 +486,19 @@ class ChromeBar {
+     const int button_height = height - Dip(parent_, 8);
+     const int y = (height - button_height) / 2;
+     if (floating_) {
+-      PositionButton(kFloatingCloseAction, right, y, Dip(parent_, 48), button_height,
+-                     right);
++      PositionButton(kFloatingCloseAction, right, y, Dip(parent_, 48), button_height);
+       right -= Dip(parent_, 48);
+-      PositionButton(kSettingsAction, right, y, Dip(parent_, 48), button_height,
+-                     right);
++      PositionButton(kSettingsAction, right, y, Dip(parent_, 48), button_height);
+       right -= Dip(parent_, 48);
+-      PositionButton(kPinAction, right, y, Dip(parent_, 68), button_height, right);
++      PositionButton(kPinAction, right, y, Dip(parent_, 68), button_height);
+     } else {
+-      PositionButton(kCloseAction, right, y, Dip(parent_, 44), button_height, right);
++      PositionButton(kCloseAction, right, y, Dip(parent_, 44), button_height);
+       right -= Dip(parent_, 44);
+-      PositionButton(kMaximizeAction, right, y, Dip(parent_, 44), button_height,
+-                     right);
++      PositionButton(kMaximizeAction, right, y, Dip(parent_, 44), button_height);
+       right -= Dip(parent_, 44);
+-      PositionButton(kMinimizeAction, right, y, Dip(parent_, 44), button_height,
+-                     right);
++      PositionButton(kMinimizeAction, right, y, Dip(parent_, 44), button_height);
+       right -= Dip(parent_, 52);
+-      PositionButton(kQuickAction, right, y, Dip(parent_, 88), button_height, right);
++      PositionButton(kQuickAction, right, y, Dip(parent_, 88), button_height);
+     }
+   }
+ 
+@@ -499,6 +513,11 @@ class ChromeBar {
+       SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(bar));
+       bar->hwnd_ = window;
+     }
++    if (bar != nullptr && message == WM_NCDESTROY) {
++      SetWindowLongPtrW(window, GWLP_USERDATA, 0);
++      bar->hwnd_ = nullptr;
++      return DefWindowProcW(window, message, wparam, lparam);
++    }
+     if (bar != nullptr) return bar->Handle(message, wparam, lparam);
+     return DefWindowProcW(window, message, wparam, lparam);
+   }
+@@ -526,12 +545,11 @@ class ChromeBar {
+     return nullptr;
+   }
+ 
+-  /// 定位按钮。
+-  void PositionButton(int id, int x, int y, int width, int height, int right) {
+-    (void)right;
++  /// 按给定右边界定位按钮，避免最右侧关闭按钮落到栏窗口之外。
++  void PositionButton(int id, int right, int y, int width, int height) {
+     HWND button = FindButton(id);
+     if (button != nullptr) {
+-      SetWindowPos(button, nullptr, x, y, width, height,
++      SetWindowPos(button, nullptr, right - width, y, width, height,
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+     }
+   }
+diff --git a/clients/windows/windows/runner/native_bridge.cpp b/clients/windows/windows/runner/native_bridge.cpp
+index 3675dfb..6fc1137 100644
+--- a/clients/windows/windows/runner/native_bridge.cpp
++++ b/clients/windows/windows/runner/native_bridge.cpp
+@@ -174,6 +174,9 @@ NativeBridge::~NativeBridge() {
+     worker_condition_.notify_all();
+     worker_.join();
+   }
++  main_replies_.Stop();
++  // 引擎仍然有效，先完成已接纳回复，再释放通道及服务。
++  main_replies_.Drain();
+   clipboard_.reset();
+   network_.reset();
+   store_.reset();
+@@ -328,6 +331,7 @@ void NativeBridge::StartQuitWatchdog() {
+ }
+ 
+ void NativeBridge::FlushEvents() {
++  main_replies_.Drain();
+   std::deque<Json> pending;
+   {
+     std::lock_guard<std::mutex> lock(event_mutex_);
+@@ -352,6 +356,12 @@ void NativeBridge::FlushEvents() {
+   }
+ }
+ 
++void NativeBridge::PostMain(std::function<void()> task) {
++  if (main_replies_.Post(std::move(task))) {
++    PostMessageW(window_, NativeBridge::kEventMessage, 0, 0);
++  }
++}
++
+ void NativeBridge::Post(std::function<void()> task) {
+   {
+     std::lock_guard<std::mutex> lock(worker_mutex_);
+@@ -409,28 +419,15 @@ void NativeBridge::HandleNativeCall(
+   Post([this, method, args, shared]() {
+     try {
+       const Json value = BackgroundCall(method, args);
+-      if (engine_ == nullptr) {
+-        ReplySuccess(shared, value);
+-        return;
+-      }
+-      engine_->PostPlatformThreadTask(
++      PostMain(
+           [this, shared, value]() { ReplySuccess(shared, value); });
+     } catch (const zclip::native::NativeError& error) {
+       const std::string code = zclip::native::ErrorCodeName(error.code());
+       const std::string message = error.what();
+-      if (engine_ == nullptr) {
+-        ReplyError(shared, code, message);
+-        return;
+-      }
+-      engine_->PostPlatformThreadTask(
++      PostMain(
+           [this, shared, code, message]() { ReplyError(shared, code, message); });
+     } catch (const std::exception&) {
+-      if (engine_ == nullptr) {
+-        ReplyError(shared, "security",
+-                   "安全校验或密钥访问失败，已停止对应操作");
+-        return;
+-      }
+-      engine_->PostPlatformThreadTask([this, shared]() {
++      PostMain([this, shared]() {
+         ReplyError(shared, "security", "安全校验或密钥访问失败，已停止对应操作");
+       });
+     }
+@@ -441,6 +438,10 @@ void NativeBridge::HandleMainCall(
+     const std::string& method, const Json& args,
+     std::shared_ptr<flutter::MethodResult<EncodableValue>> result) {
+   try {
++    if (method == "desktop.ready") {
++      ReplySuccess(result, Json(true));
++      return;
++    }
+     if (method == "clipboard.capture") {
+       if (clipboard_ == nullptr) {
+         throw zclip::native::NativeError(zclip::native::ErrorCode::kStorage,
+diff --git a/clients/windows/windows/runner/native_bridge.h b/clients/windows/windows/runner/native_bridge.h
+index 49acbcd..c289dfd 100644
+--- a/clients/windows/windows/runner/native_bridge.h
++++ b/clients/windows/windows/runner/native_bridge.h
+@@ -26,6 +26,7 @@
+ 
+ #include "desktop_service.h"
+ #include "zclip/native/json_util.h"
++#include "zclip/native/main_thread_tasks.h"
+ 
+ namespace zclip::native {
+ class SecretVault;
+@@ -115,6 +116,9 @@ class NativeBridge {
+   /// 主线程发送已排队事件。
+   void FlushEvents();
+ 
++  /// 用窗口消息投递原生回复，队列独占回调所有权。
++  void PostMain(std::function<void()> task);
++
+   /// 启动退出等待超时。
+   void StartQuitWatchdog();
+ 
+@@ -139,6 +143,7 @@ class NativeBridge {
+   bool worker_stopping_ = false;
+ 
+   std::mutex event_mutex_;
++  zclip::native::MainThreadTasks main_replies_;
+   std::deque<zclip::native::Json> queued_events_;
+   std::deque<zclip::native::Json> pending_events_;
+ 
+diff --git a/packages/zclip_desktop/lib/src/desktop_controller.dart b/packages/zclip_desktop/lib/src/desktop_controller.dart
+index eda8454..0fd7693 100644
+--- a/packages/zclip_desktop/lib/src/desktop_controller.dart
++++ b/packages/zclip_desktop/lib/src/desktop_controller.dart
+@@ -25,6 +25,7 @@ class DesktopController extends ZClipController {
+     required this.defaults,
+     this.copyCapacity = 128,
+     this.uiChannelName = 'zclip/ui',
++    this.prepareBridge,
+   }) {
+     engine = SyncEngine(
+       store: store,
+@@ -59,6 +60,9 @@ class DesktopController extends ZClipController {
+   /// 主副窗口通道名称。
+   final String uiChannelName;
+ 
++  /// 平台可选的通道就绪等待，在订阅事件前完成；缺省不改变原有启动行为。
++  final Future<void> Function()? prepareBridge;
++
+   /// 唯一业务核心。
+   late final SyncEngine engine;
+   late final CopyRequestQueue _copies;
+@@ -76,26 +80,27 @@ class DesktopController extends ZClipController {
+ 
+   /// 恢复数据并建立主副窗口状态同步。
+   Future<void> initialize() async {
+-    _ui.setMethodCallHandler((call) async {
+-      if (call.method == 'command') {
+-        final args = Map<String, dynamic>.from(call.arguments as Map);
+-        return command(
+-          args['name'] as String,
+-          Map<String, dynamic>.from(args['arguments'] as Map? ?? {}),
+-        );
+-      }
+-      return null;
+-    });
+-    _changes = engine.changes.listen((_) => _publish());
+-    _desktopEvents = platform.events.listen((event) {
+-      if (event['type'] == 'desktopCommand') {
+-        final name = event['name'];
+-        if (name is String && name.isNotEmpty) {
+-          unawaited(command(name).catchError((Object _) => null));
+-        }
+-      }
+-    });
+     try {
++      await prepareBridge?.call();
++      _ui.setMethodCallHandler((call) async {
++        if (call.method == 'command') {
++          final args = Map<String, dynamic>.from(call.arguments as Map);
++          return command(
++            args['name'] as String,
++            Map<String, dynamic>.from(args['arguments'] as Map? ?? {}),
++          );
++        }
++        return null;
++      });
++      _changes = engine.changes.listen((_) => _publish());
++      _desktopEvents = platform.events.listen((event) {
++        if (event['type'] == 'desktopCommand') {
++          final name = event['name'];
++          if (name is String && name.isNotEmpty) {
++            unawaited(command(name).catchError((Object _) => null));
++          }
++        }
++      });
+       await bridge.call('initialize');
+       await seedDesktopSettings(store, defaults);
+       await engine.initialize();
+@@ -309,7 +314,13 @@ class DesktopController extends ZClipController {
+ /// 独立浮窗控制器，只代理主引擎快照与用户命令。
+ class DesktopFloatingController extends ZClipController {
+   /// 使用默认主副窗口通道创建代理。
+-  DesktopFloatingController({this.uiChannelName = 'zclip/ui'});
++  DesktopFloatingController({
++    this.uiChannelName = 'zclip/ui',
++    this.prepareBridge,
++  });
++
++  /// 平台可选的副引擎通道就绪等待。
++  final Future<void> Function()? prepareBridge;
+ 
+   /// 主副窗口通道名称。
+   final String uiChannelName;
+@@ -318,21 +329,30 @@ class DesktopFloatingController extends ZClipController {
+ 
+   /// 获取主引擎快照并订阅后续变化。
+   Future<void> initialize() async {
+-    _ui.setMethodCallHandler((call) async {
+-      if (call.method == 'state') {
+-        _state = Map<String, dynamic>.from(call.arguments as Map);
+-        notifyListeners();
+-      } else if (call.method == 'focus') {
+-        _state = {..._state, 'focusGeneration': newId()};
+-        notifyListeners();
+-      } else if (call.method == 'visibility') {
+-        _state = {..._state, 'floatingVisible': call.arguments == true};
+-        notifyListeners();
+-      }
+-      return null;
+-    });
+-    final snapshot = await _ui.invokeMethod<dynamic>('snapshot');
+-    if (snapshot is Map) _state = Map<String, dynamic>.from(snapshot);
++    try {
++      await prepareBridge?.call();
++      _ui.setMethodCallHandler((call) async {
++        if (call.method == 'state') {
++          _state = Map<String, dynamic>.from(call.arguments as Map);
++          notifyListeners();
++        } else if (call.method == 'focus') {
++          _state = {..._state, 'focusGeneration': newId()};
++          notifyListeners();
++        } else if (call.method == 'visibility') {
++          _state = {..._state, 'floatingVisible': call.arguments == true};
++          notifyListeners();
++        }
++        return null;
++      });
++      final snapshot = await _ui.invokeMethod<dynamic>('snapshot');
++      if (snapshot is Map) _state = Map<String, dynamic>.from(snapshot);
++    } catch (error) {
++      _state = {
++        'ready': false,
++        'floatingVisible': false,
++        'error': error is ZClipException ? error.message : '浮窗通道尚未就绪，请重新唤出',
++      };
++    }
+     notifyListeners();
+   }
+ 
+diff --git a/packages/zclip_desktop/test/desktop_runtime_test.dart b/packages/zclip_desktop/test/desktop_runtime_test.dart
+index e8c6a54..832db74 100644
+--- a/packages/zclip_desktop/test/desktop_runtime_test.dart
++++ b/packages/zclip_desktop/test/desktop_runtime_test.dart
+@@ -12,6 +12,7 @@ import 'fakes.dart';
+ Future<DesktopController> createController({
+   FakeStore? store,
+   FakeBridge? bridge,
++  Future<void> Function()? prepareBridge,
+ }) async {
+   final controller = DesktopController(
+     store: store ?? FakeStore(),
+@@ -20,6 +21,7 @@ Future<DesktopController> createController({
+     platform: FakePlatform(),
+     bridge: bridge ?? FakeBridge(),
+     defaults: DesktopDefaults.windows(),
++    prepareBridge: prepareBridge,
+   );
+   await controller.initialize();
+   addTearDown(() async {
+@@ -53,6 +55,41 @@ class GatedPlatform extends FakePlatform {
+ void main() {
+   TestWidgetsFlutterBinding.ensureInitialized();
+ 
++  test('原生通道就绪前不初始化服务，等待失败以受控错误展示', () async {
++    final gate = Completer<void>();
++    final bridge = FakeBridge();
++    final initializing = createController(
++      bridge: bridge,
++      prepareBridge: () => gate.future,
++    );
++    await Future<void>.delayed(Duration.zero);
++    expect(bridge.calls, isEmpty);
++    gate.complete();
++    expect((await initializing).state['ready'], isTrue);
++    final failedBridge = FakeBridge();
++    final failed = await createController(
++      bridge: failedBridge,
++      prepareBridge: () async {
++        throw const ZClipException('native', '模拟通道未就绪');
++      },
++    );
++    expect(failed.state['ready'], isFalse);
++    expect(failed.state['error'], '模拟通道未就绪');
++    expect(failedBridge.calls, isEmpty);
++  });
++
++  test('副引擎等待失败时展示错误，不抛出未处理的通道异常', () async {
++    final floating = DesktopFloatingController(
++      prepareBridge: () async {
++        throw const ZClipException('native', '模拟副通道未就绪');
++      },
++    );
++    await floating.initialize();
++    expect(floating.state['ready'], isFalse);
++    expect(floating.state['error'], '模拟副通道未就绪');
++    floating.dispose();
++  });
++
+   test('首次启动注入 Windows 默认名称与 Ctrl+Shift+V，已有设置不被覆盖', () async {
+     final first = await createController();
+     expect(first.state['ready'], isTrue);
+diff --git a/scripts/bootstrap-windows.ps1 b/scripts/bootstrap-windows.ps1
+index 6d7e4f5..7515de4 100644
+--- a/scripts/bootstrap-windows.ps1
++++ b/scripts/bootstrap-windows.ps1
+@@ -16,7 +16,8 @@ $triplet = "$arch-windows-static-md"
+ $vcpkgBaseline = '817892b0ecbc6af994dd6df999c73faf795adbf2'
+ $overlayPorts = Join-Path $workspace 'clients\windows\vcpkg-ports'
+ $toolsDir = Join-Path $workspace '.tools'
+-$installedDir = Join-Path $toolsDir "vcpkg_installed\$triplet"
++# vcpkg 会在安装根目录下自动追加 triplet，不能在这里重复追加。
++$installedDir = Join-Path $toolsDir 'vcpkg_installed'
+ $envFile = Join-Path $toolsDir 'windows-env.ps1'
+ 
+ if (-not (Test-Path $toolsDir)) {
+diff --git a/scripts/build-windows.ps1 b/scripts/build-windows.ps1
+index eca2bbe..3ee95cd 100644
+--- a/scripts/build-windows.ps1
++++ b/scripts/build-windows.ps1
+@@ -197,7 +197,7 @@ $licenseSources = [ordered]@{
+ }
+ foreach ($port in @('openssl', 'sqlite3', 'nlohmann-json')) {
+   $licenseSources["$port-copyright.txt"] =
+-    Join-Path $env:VCPKG_INSTALLED_DIR "share\$port\copyright"
++    Join-Path $env:VCPKG_INSTALLED_DIR "$triplet\share\$port\copyright"
+ }
+ foreach ($entry in $licenseSources.GetEnumerator()) {
+   if (-not (Test-Path $entry.Value)) {
+diff --git a/scripts/check-windows-native.ps1 b/scripts/check-windows-native.ps1
+index 2a911e5..c2aff9c 100644
+--- a/scripts/check-windows-native.ps1
++++ b/scripts/check-windows-native.ps1
+@@ -45,6 +45,9 @@ $cmakeArgs = @(
+   "-DVCPKG_OVERLAY_PORTS=$overlayPorts",
+   '-DBUILD_TESTING=ON'
+ )
++if ($env:VCPKG_INSTALLED_DIR) {
++  $cmakeArgs += "-DVCPKG_INSTALLED_DIR=$env:VCPKG_INSTALLED_DIR"
++}
+ & cmake @cmakeArgs
+ if ($LASTEXITCODE -ne 0) { throw '原生 CMake 配置失败。' }
+ 
+diff --git a/scripts/check-windows.ps1 b/scripts/check-windows.ps1
+index a3d7201..a79e48f 100644
+--- a/scripts/check-windows.ps1
++++ b/scripts/check-windows.ps1
+@@ -19,6 +19,7 @@ try {
+   # 先解析所有脚本 AST，避免语法绑定问题拖到构建阶段才暴露。
+   & (Join-Path $PSScriptRoot 'check-powershell.ps1')
+   if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'PowerShell 静态检查失败。' }
++  & (Join-Path $PSScriptRoot 'tests\smoke_render_test.ps1')
+   & $dartBat --suppress-analytics format --output=none --set-exit-if-changed clients packages
+   if ($LASTEXITCODE -ne 0) { throw 'Dart 格式检查失败。' }
+   & $flutterBat analyze --no-pub
+diff --git a/scripts/smoke-windows-release.ps1 b/scripts/smoke-windows-release.ps1
+index 27fc2f6..e5f999f 100644
+--- a/scripts/smoke-windows-release.ps1
++++ b/scripts/smoke-windows-release.ps1
+@@ -5,6 +5,8 @@ param(
+   [ValidateSet('x64', 'arm64')]
+   [string]$Architecture = 'x64',
+   [string]$ZipPath = '',
++  [ValidateSet('any', 'light', 'dark')]
++  [string]$ExpectedTheme = 'any',
+   [int]$WaitSeconds = 25,
+   [string]$OutputDirectory = ''
+ )
+@@ -62,6 +64,8 @@ $result = [ordered]@{
+   window_title = ''
+   render_sample_ratio = 0.0
+   render_colors = 0
++  background_theme_consistent = $false
++  background_brightness = 0.0
+   screenshot = ''
+   working_set_mb = 0
+   private_bytes_mb = 0
+@@ -74,25 +78,38 @@ $result = [ordered]@{
+   notes = ''
+ }
+ 
+-function Get-RenderSample([System.Drawing.Bitmap]$Bitmap) {
+-  # 采样统计：与左上角不同的像素比例 + 不同颜色数量，用来判断窗口不是纯色空白。
++# 统计偏离主色的采样比例，避免圆角的少数边缘像素让全黑首帧误判为成功。
++function Get-RenderSample([System.Drawing.Bitmap]$Bitmap, [string]$ExpectedTheme = 'any') {
+   $step = 7
+-  $baseline = $Bitmap.GetPixel(0, 0)
+   $total = 0
+-  $different = 0
+-  $colors = New-Object 'System.Collections.Generic.HashSet[string]'
++  $largest = 0
++  $colors = @{}
++  $dominant = ''
+   for ($y = 0; $y -lt $Bitmap.Height; $y += $step) {
+     for ($x = 0; $x -lt $Bitmap.Width; $x += $step) {
+       $pixel = $Bitmap.GetPixel($x, $y)
+       $total++
+-      [void]$colors.Add(('{0}|{1}|{2}' -f $pixel.R, $pixel.G, $pixel.B))
+-      if ($pixel.R -ne $baseline.R -or $pixel.G -ne $baseline.G -or $pixel.B -ne $baseline.B) {
+-        $different++
++      $key = '{0}|{1}|{2}' -f $pixel.R, $pixel.G, $pixel.B
++      $colors[$key] = 1 + $colors[$key]
++      if ($colors[$key] -gt $largest) {
++        $largest = $colors[$key]
++        $dominant = $key
+       }
+     }
+   }
+-  $ratio = if ($total -gt 0) { [math]::Round($different / $total, 4) } else { 0.0 }
+-  return [pscustomobject]@{ Ratio = $ratio; Colors = $colors.Count }
++  $ratio = if ($total -gt 0) { [math]::Round(1 - $largest / $total, 4) } else { 0.0 }
++  $rgb = $dominant.Split('|')
++  $brightness = [System.Drawing.Color]::FromArgb([int]$rgb[0], [int]$rgb[1], [int]$rgb[2]).GetBrightness()
++  # 文字和导航已经出现仍不足以判定成功，背景必须与指定主题一致。
++  $consistent = switch ($ExpectedTheme) {
++    'light' { $brightness -ge 0.5 }
++    'dark' { $brightness -le 0.5 }
++    default { $true }
++  }
++  return [pscustomobject]@{
++    Ratio = $ratio; Colors = $colors.Count
++    ThemeConsistent = $consistent; Brightness = [math]::Round($brightness, 4)
++  }
+ }
+ 
+ function Get-WindowCapture([IntPtr]$Handle, [int]$Width, [int]$Height) {
+@@ -113,7 +130,10 @@ function Get-WindowCapture([IntPtr]$Handle, [int]$Width, [int]$Height) {
+     $bitmap.Dispose()
+     return $null
+   }
+-  return [pscustomobject]@{ Bitmap = $bitmap; Sample = Get-RenderSample -Bitmap $bitmap }
++  return [pscustomobject]@{
++    Bitmap = $bitmap
++    Sample = Get-RenderSample -Bitmap $bitmap -ExpectedTheme $ExpectedTheme
++  }
+ }
+ 
+ $process = $null
+@@ -136,6 +156,8 @@ try {
+   if (-not $process.HasExited) { $result.window_title = $process.MainWindowTitle }
+   $result.window_visible = [bool]($handle -ne [IntPtr]::Zero -and
+     [ZclipWin32Probe]::IsWindowVisible($handle))
++  # 首帧可能只含启动进度，留出服务初始化和业务页面绘制时间后再采样。
++  if ($result.window_visible) { Start-Sleep -Seconds 3 }
+ 
+   $captured = $false
+   if ($handle -ne [IntPtr]::Zero -and -not $process.HasExited) {
+@@ -159,12 +181,14 @@ try {
+       $captured = $true
+       $result.render_sample_ratio = $capture.Sample.Ratio
+       $result.render_colors = $capture.Sample.Colors
++      $result.background_theme_consistent = $capture.Sample.ThemeConsistent
++      $result.background_brightness = $capture.Sample.Brightness
+       # 每轮覆盖同名截图，证据里始终保留最后一次采集到的画面，空白帧同样留证。
+       $shotPath = Join-Path $outDir "smoke-$Architecture.png"
+       $capture.Bitmap.Save($shotPath, [System.Drawing.Imaging.ImageFormat]::Png)
+       $result.screenshot = (Split-Path $shotPath -Leaf)
+       $capture.Bitmap.Dispose()
+-      if ($result.render_sample_ratio -ge 0.01) { break }
++      if ($result.render_sample_ratio -ge 0.01 -and $result.background_theme_consistent) { break }
+       Start-Sleep -Milliseconds 1000
+     } while ((Get-Date) -lt $captureDeadline)
+   }
+@@ -177,8 +201,11 @@ try {
+   if ($result.render_sample_ratio -lt 0.01) {
+     $result.notes += '窗口未渲染出非纯色内容，判定为空白。'
+   }
++  if (-not $result.background_theme_consistent) {
++    $result.notes += '页面背景与指定主题不一致，可能存在透明区域黑底或主题合成错误。'
++  }
+   $result.status = if ($captured -and $result.window_visible -and
+-    $result.render_sample_ratio -ge 0.01) { 'pass' } else { 'fail' }
++    $result.render_sample_ratio -ge 0.01 -and $result.background_theme_consistent) { 'pass' } else { 'fail' }
+   if ($result.exited_early) { $result.notes += "进程提前退出，退出码 $($result.exit_code)；" }
+ } catch {
+   $result.notes += "异常：$($_.Exception.Message)"
+diff --git a/scripts/tests/source_manifest_test.py b/scripts/tests/source_manifest_test.py
+index 77fa3ee..a0d622c 100644
+--- a/scripts/tests/source_manifest_test.py
++++ b/scripts/tests/source_manifest_test.py
+@@ -49,7 +49,7 @@ def write_file(root: Path, relative: str, content: str) -> Path:
+     """在临时根目录下写入一个受跟踪文件，返回其绝对路径。"""
+     path = root / relative
+     path.parent.mkdir(parents=True, exist_ok=True)
+-    path.write_text(content, encoding="utf-8")
++    path.write_text(content, encoding="utf-8", newline="\n")
+     return path
+ 
+ 
+@@ -141,7 +141,7 @@ class ManifestInputSetTests(unittest.TestCase):
+         target = write_file(self.root, "pubspec.yaml", "name: zclip\n")
+         tracked = ["pubspec.yaml"]
+         before = build(self.root, tracked)
+-        target.write_text("name: zclip-changed\n", encoding="utf-8")
++        target.write_text("name: zclip-changed\n", encoding="utf-8", newline="\n")
+         after = build(self.root, tracked)
+         self.assertNotEqual(before["aggregate_sha256"], after["aggregate_sha256"])
+         self.assertEqual(

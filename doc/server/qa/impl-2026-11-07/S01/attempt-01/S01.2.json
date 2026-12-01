@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.2",
+  "attempt": 1,
+  "status": "submitted",
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "本轮执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "当前有效仓库规范"
+    },
+    {
+      "path": "../S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论（硬依赖）"
+    },
+    {
+      "path": "../S00/attempt-03/result.json",
+      "sha256": "7d60f3da5b8b23e0370424b8e762b638e71858d7a9ab6bcd46e57e8d725d0374",
+      "role": "S00 交付基线"
+    },
+    {
+      "path": "../S00/attempt-03/requirements.csv",
+      "sha256": "e0ce18e64d51c5f35c39e69c00e268c5f7b7b47a23d3774bc295ee60f04707f8",
+      "role": "需求矩阵"
+    },
+    {
+      "path": "S01.1.json",
+      "sha256": "401b474b512ec36137ed107e1312104ea13850dcdbaf0bff9b7aefb1553b3814",
+      "role": "前序子检查"
+    }
+  ],
+  "expected_data": {
+    "modules": [
+      {
+        "name": "<模块>",
+        "owns": "<职责>"
+      }
+    ],
+    "state_machines": [
+      "<路径>"
+    ],
+    "trust_boundary_defined": true,
+    "no_authoritative_membership_service": true
+  },
+  "actual_data": {
+    "design": "design.md",
+    "sections": [
+      "## 1. 依据与范围",
+      "## 2. 组件与依赖",
+      "## 3. 信任边界",
+      "## 4. 状态机",
+      "## 5. 关键时序",
+      "## 6. 故障与恢复",
+      "## 7. 存储模型概览",
+      "## 8. macOS 边界",
+      "## 9. 安全失败分类",
+      "## 10. 移交 S02 的事项"
+    ],
+    "modules": [
+      "httpapi",
+      "auth",
+      "session",
+      "routing",
+      "signaling",
+      "relay",
+      "queue",
+      "storage",
+      "maintenance"
+    ],
+    "state_machines": [
+      "成员记录",
+      "逐目标投递",
+      "服务端队列对象"
+    ],
+    "trust_boundaries": [
+      "实例接入",
+      "路由",
+      "内容接纳",
+      "目标回执",
+      "取消",
+      "合并"
+    ],
+    "failure_points": 5,
+    "macos_boundary": true,
+    "authoritative_membership_service": false
+  },
+  "assertions": [
+    {
+      "id": "S01.2-sections",
+      "expected": "设计覆盖组件、信任边界、状态机、时序、故障、恢复",
+      "actual": "missing=[]",
+      "status": "pass",
+      "evidence": [
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.2-trust",
+      "expected": "明确服务端可验证与不可声称的范围",
+      "actual": "6 类边界逐项列出",
+      "status": "pass",
+      "evidence": [
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.2-no-authority",
+      "expected": "不设置权威成员服务",
+      "actual": "服务端只转递原始签名，不裁决名单",
+      "status": "pass",
+      "evidence": [
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.2-macos",
+      "expected": "原生/纯 Dart/控制器边界清晰",
+      "actual": "三层职责与禁止项已列",
+      "status": "pass",
+      "evidence": [
+        "design.md"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "design.md",
+      "format": "md",
+      "sha256": "0f5f4b6ca6fc8f932fef352e612bc30e52f14f40a8d18fc77800f2776de3f6f6"
+    }
+  ],
+  "evidence": [
+    "design.md"
+  ],
+  "unverified": [
+    "设计为候选，S02 冻结线格式后才可实施"
+  ]
+}

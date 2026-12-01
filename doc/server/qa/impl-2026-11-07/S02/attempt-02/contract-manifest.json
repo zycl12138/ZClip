@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "protocol": "zclip/peer/1",
+  "checkpoint": "S02",
+  "attempt": 2,
+  "bound_inputs": {
+    "doc/server/protocol.md": "8228ced91167e507e8167d368804e76ab297cd05a7bdb1190dd018f21599c45e",
+    "doc/server/data-dictionary.md": "9e5f8d4ca2be5b1413b582def5efa7a7f41e4956c441cf9277159ab1e97099f6",
+    "doc/mocos/remote-interface.md": "f4d7986620884205ad5b38c3f350793fc88b699a3d22991415d5fafb9b913bae",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-02/protocol.md": "8228ced91167e507e8167d368804e76ab297cd05a7bdb1190dd018f21599c45e",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-02/data-dictionary.md": "9e5f8d4ca2be5b1413b582def5efa7a7f41e4956c441cf9277159ab1e97099f6",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-02/remote-interface.md": "f4d7986620884205ad5b38c3f350793fc88b699a3d22991415d5fafb9b913bae",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-02/permission-matrix.csv": "3a4d3eff253e28ef289499800b7f3ce6145af6bc5326b94de43495e670edbab0",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-02/interface-map.csv": "6b756ac20db0e86830f6b0140b0a60b6a9d80d446e7f347baa7646970b79f843",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/protocol-vectors.json": "84520f5a34fec4f6bf0e3ecfbca60f6b9f4111b25d61cff3905781094ca8e4ca",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/verification-go.json": "53b8294471857dd49dc62701ae97257233eee825b68da6d2fe42a1e0bceba0be",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/verification-dart.json": "5e0baa86d97cd82ab278135f9110bcf50bf87c7e416a8e3b7774e85ad3b1c779",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/verification-swift.json": "23eeae261bb2bbfefa5b3cf1863689ee77be7ee62711a9689e678dec2eb8e1fd",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/versions.json": "ff68ec67da37ec2ae5e2e4c0cdbbcf5aab5474edc4a3e788dec0f113376953c0"
+  },
+  "runner_sources": {
+    "vectors/runner/Package.cbor.resolved": "b18b3f3928ddc955ef33c5e8fcfa719ea962d4918f4ad0f0decf9fea533db241",
+    "vectors/runner/Package.resolved": "b18b3f3928ddc955ef33c5e8fcfa719ea962d4918f4ad0f0decf9fea533db241",
+    "vectors/runner/Package.swift": "b97b9904bd9ace58c91a47812c38c79ae4db0f97de4a226d9786f50c955c66e7",
+    "vectors/runner/go.mod": "e7c8b5b8f3b1d731c24c2f7fe87587572d20e3ae028d87167e76b79c975ffdbf",
+    "vectors/runner/go.sum": "66a47da6ee3b5c963f72ebc0d8f9229448a0682c7cde24b617119bdec0018926",
+    "vectors/runner/main.go": "8fc5837899eb07b3c36d1aa727a85dce897856d43584243cc5d659875eb9b8f2",
+    "vectors/runner/module.modulemap": "411a788599bce5f42dd42ff061d629ce09039a86095369bbfba6ac8e3fe209df",
+    "vectors/runner/pubspec.lock": "6e3f86a97ddd43fc510688e3bb2c3bc26bc3767c060c4ca4ac238b97b421b72b",
+    "vectors/runner/pubspec.yaml": "aa981e9272930eeebb842a479afa8e6e190b54dbbdf2732cedbfa3a0f6746c1a",
+    "vectors/runner/verify-swift-cbor.swift": "4e7e3b7f12b94741aefc205fe9dbfce5dcef0370d74cd82dacfb97940d12ee2b",
+    "vectors/runner/verify-swift.swift": "49bcb361effeecfef19b9918fdffeeed6c80ed15119ac43ca448b44e72d18ab3",
+    "vectors/runner/verify.dart": "d381ff0e7ee3e2e755492d2deaee0d520b07edfbbf27fe9ceafa131e96958765"
+  },
+  "note": "contract 只绑定规范/schema/接口/向量/运行器与锁文件；不含自身、result、review 或日志"
+}

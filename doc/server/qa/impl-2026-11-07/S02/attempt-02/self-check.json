@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S02",
+  "attempt": 2,
+  "checks": [
+    {
+      "id": "docs",
+      "expected": "最终文档在 doc/server 与 doc/mocos 且摘要匹配",
+      "actual": {
+        "doc/server/protocol.md": true,
+        "doc/server/data-dictionary.md": true,
+        "doc/mocos/remote-interface.md": true,
+        "doc/server/qa/impl-2026-11-07/S02/attempt-02/protocol.md": true,
+        "doc/server/qa/impl-2026-11-07/S02/attempt-02/data-dictionary.md": true,
+        "doc/server/qa/impl-2026-11-07/S02/attempt-02/remote-interface.md": true,
+        "doc/server/qa/impl-2026-11-07/S02/attempt-02/permission-matrix.csv": true,
+        "doc/server/qa/impl-2026-11-07/S02/attempt-02/interface-map.csv": true,
+        "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/protocol-vectors.json": true,
+        "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/verification-go.json": true,
+        "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/verification-dart.json": true,
+        "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/verification-swift.json": true,
+        "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/versions.json": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "acyclic",
+      "expected": "add 摘要不含 approval；approval 单向指向 addDigest",
+      "actual": {
+        "addHasApprovalKeys": false,
+        "targetAddDigest": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "langs",
+      "expected": "Go/Dart/Swift 全通过且无 unverified 汇总",
+      "actual": {
+        "go": true,
+        "dart": true,
+        "swift": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "negatives",
+      "expected": "每个拒绝场景真实执行",
+      "actual": [
+        {
+          "expected_reject": true,
+          "id": "duplicate-key",
+          "observed_reject": true,
+          "reason": "non-canonical bytes"
+        },
+        {
+          "expected_reject": true,
+          "id": "non-canonical-int",
+          "observed_reject": true,
+          "reason": "non-canonical bytes"
+        },
+        {
+          "expected_reject": true,
+          "id": "indefinite-array",
+          "observed_reject": true,
+          "reason": "non-canonical bytes"
+        },
+        {
+          "expected_reject": true,
+          "id": "trailing-bytes",
+          "observed_reject": true,
+          "reason": "cbor decode: cbor: 1 bytes of extraneous data starting at index 1"
+        },
+        {
+          "expected_reject": true,
+          "id": "unknown-field",
+          "observed_reject": true,
+          "reason": "unknown field rejected by strict schema"
+        },
+        {
+          "expected_reject": true,
+          "id": "uint64-max-encoded",
+          "observed_reject": true,
+          "reason": "uint > int64 max"
+        },
+        {
+          "expected_reject": true,
+          "id": "negative-int",
+          "observed_reject": true,
+          "reason": "negative business int"
+        }
+      ],
+      "status": "pass"
+    },
+    {
+      "id": "tamper",
+      "expected": "密文/tag/AAD 篡改拒绝与重加密",
+      "actual": {
+        "aad_rejected": true,
+        "ciphertext_rejected": true,
+        "roundtrip": true,
+        "tag_bytes": 16,
+        "tag_rejected": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "operations",
+      "expected": "认证挑战/引导/分页/WS 明确",
+      "actual": {
+        "transcript": true,
+        "bootstrap": true,
+        "paginate": true,
+        "wsGet": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "mac",
+      "expected": "DTO/requestId/队列/取消/ID 相等",
+      "actual": {
+        "class WrappedKey": true,
+        "requestId": true,
+        "待处理调用 ≤64": true,
+        "按字节内容比较": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "contract",
+      "expected": "contract 不自引用、不含 result/logs；result 单向引用",
+      "actual": {
+        "self": false,
+        "logs": false
+      },
+      "status": "pass"
+    }
+  ],
+  "summary": {
+    "status": "pass",
+    "failed": []
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "schema_version": 2,
+  "operations_count": 22,
+  "objects_fields_checked": 214,
+  "missing_required": [],
+  "mismatches": [],
+  "negative_controls": [
+    {
+      "name": "bstr_truncated_upload_token_mac",
+      "expected_fail": true,
+      "detected": true,
+      "detail": "len/pmacted"
+    },
+    {
+      "name": "upload_token_mac_wrong_len_64",
+      "expected_fail": true,
+      "detected": true,
+      "detail": "len/pmacted"
+    },
+    {
+      "name": "targettrack_enum_out_of_range",
+      "expected_fail": true,
+      "detected": true,
+      "detail": "len/pmacted"
+    },
+    {
+      "name": "uint_expected_but_text",
+      "expected_fail": true,
+      "detected": true,
+      "detail": "len/pmacted"
+    },
+    {
+      "name": "control_body_missing_required",
+      "expected_fail": true,
+      "detected": true,
+      "detail": "len/pmacted"
+    }
+  ],
+  "negative_all_detected": true
+}

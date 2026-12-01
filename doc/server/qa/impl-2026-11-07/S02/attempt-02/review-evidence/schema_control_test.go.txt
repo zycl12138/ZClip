@@ -1,0 +1,23 @@
+package main
+
+import (
+ "encoding/hex"
+ "encoding/json"
+ "os"
+ "testing"
+ "github.com/fxamacker/cbor/v2"
+)
+
+// TestSchemaPositiveControl 将已验签的完整创世对象交给原始 schema 分支，检查是否恒拒绝。
+func TestSchemaPositiveControl(t *testing.T) {
+ raw,err:=os.ReadFile(os.Getenv("ZCLIP_REVIEW_VECTOR"));if err!=nil{t.Fatal(err)}
+ var d map[string]any;if err:=json.Unmarshal(raw,&d);err!=nil{t.Fatal(err)}
+ for _,item:=range d["protocol"].([]any) {
+  p:=item.(map[string]any);if p["id"]!="membershipGenesis"{continue}
+  b,err:=hex.DecodeString(p["object_hex"].(string));if err!=nil{t.Fatal(err)}
+  var obj map[string]any;if err:=cbor.Unmarshal(b,&obj);err!=nil{t.Fatal(err)}
+  reject,reason:=validate(map[string]any{"kind":"schema","schema":"membershipGenesis","value":obj})
+  t.Logf("expected_reject=false observed_reject=%t reason=%s",reject,reason)
+  if reject{t.Error("完整创世正例被原始 schema 分支无条件拒绝")}
+ }
+}

@@ -1,0 +1,341 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.3",
+  "attempt": 3,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/result.json",
+      "sha256": "7d60f3da5b8b23e0370424b8e762b638e71858d7a9ab6bcd46e57e8d725d0374",
+      "role": "S00 基线"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review.json",
+      "sha256": "2f11e2bb107448172a5b23c1465683f1a6fcd3f31f70ff95f98fb19bce717966",
+      "role": "本轮返修依据"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/S01.2.json",
+      "sha256": "2613dd06f8d4350d5a9d610bc15f70085fa5e112e6d586dd27acd8999dc81630",
+      "role": "前序子检查"
+    }
+  ],
+  "expected_data": {
+    "limits_file": "limits.json",
+    "missing_numeric_budgets": [],
+    "config_contradictions": [],
+    "architecture_defaults_match": true
+  },
+  "actual_data": {
+    "limit_count": 86,
+    "config_contradictions": [],
+    "negative_control": {
+      "injected": {
+        "name": "negative-control",
+        "default": 5,
+        "hard_limit": 10,
+        "config_range": [
+          1,
+          30
+        ]
+      },
+      "detected": true,
+      "valid_case_detected": false
+    },
+    "environment": {
+      "server_acceptance": {
+        "vcpu": 2,
+        "memory_bytes": 2147483648,
+        "disk": "SSD",
+        "network": "1Gbps 测试链路"
+      },
+      "development": {
+        "host": "Apple M4",
+        "cpu_count": 10,
+        "memory_bytes": 25769803776,
+        "os": "macOS 26.7.1",
+        "note": "仅开发与功能验证，不作为服务端预算判定环境"
+      },
+      "macos_client": {
+        "note": "客户端硬件在 S18/S20 单独登记"
+      }
+    },
+    "load_profile": {
+      "duration_s": 1800,
+      "warmup_s": 120,
+      "connections": 256,
+      "devices": 160,
+      "groups": 10,
+      "message_rate_per_second": 50,
+      "content_mix": {
+        "text": 0.7,
+        "image": 0.3
+      },
+      "image_size_bytes": {
+        "p50": 2097152,
+        "p95": 16777216
+      },
+      "slow_peer_ratio": 0.1,
+      "slow_peer_read_rate_bytes_per_s": 65536,
+      "rtt_ms": {
+        "lan": 1,
+        "regional": 20,
+        "cross_region": 80
+      },
+      "loss_percent": [
+        0,
+        1
+      ],
+      "reconnect_events": 20,
+      "sampling_interval_s": 5,
+      "percentile_window": "全程 30 分钟，热身后开始；p95/p99 按全部采样分位",
+      "steady_state_rule": "任意连续 5 分钟窗口均值用于吞吐判定；峰值取全程最大值"
+    },
+    "timing": {
+      "origin": "网络恢复时刻",
+      "stages": [
+        {
+          "stage": "service_ready",
+          "deadline_s": 5,
+          "includes": [
+            "TLS",
+            "实例认证"
+          ]
+        },
+        {
+          "stage": "p2p_attack",
+          "deadline_s": 10,
+          "includes": [
+            "ICE 收集（软预算 5s）",
+            "DTLS",
+            "首条应用确认"
+          ]
+        },
+        {
+          "stage": "backoff",
+          "deadline_s": [
+            1,
+            2
+          ]
+        },
+        {
+          "stage": "p2p_ready",
+          "deadline_s": 35,
+          "includes": [
+            "3 次尝试",
+            "退避"
+          ]
+        },
+        {
+          "stage": "fallback_ready",
+          "deadline_s": 45,
+          "includes": [
+            "第 3 次失败后 relay 建连与认证"
+          ]
+        }
+      ]
+    },
+    "argon2_allowed": [
+      [
+        19456,
+        2,
+        1
+      ]
+    ],
+    "turn_policy": {
+      "default_deny": [
+        "127.0.0.0/8",
+        "::1/128",
+        "169.254.0.0/16",
+        "fe80::/10",
+        "169.254.169.254",
+        "224.0.0.0/4",
+        "ff00::/8",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "fc00::/7",
+        "0.0.0.0/8"
+      ],
+      "allow": "默认仅公网单播；部署配置 ZCLIP_TURN_ALLOWED_PEERS 可显式放行私有 CIDR",
+      "enforcement": "coturn denied-peer-ip/allowed-peer-ip/no-loopback-peers/no-multicast-peers；Go 在签发凭据前按同规则校验",
+      "verification": "S09 用隔离 coturn 验证：环回/元数据/私网 peer 拒绝，公网允许，显式放行生效",
+      "quota": {
+        "max_allocations": 200,
+        "credentials_per_device_per_minute": 10,
+        "credential_ttl_s": 600,
+        "bandwidth_per_allocation_bytes_per_s": 2097152
+      }
+    },
+    "addressed_findings": [
+      "CR-S01-04",
+      "CR-S01-05",
+      "CR-S01-06"
+    ]
+  },
+  "assertions": [
+    {
+      "id": "S01.3-config",
+      "expected": "无 config_range 超硬上限，负向对照可识别",
+      "actual": "contradictions=0；negative detected=True",
+      "status": "pass",
+      "evidence": [
+        "limits.json",
+        "self-check.json"
+      ]
+    },
+    {
+      "id": "S01.3-argon2",
+      "expected": "仅允许单一 Argon2 组合",
+      "actual": [
+        [
+          19456,
+          2,
+          1
+        ]
+      ],
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    },
+    {
+      "id": "S01.3-challenge-capacity",
+      "expected": "挑战/引导状态有实例级容量",
+      "actual": "每连接1/实例32/每设备1/实例64",
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    },
+    {
+      "id": "S01.3-timing",
+      "expected": "ready 阶段起点与包含项明确",
+      "actual": {
+        "origin": "网络恢复时刻",
+        "stages": [
+          {
+            "stage": "service_ready",
+            "deadline_s": 5,
+            "includes": [
+              "TLS",
+              "实例认证"
+            ]
+          },
+          {
+            "stage": "p2p_attack",
+            "deadline_s": 10,
+            "includes": [
+              "ICE 收集（软预算 5s）",
+              "DTLS",
+              "首条应用确认"
+            ]
+          },
+          {
+            "stage": "backoff",
+            "deadline_s": [
+              1,
+              2
+            ]
+          },
+          {
+            "stage": "p2p_ready",
+            "deadline_s": 35,
+            "includes": [
+              "3 次尝试",
+              "退避"
+            ]
+          },
+          {
+            "stage": "fallback_ready",
+            "deadline_s": 45,
+            "includes": [
+              "第 3 次失败后 relay 建连与认证"
+            ]
+          }
+        ]
+      },
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    },
+    {
+      "id": "S01.3-turn",
+      "expected": "TURN peer 默认拒绝与放行规则",
+      "actual": {
+        "default_deny": [
+          "127.0.0.0/8",
+          "::1/128",
+          "169.254.0.0/16",
+          "fe80::/10",
+          "169.254.169.254",
+          "224.0.0.0/4",
+          "ff00::/8",
+          "10.0.0.0/8",
+          "172.16.0.0/12",
+          "192.168.0.0/16",
+          "fc00::/7",
+          "0.0.0.0/8"
+        ],
+        "allow": "默认仅公网单播；部署配置 ZCLIP_TURN_ALLOWED_PEERS 可显式放行私有 CIDR",
+        "enforcement": "coturn denied-peer-ip/allowed-peer-ip/no-loopback-peers/no-multicast-peers；Go 在签发凭据前按同规则校验",
+        "verification": "S09 用隔离 coturn 验证：环回/元数据/私网 peer 拒绝，公网允许，显式放行生效",
+        "quota": {
+          "max_allocations": 200,
+          "credentials_per_device_per_minute": 10,
+          "credential_ttl_s": 600,
+          "bandwidth_per_allocation_bytes_per_s": 2097152
+        }
+      },
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "limits.json",
+      "format": "json",
+      "sha256": "5022fb18b48ec1cb61cedd706ebb38802ae7e00d81cb2d4c36b1ef8c853c4fb0"
+    },
+    {
+      "path": "self-check.json",
+      "format": "json",
+      "sha256": "4990c03b477c2e2aecbb52e46da5299e4fab332a1ac3172687392469fda9fa1e"
+    }
+  ],
+  "evidence": [
+    "limits.json",
+    "self-check.json"
+  ],
+  "unverified": [
+    "数值为预算，S18/S09 实测"
+  ]
+}

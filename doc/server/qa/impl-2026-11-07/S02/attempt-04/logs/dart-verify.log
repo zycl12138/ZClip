@@ -1,0 +1,15 @@
+tag=dart-verify
+cwd=/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-dart
+argv=env PUB_CACHE=/Users/zhaoyu/develop/zyProject/ZClip/.tools/pub-cache /Users/zhaoyu/develop/zyProject/ZClip/.tools/flutter/bin/dart run bin/verify.dart /Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/protocol-vectors.json 
+env=PATH=/Users/zhaoyu/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Library/Apple/usr/bin:/opt/homebrew/bin:/Users/zhaoyu/.local/bin:/opt/homebrew/sbin:/Users/zhaoyu/.cargo/bin
+input_path=/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/protocol-vectors.json
+input_sha256=d5ad666f9b466ea3ce6d4d99c011e68110a8c687cd438a2c4dee8fabeffffe89
+started_at=2026-11-08T10:36:05Z
+exit_code=0
+finished_at=2026-11-08T10:36:06Z
+stdout_path=/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/verification-dart.json
+stdout_sha256=687171282f3022f54def9d6866f77521f6793fd51f188e0c46dae14213b65d89
+stdout_bytes=77732
+stderr_path=/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/logs/dart-verify.stderr
+stderr_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+stderr_bytes=0

@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 1,
+  "checks": [
+    {
+      "id": "S01-decisions",
+      "expected": "D01～D10 全部登记且字段完整",
+      "actual": {
+        "missing": [],
+        "incomplete": []
+      },
+      "status": "pass"
+    },
+    {
+      "id": "S01-user-answers",
+      "expected": "用户确认项被引用且无悬空引用",
+      "actual": {
+        "answers": [
+          "UA-2026-11-07-01",
+          "UA-2026-11-07-02",
+          "UA-2026-11-07-03"
+        ],
+        "unresolved": []
+      },
+      "status": "pass"
+    },
+    {
+      "id": "S01-limits-numeric",
+      "expected": "所有预算为数字默认值，硬上限非空（吞吐为下限）",
+      "actual": {
+        "missing": [],
+        "duplicates": false
+      },
+      "status": "pass"
+    },
+    {
+      "id": "S01-arch-defaults",
+      "expected": "架构默认配额未被放宽",
+      "actual": {},
+      "status": "pass"
+    },
+    {
+      "id": "S01-design-sections",
+      "expected": "设计覆盖组件、信任边界、状态机、时序、故障、macOS、错误分类",
+      "actual": {
+        "missing": []
+      },
+      "status": "pass"
+    }
+  ],
+  "summary": {
+    "status": "pass",
+    "failed": []
+  }
+}

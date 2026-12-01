@@ -1,0 +1,249 @@
+{
+ "schema_version": 1,
+ "run_id": "impl-2026-11-07",
+ "checkpoint": "S02",
+ "attempt": 4,
+ "status": "submitted",
+ "path_base": {
+  "depends_on": "repository-root",
+  "artifacts": "attempt-04",
+  "source_manifest": "package"
+ },
+ "depends_on": [
+  {
+   "checkpoint": "S01",
+   "review": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review.json",
+   "source_manifest_sha256": "1e96ff3e7bef814972be37afaec70aa7cea73870b2c1e6be525cf8f4004eb184"
+  }
+ ],
+ "baseline": {
+  "head": "a672aba0e857bc8af68133539e2e68339a5cc44c",
+  "source_manifest": "source-manifest.json",
+  "source_manifest_sha256": "5a0c692acc5b419bbf191e3e503d44c6bc1b68f40495d14a228de8c90d6b45f2",
+  "contract_sha256": "b845ada6b172eae9940b7bf8c8b12e5c1a31daf2e0157b13f873700d6143f3ef"
+ },
+ "requirements": [
+  "R02",
+  "R03",
+  "R04",
+  "R05",
+  "R06",
+  "R07",
+  "R08",
+  "R09",
+  "R11",
+  "R12",
+  "R13",
+  "R16",
+  "R17"
+ ],
+ "subchecks": [
+  {
+   "id": "S02.1",
+   "status": "submitted",
+   "expected": "协议/schema/权限冻结",
+   "actual": "逐对象签名角色、genesis 仅 subject 内嵌 founderCert(根只签 founderCert)、无环证明、完整回执/取消、操作索引(22 ops/36 权限)",
+   "evidence": [
+    "S02.1.json",
+    "protocol.md",
+    "data-dictionary.md",
+    "schemas.json"
+   ]
+  },
+  {
+   "id": "S02.2",
+   "status": "submitted",
+   "expected": "macOS 接口闭环",
+   "actual": "DTO/Swift/requestId/队列/ID 相等/带 fileURL/operation 映射(42 行)",
+   "evidence": [
+    "S02.2.json",
+    "remote-interface.md",
+    "interface-map.csv"
+   ]
+  },
+  {
+   "id": "S02.3",
+   "status": "submitted",
+   "expected": "真实向量与三语言验证",
+   "actual": "11 协议对象；Go/Dart/Swift/SwiftCBOR 全通过(131/131/131/11)；CR-S02-04 对照组逐项拒绝；生成器+编排+锁文件归档",
+   "evidence": [
+    "S02.3.json",
+    "vectors/",
+    "contract-manifest.json"
+   ]
+  }
+ ],
+ "artifacts": [
+  {
+   "path": "S02.1.json",
+   "format": "json",
+   "sha256": "e64063f7c463c2cd40090d5f7867f149bc9419bd3a0f1c2720b2c37105c20146"
+  },
+  {
+   "path": "S02.2.json",
+   "format": "json",
+   "sha256": "f3278efd9774516a820f72ec8fcce035ba27a5321192cccdbf0e1b0b1cebc7de"
+  },
+  {
+   "path": "S02.3.json",
+   "format": "json",
+   "sha256": "3d51a30b6b8a853e39bc66785e7e19c81e72b41e50d366f9f6988c99fc050a52"
+  },
+  {
+   "path": "schemas.json",
+   "format": "json",
+   "sha256": "b1b2439c4b096d349971b03b18c965edb8b64ad6e4c383363ecf245cbbcdab8c"
+  },
+  {
+   "path": "protocol.md",
+   "format": "md",
+   "sha256": "312da8c2739270e4b8610d5263eea71227cc783aafc2d654addc56ad09522052"
+  },
+  {
+   "path": "data-dictionary.md",
+   "format": "md",
+   "sha256": "78f0d084454a28c4a6b90b12b7eeca3596d43d12a4714953686eaff9de1e2ab3"
+  },
+  {
+   "path": "contract-manifest.json",
+   "format": "json",
+   "sha256": "b845ada6b172eae9940b7bf8c8b12e5c1a31daf2e0157b13f873700d6143f3ef"
+  },
+  {
+   "path": "source-manifest.json",
+   "format": "json",
+   "sha256": "5a0c692acc5b419bbf191e3e503d44c6bc1b68f40495d14a228de8c90d6b45f2"
+  },
+  {
+   "path": "permission-matrix.csv",
+   "format": "csv",
+   "sha256": "0e96d386e1a0c5648872ad3d5f03490c711ab7f4b551ce495d486f5d77806a9f"
+  },
+  {
+   "path": "interface-map.csv",
+   "format": "csv",
+   "sha256": "de188c437a1cb6482eb3739d2db221bbc52bab8411fd7de0978ae88d8901be73"
+  },
+  {
+   "path": "self-check.json",
+   "format": "json",
+   "sha256": "926980be51853bb20d8401f6ea72fa657facd918477fb960c31fc60072fe4722"
+  },
+  {
+   "path": "vectors/protocol-vectors.json",
+   "format": "json",
+   "sha256": "d5ad666f9b466ea3ce6d4d99c011e68110a8c687cd438a2c4dee8fabeffffe89"
+  },
+  {
+   "path": "vectors/verification-go.json",
+   "format": "json",
+   "sha256": "4e5ae8426ac2c0e53e7fed50f2e684294165781d15c8cd1b49ce700e566343e7"
+  },
+  {
+   "path": "vectors/verification-dart.json",
+   "format": "json",
+   "sha256": "687171282f3022f54def9d6866f77521f6793fd51f188e0c46dae14213b65d89"
+  },
+  {
+   "path": "vectors/verification-swift.json",
+   "format": "json",
+   "sha256": "c927e5b7a95a6194ad0c65800300e36a9320bb0b79b59c6994fa2167aa721331"
+  },
+  {
+   "path": "vectors/verification-swift-cbor.json",
+   "format": "json",
+   "sha256": "071d2be7d22b8762eaea85e6ccfcf80976275efd72095c865379ab2dee07ffa3"
+  },
+  {
+   "path": "logs/summary.json",
+   "format": "json",
+   "sha256": "71bff3cc2324cb471b6426fdf5a4be4e71fca60fe91057715ec188f1771c340a"
+  },
+  {
+   "path": "logs/failures.md",
+   "format": "md",
+   "sha256": "4e58c84c4430164cee1168cc352f8d2cd2c64a54b23c9f46fb734a700c9568bf"
+  },
+  {
+   "path": "logs/generate.log",
+   "format": "log",
+   "sha256": "93c3592513b9c581f6aa8260bb2a5e2be0aa988588d53c5d3518a3b3d6bdc409"
+  },
+  {
+   "path": "logs/generate.stdout.json",
+   "format": "json",
+   "sha256": "d5ad666f9b466ea3ce6d4d99c011e68110a8c687cd438a2c4dee8fabeffffe89"
+  }
+ ],
+ "commands": [
+  {
+   "cwd": "./ .tools/qa/s02-go",
+   "argv": [
+    "shasum",
+    "python3",
+    "-I",
+    "scripts/qa-source-manifest.py",
+    "--run-id",
+    "impl-2026-11-07",
+    "--out",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/source-manifest.json",
+    "--patches-dir",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/patches"
+   ],
+   "exit_code": 0,
+   "log": "source-manifest.run",
+   "started_at": "2026-11-08T00:00:00Z",
+   "finished_at": "2026-11-08T00:00:00Z"
+  }
+ ],
+ "tests": {
+  "unit": {
+   "status": "not_applicable",
+   "evidence": [
+    "self-check.json",
+    "S02.3.json"
+   ]
+  },
+  "integration": {
+   "status": "not_applicable",
+   "evidence": []
+  },
+  "system": {
+   "status": "not_applicable",
+   "evidence": []
+  }
+ },
+ "metrics": {
+  "language_checks": {
+   "go": 131,
+   "dart": 131,
+   "swift": 131,
+   "swift_cbor": 11
+  },
+  "protocol_objects": 11,
+  "signing_objects": 18,
+  "ops": 22,
+  "permissions": 36,
+  "negative_cases": 12,
+  "scenario_cases": 16,
+  "contract_sha256": "b845ada6b172eae9940b7bf8c8b12e5c1a31daf2e0157b13f873700d6143f3ef"
+ },
+ "deviations": [
+  "S02 为协议/schema/接口冻结与真实结构/密码/绑定向量验证；产品状态机与原生宿主密码适配留 S03/S06/S10。",
+  "swift-cbor 探针为精简输出(无 checks 汇总字段)，其 all_ok/逐容器结果由本次执行确认。",
+  "成本钩子随会话更新；本提交附本地可核对成本估算(见提交说明)。"
+ ],
+ "open_questions": [],
+ "unverified": [
+  "真实 NAT/TURN 由 S09",
+  "在线剪贴板密文在线流与令牌/游标由 S10/S03",
+  "本机加密/私有文件/恢复不复活失效授权由 S03/S05/S15/S19/S20"
+ ],
+ "review": {
+  "status": "pending",
+  "path": null
+ },
+ "next_allowed": [
+  "S03"
+ ]
+}

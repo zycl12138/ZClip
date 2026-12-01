@@ -1,0 +1,7 @@
+# SwiftCBOR 真实库编码
+swift-driver version: 1.168.6 Apple Swift version 6.4 (swiftlang-6.4.0.34.1 clang-2100.3.34.1)
+$ swift run -c release verify protocol-vectors.json
+Building for production...
+Build complete! (0.15秒)
+{"all_ok":true,"language":"swift-cbor","results":[{"actual":"816f5a436c697020e589aae8b4b4e69dbf","expected":"816f5a436c697020e589aae8b4b4e69dbf","id":"cbor:array-unicode","ok":true},{"actual":"81f6","expected":"81f6","id":"cbor:array-null","ok":true},{"actual":"8a0017181818ff19010019ffff1b7fffffffffffffff20373818","expected":"8a0017181818ff19010019ffff1b7fffffffffffffff20373818","id":"cbor:array-ints","ok":true}]}
+[exit 0]

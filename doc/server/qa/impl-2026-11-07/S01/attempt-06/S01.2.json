@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.2",
+  "attempt": 6,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/source-manifest.json",
+      "sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6",
+      "role": "S00 源码清单"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/review.json",
+      "sha256": "3320f22f043ad1837d921a1c49416d84891de963e01d12055298ce8023b46196",
+      "role": "本轮返修依据"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/S01.1.json",
+      "sha256": "00b0f01e7184a2a7e7e8276d2a4b5e2a34f3e8b89238864f416f87c8f526074b",
+      "role": "前序子检查"
+    }
+  ],
+  "expected_data": {
+    "design_consistent": true,
+    "turn_attachment_present": true
+  },
+  "actual_data": {
+    "design": "design.md",
+    "turn_file": "turn-peer-cases.json",
+    "matrix_rows": 27,
+    "addressed_findings": [
+      "CR-S01-04"
+    ]
+  },
+  "assertions": [
+    {
+      "id": "S01.2-ledger",
+      "expected": "设计含 128B 与字段核算",
+      "actual": "§5.2/§5.3/§9",
+      "status": "pass",
+      "evidence": [
+        "design.md",
+        "ledger-accounting.json"
+      ]
+    },
+    {
+      "id": "S01.2-turn",
+      "expected": "turn 附件在包内",
+      "actual": "6e97330c498991db3173486ac34701e8d0afca796c49749140eb4d92678cb8b9",
+      "status": "pass",
+      "evidence": [
+        "turn-peer-cases.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "design.md",
+      "format": "md",
+      "sha256": "10c8c5748a71b50396ffd5b80b91ca6eecc2251798ecb120399bc1b96c56f3f0"
+    },
+    {
+      "path": "authorization-matrix.csv",
+      "format": "csv",
+      "sha256": "f6a95bfc243db861bcd3c80df64acba58ad58f74ea3e13b55ac1dac1692b535a"
+    },
+    {
+      "path": "rollback-table.json",
+      "format": "json",
+      "sha256": "877f51e4cd6a0b6a28522896571d2469e80a4dc51d6053afb537d467eae57958"
+    },
+    {
+      "path": "turn-peer-cases.json",
+      "format": "json",
+      "sha256": "6e97330c498991db3173486ac34701e8d0afca796c49749140eb4d92678cb8b9"
+    }
+  ],
+  "evidence": [
+    "design.md",
+    "turn-peer-cases.json"
+  ],
+  "unverified": [
+    "实占由 S05/S18 测量"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "checked_on": "2026-11-07",
+  "purpose": "只核实 Argon2 参数出处，未据此自动变更候选参数",
+  "sources": [
+    {
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html",
+      "publisher": "OWASP",
+      "claim": "Argon2id 的最低配置之一为内存19MiB、迭代2、并行度1。"
+    },
+    {
+      "url": "https://www.rfc-editor.org/rfc/rfc9106.html",
+      "publisher": "RFC Editor",
+      "section": "7.4",
+      "claim": "第二推荐组合为64MiB、迭代3、并行度4，与本次19MiB/t2/p1不同。"
+    }
+  ]
+}

@@ -1,0 +1,274 @@
+{
+  "normative": {
+    "approval_add_digest": {
+      "actual": "5647b312e2d34282453483cbae6acb7f",
+      "expected_full_sha256": "5647b312e2d34282453483cbae6acb7f3fd5ad1b6a8581c0967b0b4136bed94a"
+    },
+    "forwarded_original_signer": {
+      "cancel_source_membership": "10101010101010101010101010101010",
+      "presented_signer_membership": "11111111111111111111111111111111",
+      "signature_valid_using_presented_leaf": false
+    },
+    "positive_cancel_lifetime_seconds": 604400,
+    "positive_receipt_lifetime_seconds": 604500,
+    "proofs_missing_signed_records": {
+      "add_has_inviter_signature": false,
+      "add_has_subject_signature": false,
+      "approval_has_signature": false,
+      "genesis_has_subject_signature": false
+    },
+    "purpose": "独立规范审计；不是对作者 all_ok 的复述",
+    "receipt_descriptor_digest": {
+      "actual": "22c9346fdc2baab549f46fe0c3b62422",
+      "expected_full_sha256_unsigned": "22c9346fdc2baab549f46fe0c3b62422ae1d453c3d41220f82644e209631ffd7"
+    },
+    "schema_byte_length_violations": [
+      {
+        "actual_bytes": 16,
+        "actual_type": "[]uint8",
+        "expected_bytes": 32,
+        "field": "targetAddDigest",
+        "object": "membershipApproval"
+      },
+      {
+        "actual_bytes": 16,
+        "actual_type": "[]uint8",
+        "expected_bytes": 32,
+        "field": "descriptorDigest",
+        "object": "signedReceipt"
+      },
+      {
+        "actual_bytes": 16,
+        "actual_type": "[]uint8",
+        "expected_bytes": 32,
+        "field": "descriptorDigest",
+        "object": "expiredReceipt"
+      },
+      {
+        "actual_bytes": 16,
+        "actual_type": "[]uint8",
+        "expected_bytes": 32,
+        "field": "descriptorDigest",
+        "object": "replayReceipt"
+      },
+      {
+        "actual_bytes": 16,
+        "actual_type": "[]uint8",
+        "expected_bytes": 32,
+        "field": "descriptorDigest",
+        "object": "signedCancel"
+      }
+    ]
+  },
+  "original": {
+    "go": {
+      "language": "go",
+      "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go",
+      "argv": [
+        "/opt/homebrew/bin/go",
+        "run",
+        "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/go-verify/main.go",
+        "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/protocol-vectors.json"
+      ],
+      "env": {
+        "GOCACHE": "/private/tmp/zclip-s02-a03-go-cache",
+        "GOTELEMETRY": "off"
+      },
+      "started_at": "2026-11-08T18:53:28.854879+08:00",
+      "finished_at": "2026-11-08T18:53:29.967840+08:00",
+      "exit_code": 0,
+      "all_ok": true,
+      "failed": []
+    },
+    "dart": {
+      "language": "dart",
+      "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-dart",
+      "argv": [
+        "/Users/zhaoyu/develop/zyProject/ZClip/.tools/flutter/bin/dart",
+        "run",
+        "bin/verify.dart",
+        "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/protocol-vectors.json"
+      ],
+      "env": {
+        "PUB_CACHE": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/pub-cache"
+      },
+      "started_at": "2026-11-08T18:53:28.855089+08:00",
+      "finished_at": "2026-11-08T18:53:29.637704+08:00",
+      "exit_code": 0,
+      "all_ok": true,
+      "failed": []
+    },
+    "swift": {
+      "language": "swift",
+      "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto",
+      "argv": [
+        "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto/.build/release/verify",
+        "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/protocol-vectors.json"
+      ],
+      "env": {},
+      "started_at": "2026-11-08T18:53:28.854883+08:00",
+      "finished_at": "2026-11-08T18:53:28.895943+08:00",
+      "exit_code": 0,
+      "all_ok": true,
+      "failed": []
+    }
+  },
+  "controls": {
+    "go": [
+      {
+        "case": "certificate-signature-mutant",
+        "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go",
+        "argv": [
+          "/opt/homebrew/bin/go",
+          "run",
+          "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/go-verify/main.go",
+          "/private/tmp/zclip-s02-a04-controls/certificate-signature-mutant.json"
+        ],
+        "env": {
+          "GOCACHE": "/private/tmp/zclip-s02-a03-go-cache",
+          "GOTELEMETRY": "off"
+        },
+        "started_at": "2026-11-08T18:57:08.888699+08:00",
+        "finished_at": "2026-11-08T18:57:09.201644+08:00",
+        "exit_code": 1,
+        "all_ok": false,
+        "failed_ids": [
+          "bundle:chain"
+        ]
+      },
+      {
+        "case": "wire-prefix-mutant",
+        "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go",
+        "argv": [
+          "/opt/homebrew/bin/go",
+          "run",
+          "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/go-verify/main.go",
+          "/private/tmp/zclip-s02-a04-controls/wire-prefix-mutant.json"
+        ],
+        "env": {
+          "GOCACHE": "/private/tmp/zclip-s02-a03-go-cache",
+          "GOTELEMETRY": "off"
+        },
+        "started_at": "2026-11-08T18:57:09.202535+08:00",
+        "finished_at": "2026-11-08T18:57:09.261941+08:00",
+        "exit_code": 1,
+        "all_ok": false,
+        "failed_ids": [
+          "x25519:wire-prefix-ephemeral",
+          "x25519:hkdf",
+          "x25519:wire-prefix-decrypt",
+          "x25519:wire-prefix-tamper",
+          "content:wire-nonce",
+          "content:decrypt",
+          "content:nonce-tamper"
+        ]
+      }
+    ],
+    "dart": [
+      {
+        "case": "certificate-signature-mutant",
+        "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-dart",
+        "argv": [
+          "/Users/zhaoyu/develop/zyProject/ZClip/.tools/flutter/bin/dart",
+          "run",
+          "bin/verify.dart",
+          "/private/tmp/zclip-s02-a04-controls/certificate-signature-mutant.json"
+        ],
+        "env": {
+          "PUB_CACHE": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/pub-cache"
+        },
+        "started_at": "2026-11-08T18:57:08.888728+08:00",
+        "finished_at": "2026-11-08T18:57:09.515989+08:00",
+        "exit_code": 1,
+        "all_ok": false,
+        "failed_ids": [
+          "bundle:chain"
+        ]
+      },
+      {
+        "case": "wire-prefix-mutant",
+        "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-dart",
+        "argv": [
+          "/Users/zhaoyu/develop/zyProject/ZClip/.tools/flutter/bin/dart",
+          "run",
+          "bin/verify.dart",
+          "/private/tmp/zclip-s02-a04-controls/wire-prefix-mutant.json"
+        ],
+        "env": {
+          "PUB_CACHE": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/pub-cache"
+        },
+        "started_at": "2026-11-08T18:57:09.516835+08:00",
+        "finished_at": "2026-11-08T18:57:10.090491+08:00",
+        "exit_code": 1,
+        "all_ok": false,
+        "failed_ids": [
+          "x25519:wire-prefix-ephemeral",
+          "x25519:hkdf",
+          "x25519:wire-prefix-decrypt",
+          "x25519:wire-prefix-tamper",
+          "content:wire-nonce",
+          "content:decrypt",
+          "content:nonce-tamper"
+        ]
+      }
+    ],
+    "swift": [
+      {
+        "case": "certificate-signature-mutant",
+        "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto",
+        "argv": [
+          "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto/.build/release/verify",
+          "/private/tmp/zclip-s02-a04-controls/certificate-signature-mutant.json"
+        ],
+        "env": {},
+        "started_at": "2026-11-08T18:57:08.888675+08:00",
+        "finished_at": "2026-11-08T18:57:08.920284+08:00",
+        "exit_code": 1,
+        "all_ok": false,
+        "failed_ids": [
+          "bundle:chain"
+        ]
+      },
+      {
+        "case": "wire-prefix-mutant",
+        "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto",
+        "argv": [
+          "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-swift-proto/.build/release/verify",
+          "/private/tmp/zclip-s02-a04-controls/wire-prefix-mutant.json"
+        ],
+        "env": {},
+        "started_at": "2026-11-08T18:57:08.921485+08:00",
+        "finished_at": "2026-11-08T18:57:08.951004+08:00",
+        "exit_code": 1,
+        "all_ok": false,
+        "failed_ids": [
+          "x25519:wire-prefix-ephemeral",
+          "x25519:hkdf",
+          "x25519:wire-prefix-decrypt",
+          "x25519:wire-prefix-tamper",
+          "content:wire-nonce",
+          "content:decrypt",
+          "content:nonce-tamper"
+        ]
+      }
+    ]
+  },
+  "source_bindings": {
+    "go-verify/main.go": {
+      "live": ".tools/qa/s02-go/verify/main.go",
+      "sha256": "05168749259ba401c15bcfd312cef27d8c8aade57f77a1d7ed131d1057ab591c",
+      "matches_archive": true
+    },
+    "dart-verify/verify.dart": {
+      "live": ".tools/qa/s02-dart/bin/verify.dart",
+      "sha256": "bbcf30e047af4274e265981c48035e849cf1ba427f46299db33d004ca07d8e21",
+      "matches_archive": true
+    },
+    "swift/main.swift": {
+      "live": ".tools/qa/s02-swift-proto/Sources/verify/main.swift",
+      "sha256": "fbb498dd406c2cd82fef943666aadad5d2b3fff11ce0a83d67c48f5064a1fb6d",
+      "matches_archive": true
+    }
+  },
+  "swift_existing_executable_sha256": "32dc4f12d247ac7767735916e1a313748313f0f0bd5d5477ce228d1cbf13c90a"
+}

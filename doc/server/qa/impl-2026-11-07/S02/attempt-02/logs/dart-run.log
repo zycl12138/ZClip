@@ -1,0 +1,6 @@
+# Dart 验证器
+# cwd: .tools/qa/s02-dart
+# argv: dart run bin/verify.dart protocol-vectors.json
+Dart SDK version: 3.13.5 (stable) (Tue Sep 29 01:00:52 2026 -0700) on "macos_arm64"
+{"all_ok":true}
+[exit 0]

@@ -1,0 +1,16 @@
+{
+  "remote_interface_byte_identical": true,
+  "unchanged_schema_sections": [
+    "operations",
+    "dto",
+    "verification_algorithm"
+  ],
+  "changed_schema_sections": [
+    "signing",
+    "objects"
+  ],
+  "changed_objects": [
+    "MembershipProofBundle",
+    "MembershipGenesis"
+  ]
+}

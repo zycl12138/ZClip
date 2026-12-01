@@ -1,0 +1,163 @@
+{
+  "checked_at": "2026-11-07T13:30:30.163757+00:00",
+  "source_integrity": [],
+  "reference_errors": [],
+  "previous_evidence_errors": [],
+  "source_count": 447,
+  "manifest_file_hash": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6",
+  "manifest_reference_matches": true,
+  "changed_since_attempt02": [
+    "AGENTS.md"
+  ],
+  "patch_checks": [
+    {
+      "kind": "worktree",
+      "bytes": 53591,
+      "hash_matches": true
+    },
+    {
+      "kind": "staged",
+      "bytes": 0,
+      "hash_matches": true
+    },
+    {
+      "kind": "status",
+      "bytes": 30801,
+      "hash_matches": true
+    }
+  ],
+  "current_tracked_diff_matches": true,
+  "matrix_rows": 106,
+  "matrix_ids_unique": true,
+  "matrix_removed_ids": [],
+  "matrix_changed_existing_rows": [],
+  "matrix_added_ids": [
+    "R05-04",
+    "R05-05",
+    "R08-05",
+    "R08-06",
+    "R09-05",
+    "R09-06",
+    "R09-07",
+    "R09-08",
+    "R14-07",
+    "R14-08",
+    "R14-09",
+    "R14-10",
+    "R14-11"
+  ],
+  "matrix_errors": [],
+  "gap_checks": [
+    {
+      "gap": "文件/SQLite 崩溃一致性与容量异常",
+      "pass": true,
+      "checks": [
+        {
+          "row": "R14-07",
+          "pass": true,
+          "missing_tests": []
+        },
+        {
+          "row": "R14-08",
+          "pass": true,
+          "missing_tests": []
+        },
+        {
+          "row": "R14-09",
+          "pass": true,
+          "missing_tests": []
+        },
+        {
+          "row": "R14-10",
+          "pass": true,
+          "missing_tests": []
+        }
+      ]
+    },
+    {
+      "gap": "分页并发下的补收完整性",
+      "pass": true,
+      "checks": [
+        {
+          "row": "R14-11",
+          "pass": true,
+          "missing_tests": []
+        }
+      ]
+    },
+    {
+      "gap": "设备认证挑战与请求绑定",
+      "pass": true,
+      "checks": [
+        {
+          "row": "R05-04",
+          "pass": true,
+          "missing_tests": []
+        },
+        {
+          "row": "R05-05",
+          "pass": true,
+          "missing_tests": []
+        }
+      ]
+    },
+    {
+      "gap": "双 macOS 真实跨网路径",
+      "pass": true,
+      "checks": [
+        {
+          "row": "R09-05",
+          "pass": true,
+          "missing_tests": []
+        },
+        {
+          "row": "R09-06",
+          "pass": true,
+          "missing_tests": []
+        },
+        {
+          "row": "R09-07",
+          "pass": true,
+          "missing_tests": []
+        },
+        {
+          "row": "R09-08",
+          "pass": true,
+          "missing_tests": []
+        }
+      ]
+    },
+    {
+      "gap": "同通道与双通道重复送达",
+      "pass": true,
+      "checks": [
+        {
+          "row": "R08-05",
+          "pass": true,
+          "missing_tests": []
+        },
+        {
+          "row": "R08-06",
+          "pass": true,
+          "missing_tests": []
+        },
+        {
+          "row": "R08-01",
+          "pass": true,
+          "missing_tests": []
+        },
+        {
+          "row": "R08-02",
+          "pass": true,
+          "missing_tests": []
+        }
+      ]
+    }
+  ],
+  "negative_control": {
+    "row": "R14-07",
+    "test_id": "crash-matrix:nonexistent-probe",
+    "detected_missing": true
+  },
+  "timing_errors": []
+}

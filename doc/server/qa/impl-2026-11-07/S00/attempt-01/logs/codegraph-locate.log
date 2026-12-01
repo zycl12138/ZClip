@@ -1,0 +1,150 @@
+# CodeGraph 定位（2026-11-07T12:59:03Z UTC）
+$ codegraph sync
+│
+└  Done
+
+[exit 0]
+
+$ codegraph explore "server app Run config Load httpapi NewHandler"
+**Exploration: server app Run config Load httpapi NewHandler**
+
+Found 35 symbols across 5 files.
+
+**Blast radius — what depends on these (update/verify before editing)**
+
+- `NewHandler` (server/internal/httpapi/router.go:7) — 2 callers; tests: `server/internal/httpapi/router_test.go`
+- `Load` (server/internal/config/config.go:18) — 3 callers; tests: `server/internal/config/config_test.go`
+- `Run` (server/internal/app/app.go:27) — 1 caller; tests: `server/internal/app/app_test.go`
+- `Config` (server/internal/config/config.go:12) — 2 callers in `server/internal/config/config.go`, `server/internal/app/app.go`; tested via callers: `server/internal/config/config_test.go`, `server/internal/app/app_test.go`
+- `Serve` (server/internal/app/app.go:19) — 1 caller in `server/internal/app/app.go`; tested via callers: `server/internal/app/app_test.go`
+
+**Source Code**
+
+> The code below is the **verbatim, current on-disk source** of these files — re-read from disk on this call and line-numbered, byte-for-byte identical to what the Read tool returns. It is NOT a summary, outline, or stale cache. Treat each block as a Read you have already performed: do not Read a file shown here.
+
+**`server/internal/app/app.go`** — Run(function), Serve(method), runServer(function), httpServer(interface), Close(method), Shutdown(method)
+
+```go
+1	// app 包负责服务进程装配和生命周期，当前尚未接入业务模块。
+2	package app
+3	
+4	import (
+5		"context"
+6		"errors"
+7		"log/slog"
+8		"net"
+9		"net/http"
+10		"time"
+11	
+12		"zclip/server/internal/config"
+13		"zclip/server/internal/httpapi"
+14	)
+15	
+16	// httpServer 仅描述生命周期测试需要替换的 HTTP 服务操作。
+17	type httpServer interface {
+18		// Serve 使用给定监听器接收请求，停止时返回对应错误。
+19		Serve(net.Listener) error
+20		// Shutdown 在上下文限定的时间内停止接收请求并等待已有请求。
+21		Shutdown(context.Context) error
+22		// Close 强制关闭无法正常退出的服务。
+23		Close() error
+24	}
+25	
+26	// Run 根据配置启动 HTTP 服务，等待上下文取消或服务异常退出。
+27	func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+28		listener, err := net.Listen("tcp", cfg.HTTPAddr)
+29		if err != nil {
+30			return err
+31		}
+32		server := &http.Server{
+33			Handler:           httpapi.NewHandler(),
+34			ReadHeaderTimeout: 5 * time.Second,
+35			ReadTimeout:       30 * time.Second,
+36			WriteTimeout:      30 * time.Second,
+37			IdleTimeout:       60 * time.Second,
+38		}
+39		logger.Info("HTTP server listening", "address", listener.Addr().String())
+40		return runServer(ctx, server, listener, logger)
+41	}
+42	
+43	// runServer 编排退出流程，允许单元测试以假服务替换真实网络服务。
+44	func runServer(ctx context.Context, server httpServer, listener net.Listener, logger *slog.Logger) error {
+45		// 预留结果缓冲，避免取消分支先返回时服务协程阻塞。
+46		result := make(chan error, 1)
+47		go func() { result <- server.Serve(listener) }()
+48		select {
+49		case err := <-result:
+50			if errors.Is(err, http.ErrServerClosed) {
+51				return nil
+52			}
+53			return err
+54		case <-ctx.Done():
+55			// 使用独立的超时上下文，原上下文取消后仍给已有请求留出退出时间。
+56			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+57			defer cancel()
+58			if err := server.Shutdown(shutdownCtx); err != nil {
+59				// 优雅关闭失败时释放连接，保留最初的关闭错误供调用方诊断。
+60				_ = server.Close()
+61				return err
+
+$ codegraph explore "MacServices NativeBridge SyncEngine MacController"
+**Exploration: MacServices NativeBridge SyncEngine MacController**
+
+Found 92 symbols across 5 files.
+
+**Blast radius — what depends on these (update/verify before editing)**
+
+- `MacServices` (clients/macos/lib/platform/macos_services.dart:9) — 1 caller in `clients/macos/lib/main.dart`; no tests found within 3 caller hops
+- `MacController` (clients/macos/lib/platform/macos_services.dart:194) — 1 caller in `clients/macos/lib/main.dart`; no tests found within 3 caller hops
+- `NativeBridge` (clients/macos/macos/Runner/NativeBridge.swift:6) — 3 callers in `clients/macos/macos/Runner/MainFlutterWindow.swift`, `clients/macos/macos/Runner/AppDelegate.swift`; no tests found within 3 caller hops
+- `SyncEngine` (packages/zclip_core/lib/src/sync_engine.dart:11) — 5 callers in `clients/macos/lib/platform/macos_services.dart`, `packages/zclip_desktop/lib/src/desktop_controller.dart`; tests: `packages/zclip_core/test/fakes.dart`, `packages/zclip_core/test/sync_engine_test.dart`
+
+**Source Code**
+
+> The code below is the **verbatim, current on-disk source** of these files — re-read from disk on this call and line-numbered, byte-for-byte identical to what the Read tool returns. It is NOT a summary, outline, or stale cache. Treat each block as a Read you have already performed: do not Read a file shown here.
+
+**`clients/windows/windows/runner/native_bridge.cpp`** — ToEncodable(calls), NativeBridge(method), HandleNativeCall(calls), FromEncodable(calls), UpdateSnapshot(calls), WithVisibility(calls), +3 more
+
+```cpp
+104	
+105	}  // namespace
+106	
+107	NativeBridge::NativeBridge(DesktopService* desktop, HWND window,
+108	                           flutter::FlutterEngine* engine,
+109	                           flutter::BinaryMessenger* messenger)
+110	    : desktop_(desktop), window_(window), engine_(engine) {
+111	  const auto* codec = &flutter::StandardMethodCodec::GetInstance();
+112	  native_channel_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
+113	      messenger, "zclip/native", codec);
+114	  ui_channel_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
+115	      messenger, "zclip/ui", codec);
+116	  event_channel_ = std::make_unique<flutter::EventChannel<EncodableValue>>(
+117	      messenger, "zclip/events", codec);
+118	  native_channel_->SetMethodCallHandler(
+119	      [this](const flutter::MethodCall<EncodableValue>& call,
+120	             std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+121	        HandleNativeCall(call, std::move(result));
+122	      });
+123	  ui_channel_->SetMethodCallHandler(
+124	      [this](const flutter::MethodCall<EncodableValue>& call,
+125	             std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+126	        if (call.method_name() == "publish" && call.arguments() != nullptr) {
+127	          snapshot_ = FromEncodable(*call.arguments());
+128	          if (desktop_ != nullptr) desktop_->UpdateSnapshot(snapshot_);
+129	          if (floating_ui_ != nullptr) {
+130	            floating_ui_->InvokeMethod(
+131	                "state",
+132	                std::make_unique<EncodableValue>(
+133	                    ToEncodable(WithVisibility(snapshot_, floating_visible_))));
+134	          }
+135	          result->Success();
+136	        } else {
+137	          result->NotImplemented();
+138	        }
+139	      });
+140	  event_channel_->SetStreamHandler(
+141	      std::make_unique<flutter::StreamHandlerFunctions<EncodableValue>>(
+142	          [this](const EncodableValue*,
+143	                 std::unique_ptr<flutter::EventSink<EncodableValue>>&& sink)
+144	              -> std::unique_ptr<flutter::StreamHandlerError<EncodableValue>> {
+145	            event_sink_ = std::move(sink);

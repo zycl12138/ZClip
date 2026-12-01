@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S11",
+  "subcheck": "S11.1",
+  "attempt": 1,
+  "status": "unverified",
+  "input_refs": [],
+  "expected_data": {
+    "duplicate_same_digest": "复用原接纳结果",
+    "duplicate_different_digest": "幂等冲突",
+    "quota_reservation": "先于上传接纳"
+  },
+  "actual_data": null,
+  "assertions": [
+    {
+      "id": "S11.1-idempotency",
+      "expected": "同键不同密文被拒绝且原任务不变",
+      "actual": null,
+      "status": "unverified",
+      "evidence": []
+    }
+  ],
+  "produced_artifacts": [],
+  "evidence": [],
+  "unverified": ["仅为模板，尚未执行"]
+}

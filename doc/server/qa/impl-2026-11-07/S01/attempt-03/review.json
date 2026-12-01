@@ -1,0 +1,577 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 3,
+  "reviewer": "本会话 Codex 独立设计复审",
+  "status": "fail",
+  "contract_sha256": null,
+  "source_manifest_sha256": "6d62c6ff5b8a68623bdab365eacc16897bae4b6572ab6ff714459d88317d3ced",
+  "path_base": {
+    "depends_on": "repository-root",
+    "artifacts": "package",
+    "report": "package"
+  },
+  "scope": [
+    "五项返修设计复核",
+    "原参考模型与扩展反例运行",
+    "86项配置一致性与负向对照",
+    "447项源码及附件、输入和探针复用绑定"
+  ],
+  "findings": [
+    {
+      "id": "CR-S01-02",
+      "severity": "P1",
+      "status": "open",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-03/evaluation-model.py",
+      "line": 62,
+      "related": [
+        "doc/server/qa/impl-2026-11-07/S01/attempt-03/design.md:96",
+        "doc/server/qa/impl-2026-11-07/S01/attempt-03/decision-register.json:D02"
+      ],
+      "title": "无效或后续重复删除可充当并发邀请的有效认可",
+      "trigger": "approval_survives 扫描全部删除，且只要任意一条后续删除依赖 approval 就保留效力。B 对 D 的认可与 A 首次移除 B 并发后，增加一条无效删除，或 A 对 B 的后续重复删除，都会激活 D。",
+      "impact": "没有存续成员显式批准 D，隔离状态却变为 active；仅过滤无效删除仍不能修复第二个反例。",
+      "classification": "设计参考模型中的已复现授权反例；非产品运行漏洞",
+      "requested_fix": "统一有效删除及因果边界的认可保留规则，确保无效或重复移除不增加权限；保留历史合法认可并补两个回归场景。",
+      "evidence": [
+        "review-evidence/evaluation-checks.json",
+        "review-evidence/reproduce-evaluation.py.txt",
+        "review.md"
+      ],
+      "recheck": [
+        "S01.1",
+        "S01.2"
+      ],
+      "expected_outputs": [
+        {
+          "path": "evaluation-cases.json",
+          "format": "json",
+          "required": [
+            "独立场景id",
+            "records",
+            "deps",
+            "expected",
+            "derivation"
+          ]
+        },
+        {
+          "path": "evaluation-model-output.json",
+          "format": "json",
+          "required": [
+            "id",
+            "expected",
+            "actual",
+            "match"
+          ]
+        },
+        {
+          "path": "design.md",
+          "format": "markdown+pseudocode",
+          "required": [
+            "有效删除证据",
+            "多次删除/退出的因果边界",
+            "不得由删除推导新认可"
+          ]
+        }
+      ],
+      "acceptance": [
+        "原 E1–E5 保持通过。",
+        "无权删除和有效成员重复删除两个扩展中，D 均保持 quarantined。",
+        "没有新增存续成员 approval 时，不得仅凭重复删除增加内容权限。",
+        "同一完整证据集的排列结果一致。"
+      ]
+    },
+    {
+      "id": "CR-S01-04",
+      "severity": "P2",
+      "status": "open",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-03/decision-register.json",
+      "line": 309,
+      "decision": "D07/D08",
+      "title": "终结键摘要尚缺有界生命周期",
+      "trigger": "允许序号缺口后，采用保留已终结键摘要阻止清理后重放，但没有给出数量/字节上界、计费归属、安全回收或满额行为；旧高水位说明仍残留。",
+      "impact": "持续完成事件后正文和活动槽可回收，终结键仍可累计；无法证明长期资源有界，也不能直接丢弃后继续依赖高水位拒绝旧签名。",
+      "classification": "设计与资源合同缺口，非已实测内存泄漏",
+      "requested_fix": "统一 sourceSeq/tombstone 规则，给出有限保留的拒绝旧事件证明，或有界持久账本及满额准入；纳入 limits 的明确计费与生命周期。",
+      "evidence": [
+        "review.md",
+        "review-evidence/budget-checks.json"
+      ],
+      "recheck": [
+        "S01.1",
+        "S01.3"
+      ],
+      "expected_outputs": [
+        {
+          "path": "decision-register.json",
+          "format": "json",
+          "required": [
+            "D07.tombstone",
+            "D07.source_seq",
+            "统一的旧签名拒绝依据"
+          ]
+        },
+        {
+          "path": "limits.json",
+          "format": "json",
+          "required": [
+            "终结状态容量或有限保留",
+            "计费归属",
+            "清理守卫",
+            "满额行为"
+          ]
+        },
+        {
+          "path": "self-check.json",
+          "format": "json",
+          "required": [
+            "合法缺口",
+            "旧签名重放",
+            "清理边界",
+            "容量边界"
+          ]
+        }
+      ],
+      "acceptance": [
+        "挑战和引导新增容量保持本轮规则。",
+        "终结状态具有明确上界或安全有限回收证明。",
+        "清理后旧取消/过期事件仍被拒绝，合法未过期缺口不误判 replay。",
+        "满额不得删除必要安全状态或驱逐仍有效任务。"
+      ]
+    },
+    {
+      "id": "CR-S01-06",
+      "severity": "P2",
+      "status": "open",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-03/limits.json",
+      "line": 1294,
+      "decision": "D10",
+      "title": "TURN 私网例外与基础设施保护的优先级未闭合",
+      "trigger": "允许 CIDR 与永久保护地址的交集未定义；官方 coturn 允许规则优先于拒绝规则，直接映射可能覆盖保护。文中仍引用旧 no-loopback-peers 选项，未与拟使用版本对应。",
+      "impact": "执行者无法断言内部服务、管理和元数据目的地址在例外配置下仍被拒绝。",
+      "classification": "部署策略设计缺口；未宣称已部署配置存在漏洞",
+      "requested_fix": "区分不可覆盖保护范围和可例外私网，明确交集拒绝/范围拆分/独立网络控制规则及版本映射；最终 peer 约束在 TURN 或网络执行层验证。",
+      "evidence": [
+        "review.md",
+        "review-evidence/official-sources.json",
+        "review-evidence/budget-checks.json"
+      ],
+      "recheck": [
+        "S01.2",
+        "S01.3"
+      ],
+      "expected_outputs": [
+        {
+          "path": "limits.json",
+          "format": "json",
+          "required": [
+            "保护范围",
+            "可例外范围",
+            "优先级/交集处理",
+            "最终执行层"
+          ]
+        },
+        {
+          "path": "design.md",
+          "format": "markdown table",
+          "required": [
+            "公网允许",
+            "私网默认拒绝",
+            "安全私网例外允许",
+            "例外覆盖基础设施拒绝",
+            "凭据取得后更换禁止peer拒绝"
+          ]
+        }
+      ],
+      "acceptance": [
+        "公网及明确安全例外可用，默认私网拒绝。",
+        "例外覆盖基础设施时拒绝配置或保证最终策略仍拒绝受保护地址。",
+        "不能仅凭 Go 签发凭据前检查宣称后续 peer 已被限制。",
+        "回环配置说明与拟使用 coturn 版本匹配；真实组件测试可留 S09/S19。"
+      ]
+    }
+  ],
+  "rechecked_findings": [
+    {
+      "id": "CR-S01-01",
+      "status": "closed",
+      "reason": "沿用 attempt-02 对原无链自身签名反例的关闭。"
+    },
+    {
+      "id": "CR-S01-02",
+      "status": "open",
+      "reason": "原五组已一致，但两个扩展授权反例仍失败。"
+    },
+    {
+      "id": "CR-S01-03",
+      "status": "closed",
+      "reason": "探针四个附件与 attempt-02 字节相同，复用此前独立编译运行结论。"
+    },
+    {
+      "id": "CR-S01-04",
+      "status": "open",
+      "reason": "临时容量和序号缺口已修订；终结状态生命周期待闭合。"
+    },
+    {
+      "id": "CR-S01-05",
+      "status": "closed",
+      "reason": "86项范围矛盾为0，负向对照有效；固定组合、分传输行为与共同计时起点明确；残留文案同轮整理。"
+    },
+    {
+      "id": "CR-S01-06",
+      "status": "open",
+      "reason": "目的地址列表和容量已补；例外不能覆盖基础设施及执行优先级仍需定义。"
+    },
+    {
+      "id": "CR-S01-07",
+      "status": "closed",
+      "reason": "沿用已接受的设计回滚策略，S15验证实现。"
+    },
+    {
+      "id": "CR-S01-08",
+      "status": "closed",
+      "reason": "沿用逐目标与共享对象回收守卫，S13验证实现。"
+    },
+    {
+      "id": "CR-S01-09",
+      "status": "closed",
+      "reason": "本地成员合并与远程路由/配额迁移的用户确认边界保持。"
+    },
+    {
+      "id": "CR-S01-10",
+      "status": "closed",
+      "reason": "rootCore无派生ID，双方有效发起成员签名，根仅签首证；非级联、续期及缓存失效原反例关闭。整体D04仍依赖CR-S01-02。"
+    }
+  ],
+  "subcheck_assessments": [
+    {
+      "id": "S01.1",
+      "status": "fail",
+      "reason": "成员认可规则仍可被无权或重复删除扩大权限，D07安全状态生命周期未闭合。"
+    },
+    {
+      "id": "S01.2",
+      "status": "fail",
+      "reason": "成员规则及TURN例外策略仍有设计缺口。"
+    },
+    {
+      "id": "S01.3",
+      "status": "fail",
+      "reason": "数值配置一致性已通过；终结状态容量和TURN策略断言尚缺。"
+    }
+  ],
+  "decision_assessments": [
+    {
+      "id": "D01",
+      "status": "direction_accepted"
+    },
+    {
+      "id": "D02",
+      "status": "revise"
+    },
+    {
+      "id": "D03",
+      "status": "direction_accepted",
+      "note": "临时状态容量已补，旧参数出处文案需统一。"
+    },
+    {
+      "id": "D04",
+      "status": "depends_on_D02",
+      "note": "去创始人依赖、非级联与续期方向接受，认可有效性尚未冻结。"
+    },
+    {
+      "id": "D05",
+      "status": "candidate_feasibility_accepted",
+      "note": "复用最小C++探针，完整Swift/真实网络留S09。"
+    },
+    {
+      "id": "D06",
+      "status": "direction_accepted"
+    },
+    {
+      "id": "D07",
+      "status": "revise"
+    },
+    {
+      "id": "D08",
+      "status": "revise",
+      "note": "已有86项配置一致，补终结状态生命周期。"
+    },
+    {
+      "id": "D09",
+      "status": "design_accepted"
+    },
+    {
+      "id": "D10",
+      "status": "revise"
+    }
+  ],
+  "commands": [
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-I",
+        "doc/server/qa/impl-2026-11-07/S01/attempt-03/evaluation-model.py",
+        "doc/server/qa/impl-2026-11-07/S01/attempt-03/evaluation-cases.json"
+      ],
+      "exit_code": 0,
+      "purpose": "独立复现作者E1–E5输出",
+      "evidence": "review-evidence/evaluation-checks.json"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-"
+      ],
+      "exit_code": 0,
+      "purpose": "运行原Model的408种完整集合排列及两个扩展反例；检查器成功结束，不代表反例通过",
+      "evidence": "review-evidence/evaluation-checks.json",
+      "reproduction": "review-evidence/reproduce-evaluation.py.txt"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-"
+      ],
+      "exit_code": 0,
+      "purpose": "86项配置范围与负向对照核验",
+      "evidence": "review-evidence/budget-checks.json"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-"
+      ],
+      "exit_code": 0,
+      "purpose": "源码、附件、依赖输入、差异和探针复用摘要核验",
+      "evidence": "review-evidence/source-integrity.json"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "doc/server/qa/impl-2026-11-07/S01/attempt-03/review-evidence/reproduce-evaluation.py.txt"
+      ],
+      "exit_code": 1,
+      "purpose": "核对归档复现步骤可实际运行；退出1因为两个扩展授权场景与预期不符，不是脚本运行异常",
+      "log": "review-evidence/reproduction.log"
+    }
+  ],
+  "tests": {
+    "unit": {
+      "status": "not_applicable",
+      "reason": "未修改产品代码，没有重跑无变化基线；参考模型按设计验证单独记录。"
+    },
+    "reference_model": {
+      "status": "fail",
+      "original_cases": 5,
+      "original_cases_match": 5,
+      "complete_set_permutations": 408,
+      "permutation_mismatches": 0,
+      "extended_cases": 2,
+      "extended_cases_failed": 2,
+      "evidence": "review-evidence/evaluation-checks.json"
+    },
+    "config_contract": {
+      "status": "pass",
+      "limits": 86,
+      "contradictions": 0,
+      "negative_control_detected": true,
+      "valid_control_detected": false,
+      "evidence": "review-evidence/budget-checks.json"
+    },
+    "source_integrity": {
+      "status": "pass",
+      "entries": 447,
+      "changed_since_attempt02": 0,
+      "evidence": "review-evidence/source-integrity.json"
+    },
+    "feasibility_probe": {
+      "status": "pass_reused",
+      "source_review": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review.json",
+      "scope": "arm64 macOS既有C++最小生命周期；未重跑"
+    },
+    "system": {
+      "status": "unverified",
+      "reason": "实际Swift桥、NAT/TURN、双macOS和性能预算仍在后续节点。"
+    }
+  },
+  "coverage": {
+    "source_entries_verified": 447,
+    "submission_artifacts": 18,
+    "artifact_references_verified": 30,
+    "input_references_verified": 20,
+    "decisions_reviewed": 10,
+    "limits_reviewed": 86,
+    "matrix_rows": 27,
+    "findings_P1": 1,
+    "findings_P2": 2,
+    "new_finding_ids": 0,
+    "closed_this_round": 2,
+    "open_this_round": 3,
+    "product_code_changes": 0
+  },
+  "depends_on": [
+    {
+      "checkpoint": "S00",
+      "review": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "status": "pass",
+      "source_manifest_sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6",
+      "review_sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442"
+    }
+  ],
+  "nonblocking_cleanup": [
+    {
+      "file": "decision-register.json",
+      "field": "D03.argon2id",
+      "request": "删除旧RFC第二推荐归属，与已修正argon2_source一致。"
+    },
+    {
+      "file": "decision-register.json",
+      "field": "D05.timeouts",
+      "request": "统一1/2秒退避及第三次失败后的动作，清除旧1/2/4秒文案。"
+    },
+    {
+      "file": "authorization-matrix.csv",
+      "field": "M21",
+      "request": "改为合法双方发起成员证据，单独断言容量拒绝分支。"
+    },
+    {
+      "file": "limits.json",
+      "field": "timing",
+      "request": "修正p2p_attack标识；共同起点合同意味着TLS/认证须包含或重叠在首尝试内，不能实现时再另加5秒。"
+    }
+  ],
+  "next_allowed": [],
+  "report": "review.md",
+  "required_resubmission": "新建S01/attempt-04，仅修剩余三项及同处旧文案；复用已关闭设计、基线与探针；S01复审通过后才进入S02。",
+  "notes": [
+    "作者result.json保持submitted；未覆盖历史证据。",
+    "未新增产品代码或业务实现。",
+    "原五组通过及408种完整集合排列不等于缺依赖逐条接纳、真实签名或产品端到端实现已经验证。",
+    "终结状态案例只需设计/有限推演，不要求提前实现数据库或S09/S18。"
+  ],
+  "reviewed_at": "2026-11-07T15:25:50.332600+00:00",
+  "artifacts": [
+    {
+      "path": "S01.1.json",
+      "sha256": "9cd6aa5a7f998ad0d36af5e24248c16552111e654d66d2334605d0386924f5b2"
+    },
+    {
+      "path": "S01.2.json",
+      "sha256": "2613dd06f8d4350d5a9d610bc15f70085fa5e112e6d586dd27acd8999dc81630"
+    },
+    {
+      "path": "S01.3.json",
+      "sha256": "bf33b4b48f85d4ea0a0e32d39b22187f974934f6a5d4274365c3bb802c2ee3d2"
+    },
+    {
+      "path": "authorization-matrix.csv",
+      "sha256": "704671807b2c74c8cc06f2e047f0bc6d3b3a2cddb5cb9482ff204569154d6f8c"
+    },
+    {
+      "path": "decision-register.json",
+      "sha256": "ad6f080807dd926c4236d13f16ad0af411a11c724c70c0e89f25ce8fa3026ab4"
+    },
+    {
+      "path": "design.md",
+      "sha256": "f208b74aec9def499c71caf4f96b296a45c70debec46876cfefaeb82c070815e"
+    },
+    {
+      "path": "evaluation-cases.json",
+      "sha256": "0e1ced7dcda1dbe149899509b07259f8ecc9495fee0d122aa99d48c12de9a2bd"
+    },
+    {
+      "path": "evaluation-model-output.json",
+      "sha256": "ae832e0a151522309af42dcde6f4042f88d4b221ed569f1617c668663678661b"
+    },
+    {
+      "path": "evaluation-model.py",
+      "sha256": "3d61d5fa76af25c70508217d2c05ff5f517b02a7ef236dc9bf4843c4eb38e32d"
+    },
+    {
+      "path": "limits.json",
+      "sha256": "5022fb18b48ec1cb61cedd706ebb38802ae7e00d81cb2d4c36b1ef8c853c4fb0"
+    },
+    {
+      "path": "logs/manifest-run.log",
+      "sha256": "9190e9c5b446d32b981749ef0aadf69c32689651c3b7d58a18da8c992af61ec6"
+    },
+    {
+      "path": "patches/staged.patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/status.txt",
+      "sha256": "ac63b415e42e69eda9ceb4f8c412c77f41675e38f7aa1183808a0a951a690626"
+    },
+    {
+      "path": "patches/worktree.patch",
+      "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+    },
+    {
+      "path": "probe/build.log",
+      "sha256": "6b4771b5dc8bea589b0fe0a9593ef961b20df844af2a734fab6d409e5a937107"
+    },
+    {
+      "path": "probe/configure.log",
+      "sha256": "2d2ed5302feabaa086e813f4da81fc31e84082d548296b45b9cb487499b1d63d"
+    },
+    {
+      "path": "probe/macos-probe.json",
+      "sha256": "d05a9f826dc82996aa470f8da2ae5efb251a44103dce7ec45f4f03f889d46823"
+    },
+    {
+      "path": "probe/probe.log",
+      "sha256": "57acab04834525aa6cc991fdde419e51ead8e7519c697efb12fa8ebe348cb2b7"
+    },
+    {
+      "path": "result.json",
+      "sha256": "d9d42a823df5488b9d83776e2f53d1332f4786e4e67f9c93df1ceab3c430159e"
+    },
+    {
+      "path": "review-evidence/budget-checks.json",
+      "sha256": "1b66257e1f5ffd0a3c821fdfa48f876bffb14fec930947aee984eb936a0a5903"
+    },
+    {
+      "path": "review-evidence/evaluation-checks.json",
+      "sha256": "1b7d3bf3aee9664d4f8de0f18466332ee6d4c9739dfc6bf08e506eadd21e5a24"
+    },
+    {
+      "path": "review-evidence/official-sources.json",
+      "sha256": "41faa6193888e340b4b6f71b27ddbc9414171b53bf2340d2aec1912945f980f6"
+    },
+    {
+      "path": "review-evidence/reproduce-evaluation.py.txt",
+      "sha256": "e9b3cef53614d5284596ec73599e0c91baf6607eb811049369c8bd4199611b84"
+    },
+    {
+      "path": "review-evidence/reproduction.log",
+      "sha256": "4cd432c240c133a2a3cb36adcf055d3a6f841aa3dd94b32931dad5e9d395fc29"
+    },
+    {
+      "path": "review-evidence/source-integrity.json",
+      "sha256": "a382e44ff7b8bbb64232d8a8f0cc30e16478bb60ac21a7a5118cb4f4ad587829"
+    },
+    {
+      "path": "review.md",
+      "sha256": "f99a5e0cf0802904ee4e703e4384e6096ce5a83700b6d7f006a85e065ebedd33"
+    },
+    {
+      "path": "rollback-table.json",
+      "sha256": "877f51e4cd6a0b6a28522896571d2469e80a4dc51d6053afb537d467eae57958"
+    },
+    {
+      "path": "self-check.json",
+      "sha256": "4990c03b477c2e2aecbb52e46da5299e4fab332a1ac3172687392469fda9fa1e"
+    },
+    {
+      "path": "source-manifest.json",
+      "sha256": "6d62c6ff5b8a68623bdab365eacc16897bae4b6572ab6ff714459d88317d3ced"
+    }
+  ]
+}

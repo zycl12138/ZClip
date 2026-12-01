@@ -1,0 +1,76 @@
+{
+  "checkpoint": "S02",
+  "attempt": "attempt-05",
+  "kind": "contract-preflight",
+  "status": "submitted",
+  "scope": ["S02.1", "S02.2"],
+  "date": "2026-11-08",
+  "author": "zhaoyu (Claude Code)",
+  "summary": "按 attempt-04 review（CR-S02-01..04）先只修 S02.1/S02.2 的规范/schema/macOS 接口与结构/唯一转录示例；S02.3 显式 unverified；三语言生成器/验证器本轮未更新未运行；不复用旧向量；不移改 Digest 为 16 去迁就错误实现。",
+  "reference_review": {
+    "path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/review.json",
+    "sha256": "38381e20b157b0191ab9ceddabf0750f538be68b5be001204d7b838554b160db",
+    "verdict": "fail",
+    "findings": ["CR-S02-01", "CR-S02-02", "CR-S02-03", "CR-S02-04", "CR-S02-05"],
+    "all_partially_addressed": true
+  },
+  "inputs": [
+    {"path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/review.md", "sha256": "94564e814bea38fba1491f1a03f25fa752340855dae0229c967dc7b017d1f993"},
+    {"path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/review.json", "sha256": "38381e20b157b0191ab9ceddabf0750f538be68b5be001204d7b838554b160db"},
+    {"path": "doc/server/qa/impl-2026-11-07/S02/attempt-04/result.json", "note": "既有 S02.1/S02.2 子检查原始证据包，本轮不改"},
+    {"path": "doc/server/schemas.json", "sha256_after": "50841e8f05ddb8f76b7db3c036628739e4b2a101728d924861829c1e451909aa"},
+    {"path": "doc/server/protocol.md", "sha256_after": "d5a45caa09550532a5327a4a694ed905e181e31a347d23b8f176e0a01740e771"},
+    {"path": "doc/server/data-dictionary.md", "sha256_after": "6822ee1d5f3cbe3033089c3f1326e278ba25825e960d086f40d171c2584a9416"},
+    {"path": "doc/mocos/remote-interface.md", "sha256_after": "46616de33f2e8e0e791891109e0068d654c982ee78655b5ec3b9e03a2d2ec717"}
+  ],
+  "outputs": [
+    {"path": "doc/server/qa/impl-2026-11-07/S02/attempt-05/contract-preflight.json", "sha256": "本文件（绑定自身外其余输入输出摘要）"},
+    {"path": "doc/server/qa/impl-2026-11-07/S02/attempt-05/examples-structure.md", "sha256": "732532bf463c78800a43379c4eabd331e32da033c98d1cfbb21d5014db136c77"}
+  ],
+  "point_by_point": {
+    "CR-S02-01": {
+      "severity": "P1",
+      "claim": "证明材料与 S01 语义未闭合",
+      "response": "已按 S01 有界模型统一预算：单记录 deps ≤16（每条 add/approval/remove 各自直接依赖条数上限，非合计）、组历史记录 ≤4096、链深≤16/整链≤16KiB、隔离记录≤256、CBOR 深度≤8/元素≤1024/对象≤64KiB、闭包深度≤8/依赖记录≤64KiB；MembershipProofBundle.depsTranscript 单 bundle ≤16 条为路径承载上限，已不再与 verification_algorithm step7 的'总条数≤16'冲突。proofs 内 add/approvals 必须携带各自签名字段并验签，unsigned 不得作证据（schemas verification step4 与 protocol §7 已加）。历史存续明确为'有效签发链到 founder 成立 或 存在独立有效 approval'两分支，祖先过期/吊销不整体级联撤销（protocol §7、data-dictionary §3、schemas step8）。",
+      "binding": ["schemas.json verification_algorithm steps 4/7/8", "schemas.json MembershipProofBundle note", "protocol.md §7", "data-dictionary.md §3", "examples-structure.md §3"]
+    },
+    "CR-S02-02": {
+      "severity": "P1",
+      "claim": "完整正例仍有主体与证据错绑",
+      "response": "ForwardedCancel 验证规则已锁定：原签名人叶证书必须与 SignedCancel.sourceMembershipId 对应成员匹配并用其公钥验 originalCancel，呈现证书签名人不符即错绑拒绝；schemas CertBundle note 要求普通成员证书必须带 proofs，路由目标证书包（route.query targetCertBundle）也须带 proofs（protocol §9.3 已加）。验证不旁路 original_public_key 或全局 fixture。具体 0x10/0x11 错绑由 S02.3 生成修正后的签名向量实证（本轮结构示例不承载签名）。",
+      "binding": ["protocol.md §7/§9.3/§9.5", "data-dictionary.md §6 ForwardedCancel", "schemas.json CertBundle note"]
+    },
+    "CR-S02-03": {
+      "severity": "P2",
+      "claim": "操作与 macOS 接口返修未执行",
+      "response": "已逐项落地六点：① signal.send 请求输入含 seq，幂等键(attemptId,sourceDeviceId,peerDeviceId,seq,payloadDigest)，证明载体=body.certBundle(含 proofs)，角色=发起方设备身份；② bootstrap.join 的 identitySignature 覆盖 PairConfirm 全字段并与其 subjectConfirm 形成唯一初始转录；③ UploadToken 会话绑定(sessionId)+targetsDigest 由 admit 就 targetCertBundles 捕获快照，头/实例验签键/游标绑定已冻结；④ S10 剪贴板密文正文在线入口=blob.upload 分帧/长度/背压/逐帧确认，WS 签名消息合同已列；⑤ Dart signal 改为返回响应 map（void 与 messages 冲突消除）、upload 返回 UploadOutcome（不再裸 Uint8List）、BootstrapResult.secret/peerDeviceId 转可空；⑥ dto 可选与可空用 '?' 统一为'键允许缺省缺键==null'，22 操作请求/响应逐项对应。remote-interface.md 已改写（不再与 attempt-03 逐字节相同）。",
+      "binding": ["schemas.json operations signal.send/bootstrap.join/event.admit/blob.upload/time_domains.ws", "schemas.json dto SignalSendRequest/BootstrapJoin*/SignalPoll*/Bootstrap*/BlobUploadRequest", "protocol.md §9.2/§9.3/§9.4", "doc/mocos/remote-interface.md §5/§5.5", "examples-structure.md §2"]
+    },
+    "CR-S02-04": {
+      "severity": "P1",
+      "claim": "摘要被错误截断、字段与时间域检查缺失",
+      "response": "合同保持 targetAddDigest/descriptorDigest/ciphertextDigest/keyBindingDigest 等为 bstr32 完整 SHA-256，**未**改 16 迁就实现（examples-structure §首/§1.3 明确）。回执/取消时间域 iat/exp≤300s、RelayStatement≤300s 已在 schemas time_domains + protocol §12 + data-dictionary §12 明确。长度/满期正负例按规范类型校验留 S02.3：正确/错误长度、合法/过期/超长有效期分别 observed/expected。",
+      "binding": ["schemas.json objects SignedReceipt/SignedCancel/MembershipApproval(bytes=32)", "schemas.json time_domains receipt_cancel/relay_statement", "protocol.md §9.5/§12", "data-dictionary.md §5 UploadToken/§12"]
+    },
+    "CR-S02-05": {
+      "severity": "P2",
+      "claim": "归档不能照文档从零复现",
+      "response": "本轮为合同预审，不重跑三语言；归档结构/清单/RESTORE 与 next_allowed 已在 result.json 层面由 attempt-04 处理，属 S02.3 完整收尾项，本轮如实标注 remaining，不在预审 claiming 完成。",
+      "binding": ["remaining_items.03"]
+    }
+  },
+  "remaining_items": {
+    "01": "S02.3：按本冻结合同重新生成/校验 ed25519 签名与 X25519+HKDF+XChaCha20 密码向量，经独立标准库核对完整摘要与时间域；正负例分别 observed/expected。",
+    "02": "三语言生成器/验证器按同一冻结合同更新，不复制 attempt-03 的 16 字节摘要旧向量；131+matching 仍保持。",
+    "03": "归档从零复现（RESTORE/精确结构/原始日志/引用完整绑定/无自引用），result 全部 artifact 绑定，next_allowed 由 reviewer 对 S02 全部子检查签 pass 后才能放行。",
+    "04": "S03/S04 在 S02.3 独立通过前继续禁止。"
+  },
+  "S02_3": {
+    "status": "unverified",
+    "note": "未运行/未更新三语言生成器与验证器；签名/密码向量未生成；structures 示例仅覆盖结构与唯一转录，不认作匹配新合同的密码证据。"
+  },
+  "next_allowed": [],
+  "no_reuse_of_old_vectors": true,
+  "digest_not_relaxed_to_16": true,
+  "historical_files_and_reviews_unchanged": true
+}

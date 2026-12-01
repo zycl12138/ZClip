@@ -1,0 +1,29 @@
+{
+  "checked_at": "2026-11-07T15:17:48.908195+00:00",
+  "errors": [],
+  "source_count": 447,
+  "changed_since_S01_attempt02": [],
+  "artifacts_checked": 30,
+  "input_refs_checked": 20,
+  "source_manifest_sha256": "6d62c6ff5b8a68623bdab365eacc16897bae4b6572ab6ff714459d88317d3ced",
+  "tracked_patch_sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474",
+  "tracked_patch_bytes": 53591,
+  "probe_reuse": [
+    {
+      "path": "build.log",
+      "same": true
+    },
+    {
+      "path": "configure.log",
+      "same": true
+    },
+    {
+      "path": "macos-probe.json",
+      "same": true
+    },
+    {
+      "path": "probe.log",
+      "same": true
+    }
+  ]
+}

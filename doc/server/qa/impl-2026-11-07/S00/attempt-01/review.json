@@ -1,0 +1,329 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S00",
+  "attempt": 1,
+  "reviewer": "本会话Codex独立验收与代码审查",
+  "status": "fail",
+  "contract_sha256": null,
+  "scope": [
+    "scripts/qa-source-manifest.py",
+    "scripts/tests/qa_source_manifest_test.py",
+    "doc/server/qa/impl-2026-11-07/S00/attempt-01"
+  ],
+  "findings": [
+    {
+      "id": "CR-S00-01",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S00/attempt-01/requirements.csv",
+      "line": 10,
+      "trigger": "72行仅验证R编号覆盖，未单列首次远程配对引导、被移除邀请者并发授权、存储各中断点、真实直连和资源预算等场景",
+      "impact": "无法从矩阵追踪方案强制验收，未映射0的结论不足",
+      "requested_fix": "按review.md范围拆分独立预期，补对应节点、测试ID和验证层级",
+      "recheck": [
+        "S00.2"
+      ],
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "review-evidence/independent-validation.json"
+      ],
+      "ocr_comment": {
+        "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/requirements.csv",
+        "content": "强制场景映射不完整：72行仅验证R编号覆盖，未单列首次远程配对引导、被移除邀请者并发授权、存储各中断点、真实直连和资源预算等场景；无法从矩阵追踪方案强制验收，未映射0的结论不足。建议：按review.md范围拆分独立预期，补对应节点、测试ID和验证层级",
+        "start_line": 10,
+        "end_line": 10,
+        "category": "test",
+        "severity": "medium"
+      }
+    },
+    {
+      "id": "CR-S00-02",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S00/attempt-01/requirements.csv",
+      "line": 6,
+      "trigger": "macOS行为被指向不存在的clients/macos/lib/src及当前由Windows使用的zclip_desktop，72行全部标新增",
+      "impact": "不能区分现有能力复用与新改动，可能扩大共享包及macOS重构范围",
+      "requested_fix": "列现有MacController/SyncEngine/原生入口；拟新增路径标为提案；重分复用/修改/新增/待验证",
+      "recheck": [
+        "S00.2"
+      ],
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "review-evidence/independent-validation.json"
+      ],
+      "ocr_comment": {
+        "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/requirements.csv",
+        "content": "macOS落点和变更分类不准确：macOS行为被指向不存在的clients/macos/lib/src及当前由Windows使用的zclip_desktop，72行全部标新增；不能区分现有能力复用与新改动，可能扩大共享包及macOS重构范围。建议：列现有MacController/SyncEngine/原生入口；拟新增路径标为提案；重分复用/修改/新增/待验证",
+        "start_line": 6,
+        "end_line": 6,
+        "category": "documentation",
+        "severity": "medium"
+      }
+    },
+    {
+      "id": "CR-S00-03",
+      "severity": "P2",
+      "file": "scripts/qa-source-manifest.py",
+      "line": 95,
+      "trigger": "collect传入git ls-files --stage -z，两条记录被合并为一个含NUL的字典键",
+      "impact": "正常路径无法命中索引模式，实际运行全部回退而绕过该逻辑",
+      "requested_fix": "按NUL解析，明确索引与实际mode语义；补特殊文件名及模拟collect测试",
+      "recheck": [
+        "S00.1"
+      ],
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "review-evidence/boundary-probes.json"
+      ],
+      "ocr_comment": {
+        "path": "scripts/qa-source-manifest.py",
+        "content": "NUL分隔索引输出按换行解析：collect传入git ls-files --stage -z，两条记录被合并为一个含NUL的字典键；正常路径无法命中索引模式，实际运行全部回退而绕过该逻辑。建议：按NUL解析，明确索引与实际mode语义；补特殊文件名及模拟collect测试",
+        "start_line": 95,
+        "end_line": 95,
+        "category": "bug",
+        "severity": "medium"
+      }
+    },
+    {
+      "id": "CR-S00-04",
+      "severity": "P2",
+      "file": "scripts/qa-source-manifest.py",
+      "line": 175,
+      "trigger": "tracked与staged diff为空但untracked非空时，dirty仍为false",
+      "impact": "把有未提交源码的工作区标为干净",
+      "requested_fix": "dirty计入未跟踪变化；补仅有未跟踪源码及模拟collect测试",
+      "recheck": [
+        "S00.1"
+      ],
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "review-evidence/boundary-probes.json"
+      ],
+      "ocr_comment": {
+        "path": "scripts/qa-source-manifest.py",
+        "content": "仅有未跟踪文件时dirty错误：tracked与staged diff为空但untracked非空时，dirty仍为false；把有未提交源码的工作区标为干净。建议：dirty计入未跟踪变化；补仅有未跟踪源码及模拟collect测试",
+        "start_line": 175,
+        "end_line": 175,
+        "category": "bug",
+        "severity": "medium"
+      }
+    },
+    {
+      "id": "CR-S00-05",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S00/attempt-01/source-manifest.json",
+      "line": 7,
+      "trigger": "交付包没有原始binary patch，只保存SHA-256和字节数",
+      "impact": "不满足方案3.2同时保存差异和内容清单的要求，无法归档审阅原差异",
+      "requested_fix": "保存对应HEAD/工作区及staged原始patch和完整状态，校验与原清单摘要一致",
+      "recheck": [
+        "S00.1"
+      ],
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "review-evidence/boundary-probes.json"
+      ],
+      "ocr_comment": {
+        "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/source-manifest.json",
+        "content": "基线只保存差异摘要：交付包没有原始binary patch，只保存SHA-256和字节数；不满足方案3.2同时保存差异和内容清单的要求，无法归档审阅原差异。建议：保存对应HEAD/工作区及staged原始patch和完整状态，校验与原清单摘要一致",
+        "start_line": 7,
+        "end_line": 7,
+        "category": "documentation",
+        "severity": "medium"
+      }
+    },
+    {
+      "id": "CR-S00-06",
+      "severity": "P3",
+      "file": "scripts/tests/qa_source_manifest_test.py",
+      "line": 73,
+      "trigger": "73/117/199行setUp及216/228行_run没有中文docstring",
+      "impact": "不满足AGENTS.md的强制方法文档规范",
+      "requested_fix": "为五个方法补中文方法文档，保留测试业务语义",
+      "recheck": [
+        "S00.1"
+      ],
+      "status": "open",
+      "evidence": [
+        "review.md",
+        "review-evidence/independent-validation.json"
+      ],
+      "ocr_comment": {
+        "path": "scripts/tests/qa_source_manifest_test.py",
+        "content": "具名测试方法缺中文文档：73/117/199行setUp及216/228行_run没有中文docstring；不满足AGENTS.md的强制方法文档规范。建议：为五个方法补中文方法文档，保留测试业务语义",
+        "start_line": 73,
+        "end_line": 73,
+        "category": "documentation",
+        "severity": "low"
+      }
+    }
+  ],
+  "rechecked_findings": [],
+  "subcheck_assessments": [
+    {
+      "id": "S00.1",
+      "status": "fail",
+      "blocking_findings": [
+        "CR-S00-03",
+        "CR-S00-04",
+        "CR-S00-05",
+        "CR-S00-06"
+      ]
+    },
+    {
+      "id": "S00.2",
+      "status": "fail",
+      "blocking_findings": [
+        "CR-S00-01",
+        "CR-S00-02"
+      ]
+    },
+    {
+      "id": "S00.3",
+      "status": "blocked",
+      "technical_evidence_status": "pass",
+      "reason": "工具链及基线已独立核实；关联前序未通过，不单独解锁下游"
+    }
+  ],
+  "unverified": [
+    "Docker/coturn/第二套macOS/公网NAT和断网夹具的后续系统路径未验证，不是S00本次退回原因",
+    "作者命令元数据时间与日志不一致；独立复跑已确认当前结果，不伪造修订历史起止时间"
+  ],
+  "next_allowed": [],
+  "required_resubmission": "S00/attempt-02，保留attempt-01；S00通过后先S01候选评审，再S02冻结",
+  "report": "review.md",
+  "independent_validation": "review-evidence/independent-validation.json",
+  "reviewed_at": "2026-11-07T13:09:50.755653+00:00",
+  "source_manifest_sha256": "9901da8e042a67831f57ffd7cc3a21ba127b3250b6e15422f3ecff180696e360",
+  "commands": [
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-I",
+        "scripts/tests/qa_source_manifest_test.py"
+      ],
+      "exit_code": 0,
+      "log": "review-evidence/unit-python39.log",
+      "test_count": 16
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "/opt/homebrew/bin/python3.12",
+        "-I",
+        "scripts/tests/qa_source_manifest_test.py"
+      ],
+      "exit_code": 0,
+      "log": "review-evidence/unit-python312.log",
+      "test_count": 16
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "bash",
+        "scripts/check.sh",
+        "server"
+      ],
+      "exit_code": 0,
+      "log": "review-evidence/server-check.log"
+    },
+    {
+      "cwd": "server",
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "./..."
+      ],
+      "exit_code": 0,
+      "log": "review-evidence/server-uncached.log"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "bash",
+        "scripts/check.sh",
+        "clients"
+      ],
+      "exit_code": 1,
+      "log": "review-evidence/clients-sandbox.log",
+      "classification": "sandbox-loopback-bind-blocked"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "bash",
+        "scripts/check.sh",
+        "clients"
+      ],
+      "exit_code": 0,
+      "log": "review-evidence/clients-check.log",
+      "execution": "approved-unsandboxed-retry"
+    }
+  ],
+  "coverage": {
+    "total_files": 164,
+    "reviewed_files": 1,
+    "skipped_files": 163,
+    "coverage_rate": 0.006097560975609756,
+    "scope_files": 2,
+    "scope_reviewed_files": 2,
+    "scope_coverage_rate": 1.0,
+    "manually_included_default_excluded_tests": 1
+  },
+  "artifacts": [
+    {
+      "path": "review-evidence/boundary-probes.json",
+      "sha256": "8004c3cd2aeef651a019900efd77dda2cda4543fc0d1d6a96e345b68e5d5d529"
+    },
+    {
+      "path": "review-evidence/clients-check.log",
+      "sha256": "da651a06dd55c922e7d213ff0f05a471e45a792b6b3fc874faf62bf9c49be66d"
+    },
+    {
+      "path": "review-evidence/clients-sandbox.log",
+      "sha256": "a6eef5866e7e954e81cbf73fd6120d49fd73e1e4be88cd905f05930a6ebc9851"
+    },
+    {
+      "path": "review-evidence/independent-validation.json",
+      "sha256": "280b32f0939dc3b86f2eda92f2dc95d522a4343ec4e6d3faf5f373528b91b576"
+    },
+    {
+      "path": "review-evidence/ocr-preview.json",
+      "sha256": "ecd8070360b1eebcff4aa7942bc3a0b2559f148fda154eb26a596f96084fe5fe"
+    },
+    {
+      "path": "review-evidence/ocr-rules.json",
+      "sha256": "89fbb0b860dfa929fc1911bca445baa7b4b3c1d0d1b0ea5d368e7c468eb0cf15"
+    },
+    {
+      "path": "review-evidence/review-coverage.json",
+      "sha256": "af59815143e8cd8a9cc519ffe8e536d5c10fa384610829016c526b6caa95f70e"
+    },
+    {
+      "path": "review-evidence/server-check.log",
+      "sha256": "04b6b9366bac8255951a023acf986489a33c1b467d74d71c1c1922289d36eae0"
+    },
+    {
+      "path": "review-evidence/server-uncached.log",
+      "sha256": "f3666201c1d0f58d67501357f1ed74ebc615535e0dfde4d3f30706400c5d8eaa"
+    },
+    {
+      "path": "review-evidence/unit-python312.log",
+      "sha256": "70774589fdf2df261fde31a62ad454aa893e50d93df3c83bac0433483bf09bd1"
+    },
+    {
+      "path": "review-evidence/unit-python39.log",
+      "sha256": "f53f6f06604d8a8b94b76142e8aee1da5a4b3ba6263f299bfba0a173e3d4b69f"
+    },
+    {
+      "path": "review.md",
+      "sha256": "4fa28c268c1a0136db0fa904c076b5cd981ffead0a100b45ef4b3c99fa225ba6"
+    }
+  ]
+}

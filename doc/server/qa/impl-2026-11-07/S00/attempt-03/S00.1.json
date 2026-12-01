@@ -1,0 +1,197 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S00",
+  "subcheck": "S00.1",
+  "attempt": 3,
+  "status": "submitted",
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "本轮执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章对等模型"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "当前有效仓库强制规范（本轮重新绑定）"
+    },
+    {
+      "path": "server/go.mod",
+      "sha256": "cb730518da6df88a9a35a2c84626f1f232d11ea256c9d75d37a02429b949846b",
+      "role": "服务端模块与 Go 版本"
+    },
+    {
+      "path": ".go-version",
+      "sha256": "55a45ba2851dc159876cb8854f80bf67b9eae781e67ce179708ea2e4f990fcd8",
+      "role": "Go 工具链锁定版本"
+    },
+    {
+      "path": ".flutter-version",
+      "sha256": "36624ffc793e4781653fd24f39327679fd70140f4ea673a8aea2cba188aa2a2a",
+      "role": "Flutter 工具链锁定版本"
+    }
+  ],
+  "expected_data": {
+    "head": "<实际提交ID>",
+    "dirty": true,
+    "manifest": "source-manifest.json",
+    "preserved_user_changes": [
+      "<路径>"
+    ],
+    "raw_diff_saved": true,
+    "rules_rebound": true
+  },
+  "actual_data": {
+    "head": "a672aba0e857bc8af68133539e2e68339a5cc44c",
+    "branch": "main",
+    "dirty": true,
+    "manifest": "source-manifest.json",
+    "manifest_sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6",
+    "manifest_content_sha256": "05af99985c2e234d80e0f0a0d96c6bc6c2480235e9908af7db6648a050651ea9",
+    "counts": {
+      "tracked": 328,
+      "untracked": 451,
+      "included": 447,
+      "excluded": 332
+    },
+    "untracked_included": 119,
+    "mode_sources": {
+      "git-index": 328,
+      "filesystem": 119
+    },
+    "diff": {
+      "worktree_sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474",
+      "staged_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status_sha256": "a742743bec2342bbc433ea8e32b785c2844bd15387d974bd02a55867749e2177",
+      "worktree_bytes": 53591,
+      "staged_bytes": 0,
+      "status_bytes": 30801
+    },
+    "patches": {
+      "worktree": {
+        "path": "worktree.patch",
+        "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474",
+        "bytes": 53591
+      },
+      "staged": {
+        "path": "staged.patch",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "status": {
+        "path": "status.txt",
+        "sha256": "a742743bec2342bbc433ea8e32b785c2844bd15387d974bd02a55867749e2177",
+        "bytes": 30801
+      }
+    },
+    "agents_md_sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+    "agents_md_rebound_from": "ac48ca98ccdcdf354cf996c473776bad7d5b0a0db4bab4a4479c0252d013c8f8",
+    "preserved_user_changes": [
+      "clients/windows/windows/runner/native_bridge.cpp",
+      "packages/zclip_desktop/lib/src/desktop_controller.dart",
+      "scripts/check-windows.ps1",
+      ".gitignore",
+      "AGENTS.md（审查者保留的当前文件）"
+    ],
+    "status_snapshot_note": "status.txt 为生成清单前的工作区快照；本轮 QA 产物由附件独立摘要登记"
+  },
+  "assertions": [
+    {
+      "id": "S00.1-rules-rebound",
+      "expected": "绑定当前有效的 AGENTS.md 摘要，不沿用旧值",
+      "actual": "AGENTS.md=991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898，与清单条目一致",
+      "status": "pass",
+      "evidence": [
+        "source-manifest.json"
+      ]
+    },
+    {
+      "id": "S00.1-tracked-and-untracked",
+      "expected": "清单同时覆盖已跟踪与未跟踪文件",
+      "actual": "included=447, untracked_included=119",
+      "status": "pass",
+      "evidence": [
+        "source-manifest.json"
+      ]
+    },
+    {
+      "id": "S00.1-index-modes-nul",
+      "expected": "索引模式按 NUL 记录解析",
+      "actual": "已在 attempt-02 复核关闭；本次脚本未改，两个清单脚本摘要与 attempt-02 一致",
+      "status": "pass",
+      "evidence": [
+        "../attempt-02/logs/manifest-tool-test-python3.log"
+      ]
+    },
+    {
+      "id": "S00.1-dirty-includes-untracked",
+      "expected": "仅有未跟踪源码时 dirty=true",
+      "actual": "dirty=True，未跟踪 451 个",
+      "status": "pass",
+      "evidence": [
+        "source-manifest.json",
+        "../attempt-02/logs/manifest-tool-test-python3.log"
+      ]
+    },
+    {
+      "id": "S00.1-raw-diff-saved",
+      "expected": "保存原始 worktree/staged patch 与完整状态",
+      "actual": "worktree.patch=53591B, staged.patch=0B, status.txt=30801B",
+      "status": "pass",
+      "evidence": [
+        "patches/worktree.patch",
+        "patches/staged.patch",
+        "patches/status.txt"
+      ]
+    },
+    {
+      "id": "S00.1-user-changes-preserved",
+      "expected": "不覆盖用户原有改动",
+      "actual": "未编辑 AGENTS.md；21 个既有受跟踪修改未变",
+      "status": "pass",
+      "evidence": [
+        "patches/worktree.patch",
+        "patches/status.txt"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "source-manifest.json",
+      "format": "json",
+      "sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6"
+    },
+    {
+      "path": "patches/worktree.patch",
+      "format": "patch",
+      "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+    },
+    {
+      "path": "patches/staged.patch",
+      "format": "patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/status.txt",
+      "format": "status",
+      "sha256": "a742743bec2342bbc433ea8e32b785c2844bd15387d974bd02a55867749e2177"
+    },
+    {
+      "path": "logs/manifest-run.log",
+      "format": "log",
+      "sha256": "055a99eb572ece14992434740e365bac913bc195a0c721ede6ced9ae66b7723d"
+    }
+  ],
+  "evidence": [
+    "source-manifest.json",
+    "patches/worktree.patch",
+    "patches/status.txt",
+    "logs/manifest-run.log"
+  ],
+  "unverified": []
+}

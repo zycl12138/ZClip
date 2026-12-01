@@ -1,0 +1,420 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S02",
+  "attempt": 1,
+  "reviewer": "本会话Codex独立复审",
+  "status": "fail",
+  "source_manifest_sha256": "22a7c234874323bc72cef4b56b3073ae87ead7dc5983fe579c6ed658ec6ea280",
+  "contract_sha256": null,
+  "candidate_contract_sha256": "30b35c77fd7b0fbb1b2d92d77430129332a5251a2ef9b5e1d102e9a81a80cf48",
+  "scope": [
+    "协议/数据字典/macOS接口",
+    "三语言固定向量、实际运行器和负例",
+    "契约/源码/附件绑定"
+  ],
+  "findings": [
+    {
+      "id": "CR-S02-01",
+      "severity": "P1",
+      "file": "doc/server/protocol.md",
+      "line": 26,
+      "title": "签名与自包含授权证明不闭合",
+      "trigger": "具名多签槽/嵌套签名剔除不明确；创世schema与S01不一致；rootCore和独立认可证明的呈现及校验材料未闭合。",
+      "fix": "定义每类unsigned对象、摘要/域/角色、创世、自包含根/证书/认可证明、双公钥与成员证据绑定。",
+      "checks": [
+        "唯一重建签名字节",
+        "创世可编码",
+        "无根/无认可内容拒绝",
+        "无本人确认的协商密钥替换拒绝",
+        "历史合法成员/合并后原组证据可验证"
+      ],
+      "status": "open",
+      "classification": "设计/隔离验证问题，不是已上线产品漏洞",
+      "requested_fix": "定义每类unsigned对象、摘要/域/角色、创世、自包含根/证书/认可证明、双公钥与成员证据绑定。",
+      "acceptance": [
+        "唯一重建签名字节",
+        "创世可编码",
+        "无根/无认可内容拒绝",
+        "无本人确认的协商密钥替换拒绝",
+        "历史合法成员/合并后原组证据可验证"
+      ],
+      "evidence": [
+        "review.md",
+        "review-evidence/integrity.json",
+        "review-evidence/aad-audit.json"
+      ]
+    },
+    {
+      "id": "CR-S02-02",
+      "severity": "P1",
+      "file": "doc/server/protocol.md",
+      "line": 143,
+      "title": "回执和转达取消缺原任务绑定",
+      "trigger": "receipt缺原组/来源membership/密文摘要；cancel与原签名对象/操作和到期字段不明确。",
+      "fix": "补完整SignedReceipt/SignedCancel/ForwardedCancel及原发起者证明和重放边界。",
+      "checks": [
+        "原组/来源/内容/目标任一错绑拒绝",
+        "c2不继承c1回执",
+        "转达原对象不可变",
+        "取消不扩范围"
+      ],
+      "status": "open",
+      "classification": "设计/隔离验证问题，不是已上线产品漏洞",
+      "requested_fix": "补完整SignedReceipt/SignedCancel/ForwardedCancel及原发起者证明和重放边界。",
+      "acceptance": [
+        "原组/来源/内容/目标任一错绑拒绝",
+        "c2不继承c1回执",
+        "转达原对象不可变",
+        "取消不扩范围"
+      ],
+      "evidence": [
+        "review.md",
+        "review-evidence/integrity.json",
+        "review-evidence/aad-audit.json"
+      ]
+    },
+    {
+      "id": "CR-S02-03",
+      "severity": "P2",
+      "file": "doc/mocos/remote-interface.md",
+      "line": 64,
+      "title": "操作与macOS接口契约仍有缺项和无界排队",
+      "trigger": "操作逐字段/路径/例子不完整，DTO/AAD上下文/取消handle缺失，超限排队未给容量，TargetPhase漏retryable。",
+      "fix": "完整操作schema和示例、auth/bootstrap绑定、分帧/分页规则、DTO与Swift/通道映射、ID值相等、队列和释放断言。",
+      "checks": [
+        "每个操作有输入/成功/错误/权限资源/时限/取消",
+        "引用DTO全定义",
+        "wrap/open可取得AAD全部输入",
+        "每调用可取消且排队有界",
+        "对象/页面/帧上限唯一可测"
+      ],
+      "status": "open",
+      "classification": "设计/隔离验证问题，不是已上线产品漏洞",
+      "requested_fix": "完整操作schema和示例、auth/bootstrap绑定、分帧/分页规则、DTO与Swift/通道映射、ID值相等、队列和释放断言。",
+      "acceptance": [
+        "每个操作有输入/成功/错误/权限资源/时限/取消",
+        "引用DTO全定义",
+        "wrap/open可取得AAD全部输入",
+        "每调用可取消且排队有界",
+        "对象/页面/帧上限唯一可测"
+      ],
+      "evidence": [
+        "review.md",
+        "review-evidence/integrity.json",
+        "review-evidence/aad-audit.json"
+      ]
+    },
+    {
+      "id": "CR-S02-04",
+      "severity": "P1",
+      "file": "doc/server/qa/impl-2026-11-07/S02/attempt-01/vectors/protocol-vectors.json",
+      "line": 1,
+      "title": "固定向量与最终协议不一致且负例未完整执行",
+      "trigger": "wrap AAD字段仍contentDigest而文档ciphertextDigest，独立解密复核失败；签名载荷为玩具对象；Go篡改项常量true，negative未遍历，Swift map未验证。",
+      "fix": "从最终完整类型对象派生真实SIGN-BYTES/AAD和正负向量；三端执行并明确不覆盖的范围。",
+      "checks": [
+        "文档生成的AAD与向量可互通",
+        "完整请求/回执/取消而非占位载荷",
+        "所有负例有实际结果",
+        "Swift map真实编码",
+        "恒真/未验证不能计入pass"
+      ],
+      "status": "open",
+      "classification": "设计/隔离验证问题，不是已上线产品漏洞",
+      "requested_fix": "从最终完整类型对象派生真实SIGN-BYTES/AAD和正负向量；三端执行并明确不覆盖的范围。",
+      "acceptance": [
+        "文档生成的AAD与向量可互通",
+        "完整请求/回执/取消而非占位载荷",
+        "所有负例有实际结果",
+        "Swift map真实编码",
+        "恒真/未验证不能计入pass"
+      ],
+      "evidence": [
+        "review.md",
+        "review-evidence/integrity.json",
+        "review-evidence/aad-audit.json"
+      ]
+    },
+    {
+      "id": "CR-S02-05",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S02/attempt-01/contract-manifest.json",
+      "line": 1,
+      "title": "契约摘要循环、自引用和运行来源缺失",
+      "trigger": "manifest含自身及result形成循环并摘要不符，S02.3 versions摘要错误，验证器仅存缓存未归档。",
+      "fix": "单向绑定规范清单，移除自引用/循环，稳定后统一摘要；归档精确运行器/锁文件/argv/cwd/日志。",
+      "checks": [
+        "所有摘要匹配",
+        "清单无环",
+        "归档可复现声称范围",
+        "保留真实失败和历史证据"
+      ],
+      "status": "open",
+      "classification": "设计/隔离验证问题，不是已上线产品漏洞",
+      "requested_fix": "单向绑定规范清单，移除自引用/循环，稳定后统一摘要；归档精确运行器/锁文件/argv/cwd/日志。",
+      "acceptance": [
+        "所有摘要匹配",
+        "清单无环",
+        "归档可复现声称范围",
+        "保留真实失败和历史证据"
+      ],
+      "evidence": [
+        "review.md",
+        "review-evidence/integrity.json",
+        "review-evidence/aad-audit.json"
+      ]
+    }
+  ],
+  "subcheck_assessments": [
+    {
+      "id": "S02.1",
+      "status": "fail",
+      "reason": "授权证明/回执/取消和操作格式未闭合"
+    },
+    {
+      "id": "S02.2",
+      "status": "fail",
+      "reason": "DTO/AAD输入/取消和队列合同不完整"
+    },
+    {
+      "id": "S02.3",
+      "status": "fail",
+      "reason": "AAD及完整协议向量不一致、负例和Swift map未完整验证、清单错误"
+    }
+  ],
+  "tests": {
+    "source_integrity": {
+      "status": "pass",
+      "entries": 450,
+      "expected_new_files": 3,
+      "evidence": "review-evidence/integrity.json"
+    },
+    "artifact_integrity": {
+      "status": "fail",
+      "reason": "S02.3 versions摘要及contract自身/result摘要不匹配"
+    },
+    "aad_oracle": {
+      "status": "fail",
+      "original_vector_aad_decrypts": true,
+      "document_aad_decrypts": false,
+      "evidence": "review-evidence/aad-audit.json"
+    },
+    "cross_language": {
+      "status": "partial",
+      "reason": "部分原语真实库验证存在，但不能代表完整规范与全部负例通过"
+    },
+    "unit": {
+      "status": "not_applicable",
+      "reason": "本节点不接产品业务，未重跑无变化基线"
+    },
+    "system": {
+      "status": "unverified",
+      "reason": "留后续实际网络/系统/持久化验收"
+    }
+  },
+  "coverage": {
+    "source_entries_verified": 450,
+    "source_additions": [
+      "doc/mocos/remote-interface.md",
+      "doc/server/data-dictionary.md",
+      "doc/server/protocol.md"
+    ],
+    "artifact_references_checked": 39,
+    "input_references_checked": 17,
+    "findings_P1": 3,
+    "findings_P2": 2,
+    "product_code_changes": 0
+  },
+  "commands": [
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-"
+      ],
+      "exit_code": 0,
+      "purpose": "源码、附件、契约和输入摘要核验；发现不一致",
+      "evidence": "review-evidence/integrity.json"
+    },
+    {
+      "cwd": ".tools/qa/s02-go",
+      "argv": [
+        "go",
+        "run",
+        "/private/tmp/zclip-s02-a01-aad-audit.go",
+        "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-01/vectors/protocol-vectors.json"
+      ],
+      "exit_code": 0,
+      "purpose": "成熟库独立复核文档AAD不兼容，并解码实际签名载荷字段",
+      "evidence": "review-evidence/aad-audit.json",
+      "note": "退出0表示成功复现不一致，不代表契约通过",
+      "env": {
+        "GOCACHE": "/private/tmp/zclip-s02-a01-go-cache",
+        "GOTELEMETRY": "off"
+      }
+    }
+  ],
+  "depends_on": [
+    {
+      "checkpoint": "S01",
+      "review": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review.json",
+      "status": "pass",
+      "source_manifest_sha256": "1e96ff3e7bef814972be37afaec70aa7cea73870b2c1e6be525cf8f4004eb184"
+    }
+  ],
+  "report": "review.md",
+  "next_allowed": [],
+  "required_resubmission": "S02/attempt-02修订五项；不进入S03/S04；保留旧包与审查证据。",
+  "notes": [
+    "真实库部分原语探针保留，不必重编无变化库。",
+    "作者result保持submitted，未修改产品或作者产物。",
+    "运行器缓存快照只记录复审时观察，作者仍须归档精确执行来源。"
+  ],
+  "reviewed_at": "2026-11-08T05:14:45.513016+00:00",
+  "artifacts": [
+    {
+      "path": "S02.1.json",
+      "sha256": "4aec669bb504154cd61a27379a7bb1d0b45b08bd08d70db98140ad36fc0cc390"
+    },
+    {
+      "path": "S02.2.json",
+      "sha256": "1f98adc506015bca6ea58921149f2b71584e9ba8eef3888a8c1263960c497af0"
+    },
+    {
+      "path": "S02.3.json",
+      "sha256": "1350b2f6f6ad8c1079bbba96b2bc08b648df7ea24f7c4b5804ec6660941154eb"
+    },
+    {
+      "path": "contract-manifest.json",
+      "sha256": "30b35c77fd7b0fbb1b2d92d77430129332a5251a2ef9b5e1d102e9a81a80cf48"
+    },
+    {
+      "path": "data-dictionary.md",
+      "sha256": "5c83c51353a6f0c17c45c6bda923e91d6e4077ffe21a7fda4901bf6b3ed2b299"
+    },
+    {
+      "path": "interface-map.csv",
+      "sha256": "6b756ac20db0e86830f6b0140b0a60b6a9d80d446e7f347baa7646970b79f843"
+    },
+    {
+      "path": "logs/dart-aead-notes.md",
+      "sha256": "aefaa9667546c3e24259e85e8e5d359af286dcfe99072106bd3aa8885bde951d"
+    },
+    {
+      "path": "logs/dart-run.log",
+      "sha256": "a91c02aeddc00399a2133fb70c02e4c5d233cc531b6ab68da58b7afedd07da90"
+    },
+    {
+      "path": "logs/go-run.log",
+      "sha256": "fd5664c4c860f2ff69569b1e6b57b773174cb1a5bf85c446dd22cc317633458d"
+    },
+    {
+      "path": "logs/manifest-run.log",
+      "sha256": "92fe2ddc9801d6f36d355857e7299870a49f37f1a053e282754a247251f55f91"
+    },
+    {
+      "path": "logs/swift-cbor-run.log",
+      "sha256": "ca49ce837e5602c16ffffc2e0a662722ee3a5bccaf44e43f241563c6faaf3c0e"
+    },
+    {
+      "path": "logs/swift-run.log",
+      "sha256": "4c5764951f557d68b67fe3656f0dc6ee2b6f000e1f5a174bd8da704ceedf9d87"
+    },
+    {
+      "path": "patches/staged.patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/status.txt",
+      "sha256": "77ebf5fa14e4653c21f018345816db87e5619215aedeeb63e23bac941f693686"
+    },
+    {
+      "path": "patches/worktree.patch",
+      "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+    },
+    {
+      "path": "permission-matrix.csv",
+      "sha256": "3a4d3eff253e28ef289499800b7f3ce6145af6bc5326b94de43495e670edbab0"
+    },
+    {
+      "path": "protocol.md",
+      "sha256": "3eeedea201e411a6e6ddd4546496b21aa66c4fb9da252ec97926348ae8cc30ed"
+    },
+    {
+      "path": "remote-interface.md",
+      "sha256": "7ad1f062ca203417c037f2088e58caa74ff6d80b556b5b6814e4e4214b07cc66"
+    },
+    {
+      "path": "result.json",
+      "sha256": "d831b5fb1b44dea95d1db1ac1c770c0a027cbaf13bc7c4797f0f5f067f9a2aae"
+    },
+    {
+      "path": "review-evidence/aad-audit.go.txt",
+      "sha256": "223baec2eb6d25e3965944ceffd742e04fbfb9f427406ee3ba3af19616368f0f"
+    },
+    {
+      "path": "review-evidence/aad-audit.json",
+      "sha256": "1c6ae6cf8866d488560384255265933fad341028bc291b9d7255ecb6fdbb41f5"
+    },
+    {
+      "path": "review-evidence/integrity.json",
+      "sha256": "bef51c70d3e3b5031fac5be0cf094f25a14989141ec14ed86ed12cb8c73fa1f3"
+    },
+    {
+      "path": "review-evidence/observed-dart-verifier.dart.txt",
+      "sha256": "8f745c88d3e64fdd0c6819cccf19f3de85fe32090103ce18e0a834e2907fdf86"
+    },
+    {
+      "path": "review-evidence/observed-go-generator.go.txt",
+      "sha256": "2a6b878f105a9aaf9489116da6f22911d47a1e1df1258181452e278ea3fa51f3"
+    },
+    {
+      "path": "review-evidence/observed-go.mod.txt",
+      "sha256": "e7c8b5b8f3b1d731c24c2f7fe87587572d20e3ae028d87167e76b79c975ffdbf"
+    },
+    {
+      "path": "review-evidence/observed-go.sum.txt",
+      "sha256": "66a47da6ee3b5c963f72ebc0d8f9229448a0682c7cde24b617119bdec0018926"
+    },
+    {
+      "path": "review-evidence/observed-swift-verifier.swift.txt",
+      "sha256": "e5969f37eb2eb6b0c21e7f8810c562c85788e79e6a6d3b4f44257d94e50fac15"
+    },
+    {
+      "path": "review.md",
+      "sha256": "c643256d68dd328c9b6cb2b4fb08b60f578670291df7e110b91ce357d968c908"
+    },
+    {
+      "path": "self-check.json",
+      "sha256": "4782fcc7eafe4d8cf7e8cd16fd4129203bd9b4ec21a67dd9750b00ce392b775d"
+    },
+    {
+      "path": "source-manifest.json",
+      "sha256": "22a7c234874323bc72cef4b56b3073ae87ead7dc5983fe579c6ed658ec6ea280"
+    },
+    {
+      "path": "vectors/protocol-vectors.json",
+      "sha256": "6e1d176b0f0dfb60e342fa273015e508283d12442cdd012a4e9049a60fa4bdf6"
+    },
+    {
+      "path": "vectors/verification-dart.json",
+      "sha256": "5e1ec65e545b911338d0fa48a93c5f50eb132c320cf04215a0a5ed8b15d7bd38"
+    },
+    {
+      "path": "vectors/verification-go.json",
+      "sha256": "b48e2766438e0271f35d3ea49fe95a0c796f26005860c3f0df8585abf818f241"
+    },
+    {
+      "path": "vectors/verification-swift-cbor.json",
+      "sha256": "98c1ee663ddf8e04cf12eff066bb59a567c59b00e77088a7dbe5c5151c968a3e"
+    },
+    {
+      "path": "vectors/verification-swift.json",
+      "sha256": "b5290aef3775f175fc1074655f7af6c36685d5a1c3cc1b23b7650a4ec369be7f"
+    },
+    {
+      "path": "vectors/versions.json",
+      "sha256": "08507fef62dba1cb7879ec6bf235e0843c988b055cdd45df7c6da87e94dd3ac1"
+    }
+  ]
+}

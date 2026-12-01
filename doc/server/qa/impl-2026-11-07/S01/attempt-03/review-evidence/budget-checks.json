@@ -1,0 +1,162 @@
+{
+  "kind": "budget-contract-review",
+  "rows": 86,
+  "config_contradictions": [],
+  "negative_control_detected": true,
+  "valid_control_detected": false,
+  "new_limits": [
+    {
+      "name": "outstanding_challenges_per_connection",
+      "unit": "个",
+      "default": 1,
+      "hard_limit": 1,
+      "scope": "连接",
+      "source": "D03",
+      "measurement": "未消耗 challenge 计数",
+      "pass_rule": "同一连接只能有一个未消耗挑战",
+      "on_exceed": "拒绝新的 auth.begin",
+      "config_range": [
+        1,
+        1
+      ]
+    },
+    {
+      "name": "outstanding_challenges_per_instance",
+      "unit": "个",
+      "default": 32,
+      "hard_limit": 32,
+      "scope": "实例",
+      "source": "D03",
+      "measurement": "全部未认证连接持有的挑战数",
+      "pass_rule": "不超过未认证请求上限",
+      "on_exceed": "拒绝 auth.begin",
+      "config_range": [
+        8,
+        32
+      ]
+    },
+    {
+      "name": "bootstrap_sessions_per_device",
+      "unit": "个",
+      "default": 1,
+      "hard_limit": 1,
+      "scope": "设备",
+      "source": "D04",
+      "measurement": "未完成引导会话计数",
+      "pass_rule": "同一设备最多一个",
+      "on_exceed": "拒绝新引导",
+      "config_range": [
+        1,
+        1
+      ]
+    },
+    {
+      "name": "bootstrap_sessions_per_instance",
+      "unit": "个",
+      "default": 64,
+      "hard_limit": 64,
+      "scope": "实例",
+      "source": "D04",
+      "measurement": "未完成引导会话计数",
+      "pass_rule": "≤64；每会话约 512B，总计 ≤32KiB",
+      "on_exceed": "拒绝新引导",
+      "config_range": [
+        8,
+        64
+      ]
+    }
+  ],
+  "argon2_allowed_combinations": [
+    [
+      19456,
+      2,
+      1
+    ]
+  ],
+  "turn_peer_policy": {
+    "default_deny": [
+      "127.0.0.0/8",
+      "::1/128",
+      "169.254.0.0/16",
+      "fe80::/10",
+      "169.254.169.254",
+      "224.0.0.0/4",
+      "ff00::/8",
+      "10.0.0.0/8",
+      "172.16.0.0/12",
+      "192.168.0.0/16",
+      "fc00::/7",
+      "0.0.0.0/8"
+    ],
+    "allow": "默认仅公网单播；部署配置 ZCLIP_TURN_ALLOWED_PEERS 可显式放行私有 CIDR",
+    "enforcement": "coturn denied-peer-ip/allowed-peer-ip/no-loopback-peers/no-multicast-peers；Go 在签发凭据前按同规则校验",
+    "verification": "S09 用隔离 coturn 验证：环回/元数据/私网 peer 拒绝，公网允许，显式放行生效",
+    "quota": {
+      "max_allocations": 200,
+      "credentials_per_device_per_minute": 10,
+      "credential_ttl_s": 600,
+      "bandwidth_per_allocation_bytes_per_s": 2097152
+    }
+  },
+  "timing": {
+    "origin": "网络恢复时刻",
+    "stages": [
+      {
+        "stage": "service_ready",
+        "deadline_s": 5,
+        "includes": [
+          "TLS",
+          "实例认证"
+        ]
+      },
+      {
+        "stage": "p2p_attack",
+        "deadline_s": 10,
+        "includes": [
+          "ICE 收集（软预算 5s）",
+          "DTLS",
+          "首条应用确认"
+        ]
+      },
+      {
+        "stage": "backoff",
+        "deadline_s": [
+          1,
+          2
+        ]
+      },
+      {
+        "stage": "p2p_ready",
+        "deadline_s": 35,
+        "includes": [
+          "3 次尝试",
+          "退避"
+        ]
+      },
+      {
+        "stage": "fallback_ready",
+        "deadline_s": 45,
+        "includes": [
+          "第 3 次失败后 relay 建连与认证"
+        ]
+      }
+    ]
+  },
+  "document_consistency_notes": [
+    {
+      "file": "decision-register.json",
+      "field": "D03.argon2id",
+      "issue": "The original RFC 9106 second-choice claim remains alongside the corrected argon2_source field."
+    },
+    {
+      "file": "authorization-matrix.csv",
+      "field": "M21.proof_presented",
+      "issue": "A capacity-denied case still presents both root signatures instead of two initiating members."
+    },
+    {
+      "file": "decision-register.json",
+      "field": "D05.timeouts",
+      "issue": "The old 1/2/4 second backoff text remains; D10.timing now uses only 1/2 seconds."
+    }
+  ]
+}

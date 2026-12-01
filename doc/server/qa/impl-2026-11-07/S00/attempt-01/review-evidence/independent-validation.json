@@ -1,0 +1,88 @@
+{
+  "reviewed_at": "2026-11-07T13:09:50.755441+00:00",
+  "scope": "S00",
+  "source_and_artifact_integrity": "pass",
+  "source_files_verified": 447,
+  "baseline_checks": "pass",
+  "boundary_probes": "fail",
+  "commands": [
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-I",
+        "scripts/tests/qa_source_manifest_test.py"
+      ],
+      "exit_code": 0,
+      "log": "review-evidence/unit-python39.log",
+      "test_count": 16
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "/opt/homebrew/bin/python3.12",
+        "-I",
+        "scripts/tests/qa_source_manifest_test.py"
+      ],
+      "exit_code": 0,
+      "log": "review-evidence/unit-python312.log",
+      "test_count": 16
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "bash",
+        "scripts/check.sh",
+        "server"
+      ],
+      "exit_code": 0,
+      "log": "review-evidence/server-check.log"
+    },
+    {
+      "cwd": "server",
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "./..."
+      ],
+      "exit_code": 0,
+      "log": "review-evidence/server-uncached.log"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "bash",
+        "scripts/check.sh",
+        "clients"
+      ],
+      "exit_code": 1,
+      "log": "review-evidence/clients-sandbox.log",
+      "classification": "sandbox-loopback-bind-blocked"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "bash",
+        "scripts/check.sh",
+        "clients"
+      ],
+      "exit_code": 0,
+      "log": "review-evidence/clients-check.log",
+      "execution": "approved-unsandboxed-retry"
+    }
+  ],
+  "toolchains": {
+    "go": "go1.27.3 darwin/arm64",
+    "python39": "3.9.6",
+    "python312": "3.12.15",
+    "flutter": "3.47.7",
+    "dart": "3.13.5",
+    "xcode": "27.1 / 27A9275",
+    "xcode_selection": "DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer",
+    "swift": "6.4"
+  },
+  "probe_evidence": "boundary-probes.json",
+  "coverage": "review-coverage.json",
+  "timing_note": "Tool exit codes preserved; per-command UTC start/end not collected, no fabricated timing."
+}

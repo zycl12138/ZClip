@@ -1,0 +1,46 @@
+Error: Couldn't resolve the package 'cryptography' in 'package:cryptography/cryptography.dart'.
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:8:8: Error: Not found: 'package:cryptography/cryptography.dart'
+import 'package:cryptography/cryptography.dart';
+       ^
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:12:17: Error: Method not found: 'Sha256'.
+final _sha256 = Sha256().toSync();
+                ^^^^^^
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:165:14: Error: Method not found: 'Ed25519'.
+  final ed = Ed25519();
+             ^^^^^^^
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:174:112: Error: Undefined name 'KeyPairType'.
+      return await ed.verify(sb, signature: Signature(signature, publicKey: SimplePublicKey(hex(pubHex), type: KeyPairType.ed25519)));
+                                                                                                               ^^^^^^^^^^^
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:174:77: Error: Method not found: 'SimplePublicKey'.
+      return await ed.verify(sb, signature: Signature(signature, publicKey: SimplePublicKey(hex(pubHex), type: KeyPairType.ed25519)));
+                                                                            ^^^^^^^^^^^^^^^
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:174:45: Error: Method not found: 'Signature'.
+      return await ed.verify(sb, signature: Signature(signature, publicKey: SimplePublicKey(hex(pubHex), type: KeyPairType.ed25519)));
+                                            ^^^^^^^^^
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:265:30: Error: Method not found: 'X25519'.
+    final targetPriv = await X25519().newKeyPairFromSeed(hex(w['target_seed_hex'] as String));
+                             ^^^^^^
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:266:26: Error: Method not found: 'X25519'.
+    final shared = await X25519().sharedSecretKey(keyPair: targetPriv, remotePublicKey: SimplePublicKey(ephPub, type: KeyPairType.x25519));
+                         ^^^^^^
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:266:119: Error: Undefined name 'KeyPairType'.
+    final shared = await X25519().sharedSecretKey(keyPair: targetPriv, remotePublicKey: SimplePublicKey(ephPub, type: KeyPairType.x25519));
+                                                                                                                      ^^^^^^^^^^^
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:266:89: Error: Method not found: 'SimplePublicKey'.
+    final shared = await X25519().sharedSecretKey(keyPair: targetPriv, remotePublicKey: SimplePublicKey(ephPub, type: KeyPairType.x25519));
+                                                                                        ^^^^^^^^^^^^^^^
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:269:29: Error: Undefined name 'Hmac'.
+    final hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
+                            ^^^^
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:269:18: Error: Method not found: 'Hkdf'.
+    final hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
+                 ^^^^
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:296:30: Error: Method not found: 'X25519'.
+    final zeroShared = await X25519().sharedSecretKey(keyPair: targetPriv, remotePublicKey: SimplePublicKey(Uint8List(32), type: KeyPairType.x25519));
+                             ^^^^^^
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:296:130: Error: Undefined name 'KeyPairType'.
+    final zeroShared = await X25519().sharedSecretKey(keyPair: targetPriv, remotePublicKey: SimplePublicKey(Uint8List(32), type: KeyPairType.x25519));
+                                                                                                                                 ^^^^^^^^^^^
+../../../doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart:296:93: Error: Method not found: 'SimplePublicKey'.
+    final zeroShared = await X25519().sharedSecretKey(keyPair: targetPriv, remotePublicKey: SimplePublicKey(Uint8List(32), type: KeyPairType.x25519));
+                                                                                            ^^^^^^^^^^^^^^^

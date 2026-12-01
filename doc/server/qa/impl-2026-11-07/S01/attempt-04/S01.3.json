@@ -1,0 +1,287 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.3",
+  "attempt": 4,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/source-manifest.json",
+      "sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6",
+      "role": "S00 源码清单"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review.json",
+      "sha256": "437f9026bc120cc6d59f18bff5cbf7f35da34fc731ec63aa64f7ff818fedafb5",
+      "role": "本轮返修依据"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/S01.2.json",
+      "sha256": "84dac852329e6ff877647e37565d1d8864f3f8a7959b1cd1fdf9e9f1fed9b9bb",
+      "role": "前序子检查"
+    }
+  ],
+  "expected_data": {
+    "limits_file": "limits.json",
+    "missing_numeric_budgets": [],
+    "config_contradictions": [],
+    "terminal_budget_defined": true
+  },
+  "actual_data": {
+    "limit_count": 90,
+    "config_contradictions": [],
+    "negative_control": {
+      "injected": {
+        "name": "negative-control",
+        "default": 5,
+        "hard_limit": 10,
+        "config_range": [
+          1,
+          30
+        ]
+      },
+      "detected": true,
+      "valid_case_detected": false
+    },
+    "terminal_limits": [
+      {
+        "name": "terminal_key_bytes",
+        "unit": "字节",
+        "default": 64,
+        "hard_limit": 64,
+        "scope": "终结键",
+        "source": "D07",
+        "measurement": "每键摘要+状态编码",
+        "pass_rule": "固定 64 字节",
+        "on_exceed": "拒绝启动（配置越界）",
+        "config_range": [
+          64,
+          64
+        ]
+      },
+      {
+        "name": "terminal_keys_per_group",
+        "unit": "个",
+        "default": 100000,
+        "hard_limit": 100000,
+        "scope": "组",
+        "source": "D07",
+        "measurement": "终结键计数，计入 group_metadata_bytes",
+        "pass_rule": "满额拒绝新事件接纳",
+        "on_exceed": "terminal_ledger_full；旧任务保留",
+        "config_range": [
+          1000,
+          100000
+        ]
+      },
+      {
+        "name": "terminal_keys_per_instance",
+        "unit": "个",
+        "default": 1000000,
+        "hard_limit": 1000000,
+        "scope": "实例",
+        "source": "D07",
+        "measurement": "全部组终结键汇总",
+        "pass_rule": "满额拒绝新接纳",
+        "on_exceed": "terminal_ledger_full",
+        "config_range": [
+          10000,
+          1000000
+        ]
+      },
+      {
+        "name": "terminal_key_retention_extra_s",
+        "unit": "秒",
+        "default": 300,
+        "hard_limit": 300,
+        "scope": "终结键",
+        "source": "D07",
+        "measurement": "eventExpiresAt + 300s 后可回收",
+        "pass_rule": "早于该时刻不得删除",
+        "on_exceed": "不适用（保留更久）",
+        "config_range": [
+          300,
+          300
+        ]
+      }
+    ],
+    "turn_policy": {
+      "default_deny": [
+        "127.0.0.0/8",
+        "::1/128",
+        "169.254.0.0/16",
+        "fe80::/10",
+        "169.254.169.254",
+        "224.0.0.0/4",
+        "ff00::/8",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "fc00::/7",
+        "0.0.0.0/8"
+      ],
+      "allow": "默认仅公网单播；部署配置 ZCLIP_TURN_ALLOWED_PEERS 可显式放行私有 CIDR",
+      "enforcement": "coturn denied-peer-ip/allowed-peer-ip/no-loopback-peers/no-multicast-peers；Go 在签发凭据前按同规则校验",
+      "verification": "S09 用隔离 coturn 验证：环回/元数据/私网 peer 拒绝，公网允许，显式放行生效",
+      "quota": {
+        "max_allocations": 200,
+        "credentials_per_device_per_minute": 10,
+        "credential_ttl_s": 600,
+        "bandwidth_per_allocation_bytes_per_s": 2097152
+      },
+      "tiers": {
+        "protected_never_allow": [
+          "127.0.0.0/8",
+          "::1/128",
+          "169.254.0.0/16",
+          "fe80::/10",
+          "169.254.169.254",
+          "0.0.0.0/8",
+          "224.0.0.0/4",
+          "ff00::/8",
+          "ZCLIP_TURN_PROTECTED_CIDRS（服务自身与管理网段）"
+        ],
+        "default_deny_private": [
+          "10.0.0.0/8",
+          "172.16.0.0/12",
+          "192.168.0.0/16",
+          "fc00::/7"
+        ],
+        "explicit_allow": "ZCLIP_TURN_ALLOWED_PEERS，仅从 default_deny_private 扣除"
+      },
+      "validation": "allowed ∩ protected 非空 → 拒绝启动/拒绝生成配置；不依赖 coturn 优先级",
+      "loopback": "不启用 allow-loopback-peers；127/8、::1 写入 denied-peer-ip"
+    },
+    "timing": {
+      "origin": "网络恢复时刻",
+      "stages": [
+        {
+          "stage": "service_ready",
+          "deadline_s": 5,
+          "includes": [
+            "TLS",
+            "实例认证"
+          ]
+        },
+        {
+          "stage": "p2p_attempt",
+          "deadline_s": 10,
+          "includes": [
+            "ICE 收集（软预算 5s）",
+            "DTLS",
+            "首条应用确认"
+          ]
+        },
+        {
+          "stage": "backoff",
+          "deadline_s": [
+            1,
+            2
+          ]
+        },
+        {
+          "stage": "p2p_ready",
+          "deadline_s": 35,
+          "includes": [
+            "3 次尝试",
+            "退避"
+          ]
+        },
+        {
+          "stage": "fallback_ready",
+          "deadline_s": 45,
+          "includes": [
+            "第 3 次失败后 relay 建连与认证"
+          ]
+        }
+      ]
+    }
+  },
+  "assertions": [
+    {
+      "id": "S01.3-config",
+      "expected": "配置矛盾 0 且负向对照有效",
+      "actual": {
+        "injected": {
+          "name": "negative-control",
+          "default": 5,
+          "hard_limit": 10,
+          "config_range": [
+            1,
+            30
+          ]
+        },
+        "detected": true,
+        "valid_case_detected": false
+      },
+      "status": "pass",
+      "evidence": [
+        "limits.json",
+        "self-check.json"
+      ]
+    },
+    {
+      "id": "S01.3-terminal",
+      "expected": "终结键上界/计费/满额行为",
+      "actual": "4 项 + T1–T6",
+      "status": "pass",
+      "evidence": [
+        "limits.json",
+        "terminal-key-lifecycle.json"
+      ]
+    },
+    {
+      "id": "S01.3-turn",
+      "expected": "保护集合不可被例外覆盖",
+      "actual": "交集非空拒绝启动",
+      "status": "pass",
+      "evidence": [
+        "limits.json",
+        "turn-peer-cases.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "limits.json",
+      "format": "json",
+      "sha256": "fbb5aa0f779a08fd19cd387dcc908bb2b107cb568c3f5ccb3d2c01d200d09110"
+    },
+    {
+      "path": "self-check.json",
+      "format": "json",
+      "sha256": "ab6ec6c039e0fbed5bd44c97354328ebd9e3f6249d4d99ecdcb3859b8320ed5a"
+    }
+  ],
+  "evidence": [
+    "limits.json",
+    "self-check.json"
+  ],
+  "unverified": [
+    "数值由 S18/S09 实测"
+  ]
+}

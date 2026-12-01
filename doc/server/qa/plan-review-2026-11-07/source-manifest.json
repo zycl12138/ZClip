@@ -1,0 +1,113 @@
+{
+  "scope": "方案文档及依据；非业务实现清单",
+  "created_at": "2026-11-07T12:47:59.336954+00:00",
+  "head": "a672aba0e857bc8af68133539e2e68339a5cc44c",
+  "sources": [
+    {
+      "path": "AGENTS.md",
+      "bytes": 8929,
+      "sha256": "ac48ca98ccdcdf354cf996c473776bad7d5b0a0db4bab4a4479c0252d013c8f8"
+    },
+    {
+      "path": "doc/architecture.md",
+      "bytes": 76442,
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264"
+    },
+    {
+      "path": "doc/project-structure.md",
+      "bytes": 5764,
+      "sha256": "43428b7cf1b513ba1460395c2c2e27bd8837c0e23cd0316f118cb74c4a8f64a2"
+    },
+    {
+      "path": "server/README.md",
+      "bytes": 2824,
+      "sha256": "72acda360fc2534c61a9f88db9e7bddedf56b0521daeae5c6023d26a632daf8d"
+    },
+    {
+      "path": "server/internal/storage/sqlite/README.md",
+      "bytes": 249,
+      "sha256": "5ae486df6f7f1670345176cbd365b59e4190d4bbf0459ffd20df6b22f192fb3d"
+    },
+    {
+      "path": "server/internal/storage/blobs/README.md",
+      "bytes": 167,
+      "sha256": "db358a7de9ffc8bda4e4ededcf16793adb04df9c912b1ad408d6deabb5dcfdf8"
+    },
+    {
+      "path": "doc/mocos/final-spec.md",
+      "bytes": 14129,
+      "sha256": "931aa587e321f3f0936310926e4cfd0e00e3d729890bafa6b455cf4000567f32"
+    },
+    {
+      "path": "doc/mocos/design.md",
+      "bytes": 31680,
+      "sha256": "800485dc393586c3f548e1e0050a3fe31b56aa611d761aeb32899cf906b08977"
+    },
+    {
+      "path": "doc/mocos/decisions.md",
+      "bytes": 3958,
+      "sha256": "1b427510ae191d92d057a802d51fae8da7b948bc4af250583483d9672fc16bd8"
+    },
+    {
+      "path": "doc/mocos/implementation-checkpoints.md",
+      "bytes": 13515,
+      "sha256": "af060253471f799d8ef4418c3b97cb40f43bfbb5a1f53ecff881428f342230ad"
+    },
+    {
+      "path": "doc/mocos/acceptance.md",
+      "bytes": 4250,
+      "sha256": "7931ddf52b63ca56fed81de8dbabce905e588fd2ab857fae06bc1e8aa74ea5b8"
+    },
+    {
+      "path": "doc/windows/protocol-contract.md",
+      "bytes": 9387,
+      "sha256": "023d113e4e075124709301cb70ce728fe42119e3d7817e6b412376767340fe61"
+    }
+  ],
+  "deliverables": [
+    {
+      "path": "doc/README.md",
+      "bytes": 3844,
+      "sha256": "31c48e1acd47db54f2a02e1d9e6cab3f784ae7cc6fe0f3da6e6bfb6549e0fe4b"
+    },
+    {
+      "path": "doc/server/README.md",
+      "bytes": 1388,
+      "sha256": "50cd0f7cabe341a25124d25b2d4af79f0edb6a37fc73e76458c5ec66e4c6401d"
+    },
+    {
+      "path": "doc/server/implementation-plan.md",
+      "bytes": 89615,
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350"
+    },
+    {
+      "path": "doc/server/templates/checkpoint.example.json",
+      "bytes": 1292,
+      "sha256": "6de9b421f2cb1cd487a028945e4d8ad27ba0f15b30c6f089a6a8b36d2df3ee1f"
+    },
+    {
+      "path": "doc/server/templates/subcheck.example.json",
+      "bytes": 636,
+      "sha256": "889568523391b1e7857949b80c609455930a76a0d39e4c3c8ade9bc304906906"
+    },
+    {
+      "path": "doc/server/templates/review.example.json",
+      "bytes": 360,
+      "sha256": "fbc1506f721cbfd75c8065aec052b6341107b6a0a7980df99da0b395ec816398"
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/README.md",
+      "bytes": 1511,
+      "sha256": "0e9d52d3215adc18b52e48b0d8c1baaf772d6ecec410583377e0b9a7d59abc44"
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/reader-review.md",
+      "bytes": 2965,
+      "sha256": "8cd7e5a394b0362fa0a27e4692f938c4b5989ab671f0852fd46876350600ac3d"
+    }
+  ],
+  "excluded": [
+    "本清单自身",
+    "validation.json（独立校验输出，避免自引用）"
+  ]
+}

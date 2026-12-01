@@ -1,0 +1,28 @@
+id,actor,operation,proof,decision,reason
+P01,实例未认证设备,auth.begin,instancePassword+devicePublicKey,allow,限流
+P02,持有密码但签名错误,auth.finish,密码正确、签名无效,deny,auth_failed
+P03,合法会话,route.register,自身证书链,allow,仅登记自身路由
+P04,合法会话+已知目标ID,route.query,无目标证书链,deny,access_denied
+P05,合法成员,route.query,自身链+目标链+来源签名描述,allow,同组精确目标
+P06,跨组证书,route.query,链 groupId 不一致,deny,access_denied
+P07,未配对设备,bootstrap.create/join/relay,secret+签名,allow,仅握手
+P08,未配对设备,内容/路由/枚举,仅引导会话,deny,access_denied
+P09,过期引导会话,bootstrap.*,原 secret,deny,session_expired
+P10,合法成员,signal.send,双方链+attemptId,allow,仅转递
+P11,第三方,signal.send,无链/错误 attemptId,deny,access_denied
+P12,合法成员,turn.credentials,自身链,allow,TTL≤600s
+P13,合法来源,event.admit,来源链+目标链+描述签名,allow,预留后接纳
+P14,同 seq 不同 eventId,event.admit,合法签名,deny,sequence_conflict
+P15,同 seq 同 eventId 同描述,event.admit,合法签名,allow,幂等，不延长
+P16,新入组 c2,backfill.list,c2 链,deny,旧 c1 事件不可见
+P17,目标,backfill.list,自身链,allow,仅自身范围
+P18,合法目标,receipt.submit,自身链+事件绑定,allow,阶段独立
+P19,非目标设备,receipt.submit,自身链,deny,access_denied
+P20,来源,event.cancel,来源链+精确范围,allow,终止对应目标
+P21,收件人,event.cancel,目标链+自身目标,allow,拒收
+P22,其他成员,event.cancel,自身链,deny,不开放
+P23,转达者,event.cancel,原签名+自身链,allow,范围不变
+P24,双方发起成员,merge.migrate,双方链+签名凭证,allow,容量足够
+P25,容量不足,merge.migrate,双方链+签名凭证,deny,migration_capacity_exceeded
+P26,仅一方签名,merge.migrate,单方凭证,deny,invalid_encoding/access_denied
+P27,旧协议客户端,任意,legacy/1,deny,version_incompatible

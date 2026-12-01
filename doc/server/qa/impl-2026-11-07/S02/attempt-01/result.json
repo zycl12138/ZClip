@@ -1,0 +1,257 @@
+{
+  "schema_version": 1,
+  "run_id": "impl-2026-11-07",
+  "checkpoint": "S02",
+  "attempt": 1,
+  "status": "submitted",
+  "path_base": {
+    "depends_on": "repository-root",
+    "artifacts": "package",
+    "source_manifest": "package"
+  },
+  "depends_on": [
+    {
+      "checkpoint": "S01",
+      "review": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review.json",
+      "source_manifest_sha256": "1e96ff3e7bef814972be37afaec70aa7cea73870b2c1e6be525cf8f4004eb184"
+    }
+  ],
+  "baseline": {
+    "head": "a672aba0e857bc8af68133539e2e68339a5cc44c",
+    "source_manifest": "source-manifest.json",
+    "source_manifest_sha256": "22a7c234874323bc72cef4b56b3073ae87ead7dc5983fe579c6ed658ec6ea280",
+    "contract_sha256": "4d73f1481a7efbd567a12f17fbf22b0c921b232d0ba93a31ec41e9b2b23a7edc"
+  },
+  "requirements": [
+    "R02",
+    "R03",
+    "R04",
+    "R05",
+    "R06",
+    "R07",
+    "R08",
+    "R09",
+    "R11",
+    "R16",
+    "R17"
+  ],
+  "subchecks": [
+    {
+      "id": "S02.1",
+      "status": "submitted",
+      "expected": "协议/字典/权限矩阵冻结",
+      "actual": "端点、字段、签名域、错误、旧协议拒绝",
+      "evidence": [
+        "S02.1.json",
+        "doc/server/protocol.md",
+        "doc/server/data-dictionary.md"
+      ]
+    },
+    {
+      "id": "S02.2",
+      "status": "submitted",
+      "expected": "macOS 接口逐字段对齐",
+      "actual": "DTO/Swift 签名/通道/取消/并发/v2 存储",
+      "evidence": [
+        "S02.2.json",
+        "doc/mocos/remote-interface.md",
+        "interface-map.csv"
+      ]
+    },
+    {
+      "id": "S02.3",
+      "status": "submitted",
+      "expected": "固定向量与三语言隔离验证",
+      "actual": "Go/Dart/Swift/SwiftCBOR 全通过；AEAD tag/AAD/篡改断言",
+      "evidence": [
+        "S02.3.json",
+        "vectors/",
+        "contract-manifest.json"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "contract-manifest.json",
+      "format": "json",
+      "sha256": "30b35c77fd7b0fbb1b2d92d77430129332a5251a2ef9b5e1d102e9a81a80cf48"
+    },
+    {
+      "path": "data-dictionary.md",
+      "format": "md",
+      "sha256": "5c83c51353a6f0c17c45c6bda923e91d6e4077ffe21a7fda4901bf6b3ed2b299"
+    },
+    {
+      "path": "interface-map.csv",
+      "format": "csv",
+      "sha256": "6b756ac20db0e86830f6b0140b0a60b6a9d80d446e7f347baa7646970b79f843"
+    },
+    {
+      "path": "logs/dart-aead-notes.md",
+      "format": "md",
+      "sha256": "aefaa9667546c3e24259e85e8e5d359af286dcfe99072106bd3aa8885bde951d"
+    },
+    {
+      "path": "logs/dart-run.log",
+      "format": "log",
+      "sha256": "a91c02aeddc00399a2133fb70c02e4c5d233cc531b6ab68da58b7afedd07da90"
+    },
+    {
+      "path": "logs/go-run.log",
+      "format": "log",
+      "sha256": "fd5664c4c860f2ff69569b1e6b57b773174cb1a5bf85c446dd22cc317633458d"
+    },
+    {
+      "path": "logs/manifest-run.log",
+      "format": "log",
+      "sha256": "92fe2ddc9801d6f36d355857e7299870a49f37f1a053e282754a247251f55f91"
+    },
+    {
+      "path": "logs/swift-cbor-run.log",
+      "format": "log",
+      "sha256": "ca49ce837e5602c16ffffc2e0a662722ee3a5bccaf44e43f241563c6faaf3c0e"
+    },
+    {
+      "path": "logs/swift-run.log",
+      "format": "log",
+      "sha256": "4c5764951f557d68b67fe3656f0dc6ee2b6f000e1f5a174bd8da704ceedf9d87"
+    },
+    {
+      "path": "patches/staged.patch",
+      "format": "patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/status.txt",
+      "format": "status",
+      "sha256": "77ebf5fa14e4653c21f018345816db87e5619215aedeeb63e23bac941f693686"
+    },
+    {
+      "path": "patches/worktree.patch",
+      "format": "patch",
+      "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+    },
+    {
+      "path": "permission-matrix.csv",
+      "format": "csv",
+      "sha256": "3a4d3eff253e28ef289499800b7f3ce6145af6bc5326b94de43495e670edbab0"
+    },
+    {
+      "path": "protocol.md",
+      "format": "md",
+      "sha256": "3eeedea201e411a6e6ddd4546496b21aa66c4fb9da252ec97926348ae8cc30ed"
+    },
+    {
+      "path": "remote-interface.md",
+      "format": "md",
+      "sha256": "7ad1f062ca203417c037f2088e58caa74ff6d80b556b5b6814e4e4214b07cc66"
+    },
+    {
+      "path": "self-check.json",
+      "format": "json",
+      "sha256": "4782fcc7eafe4d8cf7e8cd16fd4129203bd9b4ec21a67dd9750b00ce392b775d"
+    },
+    {
+      "path": "source-manifest.json",
+      "format": "json",
+      "sha256": "22a7c234874323bc72cef4b56b3073ae87ead7dc5983fe579c6ed658ec6ea280"
+    },
+    {
+      "path": "vectors/protocol-vectors.json",
+      "format": "json",
+      "sha256": "6e1d176b0f0dfb60e342fa273015e508283d12442cdd012a4e9049a60fa4bdf6"
+    },
+    {
+      "path": "vectors/verification-dart.json",
+      "format": "json",
+      "sha256": "5e1ec65e545b911338d0fa48a93c5f50eb132c320cf04215a0a5ed8b15d7bd38"
+    },
+    {
+      "path": "vectors/verification-go.json",
+      "format": "json",
+      "sha256": "b48e2766438e0271f35d3ea49fe95a0c796f26005860c3f0df8585abf818f241"
+    },
+    {
+      "path": "vectors/verification-swift-cbor.json",
+      "format": "json",
+      "sha256": "98c1ee663ddf8e04cf12eff066bb59a567c59b00e77088a7dbe5c5151c968a3e"
+    },
+    {
+      "path": "vectors/verification-swift.json",
+      "format": "json",
+      "sha256": "b5290aef3775f175fc1074655f7af6c36685d5a1c3cc1b23b7650a4ec369be7f"
+    },
+    {
+      "path": "vectors/versions.json",
+      "format": "json",
+      "sha256": "08507fef62dba1cb7879ec6bf235e0843c988b055cdd45df7c6da87e94dd3ac1"
+    }
+  ],
+  "commands": [
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-I",
+        "scripts/qa-source-manifest.py",
+        "--run-id",
+        "impl-2026-11-07",
+        "--out",
+        "doc/server/qa/impl-2026-11-07/S02/attempt-01/source-manifest.json",
+        "--patches-dir",
+        "doc/server/qa/impl-2026-11-07/S02/attempt-01/patches"
+      ],
+      "exit_code": 0,
+      "log": "logs/manifest-run.log",
+      "started_at": "2026-11-08T04:58:47Z",
+      "finished_at": "2026-11-08T04:58:48Z"
+    }
+  ],
+  "tests": {
+    "unit": {
+      "status": "not_applicable",
+      "evidence": [
+        "self-check.json"
+      ]
+    },
+    "integration": {
+      "status": "pass",
+      "evidence": [
+        "vectors/verification-go.json",
+        "vectors/verification-dart.json",
+        "vectors/verification-swift.json",
+        "vectors/verification-swift-cbor.json"
+      ]
+    },
+    "system": {
+      "status": "not_applicable",
+      "evidence": []
+    }
+  },
+  "metrics": {
+    "operations": 11,
+    "matrix_rows": 27,
+    "interface_rows": 26,
+    "vectors": 23,
+    "languages_verified": [
+      "go",
+      "dart",
+      "swift",
+      "swift-cbor"
+    ]
+  },
+  "deviations": [
+    "S02 为协议冻结检查点；未接产品路径。",
+    "Swift 只编码 array/Unicode/null/整数；map 键序由 Go/Dart 覆盖。"
+  ],
+  "open_questions": [],
+  "unverified": [
+    "真实 SQLite/网络/原生通道由 S05/S09/S16 验证"
+  ],
+  "review": {
+    "status": "pending",
+    "path": null
+  },
+  "next_allowed": [],
+  "contract_sha256": "30b35c77fd7b0fbb1b2d92d77430129332a5251a2ef9b5e1d102e9a81a80cf48"
+}

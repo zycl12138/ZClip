@@ -1,0 +1,10 @@
+{
+  "checked_at": "2026-11-07T14:22:55.673960+00:00",
+  "errors": [],
+  "source_count": 447,
+  "changed_since_S01_attempt01": [],
+  "manifest_reference_matches": true,
+  "tracked_diff_matches": true,
+  "probe_source_sha256": "61bc313248b3870008282849dc6996eaa6af8dfa2d4b0827f32f341938bf9c68",
+  "probe_binary_sha256": "9faa9f954fa4db4cbbca96d15f59bf55b06960dffc80cdcc7fe4a6c7ea7700f9"
+}

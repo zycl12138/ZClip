@@ -1,0 +1,55 @@
+{
+  "document_aad_decrypts": false,
+  "document_aad_hex": "a6676576656e74496450111111111111111111111111111111116767726f7570496450222222222222222222222222222222226e736f7572636544657669636549645820444444444444444444444444444444444444444444444444444444444444444470636970686572746578744469676573745820666666666666666666666666666666666666666666666666666666666666666672736f757263654d656d6265727368697049645033333333333333333333333333333333727461726765744d656d6265727368697049645055555555555555555555555555555555",
+  "kind": "isolated-vector-audit-not-product-test",
+  "original_aad_decrypts": true,
+  "original_aad_hex": "a6676576656e74496450111111111111111111111111111111116767726f7570496450222222222222222222222222222222226d636f6e74656e74446967657374582066666666666666666666666666666666666666666666666666666666666666666e736f7572636544657669636549645820444444444444444444444444444444444444444444444444444444444444444472736f757263654d656d6265727368697049645033333333333333333333333333333333727461726765744d656d6265727368697049645055555555555555555555555555555555",
+  "signed_payloads": [
+    {
+      "domain": "zclip/peer/1/route.query",
+      "family": "ed25519",
+      "id": "route-query",
+      "payload_fields": [
+        "a"
+      ]
+    },
+    {
+      "domain": "zclip/peer/1/cancel",
+      "family": "ed25519",
+      "id": "cancel",
+      "payload_fields": [
+        "eventId"
+      ]
+    },
+    {
+      "domain": "zclip/peer/1/route.query",
+      "family": "ed25519",
+      "id": "tampered",
+      "payload_fields": [
+        "a"
+      ]
+    },
+    {
+      "domain": "zclip/peer/1/receipt",
+      "family": "receipt",
+      "id": "saved",
+      "payload_fields": [
+        "eventId",
+        "phase",
+        "targetMembershipId"
+      ]
+    },
+    {
+      "domain": "zclip/peer/1/receipt",
+      "family": "receipt",
+      "id": "cross-membership",
+      "payload_fields": [
+        "eventId",
+        "phase",
+        "targetMembershipId"
+      ]
+    }
+  ],
+  "vector_has_ciphertextDigest": false,
+  "vector_has_contentDigest": true
+}

@@ -1,0 +1,6 @@
+{
+  "go": "module s02vectors\n\ngo 1.27.3\n\nrequire (\n\tgithub.com/fxamacker/cbor/v2 v2.8.0 // indirect\n\tgithub.com/x448/float16 v0.8.4 // indirect\n\tgolang.org/x/crypto v0.41.0 // indirect\n)",
+  "dart": "name: s02_verify\ndescription: ZClip S02 向量独立验证（隔离 QA）\npublish_to: none\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\ndependencies:\n  cryptography: ^2.7.0\n  cbor: ^6.0.0\n  ffi: ^2.1.0",
+  "swift": "// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(\n  name: \"s02swiftproto\",\n  dependencies: [.package(url: \"https://github.com/valpackett/SwiftCBOR\", from: \"0.5.0\")],\n  targets: [\n    .systemLibrary(name: \"CSodium\", path: \"Sources/CSodium\"),\n    .executableTarget(name: \"verify\", dependencies: [\"SwiftCBOR\", \"CSodium\"], path: \"Sources/verify\", linkerSettings: [.unsafeFlags([\"-L\", \"/opt/homebrew/lib\", \"-lsodium\"])])\n  ]\n)",
+  "swift-cbor": "// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(\n  name: \"s02swiftcbor\",\n  dependencies: [.package(url: \"https://github.com/valpackett/SwiftCBOR\", from: \"0.5.0\")],\n  targets: [.executableTarget(name: \"verify\", dependencies: [\"SwiftCBOR\"], path: \"Sources/verify\")]\n)"
+}

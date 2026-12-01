@@ -1,0 +1,15 @@
+{
+  "counts": {
+    "artifacts": 20,
+    "produced_artifacts": 14,
+    "input_refs": 12,
+    "bound_inputs": 10,
+    "runner_sources": 14
+  },
+  "mismatches": [],
+  "source_entries": 451,
+  "source_mismatches": [],
+  "manifest_sha256": "5a0c692acc5b419bbf191e3e503d44c6bc1b68f40495d14a228de8c90d6b45f2",
+  "contract_sha256": "b845ada6b172eae9940b7bf8c8b12e5c1a31daf2e0157b13f873700d6143f3ef",
+  "patch_matches": true
+}

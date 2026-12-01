@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 4,
+  "checks": [
+    {
+      "id": "decisions",
+      "expected": "D01–D10 完整",
+      "actual": {
+        "count": 10
+      },
+      "status": "pass"
+    },
+    {
+      "id": "model",
+      "expected": "E1–E7 全部 match",
+      "actual": {
+        "match": [
+          "E1",
+          "E2",
+          "E3",
+          "E4",
+          "E5",
+          "E6",
+          "E7"
+        ],
+        "failed": []
+      },
+      "status": "pass"
+    },
+    {
+      "id": "e6-e7",
+      "expected": "无效删除与重复删除不激活 d1",
+      "actual": true,
+      "status": "pass"
+    },
+    {
+      "id": "config",
+      "expected": "配置范围无矛盾；负向对照可识别",
+      "actual": {
+        "contradictions": [],
+        "negative_control": {
+          "injected": {
+            "name": "negative-control",
+            "default": 5,
+            "hard_limit": 10,
+            "config_range": [
+              1,
+              30
+            ]
+          },
+          "detected": true,
+          "valid_case_detected": false
+        }
+      },
+      "status": "pass"
+    },
+    {
+      "id": "terminal-ledger",
+      "expected": "终结键有上界/计费/清理/满额行为",
+      "actual": {
+        "cases": [
+          "T1-canceled-before-cleanup",
+          "T2-expired-after-cleanup",
+          "T3-legal-gap",
+          "T4-ledger-full",
+          "T5-cleanup-frees",
+          "T6-expired-reupload"
+        ],
+        "cap": {
+          "per_group": 100000,
+          "per_instance": 1000000
+        }
+      },
+      "status": "pass"
+    },
+    {
+      "id": "turn-policy",
+      "expected": "三层策略与交集拒绝、6 个场景",
+      "actual": {
+        "cases": [
+          "P1",
+          "P2",
+          "P3",
+          "P4",
+          "P5",
+          "P6"
+        ],
+        "validation": "allowed 与 protected 的交集非空时拒绝启动/拒绝生成配置，不做隐式裁剪"
+      },
+      "status": "pass"
+    },
+    {
+      "id": "stale-wording",
+      "expected": "旧文案已修（Argon2/退避/矩阵 M21）",
+      "actual": {
+        "argon2_owasp": true,
+        "bad_backoff": true,
+        "m21_root": false
+      },
+      "status": "pass"
+    },
+    {
+      "id": "design",
+      "expected": "设计含有效删除谓词、终结键、TURN 分层",
+      "actual": {
+        "approval_all_valid": true,
+        "terminal": true,
+        "turn_tiers": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "probe",
+      "expected": "探针结果复用",
+      "actual": "ok",
+      "status": "pass"
+    }
+  ],
+  "summary": {
+    "status": "pass",
+    "failed": []
+  }
+}

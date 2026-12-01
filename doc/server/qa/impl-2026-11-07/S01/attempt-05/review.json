@@ -1,0 +1,242 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 5,
+  "reviewer": "本会话Codex独立复审",
+  "status": "fail",
+  "source_manifest_sha256": "5fba87c735982727af819a7c86e20b6d93f1743c2742afa44e824dda4eaf2593",
+  "contract_sha256": null,
+  "scope": [
+    "CR-S01-04时间与身份规则复核",
+    "91项配置与账本新增容量",
+    "源码/附件/输入与证据复用"
+  ],
+  "findings": [
+    {
+      "id": "CR-S01-04",
+      "severity": "P2",
+      "status": "open",
+      "title": "身份账本容量合同仍自相矛盾",
+      "file": "doc/server/qa/impl-2026-11-07/S01/attempt-05/limits.json",
+      "field": "identity_ledger_entry_bytes",
+      "trigger": "default/hard为96，pass_rule仍为64；声明键40B+值56B不能直接容纳eventId、SHA256摘要、状态及三个64位时间。",
+      "requested_fix": "在新attempt-06明确容量/计费表示与字段核算，统一所有数字及自查，验证满额账本预算纳入元数据总额。",
+      "acceptance": [
+        "default/hard/config_range/measurement/pass_rule一致",
+        "表示可容纳所声明字段",
+        "组和实例满额预算有核算",
+        "物理行/索引/内存测量仍由S05/S18负责，不以计费单位冒充实占"
+      ],
+      "evidence": [
+        "review-evidence/design-checks.json",
+        "review.md"
+      ]
+    }
+  ],
+  "rechecked_findings": [
+    {
+      "id": "CR-S01-04",
+      "status": "open",
+      "resolved": [
+        "独立事件/终态拒绝",
+        "有限清理截止",
+        "幂等/冲突身份一致",
+        "低序号合法缺口与满额守卫"
+      ],
+      "remaining": [
+        "账本容量合同"
+      ]
+    }
+  ],
+  "subcheck_assessments": [
+    {
+      "id": "S01.1",
+      "status": "pass",
+      "reason": "修订后的时间与身份规则满足本次设计要求"
+    },
+    {
+      "id": "S01.2",
+      "status": "pass",
+      "reason": "时间、终态及其他已接受设计保持"
+    },
+    {
+      "id": "S01.3",
+      "status": "fail",
+      "reason": "新增身份账本96/64及字段容积不一致"
+    }
+  ],
+  "tests": {
+    "design_traces": {
+      "status": "pass",
+      "cases": 10,
+      "evidence": "review-evidence/design-checks.json"
+    },
+    "source_integrity": {
+      "status": "pass",
+      "entries": 447,
+      "evidence": "review-evidence/source-integrity.json"
+    },
+    "member_model": {
+      "status": "pass_reused",
+      "scope": "模型未变；与前序相同记录/预期复用通过结论"
+    },
+    "feasibility_probe": {
+      "status": "pass_reused"
+    },
+    "unit": {
+      "status": "not_applicable",
+      "reason": "无产品代码变更"
+    },
+    "system": {
+      "status": "unverified",
+      "reason": "真实网络/系统和性能仍在对应后续检查点"
+    }
+  },
+  "coverage": {
+    "product_code_changes": 0,
+    "limits_reviewed": 91,
+    "artifact_references_verified": 30,
+    "input_references_verified": 20,
+    "source_entries_verified": 447,
+    "findings_P1": 0,
+    "findings_P2": 1
+  },
+  "nonblocking_cleanup": [
+    {
+      "field": "turn-peer-cases.json",
+      "request": "补当前包附件或用完整前序路径引用并绑定摘要"
+    }
+  ],
+  "report": "review.md",
+  "next_allowed": [],
+  "required_resubmission": "S01/attempt-06，仅修账本容量合同和悬空证据引用，复用已通过验证。",
+  "commands": [
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-"
+      ],
+      "exit_code": 0,
+      "purpose": "源码/附件/输入与历史证据核验",
+      "evidence": "review-evidence/source-integrity.json"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-"
+      ],
+      "exit_code": 0,
+      "purpose": "C1–C10设计推演与容量字段核算",
+      "evidence": "review-evidence/design-checks.json"
+    }
+  ],
+  "reviewed_at": "2026-11-08T04:42:03.034633+00:00",
+  "artifacts": [
+    {
+      "path": "S01.1.json",
+      "sha256": "ec2f326c2ba2d14638664c93da0ab6f5f3100d2737cfe0b9878e9b54bf8c962c"
+    },
+    {
+      "path": "S01.2.json",
+      "sha256": "303054bd2c43a63e872d747b76849b1297d4d324037d983e10124eea15bf7ccf"
+    },
+    {
+      "path": "S01.3.json",
+      "sha256": "d1ee9259bfb50bef0ca04a3a0db6599311de74797e0d47d0a4b22d102f8d41f2"
+    },
+    {
+      "path": "authorization-matrix.csv",
+      "sha256": "f6a95bfc243db861bcd3c80df64acba58ad58f74ea3e13b55ac1dac1692b535a"
+    },
+    {
+      "path": "decision-register.json",
+      "sha256": "dcd1cc0120aa217138cf9f05d8d07b6e27114c5541673c41463e436d3bf27167"
+    },
+    {
+      "path": "design.md",
+      "sha256": "5bdf42e15d2dd64f9b6d69a0153dd819d6aeebc331f2b89efe375e9b62bf9e8e"
+    },
+    {
+      "path": "evaluation-cases.json",
+      "sha256": "ef5b4c154adb5bf3f8e5cf3327882c28bac8e118830c1fde101c34dac01ca683"
+    },
+    {
+      "path": "evaluation-model-output.json",
+      "sha256": "d48e8327c2a6f3467a158d8d7d77d4c2f646d1970ba1c36dbec6a6b5865127b5"
+    },
+    {
+      "path": "evaluation-model.py",
+      "sha256": "56a2c15f16e10f5f3167971d47df7628e009e4ec5ca3f8197723607118b5091c"
+    },
+    {
+      "path": "limits.json",
+      "sha256": "1059894dcdc2608426bc844881e3a48a9b46f47fc412b763b1d5979ddc510bc4"
+    },
+    {
+      "path": "logs/manifest-run.log",
+      "sha256": "50bbd011e63f8855a504f4803f1e6f69e7a5e96206b8cc2b6d46dd21b2771b93"
+    },
+    {
+      "path": "patches/staged.patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/status.txt",
+      "sha256": "ed0e15e902881f071f834f8fcd8f6dc07f9b894d413fe631d17e50d8f18e3685"
+    },
+    {
+      "path": "patches/worktree.patch",
+      "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+    },
+    {
+      "path": "probe/build.log",
+      "sha256": "6b4771b5dc8bea589b0fe0a9593ef961b20df844af2a734fab6d409e5a937107"
+    },
+    {
+      "path": "probe/configure.log",
+      "sha256": "2d2ed5302feabaa086e813f4da81fc31e84082d548296b45b9cb487499b1d63d"
+    },
+    {
+      "path": "probe/macos-probe.json",
+      "sha256": "d05a9f826dc82996aa470f8da2ae5efb251a44103dce7ec45f4f03f889d46823"
+    },
+    {
+      "path": "probe/probe.log",
+      "sha256": "57acab04834525aa6cc991fdde419e51ead8e7519c697efb12fa8ebe348cb2b7"
+    },
+    {
+      "path": "result.json",
+      "sha256": "4ed478dfaed63ff15ffb5a18fcd4b867adb26d89510d49548951a2028d1354ca"
+    },
+    {
+      "path": "review-evidence/design-checks.json",
+      "sha256": "2e3ab6c1250d2e1b9154ea0b53af6b5b988b863ee8ad4381b72d3f6c9c516526"
+    },
+    {
+      "path": "review-evidence/source-integrity.json",
+      "sha256": "2943772736a0da9d559be1abd08a0eecc8e6f7bd1cc01a340b8ff9d87daf97fd"
+    },
+    {
+      "path": "review.md",
+      "sha256": "7637968905bac17029e0365bb9d1a313561e4bae609ee1a279597cdcb064a1a1"
+    },
+    {
+      "path": "rollback-table.json",
+      "sha256": "877f51e4cd6a0b6a28522896571d2469e80a4dc51d6053afb537d467eae57958"
+    },
+    {
+      "path": "self-check.json",
+      "sha256": "60f50578cc3ab33578b0d81aa41cd8ffa694b167ed1d7a9d470b7af2ce87e795"
+    },
+    {
+      "path": "source-manifest.json",
+      "sha256": "5fba87c735982727af819a7c86e20b6d93f1743c2742afa44e824dda4eaf2593"
+    },
+    {
+      "path": "terminal-key-lifecycle.json",
+      "sha256": "27d13a6734dd7d4c1ddc98312e0bc0ffa1165b43869d4496ce168363986b14c8"
+    }
+  ]
+}

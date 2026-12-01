@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 6,
+  "definitions": {
+    "signed_event_exp": "原始签名事件不可变 exp；来源设置；上界 event_max_lifetime=604800s",
+    "first_admitted_at": "首次 durable 接纳时间；重试/重连/换请求均不改变",
+    "staging_expires_at": "min(signed_event_exp, first_admitted_at + configured_staging_retention_s)",
+    "request_freshness": "nonce + iat 300s；只证明请求新鲜",
+    "ledger_cleanup_at": "signed_event_exp + 300s；此前账本必须保留；此后由事件 exp 拒绝",
+    "identity": "(groupId, sourceMembershipId, sourceSeq) → eventId + descriptor digest + status + times",
+    "bounds": {
+      "entry_bytes": 128,
+      "minimum_field_bytes": 113,
+      "per_group": 100000,
+      "per_instance": 1000000,
+      "retention_max_s": 605100,
+      "accounting": "键40B+值73B=113B，逻辑计费向上取整128B；物理实占由 S05/S18 测量"
+    },
+    "on_full": "identity_ledger_full：只拒绝新事件接纳；取消/完成/过期与清理继续",
+    "budget": {
+      "per_group_entries": 100000,
+      "per_group_logical_bytes": 12800000,
+      "per_instance_entries": 1000000,
+      "per_instance_logical_bytes": 128000000
+    }
+  },
+  "cases": [
+    {
+      "case_id": "C1-fresh-request-for-canceled-event",
+      "event_created_at": 1800000000,
+      "signed_event_exp": 1800604800,
+      "first_admitted_at": 1800000000,
+      "configured_staging_retention_s": 86400,
+      "staging_expires_at": 1800086400,
+      "canceled_at": 1800000060,
+      "request_iat": 1800172800,
+      "received_at": 1800172800,
+      "request_fresh": true,
+      "expected_event_result": "reject",
+      "rejection_basis": "身份账本 status=terminal（event_terminated）；请求新鲜度不能替代"
+    },
+    {
+      "case_id": "C2-fresh-request-after-staging-before-exp",
+      "event_created_at": 1800000000,
+      "signed_event_exp": 1800604800,
+      "first_admitted_at": 1800000000,
+      "configured_staging_retention_s": 86400,
+      "staging_expires_at": 1800086400,
+      "request_iat": 1800172800,
+      "received_at": 1800172800,
+      "request_fresh": true,
+      "expected_event_result": "reject",
+      "rejection_basis": "received_at ≥ staging_expires_at → event_staging_expired；first_admitted_at 不变"
+    },
+    {
+      "case_id": "C3-after-ledger-cleanup",
+      "event_created_at": 1800000000,
+      "signed_event_exp": 1800604800,
+      "first_admitted_at": 1800000000,
+      "configured_staging_retention_s": 86400,
+      "staging_expires_at": 1800086400,
+      "request_iat": 1800605101,
+      "received_at": 1800605101,
+      "request_fresh": true,
+      "expected_event_result": "reject",
+      "rejection_basis": "received_at ≥ signed_event_exp → event_expired；账本可已缺失"
+    },
+    {
+      "case_id": "C4-legal-low-seq-gap",
+      "event_created_at": 1800000000,
+      "signed_event_exp": 1800604800,
+      "first_admitted_at": null,
+      "configured_staging_retention_s": 86400,
+      "staging_expires_at": null,
+      "seq": 1,
+      "seen_higher_seq": 2,
+      "request_iat": 1800000010,
+      "received_at": 1800000010,
+      "request_fresh": true,
+      "expected_event_result": "accept",
+      "rejection_basis": "无绑定且事件有效；低序号缺口合法，不按高水位拒绝"
+    },
+    {
+      "case_id": "C5-ledger-full",
+      "ledger_entries": 100000,
+      "cap": 100000,
+      "request_iat": 1800000010,
+      "received_at": 1800000010,
+      "request_fresh": true,
+      "expected_event_result": "reject",
+      "rejection_basis": "identity_ledger_full；旧任务保留，取消/清理继续"
+    },
+    {
+      "case_id": "C6-idempotent-before-staging-expiry",
+      "event_created_at": 1800000000,
+      "signed_event_exp": 1800604800,
+      "first_admitted_at": 1800000000,
+      "configured_staging_retention_s": 86400,
+      "staging_expires_at": 1800086400,
+      "request_iat": 1800003600,
+      "received_at": 1800003600,
+      "request_fresh": true,
+      "same_event_id": true,
+      "same_descriptor": true,
+      "expected_event_result": "idempotent-accept",
+      "rejection_basis": "返回原接纳结果；staging_expires_at 不延长"
+    },
+    {
+      "case_id": "C7-seq-conflict-pending",
+      "seq": 7,
+      "event_id": "E1",
+      "existing_event_id": "E1",
+      "new_event_id": "E2",
+      "status": "pending",
+      "expected_event_result": "reject",
+      "rejection_basis": "sequence_conflict；同 seq 不同 eventId，与是否终结无关"
+    },
+    {
+      "case_id": "C8-seq-conflict-terminal",
+      "seq": 7,
+      "event_id": "E1",
+      "existing_event_id": "E1",
+      "new_event_id": "E2",
+      "status": "terminal",
+      "expected_event_result": "reject",
+      "rejection_basis": "sequence_conflict；终态同样冲突，不切换为幂等"
+    },
+    {
+      "case_id": "C9-short-staging-long-exp",
+      "event_created_at": 1800000000,
+      "signed_event_exp": 1800604800,
+      "first_admitted_at": 1800000000,
+      "configured_staging_retention_s": 86400,
+      "staging_expires_at": 1800086400,
+      "request_iat": 1800176400,
+      "received_at": 1800176400,
+      "request_fresh": true,
+      "expected_event_result": "reject",
+      "rejection_basis": "event_staging_expired；事件仍有效但不重新暂存"
+    },
+    {
+      "case_id": "C10-short-exp-long-staging",
+      "event_created_at": 1800000000,
+      "signed_event_exp": 1800172800,
+      "first_admitted_at": 1800000000,
+      "configured_staging_retention_s": 604800,
+      "staging_expires_at": 1800172800,
+      "request_iat": 1800180000,
+      "received_at": 1800180000,
+      "request_fresh": true,
+      "expected_event_result": "reject",
+      "rejection_basis": "event_expired（staging_expires_at 取 min）"
+    }
+  ],
+  "invariants": [
+    "重试不改变 first_admitted_at 或 staging_expires_at",
+    "同 seq 不同 eventId 在预留/活动/终结三态均冲突",
+    "账本保留 ≤ 604800+300 秒",
+    "满额不驱逐有效任务；低序号缺口可接纳"
+  ]
+}

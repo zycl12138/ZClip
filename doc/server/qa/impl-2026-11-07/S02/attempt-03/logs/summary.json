@@ -1,0 +1,26 @@
+{
+  "go": {
+    "all_ok": true,
+    "failed": 0,
+    "checks": 108,
+    "failures": []
+  },
+  "dart": {
+    "all_ok": true,
+    "failed": 0,
+    "checks": 107,
+    "failures": []
+  },
+  "swift": {
+    "all_ok": true,
+    "failed": 0,
+    "checks": 129,
+    "failures": []
+  },
+  "swift-cbor": {
+    "all_ok": true,
+    "failed": null,
+    "checks": null,
+    "failures": []
+  }
+}

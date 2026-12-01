@@ -1,0 +1,130 @@
+{
+  "scope": "仅方案结构、格式、引用及可见性校验，不是业务验收",
+  "date": "2026-11-07",
+  "overall": "fail",
+  "checkpoint_count": 22,
+  "subcheck_count": 66,
+  "implementation_performed": false,
+  "business_tests_executed": false,
+  "checks": [
+    {
+      "id": "checkpoint-coverage",
+      "status": "pass",
+      "details": {
+        "count": 22,
+        "ids": [
+          "S00",
+          "S01",
+          "S02",
+          "S03",
+          "S04",
+          "S05",
+          "S06",
+          "S07",
+          "S08",
+          "S09",
+          "S10",
+          "S11",
+          "S12",
+          "S13",
+          "S14",
+          "S15",
+          "S16",
+          "S17",
+          "S18",
+          "S19",
+          "S20",
+          "S21"
+        ]
+      }
+    },
+    {
+      "id": "per-checkpoint-contracts",
+      "status": "pass",
+      "details": {
+        "subchecks": 66,
+        "issues": []
+      }
+    },
+    {
+      "id": "dependency-graph",
+      "status": "pass",
+      "details": {
+        "count": 22,
+        "cycle": false,
+        "errors": [],
+        "s15_dependencies": [
+          "S03"
+        ]
+      }
+    },
+    {
+      "id": "json-examples",
+      "status": "pass",
+      "details": {
+        "fenced": 25,
+        "inline_subchecks": 66,
+        "errors": []
+      }
+    },
+    {
+      "id": "subcheck-output-contracts",
+      "status": "pass",
+      "details": {
+        "count": 66
+      }
+    },
+    {
+      "id": "output-templates",
+      "status": "pass",
+      "details": {
+        "files": 3,
+        "errors": []
+      }
+    },
+    {
+      "id": "relative-links-and-fences",
+      "status": "fail",
+      "details": {
+        "markdown_files": 5,
+        "broken_links": [
+          {
+            "file": "doc/server/qa/plan-review-2026-11-07/README.md",
+            "target": "validation.json"
+          },
+          {
+            "file": "doc/server/qa/plan-review-2026-11-07/README.md",
+            "target": "source-manifest.json"
+          }
+        ],
+        "unbalanced_fences": []
+      }
+    },
+    {
+      "id": "git-visibility",
+      "status": "pass",
+      "details": {
+        "ignored_or_error": []
+      }
+    },
+    {
+      "id": "documentation-diff-command",
+      "status": "pass",
+      "details": {
+        "exit_code": 0,
+        "output": "",
+        "note": "原文档大多为已有未跟踪资料；本次用补丁仅增补doc/README.md导航一行，另新增doc/server，不将空diff作为全部保护证明。"
+      }
+    },
+    {
+      "id": "scope-and-safety-markers",
+      "status": "pass",
+      "details": {
+        "implementation_performed": false,
+        "business_tests_executed": false
+      }
+    }
+  ],
+  "independent_reader_review": "reader-review.md",
+  "source_manifest_sha256": "8cf975c2ba4b419a353cf4518f19c36a796d4b55b67c57a94d24d165716a1ec7"
+}

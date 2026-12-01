@@ -1,0 +1,107 @@
+{
+  "positive_cases": [
+    {
+      "id": "E1",
+      "permutations": 24,
+      "failures": 0
+    },
+    {
+      "id": "E2",
+      "permutations": 120,
+      "failures": 0
+    },
+    {
+      "id": "E3",
+      "permutations": 120,
+      "failures": 0
+    },
+    {
+      "id": "E4",
+      "permutations": 120,
+      "failures": 0
+    },
+    {
+      "id": "E5",
+      "permutations": 24,
+      "failures": 0
+    }
+  ],
+  "counterexamples": [
+    {
+      "id": "base-concurrent-approval",
+      "expected": {
+        "active": [
+          "a1"
+        ],
+        "quarantined": [
+          "d1"
+        ],
+        "removed": [
+          "b1"
+        ]
+      },
+      "actual": {
+        "active": [
+          "a1"
+        ],
+        "quarantined": [
+          "d1"
+        ],
+        "removed": [
+          "b1"
+        ]
+      },
+      "match": true
+    },
+    {
+      "id": "invalid-second-removal",
+      "expected": {
+        "active": [
+          "a1"
+        ],
+        "quarantined": [
+          "d1"
+        ],
+        "removed": [
+          "b1"
+        ]
+      },
+      "actual": {
+        "active": [
+          "a1",
+          "d1"
+        ],
+        "quarantined": [],
+        "removed": [
+          "b1"
+        ]
+      },
+      "match": false
+    },
+    {
+      "id": "valid-redundant-second-removal",
+      "expected": {
+        "active": [
+          "a1"
+        ],
+        "quarantined": [
+          "d1"
+        ],
+        "removed": [
+          "b1"
+        ]
+      },
+      "actual": {
+        "active": [
+          "a1",
+          "d1"
+        ],
+        "quarantined": [],
+        "removed": [
+          "b1"
+        ]
+      },
+      "match": false
+    }
+  ]
+}

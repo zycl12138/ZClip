@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S02",
+  "subcheck": "S02.2",
+  "attempt": 1,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review.json",
+      "sha256": "85a7e098271b8acef9197d4d7c6326d3de3841cd3b0c337bf86683181bd93986",
+      "role": "S01 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/source-manifest.json",
+      "sha256": "1e96ff3e7bef814972be37afaec70aa7cea73870b2c1e6be525cf8f4004eb184",
+      "role": "S01 源码清单"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/S02.1.json",
+      "sha256": "4aec669bb504154cd61a27379a7bb1d0b45b08bd08d70db98140ad36fc0cc390",
+      "role": "前序子检查"
+    }
+  ],
+  "expected_data": {
+    "dto_defined": true,
+    "swift_signatures": true,
+    "channel_names": true,
+    "cancel_concurrency": true
+  },
+  "actual_data": {
+    "interface": "doc/mocos/remote-interface.md",
+    "package_copy": "remote-interface.md",
+    "map_rows": 26
+  },
+  "assertions": [
+    {
+      "id": "S02.2-dto",
+      "expected": "DTO 字段与可空性明确",
+      "actual": "DeviceIdentity/DeliveryEnvelope/BackfillPage/TargetPhase",
+      "status": "pass",
+      "evidence": [
+        "remote-interface.md"
+      ]
+    },
+    {
+      "id": "S02.2-swift",
+      "expected": "实际 Swift 签名与通道名",
+      "actual": "zclip/remote, zclip/events",
+      "status": "pass",
+      "evidence": [
+        "remote-interface.md"
+      ]
+    },
+    {
+      "id": "S02.2-cancel",
+      "expected": "取消/并发/释放规则",
+      "actual": "requestId→Task，上传≤4/下载≤2/backfill 串行",
+      "status": "pass",
+      "evidence": [
+        "remote-interface.md"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "remote-interface.md",
+      "format": "md",
+      "sha256": "7ad1f062ca203417c037f2088e58caa74ff6d80b556b5b6814e4e4214b07cc66"
+    },
+    {
+      "path": "interface-map.csv",
+      "format": "csv",
+      "sha256": "6b756ac20db0e86830f6b0140b0a60b6a9d80d446e7f347baa7646970b79f843"
+    }
+  ],
+  "evidence": [
+    "doc/mocos/remote-interface.md",
+    "interface-map.csv"
+  ],
+  "unverified": [
+    "实机通道行为由 S16/S17 验证"
+  ]
+}

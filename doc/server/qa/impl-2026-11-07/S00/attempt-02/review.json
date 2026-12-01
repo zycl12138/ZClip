@@ -1,0 +1,228 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S00",
+  "attempt": 2,
+  "reviewer": "本会话Codex独立返修复核",
+  "status": "fail",
+  "contract_sha256": null,
+  "scope": [
+    "scripts/qa-source-manifest.py",
+    "scripts/tests/qa_source_manifest_test.py",
+    "doc/server/qa/impl-2026-11-07/S00/attempt-02"
+  ],
+  "findings": [
+    {
+      "id": "CR-S00-01",
+      "severity": "P2",
+      "file": "doc/server/qa/impl-2026-11-07/S00/attempt-02/requirements.csv",
+      "line": 76,
+      "status": "open",
+      "trigger": "93行仍未明确覆盖文件/DB各中断点、磁盘满/提交失败、分页并发不漏项、认证挑战过期/重放/跨实例或会话、双macOS真实跨网P2P/Go中转/补收/回切；原R08-02双通道重复送达场景被替换后未保留。",
+      "impact": "编号和字段齐全不足以证明S00所需场景映射完整，S00.2的required_range_missing=无与CSV不一致。",
+      "requested_fix": "按review.md的五组缺口补独立场景或显式引用配套用例清单，列具体预期、责任落点、节点、测试ID及正确验证层级；保留上传幂等冲突与接收去重两个不同场景。",
+      "recheck": [
+        "S00.2"
+      ],
+      "evidence": [
+        "requirements.csv",
+        "../attempt-01/requirements.csv",
+        "review.md",
+        "review-evidence/source-integrity.json"
+      ],
+      "ocr_comment": {
+        "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/requirements.csv",
+        "start_line": 76,
+        "end_line": 77,
+        "category": "test",
+        "severity": "medium",
+        "content": "CR-S00-01尚未关闭：现有事务/查询条目未覆盖崩溃点及分页完整性，认证/真实路径也缺明确场景；原双通道重复送达被替换。请按review.md补齐映射，不能仅以93行和R编号齐全判完整。"
+      }
+    }
+  ],
+  "rechecked_findings": [
+    {
+      "id": "CR-S00-01",
+      "status": "open",
+      "result": "新增配对/认可/实时资格/资源/恢复条目有效，但五组必需范围仍有缺口。",
+      "evidence": [
+        "requirements.csv",
+        "review.md"
+      ]
+    },
+    {
+      "id": "CR-S00-02",
+      "status": "closed",
+      "result": "分类和现存落点已纠正，拟新增路径明确为提案，无旧错误macOS路径或桌面包预设依赖。",
+      "evidence": [
+        "requirements.csv",
+        "review-evidence/source-integrity.json"
+      ]
+    },
+    {
+      "id": "CR-S00-03",
+      "status": "closed",
+      "result": "原NUL双记录探针通过，新增特殊文件名、负例及模拟collect测试通过。",
+      "evidence": [
+        "review-evidence/boundary-probes.json",
+        "review-evidence/unit-python39.log",
+        "review-evidence/unit-python312.log"
+      ]
+    },
+    {
+      "id": "CR-S00-04",
+      "status": "closed",
+      "result": "仅未跟踪文件时dirty=true，原探针及新增单元测试通过。",
+      "evidence": [
+        "review-evidence/boundary-probes.json",
+        "review-evidence/unit-python39.log"
+      ]
+    },
+    {
+      "id": "CR-S00-05",
+      "status": "closed",
+      "result": "原始worktree/staged/status均已保存且摘要匹配；53591字节差异未变。",
+      "evidence": [
+        "patches/worktree.patch",
+        "patches/staged.patch",
+        "patches/status.txt",
+        "review-evidence/source-integrity.json"
+      ]
+    },
+    {
+      "id": "CR-S00-06",
+      "status": "closed",
+      "result": "两脚本AST未发现缺少文档的具名函数，原五处已补中文文档。",
+      "evidence": [
+        "review-evidence/source-integrity.json"
+      ]
+    }
+  ],
+  "subcheck_assessments": [
+    {
+      "id": "S00.1",
+      "status": "blocked",
+      "reason": "Code fixes and artifacts passed; current AGENTS.md differs from submitted source/input hashes and must be rebound in next package.",
+      "technical_evidence_status": "pass"
+    },
+    {
+      "id": "S00.2",
+      "status": "fail",
+      "blocking_findings": [
+        "CR-S00-01"
+      ]
+    },
+    {
+      "id": "S00.3",
+      "status": "blocked",
+      "technical_evidence_status": "pass",
+      "reason": "工具链、基线与时间证据有效，关联前序S00.2尚未通过"
+    }
+  ],
+  "next_allowed": [],
+  "unverified": [
+    "Docker/coturn/第二套macOS/公网NAT及断网夹具仅为后续节点环境限制，本次未验证",
+    "矩阵中的未来业务测试均是计划，尚未实现或验收"
+  ],
+  "notes": [
+    "仅CR-S00-01未关闭，其余五条关闭。",
+    "未修改作者结果、需求矩阵或实现代码；attempt-01登记附件未漂移。",
+    "产品源码未变化，复用attempt-01已独立通过且摘要匹配的基线结果；本次独立复跑两种Python各21个测试和原缺陷探针。",
+    "result.deviations中关于清单时间留空的旧说明与当前命令记录不一致，属非阻断说明，下次出包清理。",
+    "Final source check observed AGENTS.md drift after initial matching check; preserved file as-is, no author attribution; next package must bind current rules."
+  ],
+  "required_resubmission": "attempt-03仅需补齐需求矩阵、自查及相应清单/附件绑定；若工具和产品源码不变，无需继续修改工具或重跑完整客户端测试。S00通过后仅进入S01候选评审。",
+  "report": "review.md",
+  "independent_validation": "review-evidence/independent-validation.json",
+  "previous_review": "../attempt-01/review.json",
+  "reviewed_at": "2026-11-07T13:24:54.832405+00:00",
+  "source_manifest_sha256": "b95c1d176b568b2f8403c62fcc3171f8c4ef2359be09072c6a1fb7a2d83f0b40",
+  "commands": [
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-I",
+        "scripts/tests/qa_source_manifest_test.py"
+      ],
+      "exit_code": 0,
+      "log": "review-evidence/unit-python39.log",
+      "test_count": 21
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "/opt/homebrew/bin/python3.12",
+        "-I",
+        "scripts/tests/qa_source_manifest_test.py"
+      ],
+      "exit_code": 0,
+      "log": "review-evidence/unit-python312.log",
+      "test_count": 21
+    }
+  ],
+  "coverage": {
+    "total_files": 176,
+    "reviewed_files": 1,
+    "skipped_files": 175,
+    "coverage_rate": 0.005681818181818182,
+    "scope_files": 2,
+    "scope_reviewed_files": 2,
+    "scope_coverage_rate": 1.0,
+    "manually_included_default_excluded_tests": 1
+  },
+  "artifacts": [
+    {
+      "path": "review-evidence/boundary-probes.json",
+      "sha256": "4b662adebd20ee9c997b6f8cf8ded15bc97dcf4f2d152b8c77173743e5c9cf95"
+    },
+    {
+      "path": "review-evidence/independent-validation.json",
+      "sha256": "ae071ca2baa6e43487cd993cad5a5dc4e328e49a4cb8e01e3d4ebcb649c57b2e"
+    },
+    {
+      "path": "review-evidence/ocr-preview.json",
+      "sha256": "7157293d0937e14c07d9fb6004b3292c21082abe56dd11034cdf744cc4be6fb5"
+    },
+    {
+      "path": "review-evidence/ocr-rules.json",
+      "sha256": "89fbb0b860dfa929fc1911bca445baa7b4b3c1d0d1b0ea5d368e7c468eb0cf15"
+    },
+    {
+      "path": "review-evidence/review-coverage.json",
+      "sha256": "5a806a7e4f7e0b83d48f7f1d4a03bd0d5b9f2298fab558c550f7f49b66354232"
+    },
+    {
+      "path": "review-evidence/source-integrity.json",
+      "sha256": "f8ab647a50783d89aa3efdf136a1a8c6c4a6980ee5487fa3ccb1504207b7e453"
+    },
+    {
+      "path": "review-evidence/unit-python312.log",
+      "sha256": "e0329572f1bee12befa5b0ea315b4759fab9b02d5d194845af6fc979df00bed8"
+    },
+    {
+      "path": "review-evidence/unit-python39.log",
+      "sha256": "5e3d6fd3182c0bd3c2e6187c43bfd6d9adb1ed2778b28c151bb90860abd8469b"
+    },
+    {
+      "path": "review.md",
+      "sha256": "6b47149a6a8e88e4b77cb26889f0c123f0d5a043e888ff2ba2a401ba752ca0ba"
+    },
+    {
+      "path": "review-evidence/final-source-binding.json",
+      "sha256": "9dc1297a4664eb08e7679fa8e162c181dde4c2bcaa4847557e2a650819fd7788"
+    }
+  ],
+  "current_source_binding": {
+    "observed_at": "2026-11-07T13:26:39.503901+00:00",
+    "initial_integrity": "pass",
+    "final_source_binding": "blocked",
+    "drift": [
+      {
+        "path": "AGENTS.md",
+        "submitted_sha256": "ac48ca98ccdcdf354cf996c473776bad7d5b0a0db4bab4a4479c0252d013c8f8",
+        "current_sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898"
+      }
+    ],
+    "reviewer_edited_drifting_source": false
+  }
+}

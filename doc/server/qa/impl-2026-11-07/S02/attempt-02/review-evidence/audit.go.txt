@@ -1,0 +1,70 @@
+package main
+
+import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+
+	"github.com/fxamacker/cbor/v2"
+)
+
+// decodeHex 解析本轮固定夹具中的十六进制字节。
+func decodeHex(v any) []byte {
+	b, err := hex.DecodeString(v.(string))
+	if err != nil { panic(err) }
+	return b
+}
+
+// main 独立按文档 unsigned 规则验签，并生成不修改作者产物的篡改对照。
+func main() {
+	raw, err := os.ReadFile(os.Args[1]); if err != nil { panic(err) }
+	var vectors map[string]any
+	if err := json.Unmarshal(raw, &vectors); err != nil { panic(err) }
+	enc, err := cbor.CoreDetEncOptions().EncMode(); if err != nil { panic(err) }
+	checks := []any{}
+	for _, item := range vectors["protocol"].([]any) {
+		p := item.(map[string]any)
+		obj := map[string]any{}
+		if err := cbor.Unmarshal(decodeHex(p["object_hex"]), &obj); err != nil { panic(err) }
+		unsigned := map[string]any{}
+		for k, v := range obj { unsigned[k] = v }
+		slots := p["signature_slots"].(map[string]any)
+		for _, slot := range slots { delete(unsigned, slot.(string)) }
+		payload, err := enc.Marshal(unsigned); if err != nil { panic(err) }
+		for _, r := range p["roles"].([]any) {
+			role := r.(string)
+			signBytes := append([]byte("zclip/peer/1/"+p["kind"].(string)), 0)
+			signBytes = append(signBytes, []byte(role)...); signBytes = append(signBytes, 0)
+			signBytes = append(signBytes, payload...)
+			key := decodeHex(p["public_keys"].(map[string]any)[role])
+			sig := obj[slots[role].(string)].([]byte)
+			checks = append(checks, map[string]any{"id": p["id"], "role": role,
+				"embedded_signature_valid_under_document_unsigned_rule": ed25519.Verify(key, signBytes, sig),
+				"sign_bytes_match_fixture": hex.EncodeToString(signBytes)==p["sign_bytes"].(map[string]any)[role]})
+			if p["id"] == "signedReceipt" {
+				target := sha256.Sum256(key)
+				checks = append(checks, map[string]any{"id":"receipt-target-device-binding", "matches_sha256_signing_key":hex.EncodeToString(target[:])==hex.EncodeToString(obj["targetDeviceId"].([]byte))})
+			}
+		}
+		if p["id"]=="signedReceipt" {
+			sig:=append([]byte{},obj["signature"].([]byte)...);sig[0]^=1;obj["signature"]=sig
+			mutated,err:=enc.Marshal(obj);if err!=nil{panic(err)}
+			p["object_hex"]=hex.EncodeToString(mutated)
+		}
+	}
+	out,err:=json.MarshalIndent(vectors,"","  ");if err!=nil{panic(err)}
+	if err:=os.WriteFile(os.Args[2]+"/embedded-signature-mutant.json",out,0600);err!=nil{panic(err)}
+	if err:=json.Unmarshal(raw,&vectors);err!=nil{panic(err)}
+	for _, item:=range vectors["negative"].([]any) {
+		n:=item.(map[string]any)
+		if n["kind"]=="schema" { n["value"]=map[string]any{"notAProtocolField":1} }
+	}
+	out,err=json.MarshalIndent(vectors,"","  ");if err!=nil{panic(err)}
+	if err:=os.WriteFile(os.Args[2]+"/renamed-unknown-mutant.json",out,0600);err!=nil{panic(err)}
+	result:=map[string]any{"purpose":"复现契约/验证器缺口，退出0不表示协议通过", "checks":checks}
+	out,err=json.MarshalIndent(result,"","  ");if err!=nil{panic(err)}
+	fmt.Println(string(out))
+}

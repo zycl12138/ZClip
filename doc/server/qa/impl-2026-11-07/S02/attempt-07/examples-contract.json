@@ -1,0 +1,836 @@
+{
+  "meta": {
+    "checkpoint": "S02",
+    "attempt": "attempt-07",
+    "kind": "contract-examples",
+    "date": "2026-11-08",
+    "schema_version": 2,
+    "note": "签名 bstr64 / MAC bstr32 / 摘要 bstr32 为固定长短 hex 占位（X:len 投影），非密码证据；密码核验留 S02.3。"
+  },
+  "objects": {
+    "RootCore": {
+      "version": "zclip/peer/1",
+      "rootSigningPublicKey": "eff0fa71b84563e53820818f3878ea8326e6751e8619b8764e92fb687ef1d547:32",
+      "groupEpoch": 0,
+      "createdAt": 0
+    },
+    "DeviceIdentity": {
+      "deviceId": "4abf795c2dee7e20db40821126c6fbbb276c3bb92ac9dc2ca8f330d707e90cdf:32",
+      "signingPublicKey": "3ae3d43dd4935f7428a09f1275e2d230c2e88e45026cfc2a0399e61fbf09a2c1:32",
+      "agreementPublicKey": "21830277138b83cebd1d172e16cae43d30756b8ec0bd3868c282ab65cb7b7439:32",
+      "iat": 0,
+      "exp": 0,
+      "signature": "a1e2f6ff7cb66d262274c70105f4a6d336a0055378bb7a9f72d74a75d06cdc87:64"
+    },
+    "FounderCert": {
+      "certId": "d0b5413b38f8c86371c72fb6753bd87f:16",
+      "groupId": "c13e16bb15ea2934ab73965d6003e840:16",
+      "membershipId": "f4001001b754c016eb14bc50a58fefd8:16",
+      "subjectDeviceId": "9dfb992a88f99b825ddbf8790d5bda09c565b4cf5480b4153713b8f2dafc67cc:32",
+      "subjectSigningKey": "3a9eaca25ae69dd5c75c4b3d078a0b037324a1c0890f341d022d8233460fb00b:32",
+      "subjectAgreementKey": "39fd4149dd177220b19633e3969b338955984e06a063edb407bc063c3ca346db:32",
+      "iat": 0,
+      "exp": 0,
+      "rootSignature": "297b124fd9a5ef6cd14d66370b4b636b78151359b2bbe6d4e618bc85da62f747:64",
+      "subjectSignature": "b6022f45140d66558246cba93b4596c00ec737e16dda5e682944648a3a32d356:64"
+    },
+    "MemberCert": {
+      "certId": "7cd2bf4ff8723706dbe980ed7290e4cf:16",
+      "groupId": "5dde1f861196c7abcd7a6e839f8724b7:16",
+      "membershipId": "8a6333dba41dcd994c36c37b50128d8d:16",
+      "subjectDeviceId": "47c4ec00281217d75f17ade5bb047e39359e79a1dfaa53d054fd94711b5489e2:32",
+      "subjectSigningKey": "b2db2fea32570158782c9614524f502ab11cd4a2354640a79a0acfbcdc7c2e1b:32",
+      "subjectAgreementKey": "b031bf03e65e05789a0e63e3c05f77bc264cb798d9534c2a6d2c156b13efe3ce:32",
+      "issuerCertId": "7f88edf67344bf6e1b17664a4ec1df21:16",
+      "keyBindingDigest": "5aa3a923eb7107727cffd85dc0656668bec48567ffdf7be0b6edd8c621e1d8cc:32",
+      "iat": 0,
+      "exp": 0,
+      "signature": "fce3bf964dca0df67557b4888242b7f6567627d0683a17c45aef45f3c729b592:64"
+    },
+    "CertBundle": {
+      "rootCore": {
+        "__ref__": "RootCore"
+      },
+      "chain": [
+        {
+          "__ref__": "FounderCert"
+        }
+      ],
+      "proofs": {
+        "__ref__": "MembershipProofBundle"
+      }
+    },
+    "MembershipProofBundle": {
+      "add": {
+        "__ref__": "MembershipAdd"
+      },
+      "approvals": [
+        {
+          "__ref__": "MembershipApproval"
+        }
+      ],
+      "approverCertBundles": [
+        {
+          "__ref__": "CertBundle"
+        }
+      ],
+      "depsTranscript": [
+        {
+          "__ref__": "MembershipAdd"
+        }
+      ]
+    },
+    "MembershipGenesis": {
+      "opId": "179b65296a37ae190d903b70c331da31:16",
+      "groupId": "2e96b18f3a508a14de91ecb06d265536:16",
+      "membershipId": "26fbc6d8c0290384927c064c053334ff:16",
+      "subjectDeviceId": "c4d87016ebb06820d8db3eb69cef58ad8b0dafa4ef7500e8103e1261cee636a1:32",
+      "subjectSigningKey": "aa851c5e060775d3730950ccfa15ca7ace0729fc81cb36488d1b8981e0798069:32",
+      "subjectAgreementKey": "ce6825a5afe54cccc485e1723826cf940508c9e41c2d2a7759b8d2554678ae80:32",
+      "rootCore": {
+        "__ref__": "RootCore"
+      },
+      "founderCert": {
+        "__ref__": "FounderCert"
+      },
+      "iat": 0,
+      "exp": 0,
+      "subjectSignature": "a62fb3e921b10d3bb3753c9af110a1d83d5b6402141fe28ac6b630dbf5d6d28a:64"
+    },
+    "MembershipAdd": {
+      "opId": "5b28f276516fd68408fbf9c390548722:16",
+      "groupId": "957fb14a0b358806ea35b9e6892a58c3:16",
+      "membershipId": "38254cbf1e7f7e16622a27451bb671d7:16",
+      "subjectDeviceId": "f588738bfb1e4cad5ba26befa091105f49ba1fb0b809b64a39fe1174b4101d4a:32",
+      "subjectSigningKey": "1e3bd05b823b03b809796d5a4877789e3969c61e482f70ecd813417bf002c70c:32",
+      "subjectAgreementKey": "c26b61d4d89175fde9ce6073b8a9d522aef632b4fbc789ec7354cb602ce34437:32",
+      "inviterMembershipId": "4ba4550da21d343532684a6adccab010:16",
+      "deps": [
+        "f758bc43b239f0db3c03ae3b319c1185e0d87da35e0f9955a3f7f4d12af95562:32"
+      ],
+      "iat": 0,
+      "exp": 0,
+      "inviterSignature": "a55b32dde71d50148f59fb2ee91ef557cef39792ecf5f2418b6a859fcfad723e:64",
+      "subjectSignature": "e5ee98cb00a991a52aba3850735c7ceac4e2842c9272666b77487e3875e64247:64"
+    },
+    "MembershipApproval": {
+      "opId": "83499c81d31ab258ef922b69ef134b45:16",
+      "groupId": "42981defa07a6ef224e544004f53fd4a:16",
+      "targetAddDigest": "e32c4a7271a477f685e9d3d4be1203ebb7e17e68ff629c9ae9830404417c330d:32",
+      "approverMembershipId": "a3a1942adc43a54f99fd7ae380f31e37:16",
+      "deps": [
+        "4c9e2fc0699064fb350f105fd1a41ec77210c15c46863fb8f8aa51539d6a938d:32"
+      ],
+      "iat": 0,
+      "exp": 0,
+      "signature": "6b282b1d745a8695f613d54ad150a02537f3c67da2c1b6f65923a5a2609d7861:64"
+    },
+    "MembershipRemove": {
+      "opId": "c86fcd90e0ac94aec73fab7be0f6826b:16",
+      "groupId": "75e87775047beede70bec3f8cdf06bf7:16",
+      "targetMembershipId": "5ad9aec02dbd6bd8bc9486a15c5bb0ff:16",
+      "actorMembershipId": "3e055a998b218289fecb442857de3db0:16",
+      "deps": [
+        "4501d1b3c8d32d8ecc74c8bb53bc8f90dab4a16927c2285fa4c550db163b2650:32"
+      ],
+      "iat": 0,
+      "exp": 0,
+      "signature": "dc90d9161534e6e4a738143b3e06f2f65965edfa18a6a9889c1d403e90006a8e:64"
+    },
+    "MembershipExit": {
+      "opId": "7409a71b0570faaf7acdef1fc134f367:16",
+      "groupId": "dd91e73b3188adccf7d253962888b88a:16",
+      "membershipId": "2b0506105221ff10899e12750256e50b:16",
+      "deps": [
+        "e38f9590f52b44d90be8f162b9affabf7d7cd408357e3c9526bb1e01cc23eb7e:32"
+      ],
+      "iat": 0,
+      "exp": 0,
+      "signature": "4ff62bf9b5554f79bec9c8a27a61eda4ddae96cb09d0f5a2fc624de2d61d149d:64"
+    },
+    "GroupMerge": {
+      "opId": "fb2880d28990b7fab6b69ddde77bfce8:16",
+      "sourceRootCore": {
+        "__ref__": "RootCore"
+      },
+      "targetRootCore": {
+        "__ref__": "RootCore"
+      },
+      "sourceGroupId": "864a8ddd8a342e5445cadd5a609b468f:16",
+      "targetGroupId": "dc800edcea6e1b0b17bb0e70bcd7a5f4:16",
+      "memberSnapshotDigest": "6cac2c4816b65e91c497ef0bbf6543673f1b90358ba552583091f5515daa92b2:32",
+      "deletionDigest": "afe7fbdd5f6065742967c9c786f71a84e496fcb71dffc61a51b0b0f51479016c:32",
+      "initiatorMemberships": [
+        "a43dea2e11e0f57549a61860d37891c7:16"
+      ],
+      "deps": [
+        "3656fbaaf402ad65eda2bc2eae1b2739af6f687e31e265b4566fbc72eca2583c:32"
+      ],
+      "iat": 0,
+      "exp": 0,
+      "signatures": [
+        "f4187b88c7a7f7616b44e3446f2f2a6c254cb550b8e824c70f0475e65ff15f7e:64"
+      ]
+    },
+    "WrappedKey": {
+      "targetMembershipId": "a5f1d139e00e8ef9811562aececad901:16",
+      "wrappedKey": "4c3e2a5131b326b3f14a49da97a5ed66e07d2e401d1832ab9d39fc6b3589e0dd:104"
+    },
+    "OriginContext": {
+      "originGroupId": "e693c2f1e80848e7cd172e89cb7b1f08:16",
+      "originRootCore": {
+        "__ref__": "RootCore"
+      },
+      "mergeCredential": {
+        "__ref__": "GroupMerge"
+      },
+      "initiatorCertBundles": [
+        {
+          "__ref__": "CertBundle"
+        }
+      ]
+    },
+    "DeliveryDescriptor": {
+      "eventId": "cdecde57d11cd68b9f1cf35959d6fb1c:16",
+      "originGroupId": "ea1f52e7e6fe9320af19cc8fd769d611:16",
+      "sourceDeviceId": "685a50ddb1ed3198872ad0f254665fd25066d851a895a9eedebae131af3984bb:32",
+      "sourceMembershipId": "99f56e87384611c2d7f7090251e8ad1a:16",
+      "sourceSeq": 0,
+      "targets": [
+        "4d196cdd75f9fb7b8a521269f97d5f91:16"
+      ],
+      "signedEventExp": 0,
+      "createdAt": 0,
+      "ciphertextDigest": "a6a57f4be6b624e78180ea4b916031f7065f72bd3a7c36b2c16ca9190a890f24:32",
+      "ciphertextLength": 0,
+      "wrappedKeys": [
+        {
+          "__ref__": "WrappedKey"
+        }
+      ],
+      "originContext": {
+        "__ref__": "OriginContext"
+      },
+      "signature": "23e8860264735dc8a74603ad818fe0dcb2f6a6e360f6959d4b1b4b31ea26cb9b:64"
+    },
+    "UploadToken": {
+      "version": 0,
+      "tokenId": "02c5d7acccddcf606244cc081a306ef1:16",
+      "eventId": "170492535e54dc0ed57a68e6ed69e5b5:16",
+      "digest": "36e6c55f098beb88e09d1329307b6c0e25a4a0f063c57667f9ea38ae0885b1b0:32",
+      "length": 0,
+      "targetsDigest": "78e5ac81f82009ec782fb5141385514eed2441af998ed46837d651a428847587:32",
+      "sessionId": "f33270f3c8a33b1311e3e2ec2c5013fe:16",
+      "instanceEpoch": 0,
+      "expiresAt": 0,
+      "serverSignature": "9fefe755e0486f6bb6fa5749f069813807f5878b7aa0ce76d90b529ca88e194b:32"
+    },
+    "BackfillCursor": {
+      "version": 0,
+      "groupId": "8b3d91b4b3dfc54418d4183730e0247b:16",
+      "targetMembershipId": "97d328ce087c4c10309ce9e33f34f364:16",
+      "filterDigest": "9bbfe141a75cfd4f96c810227056b874522adea1ff68f002e85a4cfa09bc7bf6:32",
+      "serverSeq": 0,
+      "pageIndex": 0,
+      "instanceEpoch": 0,
+      "exp": 0,
+      "signature": "62d43f04859a8c38c7d88773bbc55754526efe1505e771be4b2762c72f9f12bc:32"
+    },
+    "TargetTrack": {
+      "targetMembershipId": "f3677e13bb7c45c66e30edf9b5971cd4:16",
+      "track": "online",
+      "frameTotal": 0,
+      "stagingExpiresAt": 0
+    },
+    "SignedRequest": {
+      "protocol": "zclip/peer/1",
+      "op": "SignedRequest.op",
+      "requestId": "1bb514a34d6b2de6f454228cce151127:16",
+      "iat": 0,
+      "exp": 0,
+      "nonce": "3bfc6700c81506686ac357c650d7dd3c:16",
+      "sessionId": "5a6c0e81dd77d1ab516daba17008eb86:16",
+      "certBundle": {
+        "__ref__": "CertBundle"
+      },
+      "body": {},
+      "signature": "ce14a5d15c1d942e32a94f4e47dad6e6110c3e6f807d7ed1e1bdd577b794ac3a:64"
+    },
+    "SignedReceipt": {
+      "opId": "633c672035e1531a32697b3e8b240ab5:16",
+      "originGroupId": "ffb499359ef4d9429dab8e232c117253:16",
+      "sourceDeviceId": "b3feeb2b61cd25badbed7171654a3085a03da096d6e8e7b5ea4c166e90ffde0b:32",
+      "sourceMembershipId": "97fc91dcc2042c1a06bac4212e6085cd:16",
+      "targetDeviceId": "d6063fe0a228aef40bd74e375e5b32375e32288bc4f0fec8cb8cb05bbbb8ba68:32",
+      "targetMembershipId": "9c50f0fa56cb7c686ffe49739fa54a9e:16",
+      "eventId": "ff2b3da3c21f2e580ec16b3579709971:16",
+      "descriptorDigest": "4d19d5859061b68c3dfb25ae279811df8d12d0f215aebc033f601ffdae0c27b5:32",
+      "ciphertextDigest": "2b1fe7ea84c23be68367393d0b539886a7db6dafffaf0b4d9cea8df008e3bc3a:32",
+      "phase": "saved",
+      "iat": 0,
+      "exp": 0,
+      "signature": "8ca28614b241708be12577a22964908fde06309ad7bd97fc71747893fb5c2c64:64"
+    },
+    "SignedCancel": {
+      "opId": "0774b7789ddc6f80edeaf71cbf90ab1b:16",
+      "originGroupId": "b3066026ac3322d4240edba32d5a054c:16",
+      "eventId": "13ea458c4ab166349a967deddc7b3bbb:16",
+      "descriptorDigest": "916b1785e7b8351db43a98e4102017abb2f907303d64f667fbd8e2744de4730b:32",
+      "sourceMembershipId": "625cec9b954aba224c97deed1fea41cf:16",
+      "targetMembershipId": "7997e235bee3882a9a6147bd14808e2c:16",
+      "reason": "source_cancel",
+      "iat": 0,
+      "exp": 0,
+      "signature": "90e31d56ecda68747f003d32edf2f1a620a240a3f223ea8a3c0738a4c12fe49b:64"
+    },
+    "RelayStatement": {
+      "originalCancel": {
+        "__ref__": "SignedCancel"
+      },
+      "relayerDeviceId": "57dbd61e77343b887a7deee3faa8df068853300b36b97c82d8584f457fa0ed4f:32",
+      "relayIat": 0,
+      "relayExp": 0,
+      "relaySignature": "22a283c2e090a5754310e2928f123c7cd6687a73567f0b3581fd9b53e7144344:64"
+    },
+    "ForwardedCancel": {
+      "statement": {
+        "__ref__": "RelayStatement"
+      },
+      "originalSignerCertBundle": {
+        "__ref__": "CertBundle"
+      },
+      "relayerCertBundle": {
+        "__ref__": "CertBundle"
+      }
+    },
+    "PairConfirm": {
+      "bootstrapSessionId": "5632f7dede5706c4bff11f0802e43cde:16",
+      "addDigest": "6a950ead22c9af51e7084d2202a58b2d200fd4c2d9a37fbe168b466c702cc0d7:32",
+      "subjectDeviceId": "1ce263c5db2378589431e9bd6a02dc34a58372c8f77444d2aa847d34850cd724:32",
+      "subjectMembershipId": "07aa5471a79a0fdad8120e53f990b891:16",
+      "iat": 0,
+      "exp": 0,
+      "signature": "f77d84f6ee03dba0427b157f610ad2d9bc8d06b950dbfbabcdd4f6c74678ff6f:64"
+    },
+    "JoinProof": {
+      "bootstrapSessionId": "d1a4dd86995704eb7a1b537bae2a1e79:16",
+      "inviterDeviceId": "f421d79f0b8a017c9d7090814f31dd3fc3d33e957abe254464eaed633dd5ec84:32",
+      "inviterMembershipId": "822f2a87f57c167e4dc2ec25c434b58b:16",
+      "subjectDeviceId": "3e76fba6a13f42197ad824cae0c220bf2c031813b3a1988a5af5859eff929b52:32",
+      "subjectSigningKey": "06526810b32cb732c8ad6d32782608401f37b94ac44e9c365790ac12eba7d16e:32",
+      "subjectAgreementKey": "92c02e1987e9a31ffaed1e73c44624bd185314fece71f2e17168f6dd1ad7b630:32",
+      "nonce": "2146e016506c320ab1469bdb610a743e:16",
+      "iat": 0,
+      "exp": 0,
+      "signature": "b6497138d024aead3ccfd0bbd6017b91b67f8e211d3a16fce81699323c515927:64"
+    },
+    "CertRevocation": {
+      "certId": "aa8ea9c7eff234474d848e2e73e36eb5:16",
+      "groupId": "a558aff467bbe555c6afd33b81b8c33f:16",
+      "issuerMembershipId": "7945be161f0f2cb55fac39f5c63b77c4:16",
+      "reason": "key_compromise",
+      "iat": 0,
+      "exp": 0,
+      "signature": "a5d0f5a5313f783e339ab4edffa65d51250cd788d0e7e21df991962e538f5809:64"
+    },
+    "DepsReq": {
+      "groupId": "d77c62de676dca3b15c24cf1b978eec2:16",
+      "targetMembershipId": "7c6d6be7dbf739dd0080306dabd4102e:16",
+      "missing": [
+        "ed078da3868127a6af1ad2db0e79d92d9f0e60a05ffdf50c5e0fdd0d456fbce9:32"
+      ],
+      "pageIndex": 0
+    },
+    "DepsPage": {
+      "groupId": "8d757f14410a6becb86320f786ecc313:16",
+      "targetMembershipId": "b4e69e03d8f1cb657b104e1094d5da42:16",
+      "depsSeq": 0,
+      "pageIndex": 0,
+      "records": [
+        {
+          "__ref__": "MembershipAdd"
+        }
+      ],
+      "hasMore": true,
+      "term": 0
+    }
+  },
+  "operations": {
+    "auth.begin": {
+      "request": "AuthBeginRequest",
+      "success": {
+        "challengeId": "01d787ae502ffc9467492e8bb389ae11:16",
+        "nonce": "862c2735aaa88203e93cf470bde74c2f559a03ca24a97437a2b4e885054fe727:32",
+        "instanceId": "088d026f28d4a9d05f92c1aba5f887e5:16",
+        "instanceEpoch": 0,
+        "issuedAt": 0,
+        "expiresAt": 0
+      },
+      "error": {
+        "code": "auth_failed",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "4b81e41ae1de2d6e4329651269fed316:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "auth.finish": {
+      "request": "AuthFinishRequest",
+      "success": {
+        "sessionId": "7c0e8d7bb0be8e273be08af4a9247c9a:16",
+        "expiresAt": 0,
+        "instanceId": "0833ccea729b2647684c4d0ed908f80a:16"
+      },
+      "error": {
+        "code": "challenge_expired",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "5c102a18d050e840859a1a62012766cd:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "bootstrap.create": {
+      "request": "BootstrapCreateRequest",
+      "success": {
+        "bootstrapSessionId": "f2ec851794212fbc06351132bf983600:16",
+        "secret": "abd4cdf09f64f7a0980747d0d632cd24f7c40ac902fabec145bebd0f033a8224:32",
+        "inviterMembershipId": "7c9cd600322613febee3c15fc9f621bb:16",
+        "inviterDeviceId": "6ab8ba478d6bd0e871edbcf204cfa0cde575b950b3ef982dda9519d9d9e96174:32",
+        "expiresAt": 0
+      },
+      "error": {
+        "code": "access_denied",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "cec778c34d52526585528165f4132791:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "bootstrap.join": {
+      "request": "BootstrapJoinRequest",
+      "success": {
+        "joined": "54da3dce2b295a9ef5b6ab2c2d15f56e:16",
+        "expiresAt": 0,
+        "peerDeviceId": "a8b4bd56ac082bfb30baf6c8a73c46673ef04c6896b23cd9b264ee7139da9d7a:32"
+      },
+      "error": {
+        "code": "session_expired",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "702ac7db94df0adeb677237114e32e16:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "bootstrap.relay": {
+      "request": "BootstrapRelayRequest",
+      "success": {
+        "delivered": "61c80f988d3346677240c8d7b436c471:16",
+        "seq": 0
+      },
+      "error": {
+        "code": "access_denied",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "750fd0107c9169110989abe7acd6cef8:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "bootstrap.complete": {
+      "request": "BootstrapCompleteRequest",
+      "success": {
+        "completed": "1353da349cbf22a1e7d6adecb4d6b792:16",
+        "membershipId": "d12dd7cb8368dd624960c58ddf6ae765:16"
+      },
+      "error": {
+        "code": "session_expired",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "e74675a2472ed41d50e8c6fd7b687d55:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "bootstrap.cancel": {
+      "request": "BootstrapCancelRequest",
+      "success": {
+        "canceled": "98f3725ba63d2168ec841f0413e97c83:16"
+      },
+      "error": {
+        "code": "session_expired",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "a4c87a25a2cfe55de00c297da473a5ac:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "route.register": {
+      "request": "RouteRegisterRequest",
+      "success": {
+        "registered": "e262885194cd73a219a13f14c0eb43c1:16",
+        "expiresAt": 0
+      },
+      "error": {
+        "code": "access_denied",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "8e5da167008dff7000e13c042fa90fb9:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "route.query": {
+      "request": "RouteQueryRequest",
+      "success": {
+        "route": {
+          "targetDeviceId": "bstr32",
+          "targetMembershipId": "bstr16",
+          "endpointHint": "tstr?"
+        },
+        "expiresAt": 0
+      },
+      "error": {
+        "code": "access_denied",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "150f9c4e19251095597f8983e9ea2040:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "route.remove": {
+      "request": "RouteRemoveRequest",
+      "success": {
+        "removed": "5d4a6106b9b7d0f704616f7db653c272:16"
+      },
+      "error": {
+        "code": "access_denied",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "66ead2b72cfc104db267c9daeee0f826:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "signal.send": {
+      "request": "SignalSendRequest",
+      "success": {
+        "accepted": "a1d7edd22b9d6bb512d997291ca0f060:16"
+      },
+      "error": {
+        "code": "access_denied",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "c532852d303d03bbcc18907dfbb58cc1:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "signal.poll": {
+      "request": "SignalPollRequest",
+      "success": {
+        "messages": "6872ee70a4c79dad0d725ebd906c608bf880e293dab90b0aa148479492f46797:32",
+        "nextCursor": "2c3bf7a2ab63bc04163acb5b4341ac21d878e55299201f369e1711998f974223:32"
+      },
+      "error": {
+        "code": "access_denied",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "879dd93405d8b3192dd5185a92c50b51:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "signal.cancel": {
+      "request": "SignalCancelRequest",
+      "success": {
+        "canceled": "2b804a618f2a30cc1444864cc4c9702d:16"
+      },
+      "error": {
+        "code": "access_denied",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "507d71fcaf941d08da66a2bb52d9e8a9:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "turn.credentials": {
+      "request": "TurnCredentialsRequest",
+      "success": {
+        "username": "f78c131f2dbbaabb78ed1a57d0573501:16",
+        "credential": "54ab396c71195f7872b21074cd1ee2a8:16",
+        "ttl": 0,
+        "urls": "379171944a0a5a03be344b35be08da99:16"
+      },
+      "error": {
+        "code": "rate_limited",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "59674d12579cd0a9ffa4d880e9af9136:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "event.admit": {
+      "request": "EventAdmitRequest",
+      "success": {
+        "uploadToken": "7aa9321cb131d85d28b1085a9a32b4fe:16",
+        "stagingExpiresAt": 0,
+        "targets": "17f6b9374e5ae2330880fcd9dcb2ec8e:16",
+        "status": "a0eab528446e5b1b26ec2c50d5afc51e:16"
+      },
+      "error": {
+        "code": "sequence_conflict",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "e57b859ceabe91388a59186e78b7d9e0:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "blob.upload": {
+      "request": "BlobUploadRequest",
+      "success": {
+        "received": "95fb0ca028236558723673c1e5656fac:16",
+        "digest": "eb8da805f667e87bcee08fea868e0dd83ad264647512e2e09147ac4f48846a98:32",
+        "length": 0
+      },
+      "error": {
+        "code": "invalid_token",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "04d61ae0cc23aad4e180c62efc81d24c:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "event.complete": {
+      "request": "EventCompleteRequest",
+      "success": {
+        "durable": "218634dba98be7a7c5400b9f5e902c86:16",
+        "stagingExpiresAt": 0
+      },
+      "error": {
+        "code": "storage_unavailable",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "025c28893b41a3cf04155a7db5b5dfc3:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "backfill.list": {
+      "request": "BackfillListRequest",
+      "success": {
+        "items": "0664b31f48e69f491916af9a2ac8726e13958816ed9d72d68e238ea345915914:104",
+        "nextCursor": "0a3108ec11bbeeff39f425e08ccbaf03db31b520a9b39f6fb17aee2bdc1b7fb5:32"
+      },
+      "error": {
+        "code": "access_denied",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "d2a12b2da74d1c33d877f8ea0df0add0:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "blob.download": {
+      "request": "BlobDownloadRequest",
+      "success": {
+        "body": "f34f8e3a65519b46e5cda0e4350bfef0:16",
+        "length": 0,
+        "digest": "e1b1401b0c037e14f5cc3b676a70070e8f66ef73fa14d84739a4a7ed8f82223e:32"
+      },
+      "error": {
+        "code": "access_denied",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "837d9ccb0fe794560fe6d351d1498fdf:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "receipt.submit": {
+      "request": "ReceiptSubmitRequest",
+      "success": {
+        "accepted": "1457f0ed6fce72b4b00b32fd266bdd13:16",
+        "phase": "29de811857b5182e5fcf98d0ce4122c2:16"
+      },
+      "error": {
+        "code": "access_denied",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "820f81dbc1faeae328d0c734948a077d:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "event.cancel": {
+      "request": "CancelRequest",
+      "success": {
+        "canceled": "43c91e30356738b22e3f9a4ca0fad9b8:16",
+        "scope": "143a1e51a3ceb60c1aad812fba6c86cc:16"
+      },
+      "error": {
+        "code": "access_denied",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "eeba3a468bc131da5f70874ddb51a5e4:16",
+        "message": "placeholder-not-crypto"
+      }
+    },
+    "merge.migrate": {
+      "request": "MergeMigrateRequest",
+      "success": {
+        "migrated": "14e48d8267b9e6e788f0640229c2a918:16",
+        "migrationId": "a46a6eaa07e9e4d2e3bdf9c08491c92e:16"
+      },
+      "error": {
+        "code": "migration_capacity_exceeded",
+        "retryable": true,
+        "terminal": false,
+        "requestId": "014011c713ac9336f88326f794c512fa:16",
+        "message": "placeholder-not-crypto"
+      }
+    }
+  },
+  "cancellations": [
+    {
+      "name": "source_cancel_direct",
+      "reason": "source_cancel",
+      "signedCancel": {
+        "opId": "0774b7789ddc6f80edeaf71cbf90ab1b:16",
+        "originGroupId": "b3066026ac3322d4240edba32d5a054c:16",
+        "eventId": "13ea458c4ab166349a967deddc7b3bbb:16",
+        "descriptorDigest": "916b1785e7b8351db43a98e4102017abb2f907303d64f667fbd8e2744de4730b:32",
+        "sourceMembershipId": "625cec9b954aba224c97deed1fea41cf:16",
+        "targetMembershipId": "7997e235bee3882a9a6147bd14808e2c:16",
+        "reason": "source_cancel",
+        "iat": 0,
+        "exp": 0,
+        "signature": "90e31d56ecda68747f003d32edf2f1a620a240a3f223ea8a3c0738a4c12fe49b:64"
+      },
+      "ok": true
+    },
+    {
+      "name": "source_cancel_relayed",
+      "reason": "source_cancel",
+      "relayed": true,
+      "statement": {
+        "originalCancel": {
+          "__ref__": "SignedCancel"
+        },
+        "relayerDeviceId": "57dbd61e77343b887a7deee3faa8df068853300b36b97c82d8584f457fa0ed4f:32",
+        "relayIat": 0,
+        "relayExp": 0,
+        "relaySignature": "22a283c2e090a5754310e2928f123c7cd6687a73567f0b3581fd9b53e7144344:64"
+      },
+      "ok": true
+    },
+    {
+      "name": "source_cancel_wrong_signer",
+      "reason": "source_cancel",
+      "relayed": true,
+      "statement": {
+        "originalCancel": {
+          "__ref__": "SignedCancel"
+        },
+        "relayerDeviceId": "57dbd61e77343b887a7deee3faa8df068853300b36b97c82d8584f457fa0ed4f:32",
+        "relayIat": 0,
+        "relayExp": 0,
+        "relaySignature": "22a283c2e090a5754310e2928f123c7cd6687a73567f0b3581fd9b53e7144344:64"
+      },
+      "ok": false,
+      "reject": "originalSignerCertBundle leaf != sourceMembershipId"
+    },
+    {
+      "name": "recipient_reject_direct",
+      "reason": "recipient_reject",
+      "signedCancel": {
+        "opId": "0774b7789ddc6f80edeaf71cbf90ab1b:16",
+        "originGroupId": "b3066026ac3322d4240edba32d5a054c:16",
+        "eventId": "13ea458c4ab166349a967deddc7b3bbb:16",
+        "descriptorDigest": "916b1785e7b8351db43a98e4102017abb2f907303d64f667fbd8e2744de4730b:32",
+        "sourceMembershipId": "625cec9b954aba224c97deed1fea41cf:16",
+        "targetMembershipId": "7997e235bee3882a9a6147bd14808e2c:16",
+        "reason": "source_cancel",
+        "iat": 0,
+        "exp": 0,
+        "signature": "90e31d56ecda68747f003d32edf2f1a620a240a3f223ea8a3c0738a4c12fe49b:64"
+      },
+      "ok": true
+    },
+    {
+      "name": "recipient_reject_relayed",
+      "reason": "recipient_reject",
+      "relayed": true,
+      "statement": {
+        "originalCancel": {
+          "__ref__": "SignedCancel"
+        },
+        "relayerDeviceId": "57dbd61e77343b887a7deee3faa8df068853300b36b97c82d8584f457fa0ed4f:32",
+        "relayIat": 0,
+        "relayExp": 0,
+        "relaySignature": "22a283c2e090a5754310e2928f123c7cd6687a73567f0b3581fd9b53e7144344:64"
+      },
+      "ok": true
+    },
+    {
+      "name": "recipient_reject_wrong_signer",
+      "reason": "recipient_reject",
+      "relayed": true,
+      "statement": {
+        "originalCancel": {
+          "__ref__": "SignedCancel"
+        },
+        "relayerDeviceId": "57dbd61e77343b887a7deee3faa8df068853300b36b97c82d8584f457fa0ed4f:32",
+        "relayIat": 0,
+        "relayExp": 0,
+        "relaySignature": "22a283c2e090a5754310e2928f123c7cd6687a73567f0b3581fd9b53e7144344:64"
+      },
+      "ok": false,
+      "reject": "originalSignerCertBundle leaf != targetMembershipId"
+    }
+  ],
+  "trajectories": {
+    "online_B": {
+      "target": "online_B",
+      "eventId": "df7e70e5021544f4834bbee64a9e3789:16",
+      "frames": [
+        {
+          "frameIndex": 0,
+          "bytes": "865ab0d317f36965e43d20d275b545a6773137adad19db1d61ecb8032f473e0b:32",
+          "last": false,
+          "digestSoFar": "2433378881a27b026856d6479f7b469f950af353fe4023697b36932ec2a4753e:32"
+        },
+        {
+          "frameIndex": 1,
+          "bytes": "3f524cdc07a11d7c6220bdb049fe8dd41b27483c96cc59b581e022d547290d69:32",
+          "last": false,
+          "digestSoFar": "b3bc0a79edfbbb4f849e6762992cbbcb58f93fba0290dcce03204659a501dd33:32"
+        },
+        {
+          "frameIndex": 2,
+          "bytes": "e4ab4e3b1493d5a997b4e51cdefbaa10570ef3ea9432bd72e7b6a89654ceb7f6:32",
+          "last": true,
+          "digestSoFar": "f5dadb0099f780c50f0efbf900a8e3db22d19ec99610ab4bc730c1bcac397e54:32"
+        }
+      ],
+      "ack": [
+        {
+          "targetMembershipId": "df7e70e5021544f4834bbee64a9e3789:16",
+          "frameIndex": 0
+        },
+        {
+          "targetMembershipId": "df7e70e5021544f4834bbee64a9e3789:16",
+          "frameIndex": 1
+        },
+        {
+          "targetMembershipId": "df7e70e5021544f4834bbee64a9e3789:16",
+          "frameIndex": 2
+        }
+      ]
+    },
+    "mixed_BC": {
+      "targets": [
+        {
+          "targetMembershipId": "df7e70e5021544f4834bbee64a9e3789:16",
+          "track": "online",
+          "frameTotal": 3
+        },
+        {
+          "targetMembershipId": "6b23c0d5f35d1b11f9b683f0b0a61735:16",
+          "track": "staged",
+          "stagingExpiresAt": 900
+        }
+      ],
+      "admitStatus": "staging_generated"
+    }
+  }
+}

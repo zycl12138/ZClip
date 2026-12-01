@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S00",
+  "subcheck": "S00.1",
+  "attempt": 1,
+  "status": "submitted",
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "本轮执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章对等模型"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "ac48ca98ccdcdf354cf996c473776bad7d5b0a0db4bab4a4479c0252d013c8f8",
+      "role": "仓库强制规范"
+    },
+    {
+      "path": "server/go.mod",
+      "sha256": "cb730518da6df88a9a35a2c84626f1f232d11ea256c9d75d37a02429b949846b",
+      "role": "服务端模块与 Go 版本"
+    },
+    {
+      "path": ".go-version",
+      "sha256": "55a45ba2851dc159876cb8854f80bf67b9eae781e67ce179708ea2e4f990fcd8",
+      "role": "Go 工具链锁定版本"
+    },
+    {
+      "path": ".flutter-version",
+      "sha256": "36624ffc793e4781653fd24f39327679fd70140f4ea673a8aea2cba188aa2a2a",
+      "role": "Flutter 工具链锁定版本"
+    }
+  ],
+  "expected_data": {
+    "head": "<实际提交ID>",
+    "dirty": true,
+    "manifest": "source-manifest.json",
+    "preserved_user_changes": [
+      "<路径>"
+    ],
+    "exclusion_rules": true
+  },
+  "actual_data": {
+    "head": "a672aba0e857bc8af68133539e2e68339a5cc44c",
+    "branch": "main",
+    "dirty": true,
+    "manifest": "source-manifest.json",
+    "manifest_sha256": "9901da8e042a67831f57ffd7cc3a21ba127b3250b6e15422f3ecff180696e360",
+    "manifest_content_sha256": "de96d0acd8541c87756734be57d8a2624b9ffef77a4a301d3fa988bdc514e22e",
+    "counts": {
+      "tracked": 328,
+      "untracked": 400,
+      "included": 447,
+      "excluded": 281
+    },
+    "diff": {
+      "worktree_sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474",
+      "staged_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "worktree_bytes": 53591,
+      "staged_bytes": 0
+    },
+    "preserved_user_changes": [
+      "clients/windows/windows/runner/native_bridge.cpp",
+      "packages/zclip_desktop/lib/src/desktop_controller.dart",
+      "scripts/check-windows.ps1",
+      ".gitignore"
+    ],
+    "untracked_source_included": 119,
+    "excluded_reasons": {
+      "build-or-tool-directory": 0,
+      "generated-file": 3,
+      "qa-evidence": 278
+    }
+  },
+  "assertions": [
+    {
+      "id": "S00.1-codegraph-located",
+      "expected": "先同步再查询 CodeGraph，定位 Go、核心与 macOS 原生模块",
+      "actual": "codegraph sync 为 Already up to date；两次 explore 命中 server/internal/app、httpapi、config 与 macOS MacServices/NativeBridge",
+      "status": "pass",
+      "evidence": [
+        "logs/codegraph-locate.log"
+      ]
+    },
+    {
+      "id": "S00.1-tracked-and-untracked",
+      "expected": "清单同时覆盖已跟踪与未跟踪文件",
+      "actual": "included=447, untracked_included=119",
+      "status": "pass",
+      "evidence": [
+        "source-manifest.json"
+      ]
+    },
+    {
+      "id": "S00.1-dirty-diff",
+      "expected": "未提交工作区保存差异摘要，不只依赖 HEAD",
+      "actual": "worktree_sha256=9107bf7c93bd623c..., bytes=53591",
+      "status": "pass",
+      "evidence": [
+        "source-manifest.json"
+      ]
+    },
+    {
+      "id": "S00.1-user-changes-preserved",
+      "expected": "不覆盖用户原有改动",
+      "actual": "本检查点只新增 scripts/qa-source-manifest.py、scripts/tests/qa_source_manifest_test.py 与 doc/server/qa 证据；已有修改文件仅被读取并计入清单",
+      "status": "pass",
+      "evidence": [
+        "source-manifest.json"
+      ]
+    },
+    {
+      "id": "S00.1-exclusions",
+      "expected": "排除规则与原因可复核",
+      "actual": "excluded=281",
+      "status": "pass",
+      "evidence": [
+        "source-manifest.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "source-manifest.json",
+      "format": "json",
+      "sha256": "9901da8e042a67831f57ffd7cc3a21ba127b3250b6e15422f3ecff180696e360"
+    },
+    {
+      "path": "logs/codegraph-locate.log",
+      "format": "log",
+      "sha256": "7f66ef1e6bf13041d7b2c58fef46855c51f62bde0ff20c081fdff92008709f44"
+    }
+  ],
+  "evidence": [
+    "source-manifest.json",
+    "logs/manifest-tool-test.log",
+    "logs/codegraph-locate.log"
+  ],
+  "unverified": []
+}

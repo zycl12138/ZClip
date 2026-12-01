@@ -1,0 +1,225 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 1,
+  "status": "proposed",
+  "protocol_family": "zclip/peer/1（与历史 adminKey 协议 1 无兼容关系）",
+  "user_answers": [
+    {"id": "UA-2026-11-07-01", "topic": "合并后超额", "answer": "拒绝合并：容量不足时不执行合并，保持两组隔离，不驱逐有效任务", "applies_to": ["D07", "D10"]},
+    {"id": "UA-2026-11-07-02", "topic": "成员取消他人任务", "answer": "不开放：仅来源取消、收件人拒收、转达原始签名", "applies_to": ["D04"]},
+    {"id": "UA-2026-11-07-03", "topic": "实例密码轮换", "answer": "配置 + 重启进程生效，不新增在线管理接口", "applies_to": ["D03"]}
+  ],
+  "decisions": [
+    {
+      "id": "D01",
+      "title": "协议版本、规范编码、域分离与基础类型",
+      "status": "proposed",
+      "proposal": {
+        "version": "zclip/peer/1；旧格式显式识别为 legacy/1 并拒绝",
+        "encoding": "RFC 8949 CBOR 确定性编码（definite length、整数优先、映射键按编码字节排序）；签名对象按 schema 固定字段集编码，解析时拒绝未知字段",
+        "domain_separation": "每类签名对象前缀 zclip/peer/1/<object-type>，并与 protocolVersion、groupId、objectType 一起作为签名输入的第一段",
+        "integers": "仅无符号/有符号 64 位整数，禁止浮点",
+        "time": "Unix 秒（int64，UTC）；有效期窗口显式字段 exp/iat，禁止依赖本地时钟排序",
+        "ids": "deviceId=32 字节公钥摘要；groupId/membershipId/operationId/eventId=16 字节随机值；CBOR 中为 byte string，文本展示用小写十六进制",
+        "sizes": "所有字符串与字节串在 schema 中声明上限，超出即拒绝",
+        "unknown_fields": "严格模式拒绝，不做向前兼容忽略",
+        "crypto_primitives": "设备签名 Ed25519（RFC 8032）；内容密钥封装 X25519（RFC 7748）+ HKDF-SHA256；内容加密 XChaCha20-Poly1305；摘要 SHA-256"
+      },
+      "alternatives": [
+        "Canonical JSON（RFC 8785）：可读性好，但三语言实现差异与数字/转义边界风险更高",
+        "Protocol Buffers 确定性序列化：生态成熟，但引入 codegen 与额外构建步骤",
+        "自定义 TLV：实现简单，但属于自研编码，审计与互操作成本最高"
+      ],
+      "rationale": "CBOR 的确定性编码有明确规范，byte string 原生支持 ID 与密文，Go/Dart/Swift 均有成熟实现，且无浮点与 JSON 转义歧义；严格未知字段拒绝可避免走私字段绕过签名。",
+      "evidence": ["本方案第 4.1/4.4 节", "RFC 8949 §4.2", "RFC 8032", "RFC 7748", "S02 将产出三语言同字节向量"],
+      "blocking_checkpoints": ["S02", "S03", "S06", "S10", "S15"],
+      "version_check": "具体库版本在 S02 冻结向量时登记来源与日期",
+      "user_answer_ref": null
+    },
+    {
+      "id": "D02",
+      "title": "成员因果依赖、认可有效性与合并冲突状态机",
+      "status": "proposed",
+      "proposal": {
+        "records": ["membership.add", "membership.approval", "membership.remove", "membership.exit", "group.merge"],
+        "causality": "每条记录携带 deps（其直接观察到的记录摘要集合），形成 DAG；验证时先求闭包，再按 operationId 排序求值，结果与到达顺序无关",
+        "validity": "签名有效 + 操作人入组身份在记录的因果位置有效 + 前置依赖满足 + 组上下文匹配；删除仅对精确 membershipId 生效，且优先于同 ID 的 add",
+        "quarantine": "缺依赖、邀请人被并发移除、认可范围不足的记录进入 quarantined，不授予内容权限；补齐依赖或存续成员补充认可后重新判定",
+        "approval": "认可是独立的签名证据，绑定被认可记录的摘要、设备公钥与入组 ID；历史合法认可不因邀请人事后退出而失效",
+        "merge": "双方发起成员签名，绑定双方原组上下文、成员快照摘要、删除标记摘要；验证后形成唯一新组上下文；同一原组出现不兼容并发合并时进入 conflict，暂停新授权与内容投递并要求明确确认",
+        "determinism": "相同有效记录集合必须得到相同终态；不以墙钟、到达顺序或“版本号更大”裁决",
+        "retention": "删除标记与授权证据不按内容保留期清理；容量压力下阻塞新的成员操作而非丢弃安全记录"
+      },
+      "alternatives": [
+        "线性版本号 + 最后写入获胜：实现简单，但离线并发会丢成员变更",
+        "服务器裁决成员集合：与架构“服务端不掌握权威名单”冲突"
+      ],
+      "rationale": "DAG + 确定性求值能在离线、乱序、重复与并发场景下得到可复现终态，并把裁决权留在客户端。",
+      "evidence": ["总体架构 6.2/6.5/6.6", "S03 将用固定种子排列验证相同证据集合终态一致"],
+      "blocking_checkpoints": ["S03", "S14", "S15"],
+      "user_answer_ref": null
+    },
+    {
+      "id": "D03",
+      "title": "实例连接密码、挑战/会话生命周期与轮换",
+      "status": "proposed",
+      "proposal": {
+        "password_source": "部署者通过 ZCLIP_INSTANCE_PASSWORD_FILE（优先）或 ZCLIP_INSTANCE_PASSWORD 提供；启动时读入并立即以 Argon2id 派生校验值，进程内只保留派生值",
+        "password_rules": "最短 16 字符；不得写入默认配置文件；缺失时业务不就绪",
+        "verification": "TLS 通道内以请求体字段提交密码，服务端 Argon2id 校验并常量时间比较；密码不进 URL、日志、指标或快照",
+        "challenge": "auth.begin 绑定 instanceId、instanceEpoch、deviceId、设备公钥与客户端随机数，返回 32 字节一次性 nonce，TTL 60 秒；auth.finish 校验签名并消耗 nonce",
+        "replay": "nonce 单次使用；过期、跨实例、跨会话、重复使用一律拒绝且不创建会话",
+        "session": "会话绑定 deviceId+公钥+instanceEpoch，空闲 24 小时过期；进程重启生成新 epoch，旧会话全部失效",
+        "rotation": "更新配置并重启进程生效；不提供在线轮换接口",
+        "binding": "deviceId = SHA-256(设备公钥) 的前 32 字节，认证时重新计算并比对，公钥替换不能接管设备",
+        "rate_limit": "同一 IP 与同一 deviceId 各计：5 次失败/5 分钟，之后指数退避至 15 分钟"
+      },
+      "alternatives": [
+        "系统钥匙串/外部 IdP：增加依赖，与无账号模型不符",
+        "OPAQUE/PAKE：可避免密码到达服务端，但三语言实现与审计成本高，本轮不采用"
+      ],
+      "rationale": "自建实例、TLS 传输、无账号场景下，Argon2id 校验 + 一次性挑战 + 短期会话足以满足 R05；在线轮换接口会增加攻击面。",
+      "evidence": ["总体架构 6.9", "用户答复 UA-2026-11-07-03", "S06 将验证错密码/过期/重放/跨实例"],
+      "blocking_checkpoints": ["S06", "S07", "S19"],
+      "user_answer_ref": "UA-2026-11-07-03"
+    },
+    {
+      "id": "D04",
+      "title": "引导权限、路由访问凭证与取消权限",
+      "status": "proposed",
+      "proposal": {
+        "bootstrap": "未同组双方由邀请方登记一次性引导会话（随机 sessionId + 一次性 secret，TTL 10 分钟），凭二维码/链接携带；会话只允许配对握手与证据消息，不允许内容、历史或设备枚举",
+        "bootstrap_expiry": "过期、主动取消、第三方注入、端点不匹配一律拒绝；双方确认后会话立即作废",
+        "route_registration": "设备登记 (groupId, deviceId, membershipId, epoch) 路由，附自身签名；服务端只保存非权威绑定",
+        "route_query": "查询方必须提交来源设备签名的投递描述，精确命名目标 membershipId；服务端仅在描述验签通过且目标已登记时返回路由，不提供按组枚举",
+        "resource_authorization": "每个请求签名覆盖 method、path、body 摘要、时间戳、nonce 与会话；服务端验证设备持有私钥与精确资源范围",
+        "cancellation": "只允许：来源取消自己事件的目标、收件人拒收自己的投递、任何成员转发原始签名取消；成员不得凭额外证明取消他人任务",
+        "server_scope": "服务端不合并成员名单、不批准入组、不根据 groupId 或连接密码授予内容权限；最终有效性由客户端验证"
+      },
+      "alternatives": [
+        "按组共享路由令牌：实现简单，但令牌泄露即可枚举全组",
+        "服务端保存权威成员表：查询容易，但违反总体架构"
+      ],
+      "rationale": "以“精确资源 + 可验证签名”替代组级凭证，能把服务端权限面压到具体操作；引导会话单列可解决未同组配对的冷启动问题。",
+      "evidence": ["总体架构 6.3/6.9", "用户答复 UA-2026-11-07-02", "S07 将覆盖过期/注入/确认前无内容权限"],
+      "blocking_checkpoints": ["S06", "S07", "S08", "S10", "S13"],
+      "user_answer_ref": "UA-2026-11-07-02"
+    },
+    {
+      "id": "D05",
+      "title": "P2P 技术选型与 macOS 封装",
+      "status": "proposed",
+      "proposal": {
+        "technology": "WebRTC DataChannel，macOS 通过 Swift Package 封装 libdatachannel（C API，MIT/MPL 许可）",
+        "signaling": "SDP offer/answer 与 ICE candidate 经服务端按 attemptId 精确转递，绑定双方 deviceId/membershipId/attemptId 与有效期",
+        "candidate_protection": "ICE ufrag/pwd 每次尝试随机；DTLS 指纹只在签名信令内交换；过期或第三方注入丢弃",
+        "stun_turn": "默认公共 STUN 由部署配置；TURN 使用服务端签发的限时临时凭据（S09 冻结 TTL 与范围）",
+        "timeouts": "ICE 收集 5 秒、建连截止 10 秒、单次尝试失败后退避 1/2/4 秒，最多 3 次后转 relay",
+        "switchback": "新路径必须完成身份校验并送达首个应用层确认后才切流；旧路径在新路径确认前保留",
+        "classification": "只有实际承载内容的直接候选才记为 P2P；TURN 转发一律记为 relay"
+      },
+      "alternatives": [
+        "Google WebRTC ObjC 框架：功能全，但二进制体积与构建复杂度高",
+        "Network.framework 自定义 UDP + 自研打洞：无第三方依赖，但需自行实现 ICE/DTLS，风险最高",
+        "QUIC 自建：无现成 TURN 生态"
+      ],
+      "rationale": "libdatachannel 提供完整 ICE/DTLS/SCTP 能力且可封装进 Swift Package；若 S09 的 macOS 探针失败，回到本决策重新评审，不写“未来支持”。",
+      "evidence": ["S09 将交付 macOS 可运行探针与资源记录", "总体架构 6.7"],
+      "blocking_checkpoints": ["S08", "S09", "S16"],
+      "version_check": "libdatachannel 版本与许可证在 S09 探针时登记来源与日期",
+      "user_answer_ref": null
+    },
+    {
+      "id": "D06",
+      "title": "SQLite 驱动、CGO 与崩溃一致性",
+      "status": "proposed",
+      "proposal": {
+        "driver": "modernc.org/sqlite（纯 Go），保持 CGO_ENABLED=0 与现有 Dockerfile 一致",
+        "fallback": "若 S05 基准不满足 D10 预算，改用 mattn/go-sqlite3 并同步调整镜像构建",
+        "pragmas": "journal_mode=WAL、synchronous=FULL、foreign_keys=ON、busy_timeout=5000ms",
+        "tables": ["devices（公钥与实例绑定）", "routes（非权威路由）", "events（不可变投递描述）", "targets（逐目标任务）", "blobs（密文引用与计数）", "quota_ledger（预留/用量）", "receipts（目标签名回执）", "cancellations（去重与防重放）", "schema_migrations"],
+        "transactions": "签名校验、密码运算、网络与文件流全部在事务外；单事务只做索引更新与状态迁移",
+        "blob_commit": "写入同文件系统临时文件 → fsync → 以摘要命名 rename → fsync 目录 → DB 提交引用；每个中断点的恢复动作在 S05 的 crash-matrix 中逐点验证",
+        "indexes": "按 (group_id, target_membership_id, sequence) 建立分页索引；回执按 (event_id, target_membership_id) 唯一"
+      },
+      "alternatives": [
+        "mattn/go-sqlite3：性能更好，但需要 CGO，镜像与交叉编译变复杂",
+        "嵌入式 KV（bbolt）：事务简单，但查询与分页能力弱"
+      ],
+      "rationale": "当前镜像明确使用 CGO_ENABLED=0；纯 Go 驱动避免构建链分叉。性能是否达标由 S05 基准按 D10 预算判定，不达标再切换。",
+      "evidence": ["server/Dockerfile 使用 CGO_ENABLED=0", "S05 将交付 DDL、查询计划与 crash-matrix"],
+      "blocking_checkpoints": ["S05", "S11", "S12", "S13"],
+      "version_check": "驱动版本与已知限制在 S05 登记来源与日期",
+      "user_answer_ref": null
+    },
+    {
+      "id": "D07",
+      "title": "事件计费、配额预留、取消去重与合并归属",
+      "status": "proposed",
+      "proposal": {
+        "billing_unit": "按事件实际密文对象的物理字节计费一次；同一密文被多个目标引用不重复计费",
+        "metadata_budget": "逐目标元数据单独计入每组元数据预算（默认每组 64MiB），不占用密文配额",
+        "event_count": "每组 1000 个唯一事件；重试与补收不新增事件",
+        "reservation": "接纳前在事务内预留字节与事件槽；durable 后转用量；失败、断流、超时释放预留；清理器回收超时预留",
+        "expiry": "最终到期 = min(事件自身 exp, 接纳时间 + 7 天)；重试不延长",
+        "cancel_tombstone": "取消记录保留至事件最大 TTL + 时钟偏斜窗口之后，期间不得因清理重新接纳同一幂等键",
+        "merge_quota": "合并前检查目标组容量；不足则拒绝合并并保持两组隔离（UA-2026-11-07-01）；不驱逐任何有效任务",
+        "instance_cap": "实例总额 5GiB 优先于组配额生效；合并前后实例总用量守恒"
+      },
+      "alternatives": [
+        "按目标数计费：会造成共享载荷重复扣费，违反架构",
+        "合并后冻结新接纳：可用但会让用户处于半可用状态，用户选择拒绝合并"
+      ],
+      "rationale": "引用计费能真实反映磁盘占用；拒绝合并避免超额状态与驱逐风险。",
+      "evidence": ["总体架构 6.9", "用户答复 UA-2026-11-07-01", "S11/S14 将核对账本守恒"],
+      "blocking_checkpoints": ["S11", "S13", "S14"],
+      "user_answer_ref": "UA-2026-11-07-01"
+    },
+    {
+      "id": "D08",
+      "title": "帧、正文、连接、并发与超时硬上限",
+      "status": "proposed",
+      "proposal": "数值见 limits.json；所有上限在配置中校验范围，并有硬上限不得越过；解析器按声明长度提前拒绝，不读入超限内容",
+      "alternatives": ["仅设置软限制：无法阻止内存放大攻击", "不设上限：违反 R14"],
+      "rationale": "固定数字便于资源预算测量与负例测试；硬上限防止配置错误放大资源占用。",
+      "evidence": ["limits.json", "S04/S07/S11 将按 limits 编写超限负例"],
+      "blocking_checkpoints": ["S04", "S07", "S08", "S11", "S12", "S18"],
+      "user_answer_ref": null
+    },
+    {
+      "id": "D09",
+      "title": "macOS 旧数据迁移与旧端隔离",
+      "status": "proposed",
+      "proposal": {
+        "layout": "新协议数据写入独立 v2 存储（encrypted_store v2 文件），旧版本数据保持只读可读",
+        "migration": "首次启动 v2：复制旧记录到新文件并校验摘要；失败保留旧文件并进入只读错误态",
+        "trust": "旧管理协议中的成员关系不自动转为新入组关系；旧设备需通过新配对重新确认并取得新 membershipId",
+        "pending": "旧协议未完成投递按冻结规则隔离或终止，不自动补发；历史内容保留可取用",
+        "rollback": "旧版本程序继续读取旧文件；新版本失败可回退到旧版本而不损坏新文件",
+        "old_clients": "旧端不读取 v2 文件、不自动加入新组；共享接口改动保持旧端编译与测试兼容"
+      },
+      "alternatives": ["原地升级旧文件：失败可能损坏用户数据", "双写新旧格式：状态分裂风险高"],
+      "rationale": "独立 v2 文件让升级与回滚都可逆，并满足“旧信任不自动授权”。",
+      "evidence": ["总体架构 6.11", "S15 将用副本升级与失败恢复用例验证"],
+      "blocking_checkpoints": ["S15", "S16", "S17"],
+      "user_answer_ref": null
+    },
+    {
+      "id": "D10",
+      "title": "性能预算、部署端口与备份恢复隔离",
+      "status": "proposed",
+      "proposal": {
+        "environment": "同一台 Apple M4 / 10 核 / 24GiB / macOS 26.7.1；负载、采样区间与分位见 limits.json",
+        "ports": "公网仅 443/tcp（Caddy HTTPS/WSS）；TURN 3478/udp+tcp 与 relay 49160-49200/udp；Go 仅监听容器内回环 8080；SQLite 不暴露",
+        "backup": "SQLite 在线备份 + blob 清单；恢复在隔离卷完成摘要校验后才切换",
+        "stale_state": "恢复后旧取消与旧授权不得复活：持久 tombstone + 客户端重新确认；无法核实的任务终止",
+        "merge_conflict": "冲突或超额不自动广播旧任务、不驱逐有效任务"
+      },
+      "alternatives": ["仅备份 SQLite：blob 与元数据可能不一致", "直接替换运行目录：无法保证 WAL 一致"],
+      "rationale": "端口最小化与隔离恢复能把部署与恢复风险限制在可控范围。",
+      "evidence": ["limits.json", "S19 将按此执行隔离恢复演练"],
+      "blocking_checkpoints": ["S18", "S19", "S20"],
+      "user_answer_ref": "UA-2026-11-07-01"
+    }
+  ]
+}

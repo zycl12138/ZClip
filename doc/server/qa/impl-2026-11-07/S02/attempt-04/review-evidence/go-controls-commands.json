@@ -1,0 +1,50 @@
+[
+  {
+    "case": "certificate-signature-mutant",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go",
+    "argv": [
+      "/opt/homebrew/bin/go",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/go-verify/main.go",
+      "/private/tmp/zclip-s02-a04-controls/certificate-signature-mutant.json"
+    ],
+    "env": {
+      "GOCACHE": "/private/tmp/zclip-s02-a03-go-cache",
+      "GOTELEMETRY": "off"
+    },
+    "started_at": "2026-11-08T18:57:08.888699+08:00",
+    "finished_at": "2026-11-08T18:57:09.201644+08:00",
+    "exit_code": 1,
+    "all_ok": false,
+    "failed_ids": [
+      "bundle:chain"
+    ]
+  },
+  {
+    "case": "wire-prefix-mutant",
+    "cwd": "/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go",
+    "argv": [
+      "/opt/homebrew/bin/go",
+      "run",
+      "/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/go-verify/main.go",
+      "/private/tmp/zclip-s02-a04-controls/wire-prefix-mutant.json"
+    ],
+    "env": {
+      "GOCACHE": "/private/tmp/zclip-s02-a03-go-cache",
+      "GOTELEMETRY": "off"
+    },
+    "started_at": "2026-11-08T18:57:09.202535+08:00",
+    "finished_at": "2026-11-08T18:57:09.261941+08:00",
+    "exit_code": 1,
+    "all_ok": false,
+    "failed_ids": [
+      "x25519:wire-prefix-ephemeral",
+      "x25519:hkdf",
+      "x25519:wire-prefix-decrypt",
+      "x25519:wire-prefix-tamper",
+      "content:wire-nonce",
+      "content:decrypt",
+      "content:nonce-tamper"
+    ]
+  }
+]

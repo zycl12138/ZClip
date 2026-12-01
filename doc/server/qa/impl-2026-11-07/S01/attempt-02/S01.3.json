@@ -1,0 +1,239 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.3",
+  "attempt": 2,
+  "status": "submitted",
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/result.json",
+      "sha256": "7d60f3da5b8b23e0370424b8e762b638e71858d7a9ab6bcd46e57e8d725d0374",
+      "role": "S00 基线"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/requirements.csv",
+      "sha256": "e0ce18e64d51c5f35c39e69c00e268c5f7b7b47a23d3774bc295ee60f04707f8",
+      "role": "需求矩阵"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/S01.2.json",
+      "sha256": "65be72a797548279c108dcd7bceb53e31b642402340967213a8d71bfa7714c8a",
+      "role": "前序子检查"
+    }
+  ],
+  "expected_data": {
+    "limits_file": "limits.json",
+    "missing_numeric_budgets": [],
+    "architecture_defaults_match": true,
+    "environment_matches_user_answer": true
+  },
+  "actual_data": {
+    "limits_file": "limits.json",
+    "limit_count": 82,
+    "missing_numeric_budgets": [],
+    "duplicate_names": false,
+    "missing_on_exceed": [],
+    "architecture_defaults_match": true,
+    "environment": {
+      "server_acceptance": {
+        "vcpu": 2,
+        "memory_bytes": 2147483648,
+        "disk": "SSD",
+        "network": "1Gbps 测试链路"
+      },
+      "development": {
+        "host": "Apple M4",
+        "cpu_count": 10,
+        "memory_bytes": 25769803776,
+        "os": "macOS 26.7.1",
+        "note": "仅开发与功能验证，不作为服务端预算判定环境"
+      },
+      "macos_client": {
+        "note": "客户端硬件在 S18/S20 单独登记"
+      }
+    },
+    "load_profile": {
+      "duration_s": 1800,
+      "warmup_s": 120,
+      "connections": 256,
+      "devices": 160,
+      "groups": 10,
+      "message_rate_per_second": 50,
+      "content_mix": {
+        "text": 0.7,
+        "image": 0.3
+      },
+      "image_size_bytes": {
+        "p50": 2097152,
+        "p95": 16777216
+      },
+      "slow_peer_ratio": 0.1,
+      "slow_peer_read_rate_bytes_per_s": 65536,
+      "rtt_ms": {
+        "lan": 1,
+        "regional": 20,
+        "cross_region": 80
+      },
+      "loss_percent": [
+        0,
+        1
+      ],
+      "reconnect_events": 20,
+      "sampling_interval_s": 5,
+      "percentile_window": "全程 30 分钟，热身后开始；p95/p99 按全部采样分位",
+      "steady_state_rule": "任意连续 5 分钟窗口均值用于吞吐判定；峰值取全程最大值"
+    },
+    "self_check": {
+      "status": "pass",
+      "failed": []
+    },
+    "addressed_findings": [
+      "CR-S01-04",
+      "CR-S01-05",
+      "CR-S01-06"
+    ]
+  },
+  "assertions": [
+    {
+      "id": "S01.3-environment",
+      "expected": "服务端验收环境为 2 vCPU/2GiB/SSD/1Gbps",
+      "actual": {
+        "vcpu": 2,
+        "memory_bytes": 2147483648,
+        "disk": "SSD",
+        "network": "1Gbps 测试链路"
+      },
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    },
+    {
+      "id": "S01.3-load-profile",
+      "expected": "负载含时长、速率、内容比例、慢端比例、RTT/丢包、采样与分位",
+      "actual": {
+        "duration_s": 1800,
+        "warmup_s": 120,
+        "connections": 256,
+        "devices": 160,
+        "groups": 10,
+        "message_rate_per_second": 50,
+        "content_mix": {
+          "text": 0.7,
+          "image": 0.3
+        },
+        "image_size_bytes": {
+          "p50": 2097152,
+          "p95": 16777216
+        },
+        "slow_peer_ratio": 0.1,
+        "slow_peer_read_rate_bytes_per_s": 65536,
+        "rtt_ms": {
+          "lan": 1,
+          "regional": 20,
+          "cross_region": 80
+        },
+        "loss_percent": [
+          0,
+          1
+        ],
+        "reconnect_events": 20,
+        "sampling_interval_s": 5,
+        "percentile_window": "全程 30 分钟，热身后开始；p95/p99 按全部采样分位",
+        "steady_state_rule": "任意连续 5 分钟窗口均值用于吞吐判定；峰值取全程最大值"
+      },
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    },
+    {
+      "id": "S01.3-components",
+      "expected": "Go/Caddy/coturn/系统预算分开",
+      "actual": "4 类组件预算",
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    },
+    {
+      "id": "S01.3-volume-semantics",
+      "expected": "明文文本/图片/密文 body/封装开销分开",
+      "actual": "plaintext_text/image、remote_ciphertext_body、target_wrapper",
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    },
+    {
+      "id": "S01.3-unique-behavior",
+      "expected": "每项超限行为唯一",
+      "actual": "missing=[]",
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    },
+    {
+      "id": "S01.3-config-range",
+      "expected": "允许配置范围明确，越界启动拒绝",
+      "actual": "每项 config_range 非空或标注验收指标",
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    },
+    {
+      "id": "S01.3-arch-defaults",
+      "expected": "架构默认值一致",
+      "actual": "mismatch={}",
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "limits.json",
+      "format": "json",
+      "sha256": "1eff442815e40a42e9e13b9e8e5d0646df29121df2b8505dcf938e068e5cbbb9"
+    },
+    {
+      "path": "self-check.json",
+      "format": "json",
+      "sha256": "c17dcdab4ed5770411d219c52087c31fb5c051ea5d529b88fa63a4593262c06e"
+    }
+  ],
+  "evidence": [
+    "limits.json",
+    "self-check.json"
+  ],
+  "unverified": [
+    "预算为待测目标，S18 实测；本节点不伪造性能数字"
+  ],
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  }
+}

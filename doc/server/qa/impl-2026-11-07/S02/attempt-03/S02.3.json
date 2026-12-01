@@ -1,0 +1,179 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S02",
+  "subcheck": "S02.3",
+  "attempt": 3,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "attempt-03"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/schemas.json",
+      "sha256": "304634fd6861f443f308e61ca354010759aa9ba7e8a026f366cd7f4aa45110f8",
+      "role": "机器可读唯一 schema"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review.md",
+      "sha256": "113b9ed92f352f0eac4d83ad13d549c20b8a249d6859092452f76456bb4d555d",
+      "role": "S02 前次失败评论（CR-S02-01..05）"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review.json",
+      "sha256": "c94be596c63f97f110a8cfe522dd20b1be7aab2dce151fa15d2ac4a689f2fe1a",
+      "role": "S02 attempt-02 独立复审"
+    },
+    {
+      "path": "doc/server/protocol.md",
+      "sha256": "3c6448b60ccde174aaeb6cc1b5714e6dd39d95878bb06e13b16fdea4b8628f1d",
+      "role": "协议冻结"
+    },
+    {
+      "path": "doc/server/data-dictionary.md",
+      "sha256": "59b4a186821413ba2a976c1735e0829562d0d2dae73d85ef2df9ef49b2ceec7d",
+      "role": "数据字典冻结"
+    },
+    {
+      "path": "doc/mocos/remote-interface.md",
+      "sha256": "e828ed3260c14a81425c2e3727fd3ed5be4bfeaf646f07901b65789de6b3aa65",
+      "role": "远程接口冻结"
+    }
+  ],
+  "expected_data": {
+    "protocol_vectors": true,
+    "three_language": true,
+    "negatives_executed": true,
+    "runner_archived": true
+  },
+  "actual_data": {
+    "protocol_objects": [
+      "membershipGenesis",
+      "membershipAdd",
+      "membershipApproval",
+      "deliveryDescriptor",
+      "c2Descriptor",
+      "signedReceipt",
+      "expiredReceipt",
+      "replayReceipt",
+      "signedCancel",
+      "forwardedCancel",
+      "routeQueryRequest"
+    ],
+    "go": true,
+    "dart": true,
+    "swift": true,
+    "swift_cbor": true,
+    "checks": {
+      "go": 108,
+      "dart": 107,
+      "swift": 129,
+      "swift_cbor": 3
+    },
+    "tamper": {
+      "embedded_signature_rejected": true,
+      "aad_rejected": true,
+      "ciphertext_rejected": true,
+      "unknown_field_name_independent": true
+    }
+  },
+  "assertions": [
+    {
+      "id": "S02.3-objects",
+      "expected": "完整对象内嵌签名由规范字段生成非旁路",
+      "actual": "三语言从 object_hex 解码，剔除全部槽位重建签名字节并验嵌入式签名；无 sign_payload_hex 例外；ForwardedCancel 原始+转达双验",
+      "status": "pass",
+      "evidence": [
+        "vectors/runner/main.go",
+        "vectors/runner/verify.dart",
+        "vectors/runner/Sources/verify/main.swift"
+      ]
+    },
+    {
+      "id": "S02.3-langs",
+      "expected": "Go/Dart/Swift/SwiftCBOR 全通过且无空集合 all_ok",
+      "actual": "go 108/dart 107/swift 129/swift-cbor 3 全 all_ok=true、零失败、非零退出码机制",
+      "status": "pass",
+      "evidence": [
+        "vectors/verification-go.json",
+        "vectors/verification-dart.json",
+        "vectors/verification-swift.json",
+        "vectors/verification-swift-cbor.json"
+      ]
+    },
+    {
+      "id": "S02.3-negative",
+      "expected": "每个拒绝/篡改场景真实执行有 expected/observed",
+      "actual": "12 负例 + 15 场景（binding/field_mutation/c2_binding/nested_flip/expiry/idempotency/device_binding）逐例执行；任何失败非零退出码",
+      "status": "pass",
+      "evidence": [
+        "self-check.json",
+        "logs/failures.md"
+      ]
+    },
+    {
+      "id": "S02.3-runner",
+      "expected": "运行器源码与还原映射归档",
+      "actual": "vectors/runner 归档 go/dart/swift/swift-cbor 源码 + RESTORE.md 还原命令",
+      "status": "pass",
+      "evidence": [
+        "vectors/runner/RESTORE.md",
+        "contract-manifest.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "vectors/protocol-vectors.json",
+      "format": "json",
+      "sha256": "a18d000ea47e8ea3be7a8f7ed520657fd413e9ea2e8fad209fb1c4f78a7504a9"
+    },
+    {
+      "path": "vectors/verification-go.json",
+      "format": "json",
+      "sha256": "c1446b04edc9ad5995bac733d75f83b3b97afcfd77338bb69398f0d18cabe89c"
+    },
+    {
+      "path": "vectors/verification-dart.json",
+      "format": "json",
+      "sha256": "78f221ab7232b5d3a6b84bbeb10848342bb5f9c4d86d2dfc284cf87355fd0a63"
+    },
+    {
+      "path": "vectors/verification-swift.json",
+      "format": "json",
+      "sha256": "127c7c66d988dcc1858cd14d6c9f86b43d3db008dcfd73e9d880dea7e50927c7"
+    },
+    {
+      "path": "vectors/verification-swift-cbor.json",
+      "format": "json",
+      "sha256": "98c1ee663ddf8e04cf12eff066bb59a567c59b00e77088a7dbe5c5151c968a3e"
+    },
+    {
+      "path": "vectors/versions.json",
+      "format": "json",
+      "sha256": "c9b2aad494e939ec38d1322c8ed900ca03f6a70dc310d221b619783dbe6c0a23"
+    }
+  ],
+  "evidence": [
+    "vectors/",
+    "contract-manifest.json"
+  ],
+  "unverified": [
+    "实机通道与跨平台传输由 S16/S17 验证"
+  ]
+}

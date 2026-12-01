@@ -1,0 +1,79 @@
+[
+  {
+    "id": "RFC8949",
+    "title": "RFC 8949 CBOR",
+    "url": "https://www.rfc-editor.org/rfc/rfc8949.html",
+    "consulted_at": "2026-11-07",
+    "support": "确定性编码的core与length-first规则不同，协议须规定重复键处理。"
+  },
+  {
+    "id": "SWIFT-CRYPTO",
+    "title": "Apple Swift Crypto ChaChaPoly",
+    "url": "https://github.com/apple/swift-crypto/blob/main/Sources/Crypto/AEADs/ChachaPoly/ChaChaPoly.swift",
+    "consulted_at": "2026-11-07",
+    "support": "ChaChaPoly实现的nonce为12字节，不能当作XChaCha接口。"
+  },
+  {
+    "id": "SODIUM",
+    "title": "libsodium ChaCha20-Poly1305",
+    "url": "https://doc.libsodium.org/secret-key_cryptography/aead/chacha20-poly1305",
+    "consulted_at": "2026-11-07",
+    "support": "提供XChaCha20-Poly1305变体和独立接口。"
+  },
+  {
+    "id": "LIBDATACHANNEL",
+    "title": "libdatachannel官方仓库",
+    "url": "https://github.com/paullouisageneau/libdatachannel",
+    "consulted_at": "2026-11-07",
+    "support": "支持macOS及C接口；0.18起主项目许可为MPL2.0。"
+  },
+  {
+    "id": "LIBDATACHANNEL-BUILD",
+    "title": "libdatachannel构建说明",
+    "url": "https://github.com/paullouisageneau/libdatachannel/blob/master/BUILDING.md",
+    "consulted_at": "2026-11-07",
+    "support": "有可选密码/ICE后端，项目封装需实际构建证据。"
+  },
+  {
+    "id": "LIBDATACHANNEL-LICENSE",
+    "title": "libdatachannel LICENSE",
+    "url": "https://github.com/paullouisageneau/libdatachannel/blob/master/LICENSE",
+    "consulted_at": "2026-11-07",
+    "support": "主项目许可证为Mozilla Public License Version 2.0。"
+  },
+  {
+    "id": "DOCKER",
+    "title": "Docker Compose网络",
+    "url": "https://docs.docker.com/compose/how-tos/networking/",
+    "consulted_at": "2026-11-07",
+    "support": "独立服务在Compose网络通过服务名和容器端口访问。"
+  },
+  {
+    "id": "COTURN",
+    "title": "coturn官方配置",
+    "url": "https://github.com/coturn/coturn/blob/master/examples/etc/turnserver.conf",
+    "consulted_at": "2026-11-07",
+    "support": "定义UDP relay端口上下限、可选复用和peer地址限制；容量须绑定版本与模式。"
+  },
+  {
+    "id": "ARGON2",
+    "title": "RFC 9106 Argon2",
+    "url": "https://www.rfc-editor.org/rfc/rfc9106.html",
+    "consulted_at": "2026-11-07",
+    "support": "Argon2参数影响每次调用内存和时间，须按可承担资源选择。"
+  },
+  {
+    "id": "MODERNC",
+    "title": "modernc.org/sqlite官方包文档",
+    "url": "https://pkg.go.dev/modernc.org/sqlite",
+    "consulted_at": "2026-11-07",
+    "support": "驱动采用CGo-free SQLite移植。"
+  },
+  {
+    "id": "SQLITE-WAL",
+    "title": "SQLite WAL",
+    "url": "https://www.sqlite.org/wal.html",
+    "consulted_at": "2026-11-07",
+    "support": "WAL与FULL约束数据库写入持久性，不提供与外部blob的共同事务。"
+  }
+]

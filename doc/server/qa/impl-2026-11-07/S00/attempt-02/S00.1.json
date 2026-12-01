@@ -1,0 +1,212 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S00",
+  "subcheck": "S00.1",
+  "attempt": 2,
+  "status": "submitted",
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "本轮执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章对等模型"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "ac48ca98ccdcdf354cf996c473776bad7d5b0a0db4bab4a4479c0252d013c8f8",
+      "role": "仓库强制规范"
+    },
+    {
+      "path": "server/go.mod",
+      "sha256": "cb730518da6df88a9a35a2c84626f1f232d11ea256c9d75d37a02429b949846b",
+      "role": "服务端模块与 Go 版本"
+    },
+    {
+      "path": ".go-version",
+      "sha256": "55a45ba2851dc159876cb8854f80bf67b9eae781e67ce179708ea2e4f990fcd8",
+      "role": "Go 工具链锁定版本"
+    },
+    {
+      "path": ".flutter-version",
+      "sha256": "36624ffc793e4781653fd24f39327679fd70140f4ea673a8aea2cba188aa2a2a",
+      "role": "Flutter 工具链锁定版本"
+    }
+  ],
+  "expected_data": {
+    "head": "<实际提交ID>",
+    "dirty": true,
+    "manifest": "source-manifest.json",
+    "preserved_user_changes": [
+      "<路径>"
+    ],
+    "raw_diff_saved": true,
+    "index_modes_from_git": true
+  },
+  "actual_data": {
+    "head": "a672aba0e857bc8af68133539e2e68339a5cc44c",
+    "branch": "main",
+    "dirty": true,
+    "manifest": "source-manifest.json",
+    "manifest_sha256": "b95c1d176b568b2f8403c62fcc3171f8c4ef2359be09072c6a1fb7a2d83f0b40",
+    "manifest_content_sha256": "ecb2514dbaecb9b73359d74b757325bbe5f40aac7a762570e48719bfa4c0f4f5",
+    "counts": {
+      "tracked": 328,
+      "untracked": 437,
+      "included": 447,
+      "excluded": 318
+    },
+    "untracked_included": 119,
+    "mode_sources": {
+      "git-index": 328,
+      "filesystem": 119
+    },
+    "diff": {
+      "worktree_sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474",
+      "staged_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status_sha256": "bbacaccf7584e974fa1bdc71f0537cf4fd6ee9841e8f31639adfb01f9a90808f",
+      "worktree_bytes": 53591,
+      "staged_bytes": 0,
+      "status_bytes": 29735
+    },
+    "patches": {
+      "worktree": {
+        "path": "worktree.patch",
+        "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474",
+        "bytes": 53591
+      },
+      "staged": {
+        "path": "staged.patch",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "status": {
+        "path": "status.txt",
+        "sha256": "bbacaccf7584e974fa1bdc71f0537cf4fd6ee9841e8f31639adfb01f9a90808f",
+        "bytes": 29735
+      }
+    },
+    "preserved_user_changes": [
+      "clients/windows/windows/runner/native_bridge.cpp",
+      "packages/zclip_desktop/lib/src/desktop_controller.dart",
+      "scripts/check-windows.ps1",
+      ".gitignore"
+    ],
+    "status_snapshot_note": "status.txt 记录生成清单前的工作区状态，包含本轮 attempt-02 证据路径；每个附件另有独立摘要"
+  },
+  "assertions": [
+    {
+      "id": "S00.1-codegraph-located",
+      "expected": "先同步再查询 CodeGraph 定位 Go 与 macOS 入口",
+      "actual": "codegraph sync 为 Already up to date；explore 命中 server/internal/app、httpapi、config 与 MacServices/MacController/NativeBridge",
+      "status": "pass",
+      "evidence": [
+        "logs/codegraph-locate.log"
+      ]
+    },
+    {
+      "id": "S00.1-tracked-and-untracked",
+      "expected": "清单同时覆盖已跟踪与未跟踪文件",
+      "actual": "included=447, untracked_included=119",
+      "status": "pass",
+      "evidence": [
+        "source-manifest.json"
+      ]
+    },
+    {
+      "id": "S00.1-index-modes-nul",
+      "expected": "索引模式按 NUL 记录解析，普通/可执行/符号链接正确归类",
+      "actual": "parse_index_modes 按 NUL 拆分后 3 个模式全部命中；collect 用例验证 git-index 来源",
+      "status": "pass",
+      "evidence": [
+        "logs/manifest-tool-test-python3.log",
+        "source-manifest.json"
+      ]
+    },
+    {
+      "id": "S00.1-dirty-includes-untracked",
+      "expected": "仅有未跟踪源码时 dirty=true",
+      "actual": "新增用例 test_untracked_only_marks_dirty 通过；本次 dirty=True 且未跟踪 437 个",
+      "status": "pass",
+      "evidence": [
+        "logs/manifest-tool-test-python3.log",
+        "source-manifest.json"
+      ]
+    },
+    {
+      "id": "S00.1-raw-diff-saved",
+      "expected": "保存原始 worktree/staged patch 与完整状态记录",
+      "actual": "worktree.patch=53591B, staged.patch=0B, status.txt=29735B，摘要与清单一致",
+      "status": "pass",
+      "evidence": [
+        "patches/worktree.patch",
+        "patches/staged.patch",
+        "patches/status.txt",
+        "source-manifest.json"
+      ]
+    },
+    {
+      "id": "S00.1-user-changes-preserved",
+      "expected": "不覆盖用户原有改动",
+      "actual": "本检查点只新增清单工具、测试与 QA 证据；21 个既有受跟踪修改未变",
+      "status": "pass",
+      "evidence": [
+        "patches/worktree.patch"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "source-manifest.json",
+      "format": "json",
+      "sha256": "b95c1d176b568b2f8403c62fcc3171f8c4ef2359be09072c6a1fb7a2d83f0b40"
+    },
+    {
+      "path": "patches/worktree.patch",
+      "format": "patch",
+      "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+    },
+    {
+      "path": "patches/staged.patch",
+      "format": "patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/status.txt",
+      "format": "status",
+      "sha256": "bbacaccf7584e974fa1bdc71f0537cf4fd6ee9841e8f31639adfb01f9a90808f"
+    },
+    {
+      "path": "logs/manifest-tool-test-python3.log",
+      "format": "log",
+      "sha256": "654f08357e3b1e74b9f900e3fa792e40d62bc2ea74a351e1404e8f443a68efc7"
+    },
+    {
+      "path": "logs/manifest-tool-test-python3.12.log",
+      "format": "log",
+      "sha256": "39bd546c32d6c10aea2f93dabb6a2c47dccb35908746f4336ab1f39b208dd5dd"
+    },
+    {
+      "path": "logs/codegraph-locate.log",
+      "format": "log",
+      "sha256": "1ac8815ae41c79edea0de3ee2e29de4f7300de9c0f1fb97f61e7d51cd08a8dcf"
+    },
+    {
+      "path": "logs/manifest-run.log",
+      "format": "log",
+      "sha256": "fe8461b2350674eb750c4ff78a2adbc6033a248e7cdb461e0f674489ff275408"
+    }
+  ],
+  "evidence": [
+    "source-manifest.json",
+    "patches/worktree.patch",
+    "patches/status.txt",
+    "logs/manifest-tool-test-python3.log",
+    "logs/codegraph-locate.log",
+    "logs/manifest-run.log"
+  ],
+  "unverified": []
+}

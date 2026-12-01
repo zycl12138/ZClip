@@ -1,0 +1,289 @@
+{
+  "schema_version": 1,
+  "run_id": "impl-2026-11-07",
+  "checkpoint": "S00",
+  "attempt": 2,
+  "status": "submitted",
+  "depends_on": [],
+  "baseline": {
+    "head": "a672aba0e857bc8af68133539e2e68339a5cc44c",
+    "source_manifest": "source-manifest.json",
+    "source_manifest_sha256": "b95c1d176b568b2f8403c62fcc3171f8c4ef2359be09072c6a1fb7a2d83f0b40",
+    "contract_sha256": null
+  },
+  "supersedes": {
+    "attempt": 1,
+    "review": "../attempt-01/review.json",
+    "addressed_findings": [
+      "CR-S00-01",
+      "CR-S00-02",
+      "CR-S00-03",
+      "CR-S00-04",
+      "CR-S00-05",
+      "CR-S00-06"
+    ]
+  },
+  "requirements": [
+    "R01",
+    "R02",
+    "R03",
+    "R04",
+    "R05",
+    "R06",
+    "R07",
+    "R08",
+    "R09",
+    "R10",
+    "R11",
+    "R12",
+    "R13",
+    "R14",
+    "R15",
+    "R16",
+    "R17"
+  ],
+  "subchecks": [
+    {
+      "id": "S00.1",
+      "status": "submitted",
+      "expected": "保存基线及用户原有改动，能定位实际待审源码",
+      "actual": "447 个文件（未跟踪 119），dirty=true，原始 patch 与状态已保存",
+      "evidence": [
+        "S00.1.json",
+        "source-manifest.json",
+        "patches/worktree.patch",
+        "patches/status.txt"
+      ]
+    },
+    {
+      "id": "S00.2",
+      "status": "submitted",
+      "expected": "需求场景完整映射到代码落点、检查点和测试",
+      "actual": "93 个场景覆盖 R01～R17；必备范围无缺失；落点指向现存入口；变更类型已分类",
+      "evidence": [
+        "S00.2.json",
+        "requirements.csv"
+      ]
+    },
+    {
+      "id": "S00.3",
+      "status": "submitted",
+      "expected": "保存工具链、环境、基线检查及真实缺失项",
+      "actual": "全部命令 exit 0；起止时间取自日志标记；缺失 docker/coturn/双机/公网 NAT/断网夹具",
+      "evidence": [
+        "S00.3.json",
+        "environment.json"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "environment.json",
+      "format": "json",
+      "sha256": "14b51b325f249ce487cfaa2fc05ea09d766f35b8bbd8aa2d5bc97f81b454b9ec"
+    },
+    {
+      "path": "logs/clients-baseline.log",
+      "format": "log",
+      "sha256": "e53d39ef266addc56f1715dafaa4252b3223711ff940660246842cfa8e20a6ae"
+    },
+    {
+      "path": "logs/codegraph-locate.log",
+      "format": "log",
+      "sha256": "1ac8815ae41c79edea0de3ee2e29de4f7300de9c0f1fb97f61e7d51cd08a8dcf"
+    },
+    {
+      "path": "logs/manifest-run.log",
+      "format": "log",
+      "sha256": "fe8461b2350674eb750c4ff78a2adbc6033a248e7cdb461e0f674489ff275408"
+    },
+    {
+      "path": "logs/manifest-tool-test-python3.12.log",
+      "format": "log",
+      "sha256": "39bd546c32d6c10aea2f93dabb6a2c47dccb35908746f4336ab1f39b208dd5dd"
+    },
+    {
+      "path": "logs/manifest-tool-test-python3.log",
+      "format": "log",
+      "sha256": "654f08357e3b1e74b9f900e3fa792e40d62bc2ea74a351e1404e8f443a68efc7"
+    },
+    {
+      "path": "logs/server-baseline.log",
+      "format": "log",
+      "sha256": "f5c75fdf1c6f26944411cb5ee4e0872feb79ba880b43cadd76df966a234a5d60"
+    },
+    {
+      "path": "patches/staged.patch",
+      "format": "patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/status.txt",
+      "format": "status",
+      "sha256": "bbacaccf7584e974fa1bdc71f0537cf4fd6ee9841e8f31639adfb01f9a90808f"
+    },
+    {
+      "path": "patches/worktree.patch",
+      "format": "patch",
+      "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+    },
+    {
+      "path": "requirements.csv",
+      "format": "csv",
+      "sha256": "80a4017d8fc620f84078d5dc9fc868fce8c6e240960cbed1e5771adac22157a7"
+    },
+    {
+      "path": "source-manifest.json",
+      "format": "json",
+      "sha256": "b95c1d176b568b2f8403c62fcc3171f8c4ef2359be09072c6a1fb7a2d83f0b40"
+    }
+  ],
+  "commands": [
+    {
+      "cwd": "server",
+      "argv": [
+        "gofmt",
+        "-l",
+        "cmd",
+        "internal"
+      ],
+      "started_at": "2026-11-07T13:15:58Z",
+      "finished_at": "2026-11-07T13:15:58Z",
+      "exit_code": 0,
+      "log": "logs/server-baseline.log"
+    },
+    {
+      "cwd": "server",
+      "argv": [
+        "go",
+        "vet",
+        "./..."
+      ],
+      "started_at": "2026-11-07T13:15:58Z",
+      "finished_at": "2026-11-07T13:15:58Z",
+      "exit_code": 0,
+      "log": "logs/server-baseline.log"
+    },
+    {
+      "cwd": "server",
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "./..."
+      ],
+      "started_at": "2026-11-07T13:15:58Z",
+      "finished_at": "2026-11-07T13:15:59Z",
+      "exit_code": 0,
+      "log": "logs/server-baseline.log"
+    },
+    {
+      "cwd": "server",
+      "argv": [
+        "go",
+        "build",
+        "./..."
+      ],
+      "started_at": "2026-11-07T13:15:59Z",
+      "finished_at": "2026-11-07T13:15:59Z",
+      "exit_code": 0,
+      "log": "logs/server-baseline.log"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "bash",
+        "scripts/check.sh",
+        "clients"
+      ],
+      "started_at": "2026-11-07T13:16:05Z",
+      "finished_at": "2026-11-07T13:16:30Z",
+      "exit_code": 0,
+      "log": "logs/clients-baseline.log"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-I",
+        "scripts/tests/qa_source_manifest_test.py"
+      ],
+      "started_at": "2026-11-07T13:16:32Z",
+      "finished_at": "2026-11-07T13:16:32Z",
+      "exit_code": 0,
+      "log": "logs/manifest-tool-test-python3.log"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "/opt/homebrew/bin/python3.12",
+        "-I",
+        "scripts/tests/qa_source_manifest_test.py"
+      ],
+      "started_at": "2026-11-07T13:16:32Z",
+      "finished_at": "2026-11-07T13:16:32Z",
+      "exit_code": 0,
+      "log": "logs/manifest-tool-test-python3.12.log"
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-I",
+        "scripts/qa-source-manifest.py",
+        "--run-id",
+        "impl-2026-11-07",
+        "--out",
+        "doc/server/qa/impl-2026-11-07/S00/attempt-02/source-manifest.json",
+        "--patches-dir",
+        "doc/server/qa/impl-2026-11-07/S00/attempt-02/patches"
+      ],
+      "started_at": "2026-11-07T13:17:37Z",
+      "finished_at": "2026-11-07T13:17:38Z",
+      "exit_code": 0,
+      "log": "logs/manifest-run.log"
+    }
+  ],
+  "tests": {
+    "unit": {
+      "status": "pass",
+      "evidence": [
+        "logs/manifest-tool-test-python3.log",
+        "logs/manifest-tool-test-python3.12.log",
+        "logs/server-baseline.log",
+        "logs/clients-baseline.log"
+      ]
+    },
+    "integration": {
+      "status": "not_applicable",
+      "evidence": []
+    },
+    "system": {
+      "status": "not_applicable",
+      "evidence": []
+    }
+  },
+  "metrics": {
+    "included_files": 447,
+    "excluded_files": 318,
+    "requirement_scenarios": 93,
+    "worktree_diff_bytes": 53591
+  },
+  "deviations": [
+    "S00 为基线检查点，不执行存储、协议或系统级集成测试，故 integration/system 记为 not_applicable。",
+    "status.txt 与 patch 为生成清单前的工作区快照；本轮 QA 产物由 artifacts 独立登记，避免清单自引用。",
+    "清单生成命令未内嵌时间标记，result.json 中该条时间留空而不是估算。"
+  ],
+  "open_questions": [],
+  "unverified": [
+    "S20 双 macOS 真实验收所需第二台设备缺失",
+    "S09/S19 所需 coturn 与 Docker 缺失",
+    "S09/S16/S20 所需公网/NAT 与断网夹具缺失",
+    "S02 契约尚未冻结"
+  ],
+  "review": {
+    "status": "pending",
+    "path": null
+  },
+  "next_allowed": []
+}

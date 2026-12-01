@@ -1,0 +1,45 @@
+{
+  "reviewed_at": "2026-11-07T13:24:54.832264+00:00",
+  "source_artifact_integrity": "pass",
+  "source_count": 447,
+  "registered_artifacts": 12,
+  "commands": [
+    {
+      "cwd": ".",
+      "argv": [
+        "python3",
+        "-I",
+        "scripts/tests/qa_source_manifest_test.py"
+      ],
+      "exit_code": 0,
+      "log": "review-evidence/unit-python39.log",
+      "test_count": 21
+    },
+    {
+      "cwd": ".",
+      "argv": [
+        "/opt/homebrew/bin/python3.12",
+        "-I",
+        "scripts/tests/qa_source_manifest_test.py"
+      ],
+      "exit_code": 0,
+      "log": "review-evidence/unit-python312.log",
+      "test_count": 21
+    }
+  ],
+  "prior_boundary_probes": "pass",
+  "command_timings_match": true,
+  "command_timing_count": 8,
+  "attempt01_artifact_drift": [],
+  "changed_sources_since_attempt01": [
+    "scripts/qa-source-manifest.py",
+    "scripts/tests/qa_source_manifest_test.py"
+  ],
+  "baseline_reused_from": "../attempt-01/review-evidence/independent-validation.json",
+  "baseline_reuse_basis": "Only the two manifest scripts changed; all product source and original diff remain identical; previous independent baseline evidence hashes verified.",
+  "matrix_rows": 93,
+  "matrix_assessment": "fail",
+  "matrix_review_method": "Semantic row-by-row comparison against prior review and execution plan; keyword hits are only a navigation aid.",
+  "remaining_finding": "CR-S00-01",
+  "coverage": "review-coverage.json"
+}

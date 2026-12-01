@@ -1,0 +1,122 @@
+[
+  {
+    "id": "E1",
+    "expected": {
+      "active": [
+        "b1"
+      ],
+      "quarantined": [],
+      "removed": [
+        "a1"
+      ]
+    },
+    "actual": {
+      "active": [
+        "b1"
+      ],
+      "quarantined": [],
+      "removed": [
+        "a1"
+      ]
+    },
+    "match": true
+  },
+  {
+    "id": "E2",
+    "expected": {
+      "active": [
+        "a1"
+      ],
+      "quarantined": [
+        "b1"
+      ],
+      "removed": [
+        "a2"
+      ]
+    },
+    "actual": {
+      "active": [
+        "a1"
+      ],
+      "quarantined": [
+        "b1"
+      ],
+      "removed": [
+        "a2"
+      ]
+    },
+    "match": true
+  },
+  {
+    "id": "E3",
+    "expected": {
+      "active": [
+        "a1"
+      ],
+      "quarantined": [
+        "d1"
+      ],
+      "removed": [
+        "b1"
+      ]
+    },
+    "actual": {
+      "active": [
+        "a1"
+      ],
+      "quarantined": [
+        "d1"
+      ],
+      "removed": [
+        "b1"
+      ]
+    },
+    "match": true
+  },
+  {
+    "id": "E4",
+    "expected": {
+      "active": [
+        "a1",
+        "d1"
+      ],
+      "quarantined": [],
+      "removed": [
+        "b1"
+      ]
+    },
+    "actual": {
+      "active": [
+        "a1",
+        "d1"
+      ],
+      "quarantined": [],
+      "removed": [
+        "b1"
+      ]
+    },
+    "match": true
+  },
+  {
+    "id": "E5",
+    "expected": {
+      "active": [
+        "b1"
+      ],
+      "quarantined": [],
+      "removed": [
+        "a1"
+      ]
+    },
+    "actual": {
+      "active": [
+        "b1"
+      ],
+      "quarantined": [],
+      "removed": [
+        "a1"
+      ]
+    },
+    "match": true
+  }
+]

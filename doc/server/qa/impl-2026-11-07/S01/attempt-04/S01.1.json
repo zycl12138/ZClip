@@ -1,0 +1,147 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.1",
+  "attempt": 4,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/source-manifest.json",
+      "sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6",
+      "role": "S00 源码清单"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review.json",
+      "sha256": "437f9026bc120cc6d59f18bff5cbf7f35da34fc731ec63aa64f7ff818fedafb5",
+      "role": "本轮返修依据"
+    }
+  ],
+  "expected_data": {
+    "decisions": [
+      {
+        "id": "D01..D10"
+      }
+    ],
+    "unresolved_business_questions": []
+  },
+  "actual_data": {
+    "decision_count": 10,
+    "model": {
+      "cases": 7,
+      "all_match": true
+    },
+    "e6_e7_quarantined": true,
+    "addressed_findings": [
+      "CR-S01-02",
+      "CR-S01-04"
+    ],
+    "probe_reused": "ok"
+  },
+  "assertions": [
+    {
+      "id": "S01.1-approval",
+      "expected": "approval 必须早于每一条有效删除",
+      "actual": "D02.validity.approval",
+      "status": "pass",
+      "evidence": [
+        "decision-register.json"
+      ]
+    },
+    {
+      "id": "S01.1-e6-e7",
+      "expected": "无效删除/重复删除不激活 d1",
+      "actual": true,
+      "status": "pass",
+      "evidence": [
+        "evaluation-cases.json",
+        "evaluation-model-output.json"
+      ]
+    },
+    {
+      "id": "S01.1-terminal",
+      "expected": "终结键有界、计费、清理、满额行为",
+      "actual": "terminal-key-lifecycle.json T1–T6",
+      "status": "pass",
+      "evidence": [
+        "terminal-key-lifecycle.json"
+      ]
+    },
+    {
+      "id": "S01.1-probe",
+      "expected": "探针复用",
+      "actual": "ok",
+      "status": "pass",
+      "evidence": [
+        "probe/macos-probe.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "decision-register.json",
+      "format": "json",
+      "sha256": "b12d7a38375056cca367e64203121b98a88a3717d248b7631a1da33b8d6c0b6d"
+    },
+    {
+      "path": "evaluation-cases.json",
+      "format": "json",
+      "sha256": "953c9ddc2deb6f1a42c28fa6c8f53afef54298e3a8362f2d02c2a3f9379e1766"
+    },
+    {
+      "path": "evaluation-model.py",
+      "format": "py",
+      "sha256": "56a2c15f16e10f5f3167971d47df7628e009e4ec5ca3f8197723607118b5091c"
+    },
+    {
+      "path": "evaluation-model-output.json",
+      "format": "json",
+      "sha256": "d48e8327c2a6f3467a158d8d7d77d4c2f646d1970ba1c36dbec6a6b5865127b5"
+    },
+    {
+      "path": "terminal-key-lifecycle.json",
+      "format": "json",
+      "sha256": "0fafcfd7dba232eee3dcff7ebf99b35862661022d3643e5f3b29a7fd3b05cc45"
+    },
+    {
+      "path": "turn-peer-cases.json",
+      "format": "json",
+      "sha256": "6e97330c498991db3173486ac34701e8d0afca796c49749140eb4d92678cb8b9"
+    },
+    {
+      "path": "probe/macos-probe.json",
+      "format": "json",
+      "sha256": "d05a9f826dc82996aa470f8da2ae5efb251a44103dce7ec45f4f03f889d46823"
+    }
+  ],
+  "evidence": [
+    "decision-register.json",
+    "evaluation-model-output.json",
+    "terminal-key-lifecycle.json",
+    "turn-peer-cases.json"
+  ],
+  "unverified": []
+}

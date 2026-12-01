@@ -1,0 +1,165 @@
+{
+  "checked_at": "2026-11-08T04:03:58.135700+00:00",
+  "kind": "budget-and-declared-policy-set-check-not-coturn-test",
+  "limits": 90,
+  "config_contradictions": [],
+  "negative_control_detected": true,
+  "valid_control_detected": false,
+  "new_limits": [
+    {
+      "name": "terminal_key_bytes",
+      "unit": "字节",
+      "default": 64,
+      "hard_limit": 64,
+      "scope": "终结键",
+      "source": "D07",
+      "measurement": "每键摘要+状态编码",
+      "pass_rule": "固定 64 字节",
+      "on_exceed": "拒绝启动（配置越界）",
+      "config_range": [
+        64,
+        64
+      ]
+    },
+    {
+      "name": "terminal_keys_per_group",
+      "unit": "个",
+      "default": 100000,
+      "hard_limit": 100000,
+      "scope": "组",
+      "source": "D07",
+      "measurement": "终结键计数，计入 group_metadata_bytes",
+      "pass_rule": "满额拒绝新事件接纳",
+      "on_exceed": "terminal_ledger_full；旧任务保留",
+      "config_range": [
+        1000,
+        100000
+      ]
+    },
+    {
+      "name": "terminal_keys_per_instance",
+      "unit": "个",
+      "default": 1000000,
+      "hard_limit": 1000000,
+      "scope": "实例",
+      "source": "D07",
+      "measurement": "全部组终结键汇总",
+      "pass_rule": "满额拒绝新接纳",
+      "on_exceed": "terminal_ledger_full",
+      "config_range": [
+        10000,
+        1000000
+      ]
+    },
+    {
+      "name": "terminal_key_retention_extra_s",
+      "unit": "秒",
+      "default": 300,
+      "hard_limit": 300,
+      "scope": "终结键",
+      "source": "D07",
+      "measurement": "eventExpiresAt + 300s 后可回收",
+      "pass_rule": "早于该时刻不得删除",
+      "on_exceed": "不适用（保留更久）",
+      "config_range": [
+        300,
+        300
+      ]
+    }
+  ],
+  "policy_fixtures": [
+    {
+      "id": "P1",
+      "allow": [],
+      "peer": "8.8.8.8",
+      "expected": "allow",
+      "actual": "allow",
+      "match": true
+    },
+    {
+      "id": "P2",
+      "allow": [],
+      "peer": "10.0.0.1",
+      "expected": "deny",
+      "actual": "deny",
+      "match": true
+    },
+    {
+      "id": "P3",
+      "allow": [
+        "192.168.50.0/24"
+      ],
+      "peer": "192.168.50.10",
+      "expected": "allow",
+      "actual": "allow",
+      "match": true
+    },
+    {
+      "id": "P4-metadata",
+      "allow": [
+        "169.254.0.0/16"
+      ],
+      "peer": "169.254.169.254",
+      "expected": "reject_config",
+      "actual": "reject_config",
+      "match": true
+    },
+    {
+      "id": "P4-management",
+      "allow": [
+        "10.0.0.0/8"
+      ],
+      "peer": "10.20.0.1",
+      "expected": "reject_config",
+      "actual": "reject_config",
+      "match": true
+    },
+    {
+      "id": "P5",
+      "allow": [
+        "192.168.50.0/24"
+      ],
+      "peer": "169.254.169.254",
+      "expected": "deny",
+      "actual": "deny",
+      "match": true
+    },
+    {
+      "id": "P6",
+      "allow": [
+        "192.168.50.0/24"
+      ],
+      "peer": "127.0.0.1",
+      "expected": "deny",
+      "actual": "deny",
+      "match": true
+    },
+    {
+      "id": "private-ipv6",
+      "allow": [
+        "fd12:3456:789a::/64"
+      ],
+      "peer": "fd12:3456:789a::10",
+      "expected": "allow",
+      "actual": "allow",
+      "match": true
+    },
+    {
+      "id": "protected-public-service",
+      "allow": [],
+      "peer": "198.51.100.10",
+      "expected": "deny",
+      "actual": "deny",
+      "match": true
+    }
+  ],
+  "fixture_protected_addresses": [
+    "10.20.0.0/16",
+    "198.51.100.10/32"
+  ],
+  "not_verified": [
+    "Actual coturn configuration generation",
+    "Runtime peer filtering",
+    "Deployment discovery/validation of service and management CIDRs"
+  ]
+}

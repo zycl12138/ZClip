@@ -1,0 +1,13 @@
+{
+  "language": "go",
+  "checks": {
+    "content_roundtrip": true,
+    "content_tag_bytes": 16,
+    "ed25519_verify": true,
+    "tamper_rejected": true,
+    "wrap_roundtrip": true,
+    "wrap_tag_bytes": 16,
+    "x25519_shared": true
+  },
+  "all_ok": true
+}

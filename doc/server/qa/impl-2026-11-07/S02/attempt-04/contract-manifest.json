@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "protocol": "zclip/peer/1",
+  "checkpoint": "S02",
+  "attempt": 4,
+  "bound_inputs": {
+    "doc/server/protocol.md": "312da8c2739270e4b8610d5263eea71227cc783aafc2d654addc56ad09522052",
+    "doc/server/data-dictionary.md": "78f0d084454a28c4a6b90b12b7eeca3596d43d12a4714953686eaff9de1e2ab3",
+    "doc/mocos/remote-interface.md": "e828ed3260c14a81425c2e3727fd3ed5be4bfeaf646f07901b65789de6b3aa65",
+    "doc/server/schemas.json": "b1b2439c4b096d349971b03b18c965edb8b64ad6e4c383363ecf245cbbcdab8c",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/protocol-vectors.json": "d5ad666f9b466ea3ce6d4d99c011e68110a8c687cd438a2c4dee8fabeffffe89",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/verification-go.json": "4e5ae8426ac2c0e53e7fed50f2e684294165781d15c8cd1b49ce700e566343e7",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/verification-dart.json": "687171282f3022f54def9d6866f77521f6793fd51f188e0c46dae14213b65d89",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/verification-swift.json": "c927e5b7a95a6194ad0c65800300e36a9320bb0b79b59c6994fa2167aa721331",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/verification-swift-cbor.json": "071d2be7d22b8762eaea85e6ccfcf80976275efd72095c865379ab2dee07ffa3",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/versions.json": "d4010520521dba29553196d49eee07ae36ee8914490d4657f1fbaf0bb40966f9"
+  },
+  "runner_sources": {
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/generator.go": "46f2c182122a1be09d8267d06356a6249dc3ef5d8d80e0d33108722b97e9384e",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/run-orchestrate.sh": "cd7fa04f21a373ac24481b4b0484e25cb8fb5118853ed98a8de2c8380aef984d",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/go-verify/main.go": "05168749259ba401c15bcfd312cef27d8c8aade57f77a1d7ed131d1057ab591c",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/dart-verify/verify.dart": "bbcf30e047af4274e265981c48035e849cf1ba427f46299db33d004ca07d8e21",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/swift/main.swift": "fbb498dd406c2cd82fef943666aadad5d2b3fff11ce0a83d67c48f5064a1fb6d",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/swift-cbor/main.swift": "1516fc53f8edb72bb665125e9187551df20ca8b29eee2f3ad7a6ec322bf00b5b",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/go.mod": "e7c8b5b8f3b1d731c24c2f7fe87587572d20e3ae028d87167e76b79c975ffdbf",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/go.sum": "66a47da6ee3b5c963f72ebc0d8f9229448a0682c7cde24b617119bdec0018926",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/dart-verify/pubspec.yaml": "aa981e9272930eeebb842a479afa8e6e190b54dbbdf2732cedbfa3a0f6746c1a",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/dart-verify/pubspec.lock": "6e3f86a97ddd43fc510688e3bb2c3bc26bc3767c060c4ca4ac238b97b421b72b",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/swift/Package.swift": "b97b9904bd9ace58c91a47812c38c79ae4db0f97de4a226d9786f50c955c66e7",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/swift/Package.resolved": "b18b3f3928ddc955ef33c5e8fcfa719ea962d4918f4ad0f0decf9fea533db241",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/swift-cbor/Package.swift": "262d7bf971a1b1b9e00151b6de5cf60e3dba04bfa2d6094e41c071443c6e98d0",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/vectors/runner/swift-cbor/Package.resolved": "b18b3f3928ddc955ef33c5e8fcfa719ea962d4918f4ad0f0decf9fea533db241"
+  },
+  "note": "contract 只绑定规范/schema/接口/向量/运行器/生成器/编排脚本与锁文件；不绑定自身、result、review 或日志（避免自引用）。path_base=attempt-04 目录。schemas/protocol/data-dictionary 已按 CR-S02-01 对齐 genesis 仅 subject 签并内嵌 founderCert（根只签 founderCert）。"
+}

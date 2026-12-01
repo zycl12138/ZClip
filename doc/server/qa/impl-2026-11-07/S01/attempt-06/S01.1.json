@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.1",
+  "attempt": 6,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/source-manifest.json",
+      "sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6",
+      "role": "S00 源码清单"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/review.json",
+      "sha256": "3320f22f043ad1837d921a1c49416d84891de963e01d12055298ce8023b46196",
+      "role": "本轮返修依据"
+    }
+  ],
+  "expected_data": {
+    "decisions": [
+      {
+        "id": "D01..D10"
+      }
+    ]
+  },
+  "actual_data": {
+    "decision_count": 10,
+    "model_all_match": true,
+    "ledger": {
+      "entry_bytes": 128,
+      "minimum_bytes": 113,
+      "per_group": 100000,
+      "per_instance": 1000000
+    },
+    "probe_reused": "ok"
+  },
+  "assertions": [
+    {
+      "id": "S01.1-ledger",
+      "expected": "D07 账本 128B 逻辑计费",
+      "actual": "键40+值73=113→128B",
+      "status": "pass",
+      "evidence": [
+        "decision-register.json",
+        "ledger-accounting.json"
+      ]
+    },
+    {
+      "id": "S01.1-model",
+      "expected": "E1–E7 全绿",
+      "actual": true,
+      "status": "pass",
+      "evidence": [
+        "evaluation-model-output.json"
+      ]
+    },
+    {
+      "id": "S01.1-old",
+      "expected": "旧 64B pass_rule 清除",
+      "actual": "128B",
+      "status": "pass",
+      "evidence": [
+        "limits.json"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "decision-register.json",
+      "format": "json",
+      "sha256": "e43276a24b35bea076013a01a8efc2a5d522467effaedde716e20238b86f7972"
+    },
+    {
+      "path": "evaluation-cases.json",
+      "format": "json",
+      "sha256": "ef5b4c154adb5bf3f8e5cf3327882c28bac8e118830c1fde101c34dac01ca683"
+    },
+    {
+      "path": "evaluation-model.py",
+      "format": "py",
+      "sha256": "56a2c15f16e10f5f3167971d47df7628e009e4ec5ca3f8197723607118b5091c"
+    },
+    {
+      "path": "evaluation-model-output.json",
+      "format": "json",
+      "sha256": "d48e8327c2a6f3467a158d8d7d77d4c2f646d1970ba1c36dbec6a6b5865127b5"
+    },
+    {
+      "path": "terminal-key-lifecycle.json",
+      "format": "json",
+      "sha256": "b41bc89008bae716e40286853dc6393ca2e1a9b79b08a16d2ed5edefe179db8b"
+    },
+    {
+      "path": "ledger-accounting.json",
+      "format": "json",
+      "sha256": "62b3d58d97a26f132006f6afc21d2ff6fbd6868e16c5cf957edc64dfa135f23f"
+    },
+    {
+      "path": "turn-peer-cases.json",
+      "format": "json",
+      "sha256": "6e97330c498991db3173486ac34701e8d0afca796c49749140eb4d92678cb8b9"
+    },
+    {
+      "path": "probe/macos-probe.json",
+      "format": "json",
+      "sha256": "d05a9f826dc82996aa470f8da2ae5efb251a44103dce7ec45f4f03f889d46823"
+    }
+  ],
+  "evidence": [
+    "decision-register.json",
+    "ledger-accounting.json",
+    "evaluation-model-output.json"
+  ],
+  "unverified": []
+}

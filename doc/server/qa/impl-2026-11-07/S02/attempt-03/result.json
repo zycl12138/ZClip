@@ -1,0 +1,316 @@
+{
+  "schema_version": 1,
+  "run_id": "impl-2026-11-07",
+  "checkpoint": "S02",
+  "attempt": 3,
+  "status": "submitted",
+  "path_base": {
+    "depends_on": "repository-root",
+    "artifacts": "attempt-03",
+    "source_manifest": "package"
+  },
+  "depends_on": [
+    {
+      "checkpoint": "S01",
+      "review": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review.json",
+      "source_manifest_sha256": "1e96ff3e7bef814972be37afaec70aa7cea73870b2c1e6be525cf8f4004eb184"
+    }
+  ],
+  "baseline": {
+    "head": "a672aba0e857bc8af68133539e2e68339a5cc44c",
+    "source_manifest": "source-manifest.json",
+    "source_manifest_sha256": "f790643ebb7e1315a2eb4dba0bfc95db9a0eaf10e2d133a576c1e7a6455a80cc",
+    "contract_sha256": "e21ca68d3d5f04a6e94d5e9ca68c676da80c8be885c8435387a7aeb51b5bf7f4"
+  },
+  "requirements": [
+    "R02",
+    "R03",
+    "R04",
+    "R05",
+    "R06",
+    "R07",
+    "R08",
+    "R09",
+    "R11",
+    "R16",
+    "R17"
+  ],
+  "subchecks": [
+    {
+      "id": "S02.1",
+      "status": "submitted",
+      "expected": "协议/schema/权限冻结",
+      "actual": "逐对象签名角色、创世、无环证明、完整回执/取消、操作索引（22 ops/36 权限）",
+      "evidence": [
+        "S02.1.json",
+        "protocol.md",
+        "data-dictionary.md",
+        "schemas.json"
+      ]
+    },
+    {
+      "id": "S02.2",
+      "status": "submitted",
+      "expected": "macOS 接口闭环",
+      "actual": "DTO/Swift/requestId/队列/ID 相等/带 fileURL/operation 映射（42 行）",
+      "evidence": [
+        "S02.2.json",
+        "remote-interface.md",
+        "interface-map.csv"
+      ]
+    },
+    {
+      "id": "S02.3",
+      "status": "submitted",
+      "expected": "真实向量与三语言验证",
+      "actual": "11 协议对象；Go/Dart/Swift/SwiftCBOR 全通过（108/107/129/3）；负例与安全场景逐例执行；运行器归档",
+      "evidence": [
+        "S02.3.json",
+        "vectors/",
+        "contract-manifest.json"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "S02.1.json",
+      "format": "json",
+      "sha256": "dfc1ec66271827ddc2f289ada509a3f7832d5f52360301f2c6675bf42428c28d"
+    },
+    {
+      "path": "S02.2.json",
+      "format": "json",
+      "sha256": "d92255686f3bb1a34bc2e3ae53faf2842b0960c295a28acdfd13793a207560aa"
+    },
+    {
+      "path": "S02.3.json",
+      "format": "json",
+      "sha256": "ca04769f3e04fd3a300000d1f6075a5b0b1fe135ba4a6eb17c9edf6a46c0aee6"
+    },
+    {
+      "path": "contract-manifest.json",
+      "format": "json",
+      "sha256": "e21ca68d3d5f04a6e94d5e9ca68c676da80c8be885c8435387a7aeb51b5bf7f4"
+    },
+    {
+      "path": "data-dictionary.md",
+      "format": "md",
+      "sha256": "59b4a186821413ba2a976c1735e0829562d0d2dae73d85ef2df9ef49b2ceec7d"
+    },
+    {
+      "path": "interface-map.csv",
+      "format": "csv",
+      "sha256": "de188c437a1cb6482eb3739d2db221bbc52bab8411fd7de0978ae88d8901be73"
+    },
+    {
+      "path": "logs/dart-verify.log",
+      "format": "log",
+      "sha256": "96ac136b345d60f69347e1439b0c8768781a87a48a7f3ac18f8f2857eb8a8949"
+    },
+    {
+      "path": "logs/dart-verify.stderr",
+      "format": "log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "logs/failures.md",
+      "format": "md",
+      "sha256": "55901cd7d8c8aa2e1e4c6aff30a418b0ee65ae0cb3cd8e2ff6aa5376b7ecc144"
+    },
+    {
+      "path": "logs/generate.log",
+      "format": "log",
+      "sha256": "e5213d6a09b6642e96b218aa38601a056067ef6d17c6dc92a8c0955592bcba89"
+    },
+    {
+      "path": "logs/generate.stderr",
+      "format": "log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "logs/generate.stdout.json",
+      "format": "json",
+      "sha256": "a18d000ea47e8ea3be7a8f7ed520657fd413e9ea2e8fad209fb1c4f78a7504a9"
+    },
+    {
+      "path": "logs/go-verify.log",
+      "format": "log",
+      "sha256": "51ef815fe9f1653143070cb922a2f0ea99ca8857036e6d0315dccbedeb707452"
+    },
+    {
+      "path": "logs/go-verify.stderr",
+      "format": "log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "logs/summary.json",
+      "format": "json",
+      "sha256": "1ab4049a63a05620680fad7ef44aaa1cf449e6e82ff96723bfc079d6a3c6f33a"
+    },
+    {
+      "path": "logs/swift-build.log",
+      "format": "log",
+      "sha256": "f6310bbe466fd6c9097f1299009884ce3e8efd7a42a38ef875fc18500a09934a"
+    },
+    {
+      "path": "logs/swift-build.stderr",
+      "format": "log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "logs/swift-build.stdout",
+      "format": "log",
+      "sha256": "4c1fd15b17ade3b0986f0321c43fc305321e234599f996322186e1bef1984bde"
+    },
+    {
+      "path": "logs/swift-cbor.log",
+      "format": "log",
+      "sha256": "da5459bdd9caad488bd85cb2560ee19de769ac9014d89f5ff32195daf17a3054"
+    },
+    {
+      "path": "logs/swift-cbor.stderr",
+      "format": "log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "logs/swift-verify.log",
+      "format": "log",
+      "sha256": "9bf553f4801ab1a97039219588cb9a865248811294f30025835a611538ab1450"
+    },
+    {
+      "path": "logs/swift-verify.stderr",
+      "format": "log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/staged.patch",
+      "format": "patch",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "patches/status.txt",
+      "format": "txt",
+      "sha256": "4a80d86c2a11dda19e820eec7e17cbe9b2be73a0a92c965462c60a49a25ab210"
+    },
+    {
+      "path": "patches/worktree.patch",
+      "format": "patch",
+      "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474"
+    },
+    {
+      "path": "permission-matrix.csv",
+      "format": "csv",
+      "sha256": "0e96d386e1a0c5648872ad3d5f03490c711ab7f4b551ce495d486f5d77806a9f"
+    },
+    {
+      "path": "protocol.md",
+      "format": "md",
+      "sha256": "3c6448b60ccde174aaeb6cc1b5714e6dd39d95878bb06e13b16fdea4b8628f1d"
+    },
+    {
+      "path": "remote-interface.md",
+      "format": "md",
+      "sha256": "e828ed3260c14a81425c2e3727fd3ed5be4bfeaf646f07901b65789de6b3aa65"
+    },
+    {
+      "path": "schemas.json",
+      "format": "json",
+      "sha256": "304634fd6861f443f308e61ca354010759aa9ba7e8a026f366cd7f4aa45110f8"
+    },
+    {
+      "path": "self-check.json",
+      "format": "json",
+      "sha256": "9280c64180d487a6ef4de48bedb3eba9eb4ccd8815538c8df4561355ce7e9f2e"
+    },
+    {
+      "path": "source-manifest.json",
+      "format": "json",
+      "sha256": "f790643ebb7e1315a2eb4dba0bfc95db9a0eaf10e2d133a576c1e7a6455a80cc"
+    },
+    {
+      "path": "vectors/protocol-vectors.json",
+      "format": "json",
+      "sha256": "a18d000ea47e8ea3be7a8f7ed520657fd413e9ea2e8fad209fb1c4f78a7504a9"
+    },
+    {
+      "path": "vectors/runner/Package.swift",
+      "format": "swift",
+      "sha256": "b97b9904bd9ace58c91a47812c38c79ae4db0f97de4a226d9786f50c955c66e7"
+    },
+    {
+      "path": "vectors/runner/RESTORE.md",
+      "format": "md",
+      "sha256": "bd9c2830ffb957c13a3be6f03f30ea476b741a8439bcbcd8b6ee28b771fdd345"
+    },
+    {
+      "path": "vectors/runner/Sources/CSodium/module.modulemap",
+      "format": "modulemap",
+      "sha256": "411a788599bce5f42dd42ff061d629ce09039a86095369bbfba6ac8e3fe209df"
+    },
+    {
+      "path": "vectors/runner/Sources/verify/main.swift",
+      "format": "swift",
+      "sha256": "8e7e95ea2368c4b324a954e374e5953082dc2b6c8c595d1b9ba51340717b0762"
+    },
+    {
+      "path": "vectors/runner/go.mod",
+      "format": "other",
+      "sha256": "e7c8b5b8f3b1d731c24c2f7fe87587572d20e3ae028d87167e76b79c975ffdbf"
+    },
+    {
+      "path": "vectors/runner/go.sum",
+      "format": "sum",
+      "sha256": "66a47da6ee3b5c963f72ebc0d8f9229448a0682c7cde24b617119bdec0018926"
+    },
+    {
+      "path": "vectors/runner/main.go",
+      "format": "go",
+      "sha256": "7ad4fa741cce5bf8dc46e7eb980184bf7cd9152743f25a840e0d24ac2bec288f"
+    },
+    {
+      "path": "vectors/runner/pubspec.lock",
+      "format": "lock",
+      "sha256": "6e3f86a97ddd43fc510688e3bb2c3bc26bc3767c060c4ca4ac238b97b421b72b"
+    },
+    {
+      "path": "vectors/runner/pubspec.yaml",
+      "format": "yaml",
+      "sha256": "aa981e9272930eeebb842a479afa8e6e190b54dbbdf2732cedbfa3a0f6746c1a"
+    },
+    {
+      "path": "vectors/runner/verify-swift-cbor.swift",
+      "format": "swift",
+      "sha256": "4e7e3b7f12b94741aefc205fe9dbfce5dcef0370d74cd82dacfb97940d12ee2b"
+    },
+    {
+      "path": "vectors/runner/verify.dart",
+      "format": "dart",
+      "sha256": "34ab20e669a162df28369bbd572a0d902f62cebbb66e4bebd296332763bc02b8"
+    },
+    {
+      "path": "vectors/verification-dart.json",
+      "format": "json",
+      "sha256": "78f221ab7232b5d3a6b84bbeb10848342bb5f9c4d86d2dfc284cf87355fd0a63"
+    },
+    {
+      "path": "vectors/verification-go.json",
+      "format": "json",
+      "sha256": "c1446b04edc9ad5995bac733d75f83b3b97afcfd77338bb69398f0d18cabe89c"
+    },
+    {
+      "path": "vectors/verification-swift-cbor.json",
+      "format": "json",
+      "sha256": "98c1ee663ddf8e04cf12eff066bb59a567c59b00e77088a7dbe5c5151c968a3e"
+    },
+    {
+      "path": "vectors/verification-swift.json",
+      "format": "json",
+      "sha256": "127c7c66d988dcc1858cd14d6c9f86b43d3db008dcfd73e9d880dea7e50927c7"
+    },
+    {
+      "path": "vectors/versions.json",
+      "format": "json",
+      "sha256": "c9b2aad494e939ec38d1322c8ed900ca03f6a70dc310d221b619783dbe6c0a23"
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S00",
+  "subcheck": "S00.2",
+  "attempt": 1,
+  "status": "submitted",
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "本轮执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章对等模型"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "ac48ca98ccdcdf354cf996c473776bad7d5b0a0db4bab4a4479c0252d013c8f8",
+      "role": "仓库强制规范"
+    },
+    {
+      "path": "server/go.mod",
+      "sha256": "cb730518da6df88a9a35a2c84626f1f232d11ea256c9d75d37a02429b949846b",
+      "role": "服务端模块与 Go 版本"
+    },
+    {
+      "path": ".go-version",
+      "sha256": "55a45ba2851dc159876cb8854f80bf67b9eae781e67ce179708ea2e4f990fcd8",
+      "role": "Go 工具链锁定版本"
+    },
+    {
+      "path": ".flutter-version",
+      "sha256": "36624ffc793e4781653fd24f39327679fd70140f4ea673a8aea2cba188aa2a2a",
+      "role": "Flutter 工具链锁定版本"
+    }
+  ],
+  "expected_data": {
+    "requirement_ids": [
+      "R01",
+      "R17"
+    ],
+    "unmapped_count": 0,
+    "historical_evidence_reused_as_current": false
+  },
+  "actual_data": {
+    "requirement_ids": [
+      "R01",
+      "R02",
+      "R03",
+      "R04",
+      "R05",
+      "R06",
+      "R07",
+      "R08",
+      "R09",
+      "R10",
+      "R11",
+      "R12",
+      "R13",
+      "R14",
+      "R15",
+      "R16",
+      "R17"
+    ],
+    "scenario_count": 72,
+    "unmapped_count": 0,
+    "historical_evidence_reused_as_current": false,
+    "protocol_gap": {
+      "current": "单管理身份协议 1（历史实现背景）",
+      "required": "新对等协议（成员变更记录、入组 ID、认可证据、合并凭证）",
+      "auto_upgrade": false
+    },
+    "new_or_modified_scenarios": 72,
+    "reused_baseline_tests": [
+      "server/internal/app",
+      "server/internal/config",
+      "server/internal/httpapi"
+    ]
+  },
+  "assertions": [
+    {
+      "id": "S00.2-all-requirements",
+      "expected": "R01～R17 每条至少一个可测试场景",
+      "actual": "72 行，覆盖 R01～R17",
+      "status": "pass",
+      "evidence": [
+        "requirements.csv"
+      ]
+    },
+    {
+      "id": "S00.2-landing-sites",
+      "expected": "每条场景有代码落点与检查点归属",
+      "actual": "files 与 checkpoint 列均非空",
+      "status": "pass",
+      "evidence": [
+        "requirements.csv"
+      ]
+    },
+    {
+      "id": "S00.2-no-history-as-current",
+      "expected": "历史验收不得当作本轮通过",
+      "actual": "所有场景 verification_level 为 unit/integration/system，无历史通过引用",
+      "status": "pass",
+      "evidence": [
+        "requirements.csv"
+      ]
+    },
+    {
+      "id": "S00.2-protocol-gap",
+      "expected": "记录旧协议 1 与新对等模型差异",
+      "actual": "旧 adminKey 协议不自动升级；新协议独立协商",
+      "status": "pass",
+      "evidence": [
+        "requirements.csv"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "requirements.csv",
+      "format": "csv",
+      "sha256": "2ca34bbf6084393142407260a39104834dbcbd7ca98b19c6d6fc3fd8278fdddc"
+    }
+  ],
+  "evidence": [
+    "requirements.csv"
+  ],
+  "unverified": [
+    "场景的测试 ID 为本轮计划值，尚未实现对应测试"
+  ]
+}

@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "subcheck": "S01.2",
+  "attempt": 4,
+  "status": "submitted",
+  "path_base": {
+    "input_refs": "repository-root",
+    "produced_artifacts": "package"
+  },
+  "input_refs": [
+    {
+      "path": "doc/server/implementation-plan.md",
+      "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+      "role": "执行方案"
+    },
+    {
+      "path": "doc/architecture.md",
+      "sha256": "da608ae81d0403d1f9dc6068eb0c45623a49ff401b01f754e1bf26b8b2d7f264",
+      "role": "总体架构第 6 章"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+      "role": "仓库规范"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "sha256": "1a65cd527cf1782c9494693884c3836058e977dd31024c48045ebfd7a6206442",
+      "role": "S00 通过结论"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/source-manifest.json",
+      "sha256": "58e98566bb806bb1b7814ebfe665b37eca0f3984e34d3017cc97f7b76d16bba6",
+      "role": "S00 源码清单"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review.json",
+      "sha256": "437f9026bc120cc6d59f18bff5cbf7f35da34fc731ec63aa64f7ff818fedafb5",
+      "role": "本轮返修依据"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/S01.1.json",
+      "sha256": "90ad7c266ed4ae498e362f5ce32d2f7eaa59edd7e51a8702a4ccccfaac3a5f71",
+      "role": "前序子检查"
+    }
+  ],
+  "expected_data": {
+    "trust_boundary_defined": true,
+    "approval_predicate_explicit": true,
+    "terminal_ledger_defined": true,
+    "turn_tiers_defined": true
+  },
+  "actual_data": {
+    "design": "design.md",
+    "matrix_rows": 27,
+    "terminal_cases": 6,
+    "turn_cases": 6,
+    "addressed_findings": [
+      "CR-S01-02",
+      "CR-S01-04",
+      "CR-S01-06"
+    ]
+  },
+  "assertions": [
+    {
+      "id": "S01.2-approval",
+      "expected": "设计谓词与模型一致",
+      "actual": "all valid removals",
+      "status": "pass",
+      "evidence": [
+        "design.md",
+        "evaluation-model.py"
+      ]
+    },
+    {
+      "id": "S01.2-terminal",
+      "expected": "终结键生命周期入设计",
+      "actual": "§5.2/§9",
+      "status": "pass",
+      "evidence": [
+        "design.md"
+      ]
+    },
+    {
+      "id": "S01.2-turn",
+      "expected": "TURN 三层与交集拒绝",
+      "actual": "§2/§9 + turn-peer-cases.json",
+      "status": "pass",
+      "evidence": [
+        "design.md",
+        "turn-peer-cases.json"
+      ]
+    },
+    {
+      "id": "S01.2-m21",
+      "expected": "M21 不再呈现组根签名",
+      "actual": "已改为发起成员",
+      "status": "pass",
+      "evidence": [
+        "authorization-matrix.csv"
+      ]
+    }
+  ],
+  "produced_artifacts": [
+    {
+      "path": "design.md",
+      "format": "md",
+      "sha256": "041818ff23048ed84288c9935cf4b7757f386e56c5602b203d86bbc1679a3c68"
+    },
+    {
+      "path": "authorization-matrix.csv",
+      "format": "csv",
+      "sha256": "f6a95bfc243db861bcd3c80df64acba58ad58f74ea3e13b55ac1dac1692b535a"
+    },
+    {
+      "path": "rollback-table.json",
+      "format": "json",
+      "sha256": "877f51e4cd6a0b6a28522896571d2469e80a4dc51d6053afb537d467eae57958"
+    }
+  ],
+  "evidence": [
+    "design.md",
+    "authorization-matrix.csv"
+  ],
+  "unverified": [
+    "实现验证留 S03/S13"
+  ]
+}

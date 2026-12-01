@@ -1,0 +1,79 @@
+{
+ "schema_version": 1,
+ "checkpoint": "S02",
+ "subcheck": "S02.2",
+ "attempt": 4,
+ "status": "submitted",
+ "path_base": {
+  "input_refs": "repository-root",
+  "produced_artifacts": "attempt-04"
+ },
+ "input_refs": [
+  {
+   "path": "doc/server/implementation-plan.md",
+   "sha256": "fea364c64b34a12b7d0bb5e38f80b0a24b1c8d98a433ea4c0d63316592e2e350",
+   "role": "执行方案"
+  },
+  {
+   "path": "AGENTS.md",
+   "sha256": "991e8d56956477b7a485258b127d10c7b0a3e3fbf993080cd6a4256bbee4c898",
+   "role": "仓库规范"
+  },
+  {
+   "path": "doc/mocos/remote-interface.md",
+   "sha256": "e828ed3260c14a81425c2e3727fd3ed5be4bfeaf646f07901b65789de6b3aa65",
+   "role": "macOS 接口"
+  }
+ ],
+ "expected_data": {
+  "dtos": true,
+  "swift": true,
+  "cancel_queue": true,
+  "id_equality": true,
+  "envelope_fileurl": true
+ },
+ "actual_data": {
+  "interface": "remote-interface.md",
+  "map_rows": 42
+ },
+ "assertions": [
+  {
+   "id": "S02.2-dtos",
+   "expected": "DTO 逐字段定义且与 Swift/方法表一致",
+   "actual": "DTO/Swift/requestId/队列/ID 相等/带 fileURL/operation 映射 42 行对齐",
+   "status": "pass",
+   "evidence": [
+    "doc/mocos/remote-interface.md",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-04/interface-map.csv"
+   ]
+  },
+  {
+   "id": "S02.2-mac",
+   "expected": "macOS 签名消息与会话绑定明确，返回类型逐层一致",
+   "actual": "signal/poll 分操作、upload 返回 Uint8List+由接口表逐层映射；BootstrapResult 可空字段按操作拆分；保留单事件通道与有界队列",
+   "status": "pass",
+   "evidence": [
+    "doc/mocos/remote-interface.md"
+   ]
+  }
+ ],
+ "produced_artifacts": [
+  {
+   "path": "remote-interface.md",
+   "format": "md",
+   "sha256": "e828ed3260c14a81425c2e3727fd3ed5be4bfeaf646f07901b65789de6b3aa65"
+  },
+  {
+   "path": "interface-map.csv",
+   "format": "csv",
+   "sha256": "de188c437a1cb6482eb3739d2db221bbc52bab8411fd7de0978ae88d8901be73"
+  }
+ ],
+ "evidence": [
+  "doc/mocos/remote-interface.md",
+  "interface-map.csv"
+ ],
+ "unverified": [
+  "macOS 原生目标尚无用例（Apple 原生测试目标未加，不以空测报告通过）"
+ ]
+}

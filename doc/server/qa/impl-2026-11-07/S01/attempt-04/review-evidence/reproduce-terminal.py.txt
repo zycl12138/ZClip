@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""核对审查时间反例；只检查数值关系，不模拟或实现产品协议。
+
+运行：python3 doc/server/qa/impl-2026-11-07/S01/attempt-04/review-evidence/reproduce-terminal.py.txt
+退出码0只表示反例的时间关系成立，不能解释为生命周期合同已通过。
+"""
+import json
+from pathlib import Path
+
+base = Path(__file__).resolve().parent.parent
+evidence = json.loads((base / "review-evidence/terminal-analysis.json").read_text())
+limits = json.loads((base / "limits.json").read_text())
+rows = {row["name"]: row for row in limits["limits"]}
+case = evidence["fresh_wrapper_counterexample"]
+days = case["configured_staging_retention_days"]
+low, high = rows["staging_retention_days"]["config_range"]
+assert low <= days <= high
+staging_exp = min(case["signed_event_exp"], case["first_admission_at"] + days * 86400)
+cleanup_at = staging_exp + rows["terminal_key_retention_extra_s"]["default"]
+now = case["reupload_at"]
+request_fresh = abs(now - case["new_request_iat"]) <= rows["skew_allowance_s"]["default"]
+event_unexpired = now < case["signed_event_exp"]
+ledger_cleaned_if_effective_expiry = now > cleanup_at
+result = {
+    "legal_retention_configuration": True,
+    "request_fresh": request_fresh,
+    "original_event_unexpired": event_unexpired,
+    "ledger_cleaned_if_effective_expiry": ledger_cleaned_if_effective_expiry,
+    "request_freshness_alone_proves_old_event_rejection": False,
+    "not_product_test": True,
+}
+print(json.dumps(result, ensure_ascii=False, indent=2))
+assert request_fresh and event_unexpired and ledger_cleaned_if_effective_expiry

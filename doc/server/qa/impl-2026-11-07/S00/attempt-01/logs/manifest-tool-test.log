@@ -1,0 +1,40 @@
+# 清单工具单元测试（2026-11-07T12:56:48Z UTC）
+$ python3 -I scripts/tests/qa_source_manifest_test.py
+test_build_and_tool_directories_excluded (__main__.ExclusionRuleTests)
+构建缓存、依赖目录和工具链目录不进入清单。 ... ok
+test_generated_files_excluded (__main__.ExclusionRuleTests)
+系统生成文件与字节码不进入清单。 ... ok
+test_qa_evidence_excluded (__main__.ExclusionRuleTests)
+QA 证据目录由独立附件哈希描述，不进入源码身份。 ... ok
+test_source_files_kept (__main__.ExclusionRuleTests)
+源码、配置、锁文件与脚本必须保留。 ... ok
+test_content_change_changes_manifest_digest (__main__.ManifestContentTests)
+文件内容变化必须改变整体清单摘要。 ... ok
+test_dirty_flag_and_diff_summary (__main__.ManifestContentTests)
+存在未提交差异时标记 dirty 并记录差异摘要。 ... ok
+test_duplicate_tracked_and_untracked_entry_counted_once (__main__.ManifestContentTests)
+同一路径同时出现在两个集合时只记录一次，且以受跟踪为准。 ... ok
+test_no_absolute_path_or_timestamp_leaks (__main__.ManifestContentTests)
+清单不得写入本机绝对路径或时间字段。 ... ok
+test_paths_are_sorted_relative_posix (__main__.ManifestContentTests)
+路径为相对 POSIX 形式并按码点递增。 ... ok
+test_repeated_generation_is_identical (__main__.ManifestContentTests)
+同一输入重复生成必须得到完全一致的 JSON。 ... ok
+test_symlink_records_target_without_following (__main__.ManifestContentTests)
+符号链接记录目标文本摘要，不读取链接指向的内容。 ... ok
+test_untracked_files_are_included (__main__.ManifestContentTests)
+未跟踪源文件必须进入清单，并使用文件系统推导的模式。 ... ok
+test_empty_input_raises (__main__.ManifestFailureTests)
+空清单拒绝生成。 ... ok
+test_git_failure_raises (__main__.ManifestFailureTests)
+Git 非零退出时抛出 ManifestError 并保留原因。 ... ok
+test_main_returns_nonzero_and_writes_nothing (__main__.ManifestFailureTests)
+main 失败时返回非零且不留下半成品清单。 ... ok
+test_missing_path_raises (__main__.ManifestFailureTests)
+列出的路径在磁盘上不存在时明确失败。 ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.009s
+
+OK
+[exit 0]

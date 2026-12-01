@@ -1,0 +1,37 @@
+{
+  "manifest_files": {
+    "count": 447,
+    "hash_mismatches": []
+  },
+  "artifacts": {
+    "result.json": [],
+    "S00.1.json": [],
+    "S00.2.json": [],
+    "S00.3.json": []
+  },
+  "probes": {
+    "nul-index": {
+      "input_records": 2,
+      "expected_keys": [
+        "plain.py",
+        "run.sh"
+      ],
+      "actual": {
+        "plain.py\u0000100755 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0\trun.sh\u0000": "100644"
+      },
+      "pass": false
+    },
+    "untracked-dirty": {
+      "untracked": 1,
+      "expected_dirty": true,
+      "actual_dirty": false,
+      "pass": false
+    }
+  },
+  "tracked_diff": {
+    "bytes": 53591,
+    "sha256": "9107bf7c93bd623c1af6afa2db4054b001d910ba61b33a90aed54909c0ff1474",
+    "matches_submitted": true,
+    "patch_files_in_package": []
+  }
+}

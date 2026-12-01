@@ -1,0 +1,17 @@
+tag=generate
+cwd=/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go
+argv=env GOCACHE=/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go/.gocache GOTELEMETRY=off go run . /Users/zhaoyu/develop/zyProject/ZClip/doc/server/schemas.json 
+env=PATH=/Users/zhaoyu/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Library/Apple/usr/bin:/opt/homebrew/bin:/Users/zhaoyu/.local/bin:/opt/homebrew/sbin:/Users/zhaoyu/.cargo/bin
+input_path=/Users/zhaoyu/develop/zyProject/ZClip/doc/server/schemas.json
+input_sha256=304634fd6861f443f308e61ca354010759aa9ba7e8a026f366cd7f4aa45110f8
+started_at=2026-11-08T08:10:18Z
+exit_code=0
+finished_at=2026-11-08T08:10:18Z
+stdout_path=/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go/logs/generate.stdout.json
+stdout_sha256=a18d000ea47e8ea3be7a8f7ed520657fd413e9ea2e8fad209fb1c4f78a7504a9
+stdout_bytes=88027
+stderr_path=/Users/zhaoyu/develop/zyProject/ZClip/.tools/qa/s02-go/logs/generate.stderr
+stderr_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+stderr_bytes=0
+output_path=/Users/zhaoyu/develop/zyProject/ZClip/doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/protocol-vectors.json
+output_sha256=a18d000ea47e8ea3be7a8f7ed520657fd413e9ea2e8fad209fb1c4f78a7504a9

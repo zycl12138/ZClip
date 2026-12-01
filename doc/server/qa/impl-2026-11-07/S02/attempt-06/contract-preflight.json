@@ -1,0 +1,80 @@
+{
+  "checkpoint": "S02",
+  "attempt": "attempt-06",
+  "kind": "contract-preflight",
+  "status": "submitted",
+  "scope": ["S02.1", "S02.2"],
+  "date": "2026-11-08",
+  "author": "zhaoyu (Claude Code)",
+  "summary": "按 attempt-05 contract-review（CP-S02-01..06）逐项修 S02.1/S02.2 合同；S02.3 显式 unverified；三语言生成器/验证器本轮未更新未运行；不复用旧向量；不变 16 字节摘要迁就实现。本文件不含自身伪 sha，自身摘要由审查方或下步按文件实际计算。",
+  "reference_review": {
+    "path": "doc/server/qa/impl-2026-11-07/S02/attempt-05/contract-review.json",
+    "sha256": "c19cd49ab18005086450386d5f15e35323eb635a79affbd2bcd98d15a8801e21",
+    "verdict": "fail",
+    "findings": ["CP-S02-01", "CP-S02-02", "CP-S02-03", "CP-S02-04", "CP-S02-05", "CP-S02-06"]
+  },
+  "inputs": [
+    {"path": "doc/server/qa/impl-2026-11-07/S02/attempt-05/contract-review.md", "sha256": "c8be63d7c375c1a0dc9f8c014398e05cf1b25ece25de47d8ba590bc3a6aa5cd3"},
+    {"path": "doc/server/qa/impl-2026-11-07/S02/attempt-05/contract-review.json", "sha256": "c19cd49ab18005086450386d5f15e35323eb635a79affbd2bcd98d15a8801e21"},
+    {"path": "doc/server/schemas.json", "sha256_after": "bdcdebf11ed7c900338d876529c79e106a3c2672286f38e21fad9cc4597bab53"},
+    {"path": "doc/server/protocol.md", "sha256_after": "56a29f976db1b36a1e9e0584363c0fca3da7ba23f9e6a55f3e7e91aff6da8d77"},
+    {"path": "doc/server/data-dictionary.md", "sha256_after": "04aadab78f438856d6f2dee6a82fa2470076e361359b3b6d3315dbe538f8bedf"},
+    {"path": "doc/mocos/remote-interface.md", "sha256_after": "fc09a9fdb3b61a4b549cd9e6a347ed4554867c75124668000f8942f57e83b37a"}
+  ],
+  "outputs": [
+    {"path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/examples-contract.md", "sha256": "7c992ccb66b8ecbb70d98de35a1517752849d01fa2af03454af3ef11beb4b945"},
+    {"path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/review-evidence/snapshots/schemas.json", "sha256": "bdcdebf11ed7c900338d876529c79e106a3c2672286f38e21fad9cc4597bab53"},
+    {"path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/review-evidence/snapshots/protocol.md", "sha256": "56a29f976db1b36a1e9e0584363c0fca3da7ba23f9e6a55f3e7e91aff6da8d77"},
+    {"path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/review-evidence/snapshots/data-dictionary.md", "sha256": "04aadab78f438856d6f2dee6a82fa2470076e361359b3b6d3315dbe538f8bedf"},
+    {"path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/review-evidence/snapshots/remote-interface.md", "sha256": "fc09a9fdb3b61a4b549cd9e6a347ed4554867c75124668000f8942f57e83b37a"}
+  ],
+  "point_by_point": {
+    "CP-S02-01": {
+      "severity": "P1",
+      "summary": "首次 join 因果循环 & 缺完整签名载荷",
+      "response": "引导改为无环分步：新增独立 JoinProof 对象（kind=join-proof/role=subject，只绑 bootstrapSessionId/inviterDeviceId/inviterMembershipId/subjectDeviceId/subjectSigningKey/subjectAgreementKey/nonce/iat/exp，无 addDigest）；实例认证 sessionId 与引导 bootstrapSessionId 严格区分。完整顺序 auth.finish→create→join(JoinProof)→relay 交换 add 材料→双方签 PairConfirm→complete(双 PairConfirm 同 addDigest 一致)。每个签名字段的取得时机/来源/验签键在 protocol §9.2 与 examples-contract §1 逐条列出，验证者可仅凭请求+申明会话状态重建。加入阶段不登记正式成员、确认前无内容权限；首次未同组引导为 SignedRequest.certBundle 规则的 bootstrap 例外。负例（过期/串会话/第三方注入）已列。",
+      "binding": ["schemas.json objects.JoinProof", "schemas.json dto.BootstrapJoinRequest/BootstrapJoinResponse/BootstrapCompleteRequest", "schemas.json operations.bootstrap.create/join/complete", "protocol.md §9.2", "data-dictionary.md §11", "examples-contract.md §1"]
+    },
+    "CP-S02-02": {
+      "severity": "P1",
+      "summary": "取消原签名人必须按 reason 分支",
+      "response": "ForwardedCancel.originalSignerCertBundle 叶成员改为按 reason 分支：source_cancel→sourceMembershipId（且来源设备/任务关系有效），recipient_reject→targetMembershipId（只能拒收自己的目标任务）；relayer 仍用 relayerCertBundle 验 relaySignature，转达人不因此取得其他任务的取消权。schema/协议/字典/macOS 说明全部同步，每 reason 有直接提交/合法转达/错误原签名人拒绝三例。",
+      "binding": ["schemas.json objects.SignedCancel", "protocol.md §9.5", "data-dictionary.md §6", "doc/mocos/remote-interface.md §5.5", "examples-contract.md §3"]
+    },
+    "CP-S02-03": {
+      "severity": "P1",
+      "summary": "因果深度8收紧 S01 且缺 exit/分页",
+      "response": "去掉'因果闭包展开深度≤8'误用（CBOR 深度 8 ≠ 因果深度 8）；创世 G→A1..A9 正常 10 层不再被新限额拒绝。单记录 deps ≤16、组历史 ≤4096、单对象 ≤64KiB、递归解析深度 ≤8 各自计量；depsTranscript 单包 ≤16 条改为**传输分页限制**：超过单包时多包分页携带、验证者于累计预算内 pending、超时释放缓存（不永久拒绝、不 OOM）。depsTranscript 联合类型补 MembershipExit，可表示 S01 E5 退出因果材料。",
+      "binding": ["schemas.json objects.MembershipProofBundle", "schemas.json verification_algorithm step7", "protocol.md §7/§8", "data-dictionary.md §3/§4"]
+    },
+    "CP-S02-04": {
+      "severity": "P2",
+      "summary": "token/游标缺可编码合同",
+      "response": "UploadToken 增真实字段 sessionId（绑定签发它的实例认证会话，跨会话重放可拒）；serverSignature（HMAC-SHA256，实例上传令牌根密钥按 (instanceEpoch,tokenId) 派生）覆盖含 sessionId 的全字段。游标定义为具体对象 BackfillCursor{groupId,targetMembershipId,filterDigest,serverSeq,pageIndex,exp,signature}（HMAC-SHA256，实例分页根密钥按 (instanceEpoch,groupId) 派生，epoch 首字节带出），绑定组/目标入组ID/过滤/位置/期限。targetsDigest 元素结构=逐目标 bstr16 列表按字典序。HTTP 头/字节编码与结构例子见 data-dictionary §11 与 examples-contract。",
+      "binding": ["schemas.json objects.UploadToken", "schemas.json operations.event.admit/blob.upload", "data-dictionary.md §5/§11", "doc/mocos/remote-interface.md §5.5"]
+    },
+    "CP-S02-05": {
+      "severity": "P2",
+      "summary": "流式上传≠S10 在线转发",
+      "response": "新增 protocol §9.4a 把 S10 在线中转与 S11 持久暂存分开：轨道 O（在线，服务端经 WS control.body{groupId,eventId,frameIndex,bytes,last,digestSoFar} 把来源帧序列推在线目标、目标逐帧回 control.ack，帧≤64KiB、未确认硬上限）；轨道 I（离线→staging→backfill→download→receipt）。两条轨迹字节入口/确认方向/背压/断连释放/各自证明的范围均明确，安全失败不转普通网络回退。结构化样例在 examples-contract §4。",
+      "binding": ["schemas.json operations.blob.upload + time_domains.ws", "protocol.md §9.4a/§10", "data-dictionary.md §8", "examples-contract.md §4"]
+    },
+    "CP-S02-06": {
+      "severity": "P2",
+      "summary": "信令去重/双方证明/结构样本/文档一致性不足",
+      "response": "signal 幂等键去掉 payloadDigest，身份键=(attemptId,sourceDeviceId,peerDeviceId,seq)，同 seq 同源/同目标重复=幂等重试、payload 不同→signal_conflict 拒绝；digest 作不可变值比对。双方证明来源：来源 CertBundle 取自外层 SignedRequest.certBundle 且与 sourceDeviceId 记载成员一致，目标材料取自服务端登记的 peerMembershipId 成员/路由。genesis 旧代码块删除 rootSignature 残迹（subject-only 一致）；BootstrapResult.expiresAt 回到必填；可选/可空逐项明确。22 操作（+ 在线/WS 控制消息）在 examples-contract §2 提供可解析结构样本（确定值/字节/字段来源/成功响应/错误包）。预审输出不再放自身伪 sha，全部真实绑定 64 位十六进制摘要；附四份规范快照。",
+      "binding": ["schemas.json operations.signal.send + objects.JoinProof", "protocol.md §8/§9.3", "doc/mocos/remote-interface.md §5.5", "examples-contract.md §2", "review-evidence/snapshots"]
+    }
+  },
+  "remaining_items": {
+    "01": "S02.3：按本冻结合同生成/校验 ed25519 与 X25519+HKDF+XChaCha20 密码向量，经独立标准库核对完整摘要与时间域；正负例 observed/expected。",
+    "02": "三语言生成器/验证器按同一合同更新，不复用 attempt-03 16 字节摘要旧向量。",
+    "03": "归档从零复现（RESTORE/精确结构/原始日志/引用完整绑定），result 全部 artifact，next_allowed 由 reviewer 对 S02 全部子检查签 pass 后放行。",
+    "04": "S03/S04 在 S02.3 独立通过前继续禁止。"
+  },
+  "S02_3": {"status": "unverified", "note": "未运行/未更新三语言生成器与验证器；签名/密码向量未生成；结构样本不认作匹配新合同的密码证据。"},
+  "next_allowed": [],
+  "no_reuse_of_old_vectors": true,
+  "digest_not_relaxed_to_16": true,
+  "historical_files_and_reviews_unchanged": true
+}

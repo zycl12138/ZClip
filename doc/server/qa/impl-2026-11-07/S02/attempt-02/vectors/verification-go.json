@@ -1,0 +1,57 @@
+{
+  "language": "go",
+  "results": {
+    "negative": [
+      {
+        "expected_reject": true,
+        "id": "duplicate-key",
+        "observed_reject": true,
+        "reason": "non-canonical bytes"
+      },
+      {
+        "expected_reject": true,
+        "id": "non-canonical-int",
+        "observed_reject": true,
+        "reason": "non-canonical bytes"
+      },
+      {
+        "expected_reject": true,
+        "id": "indefinite-array",
+        "observed_reject": true,
+        "reason": "non-canonical bytes"
+      },
+      {
+        "expected_reject": true,
+        "id": "trailing-bytes",
+        "observed_reject": true,
+        "reason": "cbor decode: cbor: 1 bytes of extraneous data starting at index 1"
+      },
+      {
+        "expected_reject": true,
+        "id": "unknown-field",
+        "observed_reject": true,
+        "reason": "unknown field rejected by strict schema"
+      },
+      {
+        "expected_reject": true,
+        "id": "uint64-max-encoded",
+        "observed_reject": true,
+        "reason": "uint > int64 max"
+      },
+      {
+        "expected_reject": true,
+        "id": "negative-int",
+        "observed_reject": true,
+        "reason": "negative business int"
+      }
+    ],
+    "tamper": {
+      "aad_rejected": true,
+      "ciphertext_rejected": true,
+      "roundtrip": true,
+      "tag_bytes": 16,
+      "tag_rejected": true
+    }
+  },
+  "all_ok": true
+}

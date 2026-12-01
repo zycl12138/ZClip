@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S00",
+  "attempt": 1,
+  "reviewer": "验收与代码审查 AI 的实际标识",
+  "status": "unverified",
+  "source_manifest_sha256": null,
+  "contract_sha256": null,
+  "scope": [],
+  "findings": [],
+  "rechecked_findings": [],
+  "commands": [],
+  "unverified": ["仅为模板，尚未复核"],
+  "next_allowed": []
+}

@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""复用作者参考模型，复现完整证据集排列与两个独立授权反例。
+
+本文件只用于设计审查，不接入产品，不验证密码签名。
+运行：python3 doc/server/qa/impl-2026-11-07/S01/attempt-03/review-evidence/reproduce-evaluation.py.txt
+存在与架构预期不符的结果时退出码为1。
+"""
+import itertools
+import json
+from pathlib import Path
+import runpy
+import sys
+
+sys.dont_write_bytecode = True
+base = Path(__file__).resolve().parent.parent
+model_type = runpy.run_path(str(base / "evaluation-model.py"))["Model"]
+cases = json.loads((base / "evaluation-cases.json").read_text())["cases"]
+evidence = json.loads((base / "review-evidence/evaluation-checks.json").read_text())
+checks = []
+for case in cases:
+    failures = 0
+    total = 0
+    for records in itertools.permutations(case["records"]):
+        actual = model_type(list(records)).evaluate()
+        total += 1
+        failures += actual != case["expected"]
+    checks.append({"id": case["id"], "permutations": total, "failures": failures})
+counterexamples = []
+for case in evidence["counterexamples"]:
+    actual = model_type(case["records"]).evaluate()
+    counterexamples.append({"id": case["id"], "expected": case["expected"],
+                            "actual": actual, "match": actual == case["expected"]})
+print(json.dumps({"positive_cases": checks, "counterexamples": counterexamples},
+                 ensure_ascii=False, indent=2))
+raise SystemExit(1 if any(x["failures"] for x in checks)
+                 or any(not x["match"] for x in counterexamples) else 0)

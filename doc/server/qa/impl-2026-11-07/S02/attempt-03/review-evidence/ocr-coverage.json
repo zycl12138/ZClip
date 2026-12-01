@@ -1,0 +1,2289 @@
+{
+  "total_files": 375,
+  "reviewed_files": 23,
+  "skipped_files": 352,
+  "coverage_rate": 0.06133333333333333,
+  "selected_scope_coverage_rate": 1.0,
+  "checklist": [
+    {
+      "path": ".gitignore",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/lib/platform/windows_services.dart",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/network_wait.h",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/src/clipboard_service.cpp",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/src/network_service.cpp",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/src/network_wait.cpp",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/tests/network_wait_test.cpp",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/windows/runner/app_host.cpp",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/windows/runner/desktop_service.cpp",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/windows/runner/native_bridge.cpp",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/windows/runner/native_bridge.h",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "packages/zclip_desktop/lib/src/desktop_controller.dart",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "packages/zclip_desktop/test/desktop_runtime_test.dart",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "scripts/bootstrap-windows.ps1",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "scripts/build-windows.ps1",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "scripts/check-windows-native.ps1",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "scripts/check-windows.ps1",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "scripts/smoke-windows-release.ps1",
+      "status": "modified",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": ".stignore",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/clipboard_formats.h",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/main_thread_tasks.h",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/include/zclip/native/network_address.h",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/src/clipboard_formats.cpp",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/src/main_thread_tasks.cpp",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/src/network_address.cpp",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/tests/clipboard_formats_test.cpp",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/tests/clipboard_image_test.cpp",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/tests/main_thread_tasks_test.cpp",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/tests/network_address_test.cpp",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/native/tests/network_integration_probe.cpp",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/test/windows_startup_test.dart",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "clients/windows/tool/windows_acceptance.dart",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/macos",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/archive/migration-source-sha256.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/baseline-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/prototype.html",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/documentation-baseline/validate.py",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/documentation-baseline/validation.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A00.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A01.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A02.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A03.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A04.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A05.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/CP-A06.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/prototype-green.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/prototype-red.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-input/prototype_slider_test.mjs",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K00.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K01.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K02.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K03.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K04.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-keyboard/CP-K05.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-00.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-01.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-02.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-03.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-04.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-05.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/mocos/qa/recheck-next/CP-06.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/prototype/android.html",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/prototype/ios.html",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/prototype/macos.html",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/prototype/windows.html",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/recovery/2026-11-07.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/S00.1.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/S00.2.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/S00.3.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/environment.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/boundary-probes.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/independent-validation.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/ocr-preview.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/ocr-rules.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review-evidence/review-coverage.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/review.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-01/source-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/S00.1.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/S00.2.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/S00.3.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/environment.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/boundary-probes.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/final-source-binding.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/independent-validation.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/ocr-preview.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/ocr-rules.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/review-coverage.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review-evidence/source-integrity.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/review.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-02/source-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/S00.1.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/S00.2.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/S00.3.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review-evidence/independent-validation.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/review.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/self-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S00/attempt-03/source-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/S01.1.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/S01.2.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/S01.3.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/decision-register.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/limits.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/review-evidence/design-counterexamples.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/review-evidence/official-sources.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/review-evidence/source-integrity.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/review.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/self-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-01/source-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/S01.1.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/S01.2.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/S01.3.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/decision-register.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/evaluation-cases.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/limits.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/probe/macos-probe.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review-evidence/design-checks.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review-evidence/official-sources.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review-evidence/probe-independent.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review-evidence/source-integrity.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/review.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/rollback-table.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/self-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-02/source-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/S01.1.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/S01.2.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/S01.3.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/decision-register.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/evaluation-cases.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/evaluation-model-output.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/evaluation-model.py",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/limits.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/probe/macos-probe.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review-evidence/budget-checks.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review-evidence/evaluation-checks.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review-evidence/official-sources.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review-evidence/source-integrity.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/review.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/rollback-table.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/self-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-03/source-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/S01.1.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/S01.2.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/S01.3.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/decision-register.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/evaluation-cases.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/evaluation-model-output.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/evaluation-model.py",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/limits.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/probe/macos-probe.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review-evidence/budget-policy-checks.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review-evidence/model-checks.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review-evidence/source-integrity.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review-evidence/terminal-analysis.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/review.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/rollback-table.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/self-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/source-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/terminal-key-lifecycle.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-04/turn-peer-cases.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/S01.1.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/S01.2.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/S01.3.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/decision-register.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/evaluation-cases.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/evaluation-model-output.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/evaluation-model.py",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/limits.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/probe/macos-probe.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/review-evidence/design-checks.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/review-evidence/source-integrity.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/review.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/rollback-table.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/self-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/source-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-05/terminal-key-lifecycle.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/S01.1.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/S01.2.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/S01.3.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/decision-register.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/evaluation-cases.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/evaluation-model-output.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/evaluation-model.py",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/ledger-accounting.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/limits.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/probe/macos-probe.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review-evidence/review-checks.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/review.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/rollback-table.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/self-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/source-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/terminal-key-lifecycle.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S01/attempt-06/turn-peer-cases.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/S02.1.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/S02.2.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/S02.3.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/contract-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/review-evidence/aad-audit.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/review-evidence/integrity.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/review.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/self-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/source-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/vectors/protocol-vectors.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/vectors/verification-dart.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/vectors/verification-go.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/vectors/verification-swift-cbor.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/vectors/verification-swift.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-01/vectors/versions.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/S02.1.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/S02.2.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/S02.3.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/a.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/contract-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/audit.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/controls-summary.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/dart-commands.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/dart-embedded-signature-mutant.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/dart-key-agreement-mutant.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/dart-original.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/dart-renamed-unknown-mutant.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/embedded-signature-mutant.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/go-regenerated.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/integrity.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/key-agreement-mutant.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/ocr-coverage.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/ocr-preview.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/ocr-rules.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/renamed-unknown-mutant.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/swift-commands.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/swift-embedded-signature-mutant.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/swift-key-agreement-mutant.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/swift-original.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review-evidence/swift-renamed-unknown-mutant.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/review.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/self-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/source-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/protocol-vectors.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/Package.swift",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/main.go",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/pubspec.yaml",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/verify-swift-cbor.swift",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/verify-swift.swift",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/runner/verify.dart",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/verification-dart.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/verification-go.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/verification-swift.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-02/vectors/versions.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/S02.1.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/S02.2.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/S02.3.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/contract-manifest.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/generate.stdout.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/summary.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/result.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/schemas.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/self-check.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/source-manifest.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/protocol-vectors.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/Package.swift",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/Sources/verify/main.swift",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/main.go",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/pubspec.yaml",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify-swift-cbor.swift",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/verify.dart",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/verification-dart.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/verification-go.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/verification-swift-cbor.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/verification-swift.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/versions.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/coordination/s02-attempt03-interrupted/monitor.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/coordination/s02-attempt03-interrupted/state.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/coordination/s02-attempt03-interrupted/wait.stdout.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/source-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/validation-attempt-01.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/qa/plan-review-2026-11-07/validation.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/schemas.json",
+      "status": "added",
+      "review_status": "reviewed",
+      "reason": "本轮 S02 attempt-03 范围"
+    },
+    {
+      "path": "doc/server/templates/checkpoint.example.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/templates/review.example.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/server/templates/subcheck.example.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W00/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W00/source-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W01/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W02/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W03/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W04/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W05/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W06/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W07/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W08/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W09/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W10/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W11/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W12/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W13/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W14/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W15/acceptance-summary.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/W15/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/source-manifest-final.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-133554-windows-build1/source-manifest.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/quit_probe_test.dart",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-independent-acceptance/review-coverage.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-00/environment.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-00/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-arm64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-1-x64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-arm64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-2-x64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-arm64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-3-x64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-arm64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-4-x64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/native-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/network-idle.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-arm64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/native-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/network-idle.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-5-x64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/native-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/network-idle.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-arm64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/native-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/network-idle.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-6-x64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/native-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/network-idle.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-arm64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/native-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/network-idle.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-7-x64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/native-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/network-idle.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-arm64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/native-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/network-idle.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/attempt-8-x64/status.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-01/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-02/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-03/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-04/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/arm64-network-idle.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-05/x64-network-idle.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/20261025-windows-repair/RC-06/result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/asan-exercise-result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/asan-restart-result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/exercise-result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/final-exercise-result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/final-restart-result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/macos-baseline.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/macos-verification.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/native-capture-restart-result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/native-capture-result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/native-check.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/native-precheck.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/network-idle.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/network-integration-debug.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/network-integration.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/resource-samples.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/resources.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/restart-result.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/smoke-x64.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "doc/windows/qa/summary.json",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "scripts/qa-source-manifest.py",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    },
+    {
+      "path": "scripts/tests/smoke_render_test.ps1",
+      "status": "added",
+      "review_status": "skipped",
+      "reason": "本轮范围之外的既有改动/历史证据/其他模块"
+    }
+  ],
+  "additional_reviewed_ocr_excluded": [
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/data-dictionary.md",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/interface-map.csv",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/dart-verify.log",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/dart-verify.stderr",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/failures.md",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/generate.log",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/generate.stderr",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/go-verify.log",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/go-verify.stderr",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/swift-build.log",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/swift-build.stderr",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/swift-build.stdout",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/swift-cbor.log",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/swift-cbor.stderr",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/swift-verify.log",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/logs/swift-verify.stderr",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/patches/staged.patch",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/patches/status.txt",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/patches/worktree.patch",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/permission-matrix.csv",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/protocol.md",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/remote-interface.md",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/RESTORE.md",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/Sources/CSodium/module.modulemap",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/go.mod",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/go.sum",
+    "doc/server/qa/impl-2026-11-07/S02/attempt-03/vectors/runner/pubspec.lock"
+  ],
+  "note": "OCR 全工作区预览逐项记录，当前检查点全部核对，其他改动明确跳过。"
+}

@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "checkpoint": "S01",
+  "attempt": 6,
+  "checks": [
+    {
+      "id": "entry-bytes",
+      "expected": "default/hard/range 与 pass_rule 均为 128B",
+      "actual": {
+        "default": 128,
+        "hard": 128,
+        "range": [
+          128,
+          128
+        ],
+        "pass_rule": "固定 128 字节/条的账本逻辑计费"
+      },
+      "status": "pass"
+    },
+    {
+      "id": "accounting",
+      "expected": "40+73=113≤128；组12.8MiB/实例128MiB",
+      "actual": {
+        "logical_entry_bytes": 128,
+        "key": {
+          "groupId": 16,
+          "sourceMembershipId": 16,
+          "sourceSeq": 8,
+          "subtotal": 40
+        },
+        "value": {
+          "eventId": 16,
+          "descriptorDigestSha256": 32,
+          "status": 1,
+          "firstAdmittedAt": 8,
+          "stagingExpiresAt": 8,
+          "cleanupAt": 8,
+          "subtotal": 73
+        },
+        "minimum_bytes": 113,
+        "logical_billing_unit": "向上取整到 128 字节（对齐与实现余量 15 字节）",
+        "capacity": {
+          "per_group_entries": 100000,
+          "per_group_logical_bytes": 12800000,
+          "per_instance_entries": 1000000,
+          "per_instance_logical_bytes": 128000000
+        },
+        "budget_fit": {
+          "group_metadata_budget_bytes": 67108864,
+          "per_group_ledger_share": 0.1907,
+          "instance_metadata_budget_bytes": 671088640
+        },
+        "physical_vs_logical": {
+          "quota": "按 128 字节/条逻辑计费",
+          "sqlite_row_and_index": "S05 实测并单独报告，不重复计入配额，但纳入磁盘与 RSS 总预算",
+          "memory_working_set": "S18 实测并纳入 Go RSS 预算"
+        },
+        "on_full": "identity_ledger_full：只拒绝新事件接纳；取消/完成/过期与清理继续；不删除有效任务或安全状态"
+      },
+      "status": "pass"
+    },
+    {
+      "id": "consistency",
+      "expected": "D07/design/lifecycle 同为 128B",
+      "actual": {
+        "d07": true,
+        "design": true,
+        "life": true
+      },
+      "status": "pass"
+    },
+    {
+      "id": "turn-attachment",
+      "expected": "turn-peer-cases.json 在包内",
+      "actual": {
+        "exists": true,
+        "cases": 6,
+        "sha256": "6e97330c498991db3173486ac34701e8d0afca796c49749140eb4d92678cb8b9"
+      },
+      "status": "pass"
+    },
+    {
+      "id": "model",
+      "expected": "E1–E7 全绿",
+      "actual": {
+        "failed": []
+      },
+      "status": "pass"
+    },
+    {
+      "id": "config",
+      "expected": "矛盾 0 且负向对照有效",
+      "actual": {
+        "contradictions": [],
+        "negative": {
+          "injected": {
+            "default": 5,
+            "hard_limit": 10,
+            "config_range": [
+              1,
+              30
+            ]
+          },
+          "detected": true,
+          "valid_case_detected": false
+        }
+      },
+      "status": "pass"
+    },
+    {
+      "id": "stale",
+      "expected": "无旧五组/某条删除/no-loopback-peers/固定64B",
+      "actual": {
+        "五组": false,
+        "某条删除": false,
+        "no-loopback-peers": false,
+        "固定 64 字节": false
+      },
+      "status": "pass"
+    },
+    {
+      "id": "probe",
+      "expected": "探针复用",
+      "actual": "ok",
+      "status": "pass"
+    }
+  ],
+  "summary": {
+    "status": "pass",
+    "failed": []
+  }
+}

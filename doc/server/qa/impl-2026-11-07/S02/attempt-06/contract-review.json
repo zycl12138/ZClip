@@ -1,0 +1,140 @@
+{
+  "checkpoint": "S02",
+  "attempt": "attempt-06",
+  "kind": "contract-preflight-review",
+  "status": "fail",
+  "reviewer": "Codex",
+  "reviewed_at": "2026-11-08T19:45:17.707822+08:00",
+  "scope": [
+    "S02.1",
+    "S02.2"
+  ],
+  "not_authorized": [
+    "S02.3",
+    "S03",
+    "S04"
+  ],
+  "next_allowed": [],
+  "next_submission": "S02 attempt-07 contract preflight only",
+  "resolved": [
+    {
+      "id": "CP-S02-02",
+      "scope": "取消原签名人按 reason 绑定的静态主体规则"
+    }
+  ],
+  "partially_resolved": [
+    "CP-S02-01",
+    "CP-S02-03",
+    "CP-S02-04",
+    "CP-S02-05",
+    "CP-S02-06"
+  ],
+  "findings": [
+    {
+      "id": "CP-S02-01",
+      "severity": "P1",
+      "status": "open",
+      "title": "引导仍有无法构造的字段及两套会话名称",
+      "evidence": [
+        "protocol.md:179 二维码不含 inviterMembershipId，但 :185 的 JoinProof 在首次 relay 前必填该值。",
+        "schemas.json dto.BootstrapRelayRequest 仍要求 sessionId；objects.PairConfirm 仍要求 sessionId；protocol.md:186/190 与样例却要求 bootstrapSessionId。operations.bootstrap.relay 仍写 payload.sessionId=外层 sessionId，bootstrap.complete 仍按认证 sessionId 幂等。"
+      ],
+      "required_change": "将邀请方入组 ID 的可信取得时机写入 QR/create 返回或明确的 join 前步骤；统一实际 wire 中所有引导定位键为 bootstrapSessionId，认证 sessionId 只保留在外层。同步 PairConfirm、relay DTO、幂等键、payload 和示例。未入组主体的外层验签键来源继续按认证会话绑定，不要求先有正式组证书。",
+      "pass_condition": "从 QR 与 auth 响应出发能逐字段构造 join；relay/complete 的请求实例仅凭 schema 可解析，并且两个不同 bootstrapSessionId 在同一认证会话下不冲突；串认证/串引导均有明确拒绝点。"
+    },
+    {
+      "id": "CP-S02-03",
+      "severity": "P1",
+      "status": "open",
+      "title": "因果预算旧限制仍在，分页缺实际交换合同",
+      "evidence": [
+        "protocol.md:113 仍明文依赖闭包展开深度≤8，与 schema.verification_algorithm step7 的不新增因果图深度上限矛盾。",
+        "MembershipProofBundle 仅在 note 宣称多包分页；没有请求/响应或续传字段表达缺哪些摘要、请求哪一页、如何合并、何时终止。≤64KiB 被同时当单对象与累计依赖集合限制，后者未说明与 S01 4096 历史预算关系。"
+      ],
+      "required_change": "删除正文中的旧因果深度限制。冻结可编码的依赖材料交换/续传合同（可复用已有受限消息，不要求新增生产代码），定义 scope、所需摘要、分页位置/终止、重复/冲突、pending 计费与超时释放。区分单对象 64KiB 与累计历史预算；若需要新增累计限制，明确其兼容依据，不能暗中削减 S01 合法历史。",
+      "pass_condition": "G→A1..A9 的正常链与超过16条的合法证明均有有限、可构造的取齐路径；缺依赖超时释放、重复页不增长、冲突页拒绝；所有规范对因果深度的规则一致。"
+    },
+    {
+      "id": "CP-S02-04",
+      "severity": "P1",
+      "status": "open",
+      "title": "HMAC 字段长度、密钥类型与载荷编码互相矛盾",
+      "evidence": [
+        "objects.UploadToken.fields.serverSignature.bytes=64，note 却指定 HMAC-SHA256；dictionary:224 的游标 signature 同样 bstr64。HMAC-SHA256 输出为32字节。",
+        "UploadToken.note 同时写 HMAC 根密钥和实例令牌公钥，仍出现在通用签名对象表；protocol:214/215、dictionary:104 的具体 token 字段表仍缺 sessionId。",
+        "BackfillCursor 未进入 schema.objects；头 X-ZClip-Upload-Token 未定义 base64url/CBOR 包装；上传令牌声称 epoch 在 head 携带但无该字段；游标仅在散文定义1字节 epoch，与认证的 instanceEpoch:uint 未建立编码关系；派生只写按(epoch,id)，未给算法与输入编码。"
+      ],
+      "required_change": "只保留一套 MAC 合同：显式32字节 MAC 槽，与 Ed25519 签名体系分开；定义 token/cursor 完整 schema（含版本/epoch 载体）、MAC 输入/domain、密钥派生算法及精确编码、HTTP 头或 bstr 的编码。客户端把 server-only opaque MAC 令牌原样带回，不要求提供不存在的公钥验 MAC。同步四份规范的字段集。",
+      "pass_condition": "一个确定字段实例能唯一还原上传头和 cursor 字节；MAC、epoch、sessionId 的位置/长度无歧义；各处字段集与签名/MAC 分类一致。密码计算留 S02.3。"
+    },
+    {
+      "id": "CP-S02-05",
+      "severity": "P2",
+      "status": "open",
+      "title": "在线轨道不可由现有返回 DTO 表达",
+      "evidence": [
+        "protocol:226 用 status=staging→durable 或 deterministic O-path 表示在线轨，但 dto.EventAdmitResponse.status 只允许 staging|durable。",
+        "protocol:227 允许来源 WS control.body，dictionary:189 却只定义 S→C；control.ack 在不同段落分别只有 frameIndex 或 groupId/eventId/frameIndex。",
+        "同一事件有在线/离线目标时的逐目标选择及 event.complete.durable 语义未闭合；轨 O 断连错误写 event_staging_expired，断连何时转暂存/重试及释放时间仍需实现者推导。"
+      ],
+      "required_change": "选择唯一、可编码的在线入口/帧消息及逐目标轨道返回结构，覆盖一个事件 B在线/C离线。定义帧绑定（会话/原组/事件/来源与目标入组ID/描述摘要或其已认证上下文）、方向、完整帧大小含封装、ack匹配及幂等、最终长度+摘要、背压总预算、超时释放、断连/取消/安全失败。durable/target_saved/clipboard_written 不得混同。可以增加合同对象/消息，不必保持22这个计数。",
+      "pass_condition": "在线成功、混合目标、慢目标背压、断连重试/转暂存、取消、安全失败各有具体可解析轨迹；所有状态值均能通过 schema，来源/目标无法确认其他任务。"
+    },
+    {
+      "id": "CP-S02-06",
+      "severity": "P2",
+      "status": "open",
+      "title": "所谓可解析实例仍是类型模板，且 CBOR 表错误",
+      "evidence": [
+        "examples-contract.md:93–114 只有成功字段名和错误码，无22项完整请求/成功响应/错误对象的确定值；:29/36/47 使用 bstr16、iat、<实例认证会话> 等类型占位，不能 JSON/CBOR 解析；:122 声称存在六例却未提供六个对象。",
+        "examples-contract.md:13 bstr16 头0x50后实际应16字节载荷/17字节总长；:17 数组应0x80+n 而非0xax；:18 map应0xa0+n 而非0xbx。"
+      ],
+      "required_change": "提供机器可读取的 examples-contract.json（也可等价 JSONL）：所有操作逐项含完整 request/success/error 确定值，用明确的 hex→bstr 投影和固定字节，不用省略号、类型名或悬空引用。允许签名/MAC使用固定长度结构占位并明确不作密码证据；嵌套公共对象可命名引用，但必须给出可机械展开的确定对象库。补六种取消实例与在线/混合轨迹。修正 CBOR 表或删除该错误新增表并引用唯一规范。",
+      "pass_condition": "静态解析器可加载且展开全部实例；逐项对照 schema 字段/长度/必填/枚举，列出实际计数和不匹配列表（须为0）；构造负向对照证明检查会失败。校验脚本仅用于文档结构，不更新/运行三语言密码实现。"
+    }
+  ],
+  "reference_checks": {
+    "count": 11,
+    "mismatches": 0
+  },
+  "tests": {
+    "runtime_crypto": "not_run",
+    "production": "not_run",
+    "reason": "本轮静态合同预审，不冒充S02.3密码证据"
+  },
+  "artifacts": [
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/contract-preflight.json",
+      "sha256": "401085b222e4f95f4dd4722bcf9917914a7b2cb7840e779d0451ce47517a5388"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/examples-contract.md",
+      "sha256": "7c992ccb66b8ecbb70d98de35a1517752849d01fa2af03454af3ef11beb4b945"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/review-evidence/reference-audit.json",
+      "sha256": "b09d26e7dde7a085a728e51396dc32343adeebe505a5085364d5e864139949f5"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/contract-review.md",
+      "sha256": "1ec946c6a6ab02de1f96f55613ec910a21e0617675cd28b5e4d306fd44cd3a1e"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/review-evidence/snapshots/data-dictionary.md",
+      "sha256": "04aadab78f438856d6f2dee6a82fa2470076e361359b3b6d3315dbe538f8bedf"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/review-evidence/snapshots/protocol.md",
+      "sha256": "56a29f976db1b36a1e9e0584363c0fca3da7ba23f9e6a55f3e7e91aff6da8d77"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/review-evidence/snapshots/remote-interface.md",
+      "sha256": "fc09a9fdb3b61a4b549cd9e6a347ed4554867c75124668000f8942f57e83b37a"
+    },
+    {
+      "path": "doc/server/qa/impl-2026-11-07/S02/attempt-06/review-evidence/snapshots/schemas.json",
+      "sha256": "bdcdebf11ed7c900338d876529c79e106a3c2672286f38e21fad9cc4597bab53"
+    }
+  ],
+  "coverage_note": "只审查返修关联规范段落与字段；未改历史内容和源码未作全量审查。"
+}

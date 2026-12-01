@@ -1,0 +1,168 @@
+{
+  "kind": "design-counterexamples-not-production-tests",
+  "cases": [
+    {
+      "id": "E2",
+      "add": "add-d1",
+      "inviter": "b1",
+      "dependency_closure": [
+        "add-a1",
+        "add-a2",
+        "add-b1",
+        "remove-a2"
+      ],
+      "removed_memberships_in_cut": [
+        "a2"
+      ],
+      "inviter_active_in_own_cut": true,
+      "remove_records_targeting_d1": [],
+      "outcome_under_stated_add_and_final_fold_rules": "d1 active",
+      "declared_expected": {
+        "active": [
+          "a1",
+          "b1"
+        ],
+        "quarantined": [],
+        "removed": [
+          "a2"
+        ]
+      },
+      "mismatch": true
+    },
+    {
+      "id": "E3",
+      "add": "add-d1",
+      "inviter": "b1",
+      "dependency_closure": [
+        "add-a1",
+        "add-b1"
+      ],
+      "removed_memberships_in_cut": [],
+      "inviter_active_in_own_cut": true,
+      "remove_records_targeting_d1": [],
+      "outcome_under_stated_add_and_final_fold_rules": "d1 active",
+      "declared_expected": {
+        "active": [
+          "a1"
+        ],
+        "quarantined": [
+          "d1"
+        ],
+        "removed": [
+          "b1"
+        ]
+      },
+      "mismatch": true
+    }
+  ],
+  "config_contradictions": [
+    {
+      "name": "argon2_memory_kib",
+      "default": 19456,
+      "hard_limit": 19456,
+      "config_range": [
+        8192,
+        32768
+      ]
+    },
+    {
+      "name": "argon2_time",
+      "default": 2,
+      "hard_limit": 2,
+      "config_range": [
+        1,
+        4
+      ]
+    },
+    {
+      "name": "argon2_parallelism",
+      "default": 1,
+      "hard_limit": 1,
+      "config_range": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "signaling_attempt_deadline_s",
+      "default": 10,
+      "hard_limit": 10,
+      "config_range": [
+        5,
+        30
+      ]
+    },
+    {
+      "name": "ice_gather_s",
+      "default": 5,
+      "hard_limit": 5,
+      "config_range": [
+        1,
+        15
+      ]
+    },
+    {
+      "name": "heartbeat_interval_s",
+      "default": 30,
+      "hard_limit": 30,
+      "config_range": [
+        10,
+        60
+      ]
+    },
+    {
+      "name": "pong_timeout_s",
+      "default": 10,
+      "hard_limit": 10,
+      "config_range": [
+        1,
+        30
+      ]
+    },
+    {
+      "name": "shutdown_grace_s",
+      "default": 10,
+      "hard_limit": 10,
+      "config_range": [
+        1,
+        30
+      ]
+    },
+    {
+      "name": "skew_allowance_s",
+      "default": 300,
+      "hard_limit": 300,
+      "config_range": [
+        60,
+        600
+      ]
+    }
+  ],
+  "ambiguous_exceed": [
+    {
+      "name": "cbor_depth",
+      "on_exceed": "断开或拒绝"
+    }
+  ],
+  "source_watermark_counterexample": {
+    "source": "a1",
+    "first_created": {
+      "event": "e1",
+      "sequence": 1,
+      "target": "b1",
+      "server_seen": false
+    },
+    "later_seen_and_completed": {
+      "event": "e2",
+      "sequence": 2,
+      "target": "c1"
+    },
+    "late_valid_upload": {
+      "event": "e1",
+      "sequence": 1,
+      "target": "b1",
+      "expired": false
+    },
+    "issue": "A single source high-water mark of 2 cannot by itself distinguish this legitimate gap from replay; scope and advancement rules remain unspecified."
+  }
+}

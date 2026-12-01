@@ -1,0 +1,73 @@
+id,source,scenario,action,files,checkpoint,test_ids,verification_level
+R01-01,R01,首次启动未配置服务器：自动单机组，本机采集、历史、复制可用,【新增】macOS 本机初始化不依赖服务端；共享核心生成单机组上下文,"[""clients/macos/lib/platform"", ""packages/zclip_core""]",S15,"[""macos-migration-cases:first-launch-single-group""]",unit
+R01-02,R01,互联网完全断开时两台设备局域网配对、文字与图片同步,【新增】局域网路径独立于服务器；配对不要求实例接入,"[""packages/zclip_core"", ""clients/macos/lib/platform""]",S16,"[""route-transitions:lan-only-pairing""]",system
+R01-03,R01,任意有效成员邀请新设备、移除其他成员、主动退出,【新增】无管理员特权的成员变更记录与授权证据,"[""packages/zclip_core/lib/src/membership""]",S03,"[""state-cases:any-member-invites"",""state-cases:any-member-removes""]",unit
+R01-04,R01,同一设备同时只有一个活动组,【新增】换组/合并时原子切换当前组，不同时开放两个组,"[""packages/zclip_core/lib/src/membership""]",S03,"[""binding-cases:single-active-group""]",unit
+R01-05,R01,服务端停止后既有局域网/P2P 投递继续,【新增】远程服务故障不关闭有效直连,"[""clients/macos/lib/src"", ""packages/zclip_desktop""]",S16,"[""mixed-target-traces:service-down-keeps-direct""]",integration
+R02-01,R02,旧协议 1 客户端发现与连接新服务,【新增】新协议版本握手；旧版本明确拒绝或隔离，不静默降级,"[""server/internal/httpapi"", ""server/internal/session""]",S02,"[""protocol-vectors:old-version-rejected""]",integration
+R02-02,R02,设备身份、入组身份与操作 ID 的生成和跨端一致传播,【新增】deviceId/membershipId/operationId 规范编码与唯一性规则,"[""packages/zclip_core/lib/src/identity"", ""packages/zclip_core/lib/src/membership""]",S03,"[""state-cases:membership-id-generated-once""]",unit
+R02-03,R02,签名域分离、规范编码、未知字段与边界整数,【新增】Go/Dart/Swift 同字节向量与负例,"[""packages/zclip_core"", ""clients/macos/native"", ""server/internal/auth""]",S02,"[""vectors:canonical-encoding"",""vectors:unknown-field""]",unit
+R02-04,R02,相同有效证据集合、不同到达顺序得到相同授权结果,【新增】确定性认可状态机与收敛用例,"[""packages/zclip_core/lib/src/membership""]",S03,"[""convergence:permutations"",""convergence:batch-merge""]",unit
+R02-05,R02,整组合并凭证验证与冲突隔离,【新增】合并凭证签名域、快照摘要与冲突不并集,"[""packages/zclip_core/lib/src/membership"", ""server/internal/membership""]",S03,"[""convergence:merge-conflict-isolated""]",unit
+R02-06,R02,服务端校验设备请求签名但不裁决成员名单,【新增】逐操作签名校验；服务端不保存权威成员表,"[""server/internal/auth"", ""server/internal/membership""]",S06,"[""authorization-matrix:server-verifies-signature-only""]",integration
+R03-01,R03,事件创建时冻结精确目标入组 ID 集合,【新增】事件与逐目标任务在同一事务内保存,"[""packages/zclip_core/lib/src/events"", ""server/internal/relay""]",S03,"[""binding-cases:targets-frozen-at-create""]",unit
+R03-02,R03,删除 c1 后新配对 c2：不继承 c1 的任务与回执,【新增】任务与回执按 membershipId 精确绑定,"[""server/internal/queue"", ""packages/zclip_core""]",S10,"[""binding-cases:c1-c2-no-inherit""]",integration
+R03-03,R03,合并后旧事件保留原组上下文与目标，不扩收件人,【新增】合并迁移只改路由上下文，不改事件目标,"[""server/internal/membership"", ""server/internal/queue""]",S14,"[""merge-route-cases:old-targets-unchanged""]",integration
+R03-04,R03,服务端不得根据最新路由扩大收件人范围,【新增】转递前校验目标集合等于原始不可变集合,"[""server/internal/relay""]",S10,"[""relay-cases:reject-expanded-targets""]",integration
+R04-01,R04,服务端接收、暂存、补收密文而不能解密,【新增】内容仅以密文与摘要进入存储,"[""server/internal/storage/blobs"", ""server/internal/queue""]",S11,"[""upload-cases:ciphertext-only""]",integration
+R04-02,R04,信令与中转消息不夹带正文或预览,【新增】协议字段白名单与长度上限,"[""server/internal/signaling"", ""server/internal/relay""]",S08,"[""signaling-cases:no-payload-field""]",unit
+R04-03,R04,强制 TURN 路径下的内容仍为应用层密文,【新增】TURN 仅承载已加密字节,"[""server/internal/traversal""]",S09,"[""turn-probe:relay-carries-ciphertext""]",system
+R04-04,R04,日志、临时文件、备份、代理中无可还原明文,【新增】脱敏日志与临时文件权限,"[""server/internal/config"", ""server/internal/maintenance""]",S18,"[""metrics-contract:no-content"",""deployment-smoke:no-plaintext-cache""]",system
+R05-01,R05,错误连接密码、暴力尝试与轮换,【新增】连接密码验证、限流、轮换不进入 URL/日志,"[""server/internal/auth""]",S06,"[""auth-cases:wrong-password"",""auth-cases:rate-limit""]",unit
+R05-02,R05,连接密码正确但设备签名错误,【新增】设备身份认证独立于实例密码,"[""server/internal/auth""]",S06,"[""auth-cases:password-without-device-key""]",unit
+R05-03,R05,持有实例密码的未授权设备探测组与路由,【新增】密码不授予组访问；查询不泄露存在性,"[""server/internal/auth"", ""server/internal/session""]",S07,"[""route-cases:password-holder-enumeration-denied""]",integration
+R06-01,R06,路由/信令/上传/下载/回执/取消的逐操作权限矩阵,【新增】统一默认拒绝的授权检查,"[""server/internal/auth"", ""server/internal/session""]",S06,"[""authorization-matrix:default-deny""]",unit
+R06-02,R06,服务端不返回权威成员名单，不批准入组,【新增】成员安全消息仅转递原始签名材料,"[""server/internal/membership"", ""server/internal/session""]",S07,"[""control-message-cases:no-member-authority""]",integration
+R06-03,R06,路由查询不得枚举实例内其他设备,【新增】精确主体查询与可验证访问材料,"[""server/internal/session""]",S07,"[""route-cases:no-instance-enumeration""]",integration
+R06-04,R06,取消范围校验：来源、目标、事件与证明,【新增】取消权限与范围精确匹配,"[""server/internal/queue""]",S13,"[""cancel-matrix:scope-exact""]",unit
+R07-01,R07,服务端返回持久暂存确认,【新增】仅在 durable 状态后返回暂存确认,"[""server/internal/queue""]",S11,"[""upload-cases:ack-after-durable""]",integration
+R07-02,R07,目标保存后返回签名回执,【新增】回执绑定事件、目标入组 ID 与阶段,"[""server/internal/relay"", ""packages/zclip_core""]",S10,"[""receipt-negative-cases:valid-receipt""]",integration
+R07-03,R07,保存历史与写入剪贴板分成两个阶段,【新增】macOS 接收端先保存再判断写入,"[""clients/macos/lib/src"", ""packages/zclip_desktop""]",S16,"[""mixed-target-traces:save-before-clipboard""]",unit
+R07-04,R07,伪造、错绑、旧 ID 回执不能推进目标已保存状态,【新增】来源端独立验证回执签名,"[""packages/zclip_core/lib/src/events""]",S10,"[""receipt-negative-cases:forged"",""receipt-negative-cases:old-membership""]",unit
+R08-01,R08,同一幂等键重复上传同一密文,【新增】幂等键与密文摘要比对,"[""server/internal/queue""]",S11,"[""upload-cases:duplicate-same-digest""]",integration
+R08-02,R08,同通道与双通道重复送达同一事件,【新增】接收端幂等历史与单次自动写入,"[""packages/zclip_core"", ""clients/macos/lib/src""]",S12,"[""recovery-traces:duplicate-delivery""]",unit
+R08-03,R08,ACK 丢失后目标重发,【新增】返回已有有效回执而不重做操作,"[""server/internal/relay"", ""server/internal/queue""]",S12,"[""backfill-cases:ack-loss-resend-receipt""]",integration
+R08-04,R08,源/目标/服务重启后的恢复行为,【新增】持久水位与任务状态恢复，不重复执行,"[""server/internal/queue"", ""server/internal/storage""]",S12,"[""recovery-traces:restart-matrix""]",integration
+R09-01,R09,逐目标 LAN→P2P→中转择路状态机,【新增】每个目标独立路径与阶段,"[""packages/zclip_desktop/lib/src"", ""clients/macos/lib/src""]",S16,"[""route-transitions:per-target""]",unit
+R09-02,R09,网络超时与候选失败回退,【新增】网络失败可回退，带退避与截止,"[""server/internal/signaling"", ""packages/zclip_desktop""]",S08,"[""negotiation-transitions:timeout-fallback""]",unit
+R09-03,R09,身份/授权/加密校验失败,【新增】安全失败阻断，不转普通中转,"[""packages/zclip_desktop"", ""server/internal/relay""]",S10,"[""receipt-negative-cases:security-failure-no-fallback""]",unit
+R09-04,R09,新路径可用后回切且事件身份不变,【新增】验证对端后才切流,"[""packages/zclip_desktop/lib/src""]",S16,"[""route-transitions:verified-switchback""]",unit
+R10-01,R10,并发上传的容量预留先于接纳,【新增】先预留配额再写文件,"[""server/internal/queue""]",S11,"[""upload-cases:quota-reserved-before-accept""]",integration
+R10-02,R10,同一共享正文投递到多个目标,【新增】按实际密文引用计费一次,"[""server/internal/queue""]",S11,"[""quota-ledger:shared-body-charged-once""]",integration
+R10-03,R10,达到实例/组/事件数上限,【新增】拒绝新接纳并保留有效旧任务,"[""server/internal/queue""]",S11,"[""quota-ledger:quota-full-reject""]",integration
+R10-04,R10,TTL 到期但图片仍被其他目标引用,【新增】引用归零才回收,"[""server/internal/maintenance""]",S13,"[""gc-ledger:live-refs-preserved""]",integration
+R10-05,R10,整组合并前后实例总用量守恒,【新增】组额不足明确拒绝或隔离,"[""server/internal/membership"", ""server/internal/queue""]",S14,"[""merge-quota-ledger:conservation""]",integration
+R11-01,R11,来源取消自己某事件的未完成目标,【新增】按事件与目标精确终止,"[""server/internal/queue""]",S13,"[""cancel-matrix:source-cancel""]",integration
+R11-02,R11,收件人拒收自己的投递,【新增】拒收作为目标侧取消,"[""server/internal/queue""]",S13,"[""cancel-matrix:recipient-reject""]",integration
+R11-03,R11,取消 c1 不触及 c2 或其他来源任务,【新增】旧 ID 取消不影响新入组关系,"[""packages/zclip_core"", ""server/internal/queue""]",S13,"[""cancel-matrix:old-id-isolated""]",unit
+R11-04,R11,未授权主体或凭组 ID 取消,【新增】无权限范围定义时无状态变化,"[""server/internal/queue""]",S13,"[""cancel-matrix:unauthorized-no-change""]",unit
+R11-05,R11,已交付或可被旧成员解密的内容,【新增】如实记录不可撤回边界，不宣称远程擦除,"[""clients/macos/lib/src""]",S17,"[""ui-state-map:cannot-recall""]",unit
+R12-01,R12,暂停开关打开后的内容收发,【新增】暂停停止采集与业务收发,"[""packages/zclip_desktop"", ""clients/macos/lib/src""]",S17,"[""macos-lifecycle-cases:paused-no-content""]",unit
+R12-02,R12,暂停期间收到成员删除/撤销,【新增】安全通道独立于内容暂停,"[""server/internal/session""]",S07,"[""control-message-cases:paused-security-updates""]",integration
+R12-03,R12,暂停后恢复,【新增】重建剪贴板基线，不补采，补收仅历史,"[""packages/zclip_desktop"", ""packages/zclip_core""]",S17,"[""macos-lifecycle-cases:resume-no-past-capture""]",unit
+R13-01,R13,私有密钥与授权记录在本机受保护存储,【新增】沿用私有文件保护，不进入 UI 快照,"[""clients/macos/native"", ""clients/macos/lib/platform""]",S15,"[""macos-local-recovery:private-files""]",system
+R13-02,R13,旧协议本地资料升级,【新增】副本升级、失败保留原状态、旧信任不自动授权,"[""packages/zclip_core"", ""clients/macos""]",S15,"[""macos-migration-cases:no-auto-grant""]",integration
+R13-03,R13,从旧备份或旧快照恢复,【新增】恢复前隔离业务流量并重新核对授权,"[""server/internal/maintenance""]",S19,"[""backup-restore:stale-state-blocked""]",system
+R13-04,R13,清理本机历史,【新增】安全记录（删除标记、授权证据）不随历史清理,"[""packages/zclip_core""]",S15,"[""binding-cases:security-records-retained""]",unit
+R14-01,R14,上传、下载、补收中的事务边界,【新增】密码、网络、文件流在事务外,"[""server/internal/storage""]",S05,"[""storage-cases:no-io-in-transaction""]",unit
+R14-02,R14,热路径查询与分页,【新增】批量查询与索引，不在循环内逐条查询,"[""server/internal/storage/sqlite""]",S05,"[""query-budget:hot-paths""]",integration
+R14-03,R14,慢端、连接数与缓冲上限,【新增】有界队列、背压与显式失败,"[""server/internal/session""]",S07,"[""session-cases:slow-peer-backpressure""]",unit
+R14-04,R14,启动失败、退出与取消,【新增】逆序释放、无 goroutine/计时器遗留,"[""server/internal/app""]",S04,"[""lifecycle-cases:ordered-cleanup""]",unit
+R15-01,R15,业务日志检查,【新增】不记录正文、图片、私钥、完整凭据,"[""server/internal/config"", ""server/internal/session""]",S18,"[""metrics-contract:no-secret-labels""]",unit
+R15-02,R15,指标标签基数与内容,【新增】标签白名单，不以 eventId/deviceId 生成无限标签,"[""server/internal/maintenance""]",S18,"[""metrics-contract:bounded-labels""]",unit
+R15-03,R15,备份、临时文件与上传残留,【新增】秘密分离、临时文件权限与清理,"[""server/internal/storage/blobs"", ""scripts""]",S19,"[""backup-restore:no-secrets"",""admission-crash-matrix:temp-cleanup""]",integration
+R15-04,R15,畸形与超限请求的错误响应,【新增】公共错误不回显输入秘密,"[""server/internal/httpapi""]",S04,"[""error-map:no-secret-echo""]",unit
+R16-01,R16,共享核心到远程传输的每个冻结接口,【新增】认证、信令、中转、暂存、补收、回执、取消的调用落点,"[""packages/zclip_core/lib/src/remote"", ""clients/macos/lib/platform""]",S16,"[""macos-interface-cases:coverage""]",integration
+R16-02,R16,设置页配置服务器地址与连接密码,【新增】保存/修改/移除与失败恢复,"[""packages/zclip_ui"", ""clients/macos/lib/src""]",S17,"[""settings-cases:save-restore""]",unit
+R16-03,R16,界面显示真实路径与阶段,【新增】管理端到端状态映射，失败不误标成功,"[""packages/zclip_ui"", ""packages/zclip_desktop""]",S17,"[""ui-state-map:phases""]",unit
+R16-04,R16,主窗口与浮窗同时存在,【新增】单 SyncEngine，浮窗只读元数据与代理命令,"[""clients/macos/lib/src"", ""packages/zclip_desktop""]",S17,"[""macos-lifecycle-cases:single-engine""]",unit
+R16-05,R16,Windows/Android/iOS 既有构建与测试,【新增】共享接口修改保持旧端编译兼容,"[""packages/zclip_core"", ""packages/zclip_platform""]",S15,"[""clients-check:all-platforms""]",unit
+R17-01,R17,文档与附件在实现过程中被修改,【新增】交付前检查 doc/**、AGENTS.md、README.md 差异,"[""doc"", ""AGENTS.md"", ""README.md""]",S21,"[""documentation-check:no-unauthorized-deletion""]",system
+R17-02,R17,证据与源码绑定,【新增】源码清单含已跟踪与未跟踪文件并记录差异摘要,"[""scripts/qa-source-manifest.py"", ""doc/server/qa""]",S00,"[""source-manifest:tracked-and-untracked""]",unit
+R17-03,R17,环境缺失（双机、Docker、公网 NAT）,【新增】如实标注 blocked/unverified，不写通过,"[""doc/server/qa""]",S21,"[""acceptance-summary:unverified-listed""]",system
+R17-04,R17,新增方法与构造函数注释,【新增】全部中文文档注释，关键逻辑单行中文注释,"[""server"", ""packages"", ""clients""]",S21,"[""code-review:chinese-doc-comments""]",unit
