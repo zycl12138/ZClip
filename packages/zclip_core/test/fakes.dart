@@ -31,12 +31,19 @@ class FakeStore implements LocalStore {
   /// 下一次提交模拟磁盘失败。
   bool failNext = false;
 
+  /// 下一次读取模拟磁盘失败。
+  bool failNextGet = false;
+
   /// 已提交事务次数，供空闲巡检断言使用。
   int commitCalls = 0;
 
   /// 读取独立对象副本。
   @override
   Future<JsonMap?> get(String collection, String id) async {
+    if (failNextGet) {
+      failNextGet = false;
+      throw const ZClipException('storage', '模拟读取存储失败');
+    }
     final value = values['$collection|$id'];
     return value == null ? null : clone(value);
   }
@@ -149,14 +156,23 @@ class FakeCrypto implements CryptoProvider {
   /// 模拟已生成管理身份。
   final admins = <String, String>{};
 
+  /// 累计签名调用次数，供断言校验失败时绝不触发重签。
+  int signCalls = 0;
+
+  /// 模拟读取本机密钥失败。
+  ZClipException? identityError;
+
   /// 返回纯模拟公钥和证书标识。
   @override
-  Future<JsonMap> identity() async => {
-    'id': id,
-    'signingKey': 'sign:$id',
-    'exchangeKey': 'exchange:$id',
-    'tlsPin': 'tls:$id',
-  };
+  Future<JsonMap> identity() async {
+    if (identityError != null) throw identityError!;
+    return {
+      'id': id,
+      'signingKey': 'sign:$id',
+      'exchangeKey': 'exchange:$id',
+      'tlsPin': 'tls:$id',
+    };
+  }
 
   /// 为测试组分配管理标记。
   @override
@@ -165,8 +181,10 @@ class FakeCrypto implements CryptoProvider {
 
   /// 生成只适用于测试替身的字节绑定标记。
   @override
-  Future<String> sign(Uint8List bytes, {String? groupId}) async =>
-      '${groupId == null ? 'sign:$id' : admins[groupId]}:${base64Encode(bytes)}';
+  Future<String> sign(Uint8List bytes, {String? groupId}) async {
+    signCalls++;
+    return '${groupId == null ? 'sign:$id' : admins[groupId]}:${base64Encode(bytes)}';
+  }
 
   /// 核对测试标记，允许模拟篡改和伪造回执。
   @override
@@ -176,18 +194,28 @@ class FakeCrypto implements CryptoProvider {
     String publicKey,
   ) async => signature == '$publicKey:${base64Encode(bytes)}';
 
-  /// 保存模拟信封；真实加密由独立原生向量测试验证。
+  /// 保存与生产一致的五字段模拟信封；真实加密由独立原生向量测试验证。
   @override
   Future<JsonMap> seal(
     JsonMap header,
     Uint8List plaintext,
     List<JsonMap> recipients,
   ) async {
-    final envelope = {'header': clone(header), 'data': base64Encode(plaintext)};
+    final copiedHeader = clone(header);
+    final envelope = <String, dynamic>{
+      'header': copiedHeader,
+      'headerBytes': base64Encode(canonicalBytes(copiedHeader)),
+      'body': base64Encode(plaintext),
+      'ephemeral': 'ephemeral:$id',
+      'keys': {
+        for (final recipient in recipients)
+          recipient['id'] as String: 'wrap:${recipient['id']}',
+      },
+    };
     return {...envelope, 'signature': await sign(canonicalBytes(envelope))};
   }
 
-  /// 模拟完整信封验签与目标绑定。
+  /// 模拟完整信封验签、头字节校验与目标键绑定。
   @override
   Future<Uint8List> open(
     JsonMap envelope,
@@ -195,15 +223,22 @@ class FakeCrypto implements CryptoProvider {
     String ownId,
   ) async {
     final signed = {...envelope}..remove('signature');
-    if (!await verify(
+    final keys = envelope['keys'];
+    final header = envelope['header'];
+    if (header is! Map ||
+        keys is! Map ||
+        envelope['headerBytes'] !=
+            base64Encode(canonicalBytes(Map<String, dynamic>.from(header))) ||
+        !await verify(
           canonicalBytes(signed),
           envelope['signature'] as String,
           sourceSigningKey,
         ) ||
-        !(envelope['header']['targets'] as List).contains(ownId)) {
+        !(header['targets'] as List).contains(ownId) ||
+        keys[ownId] is! String) {
       throw const ZClipException('security', '模拟完整性校验失败');
     }
-    return base64Decode(envelope['data'] as String);
+    return base64Decode(envelope['body'] as String);
   }
 }
 
@@ -346,6 +381,21 @@ class FakeTransport implements Transport {
   /// 模拟发送与连接断开之间的竞争。
   bool failContentOnce = false;
 
+  /// 模拟指定消息类型发送阶段触发一次网络断开。
+  String? failSendTypeOnce;
+
+  /// 模拟指定消息类型发出后在网络上丢弃（不抛本机错误，但对端未收到）。
+  String? dropSendTypeOnce;
+
+  /// 模拟指定连接已失效，发送时抛出网络错误。
+  final failSendConnections = <String>{};
+
+  /// 模拟网络配置失败；非空时 `configure` 抛出该错误。
+  ZClipException? configureError;
+
+  /// 模拟旧端行为：发送 `hello` 前移除新能力声明并保持旧签名。
+  bool legacyHello = false;
+
   /// 配置调用次数，不实际访问网络。
   int configureCalls = 0;
 
@@ -356,10 +406,14 @@ class FakeTransport implements Transport {
   @override
   Stream<JsonMap> get events => _events.stream;
 
+  /// 向本机注入模拟网络事件，供协议边界测试使用。
+  void emitEvent(JsonMap event) => _events.add(clone(event));
+
   /// 配置不产生真实发现或网络请求。
   @override
   Future<void> configure(JsonMap configuration) async {
     configureCalls++;
+    if (configureError != null) throw configureError!;
     this.configuration = clone(configuration);
   }
 
@@ -382,20 +436,42 @@ class FakeTransport implements Transport {
     });
   }
 
-  /// 按顺序递送独立的消息副本。
+  /// 按顺序递送独立的消息副本；向已断开连接发送与原生一致抛出 network。
   @override
   Future<void> send(String connectionId, JsonMap message) async {
     if (failContentOnce && message['type'] == 'content') {
       failContentOnce = false;
       throw const ZClipException('network', '模拟网络断开');
     }
-    sent.add(clone(message));
-    if (message['type'] == 'receipt' && dropReceipts) return;
+    if (failSendTypeOnce != null && message['type'] == failSendTypeOnce) {
+      failSendTypeOnce = null;
+      throw const ZClipException('network', '模拟发送阶段网络断开');
+    }
+    if (failSendConnections.contains(connectionId)) {
+      throw const ZClipException('network', '模拟连接已失效');
+    }
+    final peer = peers[connectionId];
+    if (peer == null) {
+      throw const ZClipException('network', '局域网连接暂不可用');
+    }
+    final outbound = clone(message);
+    if (legacyHello && outbound['type'] == 'hello') {
+      final body = Map<String, dynamic>.from(outbound['body'] as Map)
+        ..remove('capabilities');
+      outbound['body'] = body;
+      outbound['signature'] = 'sign:$id:${base64Encode(canonicalBytes(body))}';
+    }
+    sent.add(clone(outbound));
+    if (dropSendTypeOnce != null && outbound['type'] == dropSendTypeOnce) {
+      dropSendTypeOnce = null;
+      return;
+    }
+    if (outbound['type'] == 'receipt' && dropReceipts) return;
     clock.tick += 5;
-    peers[connectionId]?._events.add({
+    peer._events.add({
       'type': 'message',
       'id': connectionId,
-      'message': clone(message),
+      'message': outbound,
     });
   }
 
@@ -404,13 +480,14 @@ class FakeTransport implements Transport {
   Future<String> pairingCode(String connectionId, Uint8List transcript) async =>
       'ABCD 1234 EFGH';
 
-  /// 模拟双方断开连接。
+  /// 模拟双方断开连接；已关闭连接重复调用保持幂等。
   @override
   Future<void> disconnect(String connectionId) async {
     final other = peers.remove(connectionId);
+    if (other == null) return;
     _events.add({'type': 'disconnected', 'id': connectionId});
-    other?.peers.remove(connectionId);
-    other?._events.add({'type': 'disconnected', 'id': connectionId});
+    other.peers.remove(connectionId);
+    other._events.add({'type': 'disconnected', 'id': connectionId});
   }
 
   /// 关闭模拟连接。
@@ -432,11 +509,12 @@ class TestNode {
     this.maintenanceInterval = const Duration(seconds: 5),
   }) {
     store = FakeStore(clock);
+    crypto = FakeCrypto(id);
     platform = FakePlatform(clock);
     transport = FakeTransport(id, clock, network);
     engine = SyncEngine(
       store: store,
-      crypto: FakeCrypto(id),
+      crypto: crypto,
       transport: transport,
       platform: platform,
       now: clock.now,
@@ -453,7 +531,7 @@ class TestNode {
     await previous.close();
     engine = SyncEngine(
       store: store,
-      crypto: previous.crypto,
+      crypto: crypto,
       transport: transport,
       platform: platform,
       now: previous.now,
@@ -465,6 +543,9 @@ class TestNode {
 
   /// 测试仓储。
   late final FakeStore store;
+
+  /// 测试密码替身。
+  late final FakeCrypto crypto;
 
   /// 测试剪贴板。
   late final FakePlatform platform;

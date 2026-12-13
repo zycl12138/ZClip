@@ -42,6 +42,7 @@ class SyncEngine {
   final _tasks = <JsonMap>[];
   final _candidates = <String, JsonMap>{};
   final _pairings = <String, JsonMap>{};
+  final _recoveryGrants = <String, JsonMap>{};
   final _watermarks = <String, int>{};
   final _envelopeIds = <String>{};
   final _receiptExpiries = <String, int>{};
@@ -51,6 +52,7 @@ class SyncEngine {
   Timer? _timer;
   JsonMap _identity = {};
   JsonMap? _group;
+  JsonMap? _activeGrant;
   JsonMap _settings = {
     'sync': true,
     'autoWrite': true,
@@ -65,7 +67,11 @@ class SyncEngine {
   JsonMap? _captureCheckpoint;
   int _sequence = 0;
   int _pairUntil = 0;
+  int _issuedGroupRevision = 0;
   int _lastAppliedUpper = 0;
+  int _configureRetryTicks = 0;
+  int _configureBackoffTicks = 1;
+  bool _networkNeedsConfigure = false;
   bool _closed = false;
   bool _discoveryEnabled = false;
   String _notice = '';
@@ -177,8 +183,17 @@ class SyncEngine {
     final saved = await store.get('meta', 'group');
     if (saved != null) await _validateGroup(saved);
     _group = saved;
+    final savedGroupRevision =
+        (await store.get('meta', 'groupRevision'))?['value'] as int? ?? 0;
+    final groupRevision = saved?['body']?['revision'] as int? ?? 0;
+    // 兼容旧存储（无 meta|groupRevision）并防止管理员重启后复签同一 revision。
+    _issuedGroupRevision = savedGroupRevision > groupRevision
+        ? savedGroupRevision
+        : groupRevision;
     _discoveryEnabled = saved != null;
-    _history.addAll(await store.list('history', limit: 0x7fffffff));
+    _history
+      ..addAll(await store.list('history', limit: 0x7fffffff))
+      ..sort(_compareHistoryRecords);
     _tasks.addAll(await store.list('tasks', limit: 0x7fffffff));
     for (final row in await store.list('envelopes', limit: 0x7fffffff)) {
       _envelopeIds.add(row['id'] as String);
@@ -235,24 +250,25 @@ class SyncEngine {
         }),
       ),
     );
-    await _configure();
+    // 启动阶段仅对临时网络配置失败降级，保障本机采集与历史；密钥、授权与存储错误仍阻断。
+    try {
+      await _configure();
+    } on ZClipException catch (error) {
+      if (error.code != 'network') rethrow;
+      _networkNeedsConfigure = true;
+      _configureRetryTicks = 0;
+      _configureBackoffTicks = 1;
+      _notice = error.message.isEmpty
+          ? '局域网暂时不可用，本机采集与历史仍可正常使用'
+          : '${error.message}，本机采集与历史仍可正常使用';
+    }
     await platform.setCaptureEnabled(
       enabled,
       captureCurrent: enabled,
       policy: policy,
     );
     await _cleanup();
-    _timer = Timer.periodic(
-      maintenanceInterval,
-      (_) => _enqueue(() async {
-        if (_pairUntil > 0 && !pairingEnabled) {
-          _pairUntil = 0;
-          await _configure();
-        }
-        await _cleanup();
-        await _pump();
-      }),
-    );
+    _timer = Timer.periodic(maintenanceInterval, (_) => _enqueue(_maintain));
     _notify();
   });
 
@@ -464,14 +480,54 @@ class SyncEngine {
     if (!_closed) _updates.add(null);
   }
 
-  /// 应用当前信任绑定和限时配对状态。
-  Future<void> _configure() => transport.configure({
-    'identity': identity,
-    'groupId': _group?['body']?['id'],
-    'members': members,
-    'pairUntil': _pairUntil,
-    'enabled': enabled,
-    'discover': _group != null || _discoveryEnabled,
-    'blocked': _blockedDevices.keys.toList(),
-  });
+  /// 周期巡检配对窗口、网络配置恢复、有界清理与待发推进；仅在实际变更时通知界面。
+  Future<void> _maintain() async {
+    var changed = false;
+    if (_pairUntil > 0 && !pairingEnabled) {
+      _pairUntil = 0;
+      changed = true;
+      try {
+        await _configure();
+      } on ZClipException catch (error) {
+        if (error.code != 'network') rethrow;
+        _networkNeedsConfigure = true;
+        _configureRetryTicks = 0;
+        _configureBackoffTicks = 1;
+      }
+    } else if (_networkNeedsConfigure &&
+        (_group != null || _discoveryEnabled)) {
+      _configureRetryTicks++;
+      if (_configureRetryTicks >= _configureBackoffTicks) {
+        _configureRetryTicks = 0;
+        try {
+          await _configure();
+          _notice = '局域网连接已恢复';
+          changed = true;
+        } on ZClipException catch (error) {
+          if (error.code != 'network') rethrow;
+          final doubled = _configureBackoffTicks * 2;
+          _configureBackoffTicks = doubled > 6 ? 6 : doubled;
+        }
+      }
+    }
+    if (await _cleanup()) changed = true;
+    if (await _pump()) changed = true;
+    if (changed) _notify();
+  }
+
+  /// 应用当前信任绑定和限时配对状态，成功后清除网络待恢复标记。
+  Future<void> _configure() async {
+    await transport.configure({
+      'identity': identity,
+      'groupId': _group?['body']?['id'],
+      'members': members,
+      'pairUntil': _pairUntil,
+      'enabled': enabled,
+      'discover': _group != null || _discoveryEnabled,
+      'blocked': _blockedDevices.keys.toList(),
+    });
+    _networkNeedsConfigure = false;
+    _configureRetryTicks = 0;
+    _configureBackoffTicks = 1;
+  }
 }

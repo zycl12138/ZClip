@@ -372,7 +372,16 @@ Bytes CryptoService::Open(const Json& envelope, const std::string& source_signin
   }
   const std::string signature = signed_envelope["signature"].get<std::string>();
   signed_envelope.erase("signature");
-  if (!Verify(CanonicalBytes(signed_envelope), signature, source_signing_key)) {
+  const Bytes canonical = CanonicalBytes(signed_envelope);
+  bool signature_valid = Verify(canonical, signature, source_signing_key);
+  if (!signature_valid) {
+    // 兼容旧版 macOS 以数字键顺序签发的历史队列或旧端信封，严格限制已知五字段结构且不绕过验签。
+    const auto legacy = LegacyAppleEnvelopeBytes(signed_envelope);
+    if (legacy.has_value() && *legacy != canonical) {
+      signature_valid = Verify(*legacy, signature, source_signing_key);
+    }
+  }
+  if (!signature_valid) {
     Fail(ErrorCode::kSecurity, "信封签名校验失败");
   }
   if (!envelope.contains("header") || !envelope["header"].is_object() ||

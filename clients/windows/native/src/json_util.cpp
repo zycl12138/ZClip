@@ -36,6 +36,37 @@ bool ValidBase64Text(const std::string& text) {
   return true;
 }
 
+/// 精确复现旧版 Apple Foundation 数字键比较规则，仅用于验证历史多目标信封签名。
+bool AppleNumericLess(const std::string& lhs, const std::string& rhs) {
+  std::size_t i = 0;
+  std::size_t j = 0;
+  while (i < lhs.size() && j < rhs.size()) {
+    const unsigned char ca = static_cast<unsigned char>(lhs[i]);
+    const unsigned char cb = static_cast<unsigned char>(rhs[j]);
+    const bool da = ca >= '0' && ca <= '9';
+    const bool db = cb >= '0' && cb <= '9';
+    if (da && db) {
+      std::uint64_t va = 0;
+      while (i < lhs.size() && lhs[i] >= '0' && lhs[i] <= '9') {
+        va = va * 10ULL + static_cast<std::uint64_t>(lhs[i] - '0');
+        ++i;
+      }
+      std::uint64_t vb = 0;
+      while (j < rhs.size() && rhs[j] >= '0' && rhs[j] <= '9') {
+        vb = vb * 10ULL + static_cast<std::uint64_t>(rhs[j] - '0');
+        ++j;
+      }
+      if (va != vb) return va < vb;
+      continue;
+    }
+    if (ca != cb) return ca < cb;
+    ++i;
+    ++j;
+  }
+  if (i != lhs.size() || j != rhs.size()) return i == lhs.size();
+  return lhs < rhs;
+}
+
 }  // namespace
 
 Json ParseJson(const std::string& text) {
@@ -62,6 +93,51 @@ std::string StableJson(const Json& value) {
 Bytes CanonicalBytes(const Json& value) {
   const std::string text = StableJson(value);
   return Bytes(text.begin(), text.end());
+}
+
+std::optional<Bytes> LegacyAppleEnvelopeBytes(const Json& signed_envelope) {
+  if (!signed_envelope.is_object() || signed_envelope.size() != 5) {
+    return std::nullopt;
+  }
+  const auto body = signed_envelope.find("body");
+  const auto ephemeral = signed_envelope.find("ephemeral");
+  const auto header = signed_envelope.find("header");
+  const auto header_bytes = signed_envelope.find("headerBytes");
+  const auto keys = signed_envelope.find("keys");
+  if (body == signed_envelope.end() || !body->is_string() ||
+      ephemeral == signed_envelope.end() || !ephemeral->is_string() ||
+      header == signed_envelope.end() || !header->is_object() ||
+      header_bytes == signed_envelope.end() || !header_bytes->is_string() ||
+      keys == signed_envelope.end() || !keys->is_object()) {
+    return std::nullopt;
+  }
+  ValidateJsonValue(*header);
+  std::vector<std::string> key_names;
+  key_names.reserve(keys->size());
+  for (const auto& item : keys->items()) {
+    if (!item.value().is_string()) return std::nullopt;
+    key_names.push_back(item.key());
+  }
+  std::sort(key_names.begin(), key_names.end(), AppleNumericLess);
+
+  std::string encoded = "{\"body\":";
+  encoded += StableJson(*body);
+  encoded += ",\"ephemeral\":";
+  encoded += StableJson(*ephemeral);
+  encoded += ",\"header\":";
+  encoded += StableJson(*header);
+  encoded += ",\"headerBytes\":";
+  encoded += StableJson(*header_bytes);
+  encoded += ",\"keys\":{";
+  for (std::size_t index = 0; index < key_names.size(); ++index) {
+    if (index > 0) encoded.push_back(',');
+    const std::string& key_name = key_names[index];
+    encoded += StableJson(Json(key_name));
+    encoded.push_back(':');
+    encoded += StableJson((*keys)[key_name]);
+  }
+  encoded += "}}";
+  return Bytes(encoded.begin(), encoded.end());
 }
 
 std::string Base64Encode(const Bytes& bytes) {
@@ -130,6 +206,37 @@ std::int64_t RequiredInteger(const Json& object, const std::string& key) {
     Fail(ErrorCode::kInvalid, "缺少必要整数字段");
   }
   return item->get<std::int64_t>();
+}
+
+/// 精确复现旧版 Apple Foundation 数字键比较规则，仅用于验证历史多目标信封签名。
+bool AppleNumericLess(const std::string& lhs, const std::string& rhs) {
+  std::size_t i = 0;
+  std::size_t j = 0;
+  while (i < lhs.size() && j < rhs.size()) {
+    const unsigned char ca = static_cast<unsigned char>(lhs[i]);
+    const unsigned char cb = static_cast<unsigned char>(rhs[j]);
+    const bool da = ca >= '0' && ca <= '9';
+    const bool db = cb >= '0' && cb <= '9';
+    if (da && db) {
+      std::uint64_t va = 0;
+      while (i < lhs.size() && lhs[i] >= '0' && lhs[i] <= '9') {
+        va = va * 10ULL + static_cast<std::uint64_t>(lhs[i] - '0');
+        ++i;
+      }
+      std::uint64_t vb = 0;
+      while (j < rhs.size() && rhs[j] >= '0' && rhs[j] <= '9') {
+        vb = vb * 10ULL + static_cast<std::uint64_t>(rhs[j] - '0');
+        ++j;
+      }
+      if (va != vb) return va < vb;
+      continue;
+    }
+    if (ca != cb) return ca < cb;
+    ++i;
+    ++j;
+  }
+  if (i != lhs.size() || j != rhs.size()) return i == lhs.size();
+  return lhs < rhs;
 }
 
 }  // namespace zclip::native

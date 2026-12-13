@@ -53,14 +53,115 @@ private final class NetworkSession {
     }
 }
 
+/// 可替换的监听句柄边界，生产包装 NWListener，单元测试使用纯内存替身。
+protocol NetworkListenerHandle: AnyObject {
+    /// 新连接到达回调。
+    var onNewConnection: ((NWConnection) -> Void)? { get set }
+    /// 监听状态变更回调。
+    var onStateUpdate: ((NWListener.State) -> Void)? { get set }
+    /// 更新 Bonjour 发现服务声明。
+    func setService(_ service: NWListener.Service?)
+    /// 在指定串行队列启动监听。
+    func start(queue: DispatchQueue)
+    /// 停止监听并释放底层句柄。
+    func cancel()
+}
+
+/// 真实 NWListener 的薄封装。
+private final class SystemNetworkListener: NetworkListenerHandle {
+    private let raw: NWListener
+
+    /// 使用给定参数创建系统监听句柄。
+    init(parameters: NWParameters) throws {
+        self.raw = try NWListener(using: parameters)
+    }
+
+    /// 新连接到达回调。
+    var onNewConnection: ((NWConnection) -> Void)? {
+        get { raw.newConnectionHandler }
+        set { raw.newConnectionHandler = newValue }
+    }
+
+    /// 监听状态变更回调。
+    var onStateUpdate: ((NWListener.State) -> Void)? {
+        get { raw.stateUpdateHandler }
+        set { raw.stateUpdateHandler = newValue }
+    }
+
+    /// 更新 Bonjour 发现服务声明。
+    func setService(_ service: NWListener.Service?) { raw.service = service }
+
+    /// 在指定串行队列启动监听。
+    func start(queue: DispatchQueue) { raw.start(queue: queue) }
+
+    /// 停止监听并释放底层句柄。
+    func cancel() { raw.cancel() }
+}
+
+/// 可替换的浏览句柄边界，生产包装 NWBrowser，单元测试使用纯内存替身。
+protocol NetworkBrowserHandle: AnyObject {
+    /// 发现候选集合变化回调。
+    var onBrowseResults: ((Set<NWBrowser.Result>) -> Void)? { get set }
+    /// 浏览状态变更回调。
+    var onStateUpdate: ((NWBrowser.State) -> Void)? { get set }
+    /// 在指定串行队列启动浏览。
+    func start(queue: DispatchQueue)
+    /// 停止浏览并释放底层句柄。
+    func cancel()
+}
+
+/// 真实 NWBrowser 的薄封装。
+private final class SystemNetworkBrowser: NetworkBrowserHandle {
+    private let raw: NWBrowser
+
+    /// 创建 `_zclip._tcp` Bonjour 浏览器。
+    init() {
+        self.raw = NWBrowser(for: .bonjourWithTXTRecord(type: "_zclip._tcp", domain: nil), using: .tcp)
+    }
+
+    /// 发现候选集合变化回调。
+    var onBrowseResults: ((Set<NWBrowser.Result>) -> Void)? {
+        get {
+            guard let handler = raw.browseResultsChangedHandler else { return nil }
+            return { results in handler(results, []) }
+        }
+        set {
+            if let newValue {
+                raw.browseResultsChangedHandler = { results, _ in newValue(results) }
+            } else {
+                raw.browseResultsChangedHandler = nil
+            }
+        }
+    }
+
+    /// 浏览状态变更回调。
+    var onStateUpdate: ((NWBrowser.State) -> Void)? {
+        get { raw.stateUpdateHandler }
+        set { raw.stateUpdateHandler = newValue }
+    }
+
+    /// 在指定串行队列启动浏览。
+    func start(queue: DispatchQueue) { raw.start(queue: queue) }
+
+    /// 停止浏览并释放底层句柄。
+    func cancel() { raw.cancel() }
+}
+
 /// Bonjour 发现、严格身份绑定 TLS 和有限退避连接。
 public final class NetworkService {
     private let queue = DispatchQueue(label: "com.zclip.network")
     private let crypto: CryptoService
     private let emit: ([String: Any]) -> Void
+    private let makeListener: (NWParameters) throws -> NetworkListenerHandle
+    private let makeBrowser: () -> NetworkBrowserHandle
+    private let retryDelay: (Int) -> TimeInterval
     private var configuration: [String: Any] = [:]
-    private var listener: NWListener?
-    private var browser: NWBrowser?
+    private var listener: NetworkListenerHandle?
+    private var browser: NetworkBrowserHandle?
+    private var listenerRetryWork: DispatchWorkItem?
+    private var browserRetryWork: DispatchWorkItem?
+    private var listenerRetryAttempt = 0
+    private var browserRetryAttempt = 0
     private var candidates: [String: NWBrowser.Result] = [:]
     private var sessions: [String: NetworkSession] = [:]
     private var pending: Set<String> = []
@@ -69,9 +170,29 @@ public final class NetworkService {
     private var identity: SecIdentity?
 
     /// 注入本机密码能力及不含业务明文的事件出口。
-    public init(crypto: CryptoService, emit: @escaping ([String: Any]) -> Void) {
+    public convenience init(crypto: CryptoService, emit: @escaping ([String: Any]) -> Void) {
+        self.init(
+            crypto: crypto,
+            emit: emit,
+            makeListener: { try SystemNetworkListener(parameters: $0) },
+            makeBrowser: { SystemNetworkBrowser() },
+            retryDelay: { attempt in min(pow(2.0, Double(min(attempt, 4))) * 2.0, 30.0) }
+        )
+    }
+
+    /// 内部指定构造，允许无网络单元测试注入纯内存监听与浏览替身。
+    init(
+        crypto: CryptoService,
+        emit: @escaping ([String: Any]) -> Void,
+        makeListener: @escaping (NWParameters) throws -> NetworkListenerHandle,
+        makeBrowser: @escaping () -> NetworkBrowserHandle,
+        retryDelay: @escaping (Int) -> TimeInterval
+    ) {
         self.crypto = crypto
         self.emit = emit
+        self.makeListener = makeListener
+        self.makeBrowser = makeBrowser
+        self.retryDelay = retryDelay
     }
 
     /// 更新可信成员及限时配对状态；已建立连接不因普通设置更新被重建。
@@ -80,6 +201,7 @@ public final class NetworkService {
             configuration = value
             // 本机独立使用不启动网络，避免首次启动就触发局域网权限。
             if value["discover"] as? Bool != true {
+                cancelRecoveryTimers()
                 browser?.cancel()
                 listener?.cancel()
                 browser = nil
@@ -143,6 +265,7 @@ public final class NetworkService {
     public func stop() {
         queue.sync {
             configuration = [:]
+            cancelRecoveryTimers()
             browser?.cancel()
             listener?.cancel()
             browser = nil
@@ -150,6 +273,16 @@ public final class NetworkService {
             for id in Array(sessions.keys) { close(id, retry: false) }
             pending.removeAll()
         }
+    }
+
+    /// 取消未触发的异步监听与浏览恢复任务并重置退避计数，防止停用后残留定时回调。
+    private func cancelRecoveryTimers() {
+        listenerRetryWork?.cancel()
+        listenerRetryWork = nil
+        browserRetryWork?.cancel()
+        browserRetryWork = nil
+        listenerRetryAttempt = 0
+        browserRetryAttempt = 0
     }
 
     /// 当前管理批准的证书绑定集合。
@@ -191,18 +324,77 @@ public final class NetworkService {
 
     /// 发布本机可发现服务，入组前也允许作为配对发起方浏览。
     private func startListener() throws {
-        let server = try NWListener(using: parameters(pairing: false, listener: true))
-        server.newConnectionHandler = { [weak self] connection in
+        listenerRetryWork?.cancel()
+        listenerRetryWork = nil
+        // 先构建 TLS 参数，密钥与身份错误仍抛出 NativeFailure.security 严格阻断。
+        let params = try parameters(pairing: false, listener: true)
+        let server: NetworkListenerHandle
+        do {
+            server = try makeListener(params)
+        } catch let failure as NativeFailure {
+            throw failure
+        } catch let error as NWError {
+            // 仅将非 TLS 的底层监听失败映射为 NativeFailure.network，避免误归类为安全阻断。
+            if case .tls = error { throw NativeFailure.security }
+            throw NativeFailure.network
+        } catch {
+            throw NativeFailure.network
+        }
+        server.onNewConnection = { [weak self] connection in
             guard let self, self.sessions.count < 16 else { connection.cancel(); return }
             self.accept(connection, candidate: nil)
         }
-        server.stateUpdateHandler = { [weak self] state in
-            if case .waiting = state { self?.emit(["type": "error", "message": "局域网监听等待权限或网络"]) }
-            if case .failed = state { self?.emit(["type": "error", "message": "局域网监听失败，请检查权限"]) }
+        server.onStateUpdate = { [weak self, weak server] state in
+            guard let self, let server, self.listener === server else { return }
+            switch state {
+            case .ready:
+                self.listenerRetryAttempt = 0
+                self.listenerRetryWork?.cancel()
+                self.listenerRetryWork = nil
+            case .waiting:
+                self.emit(["type": "error", "message": "局域网监听等待权限或网络"])
+            case .failed(let error):
+                server.cancel()
+                self.listener = nil
+                if case .tls = error {
+                    self.emit(["type": "error", "message": "局域网安全监听失败，请检查本机证书"])
+                } else {
+                    self.emit(["type": "error", "message": "局域网监听失败，请检查网络与权限"])
+                    self.scheduleListenerRecovery()
+                }
+            case .cancelled:
+                self.listener = nil
+            default:
+                break
+            }
         }
         listener = server
         updateAdvertisement()
         server.start(queue: queue)
+    }
+
+    /// 在监听异步失败后按有界退避重新尝试启动监听，确保网络恢复后无需重启应用。
+    private func scheduleListenerRecovery() {
+        guard configuration["discover"] as? Bool == true,
+              listener == nil,
+              listenerRetryWork == nil else { return }
+        let delay = retryDelay(listenerRetryAttempt)
+        listenerRetryAttempt = min(listenerRetryAttempt + 1, 5)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.listenerRetryWork = nil
+            guard self.configuration["discover"] as? Bool == true,
+                  self.listener == nil else { return }
+            do {
+                try self.startListener()
+            } catch NativeFailure.network {
+                self.scheduleListenerRecovery()
+            } catch {
+                self.emit(["type": "error", "message": "局域网安全监听不可用，请检查本机密钥"])
+            }
+        }
+        listenerRetryWork = work
+        queue.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     /// 只发布必要发现资料，不包含内容、密钥或配对秘密。
@@ -211,14 +403,16 @@ public final class NetworkService {
         guard let id = own["id"] as? String else { return }
         let text = NWTXTRecord(["id": id, "name": own["name"] as? String ?? "Mac",
             "pair": pairingAllowed ? "1" : "0", "version": "1"])
-        listener?.service = NWListener.Service(name: id, type: "_zclip._tcp", txtRecord: text)
+        listener?.setService(NWListener.Service(name: id, type: "_zclip._tcp", txtRecord: text))
     }
 
     /// 浏览 Bonjour，发现数据只作为连接候选。
     private func startBrowser() {
-        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_zclip._tcp", domain: nil), using: .tcp)
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
-            guard let self else { return }
+        browserRetryWork?.cancel()
+        browserRetryWork = nil
+        let browser = makeBrowser()
+        browser.onBrowseResults = { [weak self, weak browser] results in
+            guard let self, let browser, self.browser === browser else { return }
             let own = (self.configuration["identity"] as? [String: Any])?["id"] as? String
             var next: [String: NWBrowser.Result] = [:]
             for result in results {
@@ -238,12 +432,50 @@ public final class NetworkService {
             }
             self.candidates = next
         }
-        browser.stateUpdateHandler = { [weak self] state in
-            if case .waiting = state { self?.emit(["type": "error", "message": "局域网发现等待权限，请在系统设置中允许"]) }
-            if case .failed = state { self?.emit(["type": "error", "message": "无法发现局域网设备，请检查网络与权限"]) }
+        browser.onStateUpdate = { [weak self, weak browser] state in
+            guard let self, let browser, self.browser === browser else { return }
+            switch state {
+            case .ready:
+                self.browserRetryAttempt = 0
+                self.browserRetryWork?.cancel()
+                self.browserRetryWork = nil
+            case .waiting:
+                self.emit(["type": "error", "message": "局域网发现等待权限，请在系统设置中允许"])
+            case .failed:
+                browser.cancel()
+                self.browser = nil
+                for id in self.candidates.keys {
+                    self.emit(["type": "candidateRemoved", "id": id])
+                }
+                self.candidates.removeAll()
+                self.emit(["type": "error", "message": "无法发现局域网设备，请检查网络与权限"])
+                self.scheduleBrowserRecovery()
+            case .cancelled:
+                self.browser = nil
+            default:
+                break
+            }
         }
         self.browser = browser
         browser.start(queue: queue)
+    }
+
+    /// 在 Bonjour 浏览异步失败后按有界退避重建浏览器，支持网络恢复后重新发现设备。
+    private func scheduleBrowserRecovery() {
+        guard configuration["discover"] as? Bool == true,
+              browser == nil,
+              browserRetryWork == nil else { return }
+        let delay = retryDelay(browserRetryAttempt)
+        browserRetryAttempt = min(browserRetryAttempt + 1, 5)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.browserRetryWork = nil
+            guard self.configuration["discover"] as? Bool == true,
+                  self.browser == nil else { return }
+            self.startBrowser()
+        }
+        browserRetryWork = work
+        queue.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     /// 在串行队列启动候选连接，避免重复连接尝试。
