@@ -117,6 +117,9 @@ class FakeCrypto implements CryptoProvider {
   /// 模拟已生成管理身份。
   final admins = <String, String>{};
 
+  /// 累计签名调用次数，供断言校验失败时绝不触发重签。
+  int signCalls = 0;
+
   /// 模拟读取本机密钥失败。
   ZClipException? identityError;
 
@@ -139,8 +142,10 @@ class FakeCrypto implements CryptoProvider {
 
   /// 生成只适用于测试替身的字节绑定标记。
   @override
-  Future<String> sign(Uint8List bytes, {String? groupId}) async =>
-      '${groupId == null ? 'sign:$id' : admins[groupId]}:${base64Encode(bytes)}';
+  Future<String> sign(Uint8List bytes, {String? groupId}) async {
+    signCalls++;
+    return '${groupId == null ? 'sign:$id' : admins[groupId]}:${base64Encode(bytes)}';
+  }
 
   /// 核对测试标记，允许模拟篡改和伪造回执。
   @override

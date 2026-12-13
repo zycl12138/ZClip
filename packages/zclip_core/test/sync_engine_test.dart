@@ -770,6 +770,47 @@ void main() {
       '{"header":{"id":"evt","version":1},"keys":{"$id02":"v02","$id10":"v10","$id2":"v2","$id9f":"v9"}}',
     );
     expect(() => canonicalBytes({'bad': 1.5}), throwsFormatException);
+
+    // 验证旧版 Apple 五字段编码：仅键序确实不同时返回字节，覆盖 2aaa/10aaa 与超 UInt64 回绕。
+    final legacyInput = <String, dynamic>{
+      'body': 'AQ==',
+      'ephemeral': 'AQ==',
+      'header': {'id': 'evt', 'version': 1},
+      'headerBytes': 'eyJpZCI6ImV2dCIsInZlcnNpb24iOjF9',
+      'keys': {id2: 'v2', id10: 'v10', id02: 'v02'},
+    };
+    final legacyText = String.fromCharCodes(
+      legacyAppleEnvelopeBytes(legacyInput)!,
+    );
+    expect(
+      legacyText.indexOf('"$id2":'),
+      lessThan(legacyText.indexOf('"$id10":')),
+    );
+    // 超 UInt64 长数字串（2^64 回绕为 0 排在 UInt64 最大值前）与 Foundation/C++ 完全一致。
+    const u64Max = '18446744073709551615aaaaaaaaaaaa';
+    const u64Wrap = '18446744073709551616aaaaaaaaaaaa';
+    final longLegacyText = String.fromCharCodes(
+      legacyAppleEnvelopeBytes({
+        ...legacyInput,
+        'keys': {u64Max: 'm', u64Wrap: 'w'},
+      })!,
+    );
+    expect(
+      longLegacyText.indexOf('"$u64Wrap":'),
+      lessThan(longLegacyText.indexOf('"$u64Max":')),
+    );
+    // 键序与规范编码相同时返回 null（零额外大缓冲分配）；包含未知字段时严格返回 null。
+    expect(
+      legacyAppleEnvelopeBytes({
+        ...legacyInput,
+        'keys': {'aaaa': '1', 'bbbb': '2'},
+      }),
+      isNull,
+    );
+    expect(
+      legacyAppleEnvelopeBytes({...legacyInput, 'extra': 'unexpected'}),
+      isNull,
+    );
   });
 
   test('目标容量不足返回可验证 notAccepted 终态且不卡住后续投递', () async {
@@ -1702,64 +1743,141 @@ void main() {
     expect(mixSentNew['envelope']['signature'], mixStored['signature']);
     expect((mixSentNew['envelope']['keys'] as Map).keys.toSet(), {id02, id2});
 
-    // 3. 原有历史队列中的旧格式多目标信封（非规范签名）重启后向旧端投递时，经本机存储校验仍可安全投影送达。
+    // 3. 原有历史队列中的旧格式多目标信封（对精确旧 Apple 五字段字节的真实有效签名，非任意字符串）
+    //    重启后向旧端投递时，经原签名严格复验通过后再投影单键送达。
     oldB.transport.dropReceipts = false;
     newD.transport.dropReceipts = false;
-    final legacyQueueEnvelope = clone(mixStored);
-    legacyQueueEnvelope['signature'] = 'legacy-old-macos-signature';
-    admin.store.values['envelopes|$mixEventId'] = legacyQueueEnvelope;
+    await admin.transport.disconnect('$id2-a');
+    await admin.transport.disconnect('$id10-a');
+    await admin.transport.disconnect('$id02-a');
+    await settle(() => admin.engine.connections.isEmpty);
+    await admin.engine.send(
+      const ClipboardContent(kind: ContentKind.text, text: '历史旧签名队列正例'),
+      [id2, id10],
+    );
+    final legacyQueueEventId = admin.engine.history.first['id'] as String;
+    final legacyQueueEnvelope = clone(
+      admin.store.values['envelopes|$legacyQueueEventId']!,
+    );
+    final legacySignedBody = {...legacyQueueEnvelope}..remove('signature');
+    final exactLegacyBytes = legacyAppleEnvelopeBytes(legacySignedBody);
+    expect(exactLegacyBytes, isNotNull);
+    legacyQueueEnvelope['signature'] = await admin.crypto.sign(
+      exactLegacyBytes!,
+    );
+    admin.store.values['envelopes|$legacyQueueEventId'] = legacyQueueEnvelope;
+
     await admin.restart();
     await admin.transport.connect(id2);
     await settle(
       () => admin.engine.tasks.any(
         (t) =>
-            t['eventId'] == mixEventId &&
+            t['eventId'] == legacyQueueEventId &&
             t['target'] == id2 &&
             t['status'] != 'pending',
       ),
     );
     expect(
       admin.engine.tasks.firstWhere(
-        (t) => t['eventId'] == mixEventId && t['target'] == id2,
+        (t) => t['eventId'] == legacyQueueEventId && t['target'] == id2,
       )['status'],
       isIn(['received', 'written']),
     );
-    // 绝不为来源不符的篡改信封重新签名发送。
-    await admin.transport.disconnect('$id2-a');
-    await settle(() => admin.engine.connections.isEmpty);
-    oldB.transport.dropReceipts = true;
-    await admin.engine.send(
-      const ClipboardContent(kind: ContentKind.text, text: '防重签安全检查'),
-      [id2, id02],
+    expect(
+      oldB.engine.history.any((r) => r['id'] == legacyQueueEventId),
+      isTrue,
     );
-    final guardEventId = admin.engine.history.first['id'] as String;
-    final tamperedStored = clone(
-      admin.store.values['envelopes|$guardEventId']!,
-    );
-    tamperedStored['header']['source'] = 'spoofed-device';
-    admin.store.values['envelopes|$guardEventId'] = tamperedStored;
-    await admin.restart();
-    final sentBefore = admin.transport.sent
-        .where(
+
+    // 4. 负例安全阻断：仅篡改原签名、仅篡改 body 或篡改 source 时，均须严格阻断，
+    //    绝不重新签名、绝不发送，也不当作普通网络错误降级重试。
+    Future<void> expectTamperedBlocked(
+      String label,
+      void Function(JsonMap stored) tamper,
+      String expectedNoticePart,
+    ) async {
+      await admin.transport.disconnect('$id2-a');
+      await settle(() => admin.engine.connections.isEmpty);
+      await admin.engine.send(
+        ClipboardContent(kind: ContentKind.text, text: '负例-$label'),
+        [id2, id10],
+      );
+      final badEventId = admin.engine.history.first['id'] as String;
+      // 跳过前面无关待发项，保证本次 badEventId 位于队列首位。
+      for (final task in admin.engine.tasks) {
+        if (task['target'] == id2 &&
+            task['eventId'] != badEventId &&
+            task['status'] == 'pending') {
+          task['status'] = 'revoked';
+          admin.store.values['tasks|${task['id']}'] = clone(task);
+        }
+      }
+      final badEnvelope = clone(admin.store.values['envelopes|$badEventId']!);
+      tamper(badEnvelope);
+      admin.store.values['envelopes|$badEventId'] = badEnvelope;
+
+      final signsBeforeConnect = admin.crypto.signCalls;
+      await admin.transport.connect(id2);
+      await settle(() => admin.engine.notice.contains(expectedNoticePart));
+      // 建连阶段只签发 1 次 hello，绝不重签被篡改的待发信封或发送业务内容。
+      expect(admin.crypto.signCalls, signsBeforeConnect + 1);
+      expect(
+        admin.transport.sent.where(
           (m) =>
               m['type'] == 'content' &&
-              m['delivery']?['eventId'] == guardEventId &&
+              m['delivery']?['eventId'] == badEventId &&
               m['delivery']?['target'] == id2,
-        )
-        .length;
-    await admin.transport.connect(id2);
-    await settle(() => admin.engine.notice.contains('校验失败'));
-    expect(
-      admin.transport.sent
-          .where(
-            (m) =>
-                m['type'] == 'content' &&
-                m['delivery']?['eventId'] == guardEventId &&
-                m['delivery']?['target'] == id2,
-          )
-          .length,
-      sentBefore,
+        ),
+        isEmpty,
+      );
+      // 在已认证就绪的连接上直接触发 _pump，断言严格抛出 security、0 次重签、不误封禁对端也不按网络错误降级。
+      final signsBefore = admin.crypto.signCalls;
+      await expectLater(
+        admin.engine.updateSettings({}),
+        throwsA(
+          isA<ZClipException>().having(
+            (error) => error.code,
+            'code',
+            'security',
+          ),
+        ),
+      );
+      expect(admin.crypto.signCalls, signsBefore);
+      expect(
+        admin.engine.connections.any(
+          (c) => c['peerId'] == id2 && c['authorized'] == true,
+        ),
+        isTrue,
+      );
+      expect(
+        admin.engine.connections.any(
+          (c) => c['peerId'] == id2 && c['error'] != null,
+        ),
+        isFalse,
+      );
+      final badTask = admin.engine.tasks.firstWhere(
+        (t) => t['eventId'] == badEventId && t['target'] == id2,
+      );
+      expect(badTask['status'], 'pending');
+      expect(badTask['inFlight'], isNot(true));
+    }
+
+    // 负例 A：仅将原签名替换为任意无效字符串（不能绕过原始签名校验）。
+    await expectTamperedBlocked(
+      '仅改签名',
+      (stored) => stored['signature'] = 'legacy-old-macos-signature',
+      '原始签名校验失败',
     );
-    expect(admin.engine.notice, contains('校验失败'));
+    // 负例 B：保留原签名与头，仅篡改 body 密文（原签名校验必须失败并阻断重签）。
+    await expectTamperedBlocked(
+      '仅改正文',
+      (stored) => stored['body'] = 'dGFtcGVyZWQ=',
+      '原始签名校验失败',
+    );
+    // 负例 C：篡改 header.source（身份与头绑定校验必须阻断重签）。
+    await expectTamperedBlocked(
+      '篡改来源',
+      (stored) => stored['header']['source'] = 'spoofed-device',
+      '身份或目标绑定校验失败',
+    );
   });
 }

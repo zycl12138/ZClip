@@ -516,8 +516,12 @@ extension TrustOperations on SyncEngine {
       await _dropSession(id, preserveRecoveryGrant: true);
       if (hadActiveGrant) await _advancePendingPairing();
     } else if (type == 'message') {
+      var shouldPump = false;
       try {
-        await _message(id, Map<String, dynamic>.from(event['message'] as Map));
+        shouldPump = await _message(
+          id,
+          Map<String, dynamic>.from(event['message'] as Map),
+        );
       } catch (error) {
         final session = _sessions[id];
         final securityFailure =
@@ -557,16 +561,18 @@ extension TrustOperations on SyncEngine {
         }
         rethrow;
       }
+      // 入站消息已校验通过，出站队列推进放在对端异常隔离外，避免本机待发信封校验失败误封禁无辜对端。
+      if (shouldPump) await _pump();
     } else if (type == 'error') {
       _notice = event['message'] as String? ?? '局域网暂时不可用';
     }
     _notify();
   }
 
-  /// 按认证状态分发协议消息，未授权连接只允许限时配对。
-  Future<void> _message(String id, JsonMap message) async {
+  /// 按认证状态分发协议消息，未授权连接只允许限时配对；返回是否需要推进本机待发队列。
+  Future<bool> _message(String id, JsonMap message) async {
     final session = _sessions[id];
-    if (session == null) return;
+    if (session == null) return false;
     final type = message['type'];
     if (type == 'hello') {
       final body = Map<String, dynamic>.from(message['body'] as Map);
@@ -592,7 +598,7 @@ extension TrustOperations on SyncEngine {
             body['groupId'] != _group?['body']?['id']) {
           throw const ZClipException('identity', '获批公钥与实际连接不一致');
         }
-        await _authorizeSession(id);
+        return _authorizeSession(id);
       } else {
         final current = now().millisecondsSinceEpoch;
         final recoveryGrant = _recoveryGrants[peer['id']];
@@ -610,7 +616,7 @@ extension TrustOperations on SyncEngine {
             recoveryGrant['peer']['tlsPin'] == peer['tlsPin']) {
           // 仅允许在无并发签发、基础版本未变更且配对未过期时恢复确认中断的同设备授权，仍需核对签名快照后才放行业务。
           session['pendingGrant'] = recoveryGrant;
-          return;
+          return false;
         }
         if (body['groupId'] == null) {
           _recoveryGrants.remove(peer['id']);
@@ -642,7 +648,7 @@ extension TrustOperations on SyncEngine {
           'remoteConfirmed': false,
         };
       }
-      return;
+      return false;
     }
     if (type == 'pairConfirm') {
       final pairing = _pairings[id];
@@ -653,7 +659,7 @@ extension TrustOperations on SyncEngine {
       }
       pairing['remoteConfirmed'] = true;
       await _completePairing(id);
-      return;
+      return false;
     }
     if (type == 'grant' && _group == null) {
       final pairing = _pairings[id];
@@ -688,8 +694,7 @@ extension TrustOperations on SyncEngine {
       }
       await _adoptGroup(snapshot);
       _pairings.remove(id);
-      await _authorizeSession(id);
-      return;
+      return _authorizeSession(id);
     }
     if (type == 'membership' && session['authorized'] != true && isAdmin) {
       final peerId = session['peer']?['id'] as String?;
@@ -722,10 +727,10 @@ extension TrustOperations on SyncEngine {
         session.remove('pendingGrant');
         if (peerId != null) _recoveryGrants.remove(peerId);
         await _adoptGroup(pendingSnapshot);
-        await _authorizeSession(id);
+        final authorized = await _authorizeSession(id);
         await _broadcastGroup(excludeConnectionId: id);
         await _advancePendingPairing();
-        return;
+        return authorized;
       }
     }
     if (session['authorized'] != true) {
@@ -733,6 +738,7 @@ extension TrustOperations on SyncEngine {
     }
     if (type == 'membership') {
       await _adoptGroup(Map<String, dynamic>.from(message['snapshot'] as Map));
+      return false;
     } else if (type == 'probe') {
       final tick = (await platform.clipboardClock())['tick'];
       try {
@@ -746,35 +752,38 @@ extension TrustOperations on SyncEngine {
         if (error.code != 'network') rethrow;
         await _dropSession(id, disconnect: true);
       }
+      return false;
     } else if (type == 'probeReply') {
       final tick = (await platform.clipboardClock())['tick'] as int;
       final start = session.remove('probeTick');
       if (start == null ||
           message['echo'] != start ||
           tick - (start as int) > 5000) {
-        return;
+        return false;
       }
       session['offsetLow'] = (message['sent'] as int) - tick;
       session['offsetHigh'] = (message['received'] as int) - start;
       session['probeAt'] = tick;
-      await _pump();
+      return true;
     } else if (type == 'content' && enabled) {
       await _receive(id, message);
+      return false;
     } else if (type == 'receipt' && enabled) {
-      await _receipt(id, message);
+      return _receipt(id, message);
     } else if (type != 'content' && type != 'receipt') {
       throw const ZClipException('protocol', '不支持的协议消息');
     }
+    return false;
   }
 
-  /// 将获批连接升级为业务连接，并启动认证会话时序探测。
-  Future<void> _authorizeSession(String id) async {
+  /// 将获批连接升级为业务连接，并启动认证会话时序探测；返回是否完成授权。
+  Future<bool> _authorizeSession(String id) async {
     final session = _sessions[id];
-    if (session == null) return;
+    if (session == null) return false;
     final peerId = session['peer']?['id'];
     if (!members.any((m) => m['id'] == peerId) ||
         !members.any((m) => m['id'] == _identity['id'])) {
-      return;
+      return false;
     }
     // 同一对设备只保留确定性选择的一条连接，避免重复业务流。
     final duplicates = _sessions.values
@@ -796,7 +805,7 @@ extension TrustOperations on SyncEngine {
       ]..sort()).join();
       if (newKey.compareTo(oldKey) > 0) {
         await _dropSession(id, disconnect: true, degradeTasks: false);
-        return;
+        return false;
       }
       await _dropSession(
         existing['id'] as String,
@@ -813,8 +822,8 @@ extension TrustOperations on SyncEngine {
     } on ZClipException catch (error) {
       if (error.code != 'network') rethrow;
       await _dropSession(id, disconnect: true);
-      return;
+      return false;
     }
-    await _pump();
+    return true;
   }
 }

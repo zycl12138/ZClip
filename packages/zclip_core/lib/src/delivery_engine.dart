@@ -44,14 +44,17 @@ extension DeliveryOperations on SyncEngine {
   }
 
   /// 从本机已认证存储读取的本机签发多目标信封中，为未声明 canonicalEnvelope 的已认证旧端
-  /// 投影仅含该目标单键的信封并执行设备签名，保持原 header、headerBytes、body 与 ephemeral 不变。
+  /// 先严格核验原完整信封的设备签名，再投影仅含该目标单键的信封并执行设备签名。
   Future<JsonMap> _projectLegacyEnvelope(
     JsonMap envelope,
     JsonMap task,
     String peerId,
   ) async {
     final keysRaw = envelope['keys'];
-    if (keysRaw is! Map || keysRaw.length <= 1) return envelope;
+    if (keysRaw is! Map) {
+      throw const ZClipException('storage', '待发信封结构无效，已停止投递');
+    }
+    if (keysRaw.length <= 1) return envelope;
     final headerRaw = envelope['header'];
     final headerBytesText = envelope['headerBytes'];
     final bodyText = envelope['body'];
@@ -65,19 +68,55 @@ extension DeliveryOperations on SyncEngine {
         signature is! String) {
       throw const ZClipException('storage', '待发信封结构无效，已停止投递');
     }
+    final keys = <String, String>{};
+    for (final entry in keysRaw.entries) {
+      if (entry.key is! String || entry.value is! String) {
+        throw const ZClipException('storage', '待发信封密钥表无效，已停止投递');
+      }
+      keys[entry.key as String] = entry.value as String;
+    }
     final header = Map<String, dynamic>.from(headerRaw);
     final targets = header['targets'];
-    final wrappedKey = keysRaw[peerId];
-    // 严格校验仅对本机已认证存储中本机签发且匹配当前任务的信封投影，绝不为未验证输入重签。
-    if (header['id'] != task['eventId'] ||
+    final wrappedKey = keys[peerId];
+    final ownSigningKey = _identity['signingKey'];
+    // 严格校验来源、事件、目标、头字节绑定，绝不为未验证输入重签。
+    if (ownSigningKey is! String ||
+        ownSigningKey.isEmpty ||
+        header['id'] != task['eventId'] ||
         header['source'] != _identity['id'] ||
         header['groupId'] != task['groupId'] ||
         header['sequence'] != task['sequence'] ||
         targets is! List ||
         !targets.contains(peerId) ||
-        wrappedKey is! String ||
+        wrappedKey == null ||
         base64Encode(canonicalBytes(header)) != headerBytesText) {
       throw const ZClipException('security', '待发信封身份或目标绑定校验失败');
+    }
+    final storedBody = <String, dynamic>{
+      'body': bodyText,
+      'ephemeral': ephemeralText,
+      'header': header,
+      'headerBytes': headerBytesText,
+      'keys': keys,
+    };
+    // 先用本机公钥严格核验原完整信封的设备签名：优先规范编码，仅失败且键序确实不同时复验一次精确旧五字段编码。
+    var originalValid = await crypto.verify(
+      canonicalBytes(storedBody),
+      signature,
+      ownSigningKey,
+    );
+    if (!originalValid) {
+      final legacyStored = legacyAppleEnvelopeBytes(storedBody);
+      if (legacyStored != null) {
+        originalValid = await crypto.verify(
+          legacyStored,
+          signature,
+          ownSigningKey,
+        );
+      }
+    }
+    if (!originalValid) {
+      throw const ZClipException('security', '待发信封原始签名校验失败，已停止投递');
     }
     final projected = <String, dynamic>{
       'body': bodyText,
@@ -254,6 +293,13 @@ extension DeliveryOperations on SyncEngine {
       if (storedEnvelope == null) {
         throw const ZClipException('storage', '待发内容缺失，已停止投递');
       }
+      final outboundEnvelope = _peerSupportsCanonicalEnvelope(session)
+          ? storedEnvelope
+          : await _projectLegacyEnvelope(
+              storedEnvelope,
+              task,
+              peerId as String,
+            );
       // 任何确认超时都保守转为补发，绝不恢复实时资格。
       if (task['inFlight'] == true) {
         await store.commit([
@@ -265,13 +311,6 @@ extension DeliveryOperations on SyncEngine {
         if (task['phase'] != 'backfill') changed = true;
         task['phase'] = 'backfill';
       }
-      final outboundEnvelope = _peerSupportsCanonicalEnvelope(session)
-          ? storedEnvelope
-          : await _projectLegacyEnvelope(
-              storedEnvelope,
-              task,
-              peerId as String,
-            );
       final delivery = <String, dynamic>{
         'eventId': task['eventId'],
         'target': peerId,
@@ -499,8 +538,8 @@ extension DeliveryOperations on SyncEngine {
     return {'body': body, 'signature': await crypto.sign(canonicalBytes(body))};
   }
 
-  /// 只有有效目标回执可以推进逐设备结果。
-  Future<void> _receipt(String connectionId, JsonMap message) async {
+  /// 只有有效目标回执可以推进逐设备结果；返回是否需要继续推进待发队列。
+  Future<bool> _receipt(String connectionId, JsonMap message) async {
     final session = _sessions[connectionId]!;
     final peer = members
         .where((m) => m['id'] == session['peer']['id'])
@@ -512,7 +551,7 @@ extension DeliveryOperations on SyncEngine {
           (t) => t['eventId'] == body['eventId'] && t['target'] == peer['id'],
         )
         .firstOrNull;
-    if (task == null || task['status'] != 'pending') return;
+    if (task == null || task['status'] != 'pending') return false;
     if (body['target'] != peer['id'] ||
         body['source'] != _identity['id'] ||
         body['groupId'] != task['groupId'] ||
@@ -542,8 +581,7 @@ extension DeliveryOperations on SyncEngine {
       _notice = '目标容量不足，投递未接纳';
     }
     await _cleanup();
-    await _pump();
-    _notify();
+    return true;
   }
 
   /// 清理历史、到期任务和过期配对，分别维护载荷引用及防重放进度；返回可见状态是否变化。
