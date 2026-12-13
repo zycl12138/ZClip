@@ -150,18 +150,28 @@ class FakeCrypto implements CryptoProvider {
     String publicKey,
   ) async => signature == '$publicKey:${base64Encode(bytes)}';
 
-  /// 保存模拟信封；真实加密由独立原生向量测试验证。
+  /// 保存与生产一致的五字段模拟信封；真实加密由独立原生向量测试验证。
   @override
   Future<JsonMap> seal(
     JsonMap header,
     Uint8List plaintext,
     List<JsonMap> recipients,
   ) async {
-    final envelope = {'header': clone(header), 'data': base64Encode(plaintext)};
+    final copiedHeader = clone(header);
+    final envelope = <String, dynamic>{
+      'header': copiedHeader,
+      'headerBytes': base64Encode(canonicalBytes(copiedHeader)),
+      'body': base64Encode(plaintext),
+      'ephemeral': 'ephemeral:$id',
+      'keys': {
+        for (final recipient in recipients)
+          recipient['id'] as String: 'wrap:${recipient['id']}',
+      },
+    };
     return {...envelope, 'signature': await sign(canonicalBytes(envelope))};
   }
 
-  /// 模拟完整信封验签与目标绑定。
+  /// 模拟完整信封验签、头字节校验与目标键绑定。
   @override
   Future<Uint8List> open(
     JsonMap envelope,
@@ -169,15 +179,22 @@ class FakeCrypto implements CryptoProvider {
     String ownId,
   ) async {
     final signed = {...envelope}..remove('signature');
-    if (!await verify(
+    final keys = envelope['keys'];
+    final header = envelope['header'];
+    if (header is! Map ||
+        keys is! Map ||
+        envelope['headerBytes'] !=
+            base64Encode(canonicalBytes(Map<String, dynamic>.from(header))) ||
+        !await verify(
           canonicalBytes(signed),
           envelope['signature'] as String,
           sourceSigningKey,
         ) ||
-        !(envelope['header']['targets'] as List).contains(ownId)) {
+        !(header['targets'] as List).contains(ownId) ||
+        keys[ownId] is! String) {
       throw const ZClipException('security', '模拟完整性校验失败');
     }
-    return base64Decode(envelope['data'] as String);
+    return base64Decode(envelope['body'] as String);
   }
 }
 

@@ -146,7 +146,7 @@ code = SHA256(exporter || transcript) 前 12 位十六进制（大写，四位�
 - 封装内容密钥的 AAD：`headerBytes || targetId UTF-8`。
 - 信封：`header,headerBytes,body,ephemeral,keys,signature`；签名为设备私钥对移除 `signature` 后统一规范 JSON（键按 UTF-8 字节字典序）的 Ed25519 签名。
 - 历史队列与旧端兼容：两端新建 `seal` 统一按 UTF-8 字节字典序编码签名（macOS 仅在签名路径使用 `canonicalEncode`，普通存储与网络帧维持原生 Foundation 编码开销）；`open` 先按统一规范字节验签，仅当主验签失败且信封严格为已知五字段结构（`body,ephemeral,header,headerBytes,keys`）时，再按旧版 macOS `JSONSerialization.sortedKeys` 的精确字节（macOS 直接复用 Foundation，Windows 按精确兼容比较复现，覆盖超 `UInt64` 长数字串键）执行一次 Ed25519 验签，严禁绕过签名校验或放宽结构限制。
-- 旧版接收端多目标兼容边界：当多目标投递中包含未声明 `canonicalEnvelope` 能力的旧端（如未升级的旧版 macOS）时，发送端自动为每个旧端签发单目标信封（`keys` 仅含单个设备键，UTF-8 字典序与旧版 `sortedKeys` 逐字节一致），其余已声明 `canonicalEnvelope` 的新端继续共用一份多目标规范信封；离线旧端按持久化 `meta|peerCapabilities` 判定，无记录时保守采用单目标兼容信封，不降低加密或验签强度。
+- 旧版接收端多目标兼容边界：多目标投递始终只 `seal` 一次并只持久化一份共享载荷信封（保留完整 `header.targets`、`headerBytes`、`body`、`ephemeral` 与各目标 `keys`，不按人数复制存储、不落盘额外能力缓存）。仅在向已认证会话投递时依据本次已签名 `hello.capabilities` 动态判定：对声明 `canonicalEnvelope` 的新端直接发送存储信封；对未声明该能力的旧端且信封含多个 `keys` 时，在严格核对本机加密存储内本机签发信封的身份、序号、目标绑定与头字节后，投影仅含该目标自身 `keys` 条目的单键版本并执行设备签名（保留原 `header`/`headerBytes`/`body`/`ephemeral`），消除旧版 macOS `sortedKeys` 多键排序分歧，不降低加密与验签强度。
 - 设备标识：`SHA256(Ed25519 public raw)` 的十六进制前 32 字符。
 - `tlsPin`：DER 证书 SHA-256 小写十六进制。
 

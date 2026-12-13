@@ -1,4 +1,5 @@
 import Foundation
+import Crypto
 import XCTest
 @testable import ZClipNative
 
@@ -239,6 +240,114 @@ final class CryptoTests: XCTestCase {
         var injectedLegacy = legacyEnvelope
         injectedLegacy["extra"] = "unexpected"
         XCTAssertThrowsError(try receiver2.open(injectedLegacy, sourceKey: sourceKey, ownId: id2))
+    }
+
+    /// 模拟未升级的旧版 macOS `open` 路径（仅用 JSONSerialization.sortedKeys 验签），
+    /// 验证多目标共享信封按单目标键投影重签后可被真实旧端完整解封，且篡改或越权目标仍被阻断。
+    func testLegacyMacOSOpenDecryptsSingleKeyProjectedMultiTargetEnvelope() throws {
+        let id2 = "2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let id10 = "10aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let sender = CryptoService(vault: MemoryVault())
+        let rec2 = CryptoService(vault: MemoryVault())
+        let rec10 = CryptoService(vault: MemoryVault())
+        let stranger = CryptoService(vault: MemoryVault())
+        let source = try sender.identity()
+        let sourceKey = source["signingKey"] as! String
+        let plaintext = Data("{\"kind\":\"text\",\"text\":\"多目标共享载荷旧端投影验证\"}".utf8)
+        let header: [String: Any] = [
+            "version": 1,
+            "id": "evt-legacy-project",
+            "groupId": "group-legacy-v1",
+            "source": source["id"]!,
+            "sequence": 1,
+            "created": 1700000002000,
+            "expires": 1700604802000,
+            "tick": 50000,
+            "targets": [id10, id2],
+        ]
+        let shared = try sender.seal(
+            header: header,
+            headerBytes: CryptoService.canonicalEncode(header),
+            plaintext: plaintext,
+            recipients: [
+                ["id": id2, "exchangeKey": try rec2.identity()["exchangeKey"]!],
+                ["id": id10, "exchangeKey": try rec10.identity()["exchangeKey"]!],
+            ]
+        )
+
+        /// 精确复现 main 上旧版 macOS CryptoService.open 的验签与解密逻辑。
+        func oldMacOSOpen(_ envelope: [String: Any], receiver: CryptoService, ownId: String) throws -> Data {
+            var signed = envelope
+            guard let signature = signed.removeValue(forKey: "signature") as? String else {
+                throw NativeFailure.security
+            }
+            let legacyEncoded = try JSONSerialization.data(
+                withJSONObject: signed,
+                options: [.sortedKeys, .withoutEscapingSlashes]
+            )
+            guard receiver.verify(legacyEncoded, signature: signature, publicKey: sourceKey),
+                  let envHeader = envelope["header"] as? [String: Any],
+                  let headerText = envelope["headerBytes"] as? String,
+                  let headerBytes = Data(base64Encoded: headerText),
+                  NSDictionary(dictionary: try CryptoService.object(headerBytes)).isEqual(to: envHeader),
+                  let targets = envHeader["targets"] as? [String], targets.contains(ownId),
+                  let keys = envelope["keys"] as? [String: String], let wrappedText = keys[ownId],
+                  let wrapped = Data(base64Encoded: wrappedText),
+                  let ephemeralText = envelope["ephemeral"] as? String,
+                  let ephemeralBytes = Data(base64Encoded: ephemeralText),
+                  let bodyText = envelope["body"] as? String,
+                  let body = Data(base64Encoded: bodyText) else {
+                throw NativeFailure.security
+            }
+            let own = try Curve25519.KeyAgreement.PrivateKey(
+                rawRepresentation: receiver.material("device.exchange", create: false)
+            )
+            let peer = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: ephemeralBytes)
+            let sharedSecret = try own.sharedSecretFromKeyAgreement(with: peer)
+            let wrapping = sharedSecret.hkdfDerivedSymmetricKey(
+                using: SHA256.self,
+                salt: headerBytes,
+                sharedInfo: Data(("zclip.wrap.v1." + ownId).utf8),
+                outputByteCount: 32
+            )
+            let keyBytes = try ChaChaPoly.open(
+                .init(combined: wrapped),
+                using: wrapping,
+                authenticating: headerBytes + Data(ownId.utf8)
+            )
+            guard keyBytes.count == 32 else { throw NativeFailure.security }
+            return try ChaChaPoly.open(
+                .init(combined: body),
+                using: SymmetricKey(data: keyBytes),
+                authenticating: headerBytes
+            )
+        }
+
+        // 未投影的新版多目标规范信封在旧版 macOS 上因 2aaa/10aaa 排序差异确实无法通过旧验签。
+        XCTAssertThrowsError(try oldMacOSOpen(shared, receiver: rec2, ownId: id2))
+
+        // 保留原 header/headerBytes/body/ephemeral，仅投影目标自身 keys 条目并用本机私钥签名。
+        let sharedKeys = shared["keys"] as! [String: String]
+        for (targetId, receiver) in [(id2, rec2), (id10, rec10)] {
+            var projected: [String: Any] = [
+                "header": shared["header"]!,
+                "headerBytes": shared["headerBytes"]!,
+                "body": shared["body"]!,
+                "ephemeral": shared["ephemeral"]!,
+                "keys": [targetId: sharedKeys[targetId]!],
+            ]
+            projected["signature"] = try sender.sign(CryptoService.canonicalEncode(projected))
+            XCTAssertEqual(try oldMacOSOpen(projected, receiver: receiver, ownId: targetId), plaintext)
+            XCTAssertEqual(try receiver.open(projected, sourceKey: sourceKey, ownId: targetId), plaintext)
+
+            // 非目标设备或篡改内容在旧端与新端均必须严格阻断。
+            XCTAssertThrowsError(
+                try oldMacOSOpen(projected, receiver: stranger, ownId: try stranger.identity()["id"] as! String)
+            )
+            var tampered = projected
+            tampered["body"] = Data("tampered".utf8).base64EncodedString()
+            XCTAssertThrowsError(try oldMacOSOpen(tampered, receiver: receiver, ownId: targetId))
+        }
     }
 
     /// 将公开向量中的十六进制文本转换为字节。

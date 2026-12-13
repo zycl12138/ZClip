@@ -13,7 +13,7 @@
 
 ## 核心实现约束与修复说明
 
-- **统一规范编码与旧端互通**：`canonicalBytes` 按 UTF-8 字节字典序排列对象键、无空白、不转义 `/`、拒绝浮点数，与 macOS Swift（`canonicalEncode`）和 Windows C++ 原生签名编码逐字节一致；多目标投递按签名握手中的 `capabilities: ["canonicalEnvelope"]` 识别对端能力，对旧端自动降级为单目标信封（`keys` 仅一项，避免旧版 macOS `sortedKeys` 验签失败），其余新端仍共用多目标规范信封。
+- **统一规范编码与旧端互通**：`canonicalBytes` 按 UTF-8 字节字典序排列对象键、无空白、不转义 `/`、拒绝浮点数，与 macOS Swift（`canonicalEncode`）和 Windows C++ 原生签名编码逐字节一致；多目标事件始终仅 `seal` 一次并只落盘一份共享载荷信封，不维护额外能力缓存，仅在向已认证旧端（本次握手未声明 `canonicalEnvelope`）投递多键信封时，严格校验本机已签发存储信封后投影该目标单键版本并重做设备签名，保持原头/载荷认证绑定与旧版 macOS 互通。
 - **容量与清理保护**：单条内容超过 `textBytes`、`imageBytes` 或 `historyBytes` 均拒绝接纳；历史修剪在调低上限或加载旧配置时单独剔除超总限额记录，不计入保留配额、不误删旧记录，并保留未完成任务的加密信封引用。
 - **成员撤销与独立传播**：撤销或失效会话立即从活跃会话表剔除再断开底层连接，成员状态广播对有效成员逐个独立发送，单点网络错误不阻断其他成员更新。
 - **可验证永久拒收与旧端兼容**：握手 `hello` 携带 `capabilities: ["notAcceptedReceipt", "canonicalEnvelope"]`；接收端对已认证但超本机容量限制的内容向支持的新端返回签名并持久化的 `notAccepted` 回执并推进防重放水位，避免队头阻塞，对旧端保持兼容。

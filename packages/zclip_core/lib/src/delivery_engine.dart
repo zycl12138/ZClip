@@ -37,16 +37,59 @@ extension DeliveryOperations on SyncEngine {
     return capabilities is List && capabilities.contains('notAcceptedReceipt');
   }
 
-  /// 检查目标成员是否已通过签名握手声明支持统一规范多目标信封验签。
-  bool _peerSupportsCanonicalEnvelope(String peerId) {
-    final live = _sessions.values
-        .where((s) => s['authorized'] == true && s['peer']?['id'] == peerId)
-        .firstOrNull;
-    final liveCaps = live?['remoteHello']?['capabilities'];
-    if (liveCaps is List) {
-      return liveCaps.contains('canonicalEnvelope');
+  /// 检查已认证会话的对端握手是否声明支持统一规范多目标信封验签。
+  bool _peerSupportsCanonicalEnvelope(JsonMap session) {
+    final capabilities = session['remoteHello']?['capabilities'];
+    return capabilities is List && capabilities.contains('canonicalEnvelope');
+  }
+
+  /// 从本机已认证存储读取的本机签发多目标信封中，为未声明 canonicalEnvelope 的已认证旧端
+  /// 投影仅含该目标单键的信封并执行设备签名，保持原 header、headerBytes、body 与 ephemeral 不变。
+  Future<JsonMap> _projectLegacyEnvelope(
+    JsonMap envelope,
+    JsonMap task,
+    String peerId,
+  ) async {
+    final keysRaw = envelope['keys'];
+    if (keysRaw is! Map || keysRaw.length <= 1) return envelope;
+    final headerRaw = envelope['header'];
+    final headerBytesText = envelope['headerBytes'];
+    final bodyText = envelope['body'];
+    final ephemeralText = envelope['ephemeral'];
+    final signature = envelope['signature'];
+    if (envelope.length != 6 ||
+        headerRaw is! Map ||
+        headerBytesText is! String ||
+        bodyText is! String ||
+        ephemeralText is! String ||
+        signature is! String) {
+      throw const ZClipException('storage', '待发信封结构无效，已停止投递');
     }
-    return _peerCapabilities[peerId]?.contains('canonicalEnvelope') == true;
+    final header = Map<String, dynamic>.from(headerRaw);
+    final targets = header['targets'];
+    final wrappedKey = keysRaw[peerId];
+    // 严格校验仅对本机已认证存储中本机签发且匹配当前任务的信封投影，绝不为未验证输入重签。
+    if (header['id'] != task['eventId'] ||
+        header['source'] != _identity['id'] ||
+        header['groupId'] != task['groupId'] ||
+        header['sequence'] != task['sequence'] ||
+        targets is! List ||
+        !targets.contains(peerId) ||
+        wrappedKey is! String ||
+        base64Encode(canonicalBytes(header)) != headerBytesText) {
+      throw const ZClipException('security', '待发信封身份或目标绑定校验失败');
+    }
+    final projected = <String, dynamic>{
+      'body': bodyText,
+      'ephemeral': ephemeralText,
+      'header': header,
+      'headerBytes': headerBytesText,
+      'keys': <String, dynamic>{peerId: wrappedKey},
+    };
+    return {
+      ...projected,
+      'signature': await crypto.sign(canonicalBytes(projected)),
+    };
   }
 
   /// 先原子接纳本机记录和任务，再开始网络发送。
@@ -103,61 +146,23 @@ extension DeliveryOperations on SyncEngine {
             events.values.fold<int>(0, (a, b) => a + b) + content.byteLength <=
                 policy.queueBytes);
     final createdTasks = <JsonMap>[];
-    final envelopes = <String, JsonMap>{};
+    JsonMap? envelope;
     if (accepted && active.isNotEmpty) {
-      final plaintext = canonicalBytes(content.toMap());
-      final allCanonical =
-          active.length == 1 ||
-          active.every(
-            (target) => _peerSupportsCanonicalEnvelope(target['id'] as String),
-          );
-      if (allCanonical) {
-        envelopes[id] = await crypto.seal(header, plaintext, active);
-      } else {
-        // 多目标包含未声明 canonicalEnvelope 的旧端（如旧版 macOS）时，
-        // 为旧端签发单目标信封以保证其旧版 sortedKeys 验签一致，新端继续共用一份规范多目标信封。
-        final canonicalTargets = <JsonMap>[];
-        for (final target in active) {
-          final targetId = target['id'] as String;
-          if (_peerSupportsCanonicalEnvelope(targetId)) {
-            canonicalTargets.add(target);
-          } else {
-            final singleHeader = <String, dynamic>{
-              ...header,
-              'targets': [targetId],
-            };
-            envelopes['$id:$targetId'] = await crypto.seal(
-              singleHeader,
-              plaintext,
-              [target],
-            );
-          }
-        }
-        if (canonicalTargets.isNotEmpty) {
-          final canonicalHeader = <String, dynamic>{
-            ...header,
-            'targets': canonicalTargets.map((m) => m['id']).toList()..sort(),
-          };
-          envelopes[id] = await crypto.seal(
-            canonicalHeader,
-            plaintext,
-            canonicalTargets,
-          );
-        }
-      }
+      // 多目标始终只加密一次并只落盘一份共享载荷，避免按旧端数量重复加密和放大存储。
+      envelope = await crypto.seal(
+        header,
+        canonicalBytes(content.toMap()),
+        active,
+      );
     }
     for (final target in active) {
       final targetId = target['id'] as String;
       final online = _sessions.values.any(
         (s) => s['authorized'] == true && s['peer']?['id'] == targetId,
       );
-      final envelopeId = envelopes.containsKey('$id:$targetId')
-          ? '$id:$targetId'
-          : id;
       createdTasks.add({
         'id': '$id:$targetId',
         'eventId': id,
-        if (envelopeId != id) 'envelopeId': envelopeId,
         'target': targetId,
         'groupId': header['groupId'],
         'sequence': sequence,
@@ -173,14 +178,13 @@ extension DeliveryOperations on SyncEngine {
       StoreMutation('meta', 'sequence', {'value': sequence}),
       if (captureOperation != null)
         StoreMutation('meta', 'captureCheckpoint', captureOperation),
-      for (final entry in envelopes.entries)
-        StoreMutation('envelopes', entry.key, entry.value),
+      if (envelope != null) StoreMutation('envelopes', id, envelope),
       for (final task in createdTasks)
         StoreMutation('tasks', task['id'] as String, task),
     ]);
     _sequence = sequence;
     if (captureOperation != null) _captureCheckpoint = captureOperation;
-    _envelopeIds.addAll(envelopes.keys);
+    if (envelope != null) _envelopeIds.add(id);
     _insertHistorySummary({...record}..remove('content'));
     _tasks.addAll(createdTasks);
     _notice = !accepted
@@ -243,10 +247,11 @@ extension DeliveryOperations on SyncEngine {
       if (task['inFlight'] == true && tick - (task['sentTick'] as int) < 5000) {
         continue;
       }
-      final envelopeKey =
-          task['envelopeId'] as String? ?? task['eventId'] as String;
-      final envelope = await store.get('envelopes', envelopeKey);
-      if (envelope == null) {
+      final storedEnvelope = await store.get(
+        'envelopes',
+        task['eventId'] as String,
+      );
+      if (storedEnvelope == null) {
         throw const ZClipException('storage', '待发内容缺失，已停止投递');
       }
       // 任何确认超时都保守转为补发，绝不恢复实时资格。
@@ -260,6 +265,13 @@ extension DeliveryOperations on SyncEngine {
         if (task['phase'] != 'backfill') changed = true;
         task['phase'] = 'backfill';
       }
+      final outboundEnvelope = _peerSupportsCanonicalEnvelope(session)
+          ? storedEnvelope
+          : await _projectLegacyEnvelope(
+              storedEnvelope,
+              task,
+              peerId as String,
+            );
       final delivery = <String, dynamic>{
         'eventId': task['eventId'],
         'target': peerId,
@@ -270,7 +282,7 @@ extension DeliveryOperations on SyncEngine {
       try {
         await transport.send(sessionId, {
           'type': 'content',
-          'envelope': envelope,
+          'envelope': outboundEnvelope,
           'delivery': delivery,
           'signature': await crypto.sign(canonicalBytes(delivery)),
         });
@@ -634,7 +646,7 @@ extension DeliveryOperations on SyncEngine {
     if (_envelopeIds.isNotEmpty) {
       final retainedEnvelopes = _tasks
           .where((t) => t['status'] == 'pending' && !expired.contains(t))
-          .map((t) => t['envelopeId'] as String? ?? t['eventId'] as String)
+          .map((t) => t['eventId'])
           .toSet();
       // 启动时恢复引用摘要，周期清理不再反复扫描解密数据库。
       for (final id in _envelopeIds) {

@@ -1526,90 +1526,137 @@ void main() {
     );
   });
 
-  test('多目标包含旧 macOS 端时按能力降级单目标兼容信封，全为新端时共用规范多目标信封', () async {
-    const id2 = '2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  test('多目标含离线旧端与新旧混合目标均只落盘一份信封，投递时按会话能力单键投影并正确重试清理', () async {
+    const oneMiB = 1024 * 1024;
+    const id02 = '02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
     const id10 = '10aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const id2 = '2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
     final net = <String, FakeTransport>{};
     final admin = TestNode('a', clock, net);
-    final oldMac = TestNode(id2, clock, net);
-    final newPeer = TestNode(id10, clock, net);
+    final oldB = TestNode(id2, clock, net);
+    final oldC = TestNode(id10, clock, net);
     addTearDown(admin.engine.close);
-    addTearDown(oldMac.engine.close);
-    addTearDown(newPeer.engine.close);
+    addTearDown(oldB.engine.close);
+    addTearDown(oldC.engine.close);
     await admin.engine.initialize();
-    await oldMac.engine.initialize();
-    await newPeer.engine.initialize();
+    await oldB.engine.initialize();
+    await oldC.engine.initialize();
 
-    // 模拟 oldMac 为旧端（握手不含 canonicalEnvelope 能力），newPeer 为新端。
-    oldMac.transport.legacyHello = true;
+    // 1. 两个旧端（legacyHello=true）配对后均离线，queueBytes=1MiB 发送 1MiB 模拟正文。
+    oldB.transport.legacyHello = true;
+    oldC.transport.legacyHello = true;
     await admin.engine.createGroup('管理 Mac');
     await admin.engine.allowPairing(true);
-    await oldMac.engine.join('a', '旧版 Mac');
+    await oldB.engine.join('a', '旧端 B');
     await settle(
-      () =>
-          admin.engine.pairings.isNotEmpty && oldMac.engine.pairings.isNotEmpty,
+      () => admin.engine.pairings.isNotEmpty && oldB.engine.pairings.isNotEmpty,
     );
     await admin.engine.confirmPairing('$id2-a');
-    await oldMac.engine.confirmPairing('$id2-a');
+    await oldB.engine.confirmPairing('$id2-a');
     await settle(
-      () => oldMac.engine.group != null && admin.engine.members.length == 2,
+      () => oldB.engine.group != null && admin.engine.members.length == 2,
     );
 
-    await newPeer.engine.join('a', '新版端');
+    await oldC.engine.join('a', '旧端 C');
     await settle(
-      () =>
-          admin.engine.pairings.isNotEmpty &&
-          newPeer.engine.pairings.isNotEmpty,
+      () => admin.engine.pairings.isNotEmpty && oldC.engine.pairings.isNotEmpty,
     );
     await admin.engine.confirmPairing('$id10-a');
-    await newPeer.engine.confirmPairing('$id10-a');
+    await oldC.engine.confirmPairing('$id10-a');
     await settle(
       () =>
-          newPeer.engine.group != null &&
+          oldC.engine.group != null &&
           admin.engine.members.length == 3 &&
           admin.engine.connections
                   .where((c) => c['authorized'] == true)
                   .length ==
               2,
     );
-    await settle();
+    await admin.transport.disconnect('$id2-a');
+    await admin.transport.disconnect('$id10-a');
+    await settle(() => admin.engine.connections.isEmpty);
 
-    // 发送给 [oldMac, newPeer]：oldMac 必须收到单目标信封（无多键排序分歧），两端均成功解封。
+    // 不落盘任何 peerCapabilities 缓存。
+    expect(admin.store.values.containsKey('meta|peerCapabilities'), isFalse);
+
+    await admin.engine.updateSettings({
+      'capacity': const CapacityPolicy(
+        queueBytes: oneMiB,
+        textBytes: oneMiB,
+        historyBytes: 4 * oneMiB,
+      ).toMap(),
+    });
+    final bigPayload = 'm' * oneMiB;
     await admin.engine.send(
-      const ClipboardContent(kind: ContentKind.text, text: '旧新混发模拟'),
+      ClipboardContent(kind: ContentKind.text, text: bigPayload),
       [id2, id10],
     );
+
+    // 必须只 seal 一次、只持久化 1 份完整共享信封，且保留完整 targets 与两目标 keys。
+    final storedEnvelopeKeys = admin.store.values.keys
+        .where((key) => key.startsWith('envelopes|'))
+        .toList();
+    expect(storedEnvelopeKeys, hasLength(1));
+    final eventId = admin.engine.history.first['id'] as String;
+    final storedEnvelope = admin.store.values['envelopes|$eventId']!;
+    expect(storedEnvelope['header']['targets'], [id10, id2]);
+    expect((storedEnvelope['keys'] as Map).keys.toSet(), {id2, id10});
+
+    // 重启管理员后先重连旧端 B：B 收到保留原 header/body/ephemeral 的单键签名投影，旧端 C 未确认前共享信封须保留。
+    await admin.restart();
+    await admin.transport.connect(id2);
     await settle(
       () =>
-          oldMac.engine.history.length == 1 &&
-          newPeer.engine.history.length == 1 &&
-          admin.engine.tasks.every((t) => t['status'] != 'pending'),
+          oldB.engine.history.length == 1 &&
+          admin.engine.tasks.any(
+            (t) => t['target'] == id2 && t['status'] != 'pending',
+          ),
     );
-    final sentToOld = admin.transport.sent
+    final sentToOldB = admin.transport.sent
         .where((m) => m['type'] == 'content' && m['delivery']?['target'] == id2)
         .last;
-    expect(sentToOld['envelope']['header']['targets'], [id2]);
-    // 全部目标完成后分拆信封与常规信封均已清理。
+    expect(sentToOldB['envelope']['header']['targets'], [id10, id2]);
+    expect(sentToOldB['envelope']['body'], storedEnvelope['body']);
+    expect(sentToOldB['envelope']['ephemeral'], storedEnvelope['ephemeral']);
+    expect(
+      sentToOldB['envelope']['headerBytes'],
+      storedEnvelope['headerBytes'],
+    );
+    expect((sentToOldB['envelope']['keys'] as Map).keys.toList(), [id2]);
+    expect(await admin.store.get('envelopes', eventId), isNotNull);
+
+    // 再重连旧端 C：C 收到其单键投影并回执后，唯一共享信封彻底清理。
+    await admin.transport.connect(id10);
+    await settle(
+      () =>
+          oldC.engine.history.length == 1 &&
+          admin.engine.tasks.every((t) => t['status'] != 'pending'),
+    );
+    final sentToOldC = admin.transport.sent
+        .where(
+          (m) => m['type'] == 'content' && m['delivery']?['target'] == id10,
+        )
+        .last;
+    expect((sentToOldC['envelope']['keys'] as Map).keys.toList(), [id10]);
     expect(
       admin.store.values.keys.where((key) => key.startsWith('envelopes|')),
       isEmpty,
     );
 
-    // 若全部目标均为支持 canonicalEnvelope 的新端，则共用一份规范多目标信封。
-    final newPeer2 = TestNode('02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', clock, net);
-    addTearDown(newPeer2.engine.close);
-    await newPeer2.engine.initialize();
-    await newPeer2.engine.join('a', '新版端二');
+    // 2. 新旧混合目标（oldB + newD + newE）：仍只持久化 1 份信封；旧端拿单键投影，新端直发原多键信封不重签。
+    final newD = TestNode(id02, clock, net);
+    addTearDown(newD.engine.close);
+    await newD.engine.initialize();
+    await admin.engine.allowPairing(true);
+    await newD.engine.join('a', '新版端 D');
     await settle(
-      () =>
-          admin.engine.pairings.isNotEmpty &&
-          newPeer2.engine.pairings.isNotEmpty,
+      () => admin.engine.pairings.isNotEmpty && newD.engine.pairings.isNotEmpty,
     );
-    await admin.engine.confirmPairing('02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-a');
-    await newPeer2.engine.confirmPairing('02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-a');
+    await admin.engine.confirmPairing('$id02-a');
+    await newD.engine.confirmPairing('$id02-a');
     await settle(
       () =>
-          newPeer2.engine.group != null &&
+          newD.engine.group != null &&
           admin.engine.members.length == 4 &&
           admin.engine.connections
                   .where((c) => c['authorized'] == true)
@@ -1618,23 +1665,101 @@ void main() {
     );
     await settle();
 
+    // 暂停自动回执以便在投递瞬间断言存储中只有 1 份信封。
+    oldB.transport.dropReceipts = true;
+    newD.transport.dropReceipts = true;
     await admin.engine.send(
-      const ClipboardContent(kind: ContentKind.text, text: '全员新端共享信封'),
-      [id10, '02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'],
+      const ClipboardContent(kind: ContentKind.text, text: '新旧混合共享载荷'),
+      [id2, id02],
     );
     await settle(
-      () =>
-          newPeer.engine.history.length == 2 &&
-          newPeer2.engine.history.length == 1,
+      () => oldB.engine.history.length == 2 && newD.engine.history.length == 1,
     );
-    final sharedSent = admin.transport.sent
+    final mixEventId = admin.engine.history.first['id'] as String;
+    final mixEnvelopeKeys = admin.store.values.keys
+        .where((key) => key.startsWith('envelopes|'))
+        .toList();
+    expect(mixEnvelopeKeys, ['envelopes|$mixEventId']);
+    final mixStored = admin.store.values['envelopes|$mixEventId']!;
+
+    final mixSentOld = admin.transport.sent
         .where(
-          (m) => m['type'] == 'content' && m['delivery']?['target'] == id10,
+          (m) =>
+              m['type'] == 'content' &&
+              m['delivery']?['eventId'] == mixEventId &&
+              m['delivery']?['target'] == id2,
         )
         .last;
-    expect(sharedSent['envelope']['header']['targets'], [
-      '02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      id10,
-    ]);
+    final mixSentNew = admin.transport.sent
+        .where(
+          (m) =>
+              m['type'] == 'content' &&
+              m['delivery']?['eventId'] == mixEventId &&
+              m['delivery']?['target'] == id02,
+        )
+        .last;
+    expect((mixSentOld['envelope']['keys'] as Map).keys.toList(), [id2]);
+    expect(mixSentNew['envelope']['signature'], mixStored['signature']);
+    expect((mixSentNew['envelope']['keys'] as Map).keys.toSet(), {id02, id2});
+
+    // 3. 原有历史队列中的旧格式多目标信封（非规范签名）重启后向旧端投递时，经本机存储校验仍可安全投影送达。
+    oldB.transport.dropReceipts = false;
+    newD.transport.dropReceipts = false;
+    final legacyQueueEnvelope = clone(mixStored);
+    legacyQueueEnvelope['signature'] = 'legacy-old-macos-signature';
+    admin.store.values['envelopes|$mixEventId'] = legacyQueueEnvelope;
+    await admin.restart();
+    await admin.transport.connect(id2);
+    await settle(
+      () => admin.engine.tasks.any(
+        (t) =>
+            t['eventId'] == mixEventId &&
+            t['target'] == id2 &&
+            t['status'] != 'pending',
+      ),
+    );
+    expect(
+      admin.engine.tasks.firstWhere(
+        (t) => t['eventId'] == mixEventId && t['target'] == id2,
+      )['status'],
+      isIn(['received', 'written']),
+    );
+    // 绝不为来源不符的篡改信封重新签名发送。
+    await admin.transport.disconnect('$id2-a');
+    await settle(() => admin.engine.connections.isEmpty);
+    oldB.transport.dropReceipts = true;
+    await admin.engine.send(
+      const ClipboardContent(kind: ContentKind.text, text: '防重签安全检查'),
+      [id2, id02],
+    );
+    final guardEventId = admin.engine.history.first['id'] as String;
+    final tamperedStored = clone(
+      admin.store.values['envelopes|$guardEventId']!,
+    );
+    tamperedStored['header']['source'] = 'spoofed-device';
+    admin.store.values['envelopes|$guardEventId'] = tamperedStored;
+    await admin.restart();
+    final sentBefore = admin.transport.sent
+        .where(
+          (m) =>
+              m['type'] == 'content' &&
+              m['delivery']?['eventId'] == guardEventId &&
+              m['delivery']?['target'] == id2,
+        )
+        .length;
+    await admin.transport.connect(id2);
+    await settle(() => admin.engine.notice.contains('校验失败'));
+    expect(
+      admin.transport.sent
+          .where(
+            (m) =>
+                m['type'] == 'content' &&
+                m['delivery']?['eventId'] == guardEventId &&
+                m['delivery']?['target'] == id2,
+          )
+          .length,
+      sentBefore,
+    );
+    expect(admin.engine.notice, contains('校验失败'));
   });
 }

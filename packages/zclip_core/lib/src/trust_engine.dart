@@ -41,7 +41,6 @@ extension TrustOperations on SyncEngine {
     await store.commit([
       const StoreMutation('meta', 'group', null),
       const StoreMutation('meta', 'groupRevision', null),
-      const StoreMutation('meta', 'peerCapabilities', null),
       for (final task in pending)
         StoreMutation('tasks', task['id'] as String, {
           ...task,
@@ -57,7 +56,6 @@ extension TrustOperations on SyncEngine {
     _activeGrant = null;
     _pairings.clear();
     _recoveryGrants.clear();
-    _peerCapabilities.clear();
     _blockedDevices.clear();
     for (final id in _sessions.keys.toList()) {
       await _dropSession(id, disconnect: true, degradeTasks: false);
@@ -237,21 +235,10 @@ extension TrustOperations on SyncEngine {
           (m as Map)['id'] == _identity['id'] &&
           (m['role'] as String) == 'admin',
     );
-    final nextCapabilities = <String, List<String>>{};
-    var capabilitiesChanged = false;
-    for (final entry in _peerCapabilities.entries) {
-      if (allowed.contains(entry.key)) {
-        nextCapabilities[entry.key] = entry.value.toList()..sort();
-      } else {
-        capabilitiesChanged = true;
-      }
-    }
     await store.commit([
       StoreMutation('meta', 'group', snapshot),
       if (selfIsAdmin || nextIssued > _issuedGroupRevision)
         StoreMutation('meta', 'groupRevision', {'value': nextIssued}),
-      if (capabilitiesChanged || nextCapabilities.isNotEmpty)
-        StoreMutation('meta', 'peerCapabilities', nextCapabilities),
       for (final task in revokedTasks)
         StoreMutation('tasks', task['id'] as String, {
           ...task,
@@ -260,7 +247,6 @@ extension TrustOperations on SyncEngine {
     ]);
     _group = snapshot;
     _issuedGroupRevision = nextIssued;
-    _peerCapabilities.removeWhere((key, _) => !allowed.contains(key));
     for (final task in revokedTasks) {
       task['status'] = 'revoked';
     }
@@ -307,25 +293,6 @@ extension TrustOperations on SyncEngine {
       }
     }
     _notify();
-  }
-
-  /// 记录并按需持久化经签名握手验证的对端协议能力，能力未变时不写库。
-  Future<void> _recordPeerCapabilities(String peerId, JsonMap helloBody) async {
-    final raw = helloBody['capabilities'];
-    final next = raw is List ? raw.whereType<String>().toSet() : <String>{};
-    final previous = _peerCapabilities[peerId];
-    final unchanged =
-        previous != null &&
-        previous.length == next.length &&
-        previous.containsAll(next);
-    _peerCapabilities[peerId] = next;
-    if (unchanged || !members.any((m) => m['id'] == peerId)) return;
-    final persisted = <String, List<String>>{
-      for (final entry in _peerCapabilities.entries)
-        if (members.any((m) => m['id'] == entry.key))
-          entry.key: (entry.value.toList()..sort()),
-    };
-    await store.commit([StoreMutation('meta', 'peerCapabilities', persisted)]);
   }
 
   /// 立即剔除失效会话并按需降级无其他在线连接的待发任务，最后关闭底层连接。
@@ -617,7 +584,6 @@ extension TrustOperations on SyncEngine {
       }
       session['peer'] = peer;
       session['remoteHello'] = body;
-      await _recordPeerCapabilities(peer['id'] as String, body);
       final known = members.where((m) => m['id'] == peer['id']).firstOrNull;
       if (known != null) {
         if (known['signingKey'] != peer['signingKey'] ||

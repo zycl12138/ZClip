@@ -43,7 +43,6 @@ class SyncEngine {
   final _candidates = <String, JsonMap>{};
   final _pairings = <String, JsonMap>{};
   final _recoveryGrants = <String, JsonMap>{};
-  final _peerCapabilities = <String, Set<String>>{};
   final _watermarks = <String, int>{};
   final _envelopeIds = <String>{};
   final _receiptExpiries = <String, int>{};
@@ -168,17 +167,6 @@ class SyncEngine {
     _issuedGroupRevision = savedGroupRevision > groupRevision
         ? savedGroupRevision
         : groupRevision;
-    final savedCapabilities = await store.get('meta', 'peerCapabilities');
-    if (saved != null && savedCapabilities != null) {
-      final allowed = members.map((m) => m['id']).toSet();
-      for (final entry in savedCapabilities.entries) {
-        if (allowed.contains(entry.key) && entry.value is List) {
-          _peerCapabilities[entry.key] = (entry.value as List)
-              .whereType<String>()
-              .toSet();
-        }
-      }
-    }
     _discoveryEnabled = saved != null;
     _history
       ..addAll(await store.list('history', limit: 0x7fffffff))
