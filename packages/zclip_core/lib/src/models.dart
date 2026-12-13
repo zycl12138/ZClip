@@ -14,12 +14,24 @@ String newId() {
   ).map((value) => value.toRadixString(16).padLeft(2, '0')).join();
 }
 
-/// 将对象编码为键顺序稳定、仅包含 JSON 值的签名字节。
+/// 按 UTF-8 字节字典序比较两个键，与 macOS Swift 及 Windows C++ 规范编码保持逐字节一致。
+int _compareUtf8Keys(String a, String b) {
+  final left = utf8.encode(a);
+  final right = utf8.encode(b);
+  final length = left.length < right.length ? left.length : right.length;
+  for (var i = 0; i < length; i++) {
+    final diff = left[i] - right[i];
+    if (diff != 0) return diff;
+  }
+  return left.length - right.length;
+}
+
+/// 将对象编码为键按 UTF-8 字节字典序稳定排列、仅包含 JSON 值的签名字节。
 Uint8List canonicalBytes(Object? value) {
   /// 递归排列对象键，拒绝非有限数值和非字符串键。
   Object? ordered(Object? item) {
     if (item is Map) {
-      final keys = item.keys.cast<String>().toList()..sort();
+      final keys = item.keys.cast<String>().toList()..sort(_compareUtf8Keys);
       return {for (final key in keys) key: ordered(item[key])};
     }
     if (item is List) return item.map(ordered).toList();
@@ -92,7 +104,7 @@ class ClipboardContent {
   String get preview =>
       kind == ContentKind.image ? 'PNG 图片' : text.charactersSafe(180);
 
-  /// 按配置校验内容，链接只接受完整网页地址。
+  /// 按配置校验内容，链接只接受完整网页地址；单条超过历史总上限同样拒绝接纳。
   void validate(CapacityPolicy policy) {
     if (kind == ContentKind.image) {
       if (png == null ||
@@ -103,10 +115,16 @@ class ClipboardContent {
       if (byteLength > policy.imageBytes) {
         throw const ZClipException('size', '图片超过当前大小限制');
       }
+      if (byteLength > policy.historyBytes) {
+        throw const ZClipException('size', '图片超过当前历史容量上限');
+      }
     } else {
       if (text.trim().isEmpty) throw const ZClipException('empty', '请输入内容');
       if (byteLength > policy.textBytes) {
         throw const ZClipException('size', '文本超过当前大小限制');
+      }
+      if (byteLength > policy.historyBytes) {
+        throw const ZClipException('size', '文本超过当前历史容量上限');
       }
       if (kind == ContentKind.link) {
         final uri = Uri.tryParse(text.trim());

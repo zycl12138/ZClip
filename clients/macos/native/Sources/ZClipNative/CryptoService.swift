@@ -45,10 +45,161 @@ public final class CryptoService {
         return bytes
     }
 
-    /// 对协议对象使用稳定排序编码，不接受无效 JSON。
+    /// 对协议对象使用统一规范编码（键按 UTF-8 字节字典序、无空白、不转义斜杠、拒绝浮点数）。
     public static func encode(_ object: Any) throws -> Data {
-        guard JSONSerialization.isValidJSONObject(object) else { throw NativeFailure.invalid }
-        return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+        guard object is [String: Any] || object is [Any] else { throw NativeFailure.invalid }
+        var output: [UInt8] = []
+        try appendCanonicalValue(object, to: &output)
+        return Data(output)
+    }
+
+    /// 生成旧版 macOS `JSONSerialization.sortedKeys` 对应的精确五字段内容信封字节，
+    /// 仅用于 `open` 验签历史队列或旧端发来的多目标信封，绝不放宽结构或绕过签名校验。
+    static func legacyAppleEnvelopeData(_ signed: [String: Any]) throws -> Data? {
+        guard signed.count == 5,
+              let body = signed["body"] as? String,
+              let ephemeral = signed["ephemeral"] as? String,
+              let header = signed["header"] as? [String: Any],
+              let headerBytes = signed["headerBytes"] as? String,
+              let keys = signed["keys"] as? [String: String] else {
+            return nil
+        }
+        var output: [UInt8] = []
+        output.append(0x7B) // {
+        appendCanonicalString("body", to: &output)
+        output.append(0x3A) // :
+        appendCanonicalString(body, to: &output)
+        output.append(0x2C) // ,
+        appendCanonicalString("ephemeral", to: &output)
+        output.append(0x3A)
+        appendCanonicalString(ephemeral, to: &output)
+        output.append(0x2C)
+        appendCanonicalString("header", to: &output)
+        output.append(0x3A)
+        try appendCanonicalValue(header, to: &output)
+        output.append(0x2C)
+        appendCanonicalString("headerBytes", to: &output)
+        output.append(0x3A)
+        appendCanonicalString(headerBytes, to: &output)
+        output.append(0x2C)
+        appendCanonicalString("keys", to: &output)
+        output.append(0x3A)
+        output.append(0x7B) // {
+        let sortedKeys = keys.keys.sorted(by: appleNumericLess)
+        for (index, key) in sortedKeys.enumerated() {
+            if index > 0 { output.append(0x2C) }
+            appendCanonicalString(key, to: &output)
+            output.append(0x3A)
+            appendCanonicalString(keys[key]!, to: &output)
+        }
+        output.append(0x7D) // }
+        output.append(0x7D) // }
+        return Data(output)
+    }
+
+    /// 递归按统一规范序列化任意合法 JSON 值，明确区分布尔与整数并拒绝浮点数。
+    private static func appendCanonicalValue(_ value: Any, to output: inout [UInt8]) throws {
+        if value is NSNull {
+            output.append(contentsOf: "null".utf8)
+            return
+        }
+        if let string = value as? String {
+            appendCanonicalString(string, to: &output)
+            return
+        }
+        if let number = value as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                output.append(contentsOf: (number.boolValue ? "true" : "false").utf8)
+                return
+            }
+            if value is NSDecimalNumber || CFNumberIsFloatType(number) {
+                throw NativeFailure.invalid
+            }
+            if strcmp(number.objCType, "Q") == 0 {
+                output.append(contentsOf: String(number.uint64Value).utf8)
+            } else {
+                output.append(contentsOf: String(number.int64Value).utf8)
+            }
+            return
+        }
+        if let dictionary = value as? [String: Any] {
+            output.append(0x7B) // {
+            let keys = dictionary.keys.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+            for (index, key) in keys.enumerated() {
+                if index > 0 { output.append(0x2C) } // ,
+                appendCanonicalString(key, to: &output)
+                output.append(0x3A) // :
+                try appendCanonicalValue(dictionary[key]!, to: &output)
+            }
+            output.append(0x7D) // }
+            return
+        }
+        if let array = value as? [Any] {
+            output.append(0x5B) // [
+            for (index, item) in array.enumerated() {
+                if index > 0 { output.append(0x2C) }
+                try appendCanonicalValue(item, to: &output)
+            }
+            output.append(0x5D) // ]
+            return
+        }
+        throw NativeFailure.invalid
+    }
+
+    /// 按 RFC 8259 编码 JSON 字符串：保留原始 UTF-8 与未转义斜杠，控制字符按规范转义。
+    private static func appendCanonicalString(_ string: String, to output: inout [UInt8]) {
+        let hex: [UInt8] = Array("0123456789abcdef".utf8)
+        output.append(0x22) // "
+        for scalar in string.unicodeScalars {
+            switch scalar.value {
+            case 0x22: output.append(contentsOf: [0x5C, 0x22]) // \"
+            case 0x5C: output.append(contentsOf: [0x5C, 0x5C]) // \\
+            case 0x08: output.append(contentsOf: [0x5C, 0x62]) // \b
+            case 0x0C: output.append(contentsOf: [0x5C, 0x66]) // \f
+            case 0x0A: output.append(contentsOf: [0x5C, 0x6E]) // \n
+            case 0x0D: output.append(contentsOf: [0x5C, 0x72]) // \r
+            case 0x09: output.append(contentsOf: [0x5C, 0x74]) // \t
+            case 0x00..<0x20:
+                let v = Int(scalar.value)
+                output.append(contentsOf: [0x5C, 0x75, 0x30, 0x30, hex[(v >> 4) & 0x0F], hex[v & 0x0F]])
+            default:
+                output.append(contentsOf: scalar.utf8)
+            }
+        }
+        output.append(0x22) // "
+    }
+
+    /// 精确复现旧版 Apple Foundation 数字键比较规则，供历史多目标信封验签使用。
+    private static func appleNumericLess(_ lhs: String, _ rhs: String) -> Bool {
+        let a = Array(lhs.utf8)
+        let b = Array(rhs.utf8)
+        var i = 0
+        var j = 0
+        while i < a.count && j < b.count {
+            let ca = a[i]
+            let cb = b[j]
+            let da = ca >= 0x30 && ca <= 0x39
+            let db = cb >= 0x30 && cb <= 0x39
+            if da && db {
+                var va: UInt64 = 0
+                while i < a.count && a[i] >= 0x30 && a[i] <= 0x39 {
+                    va = va &* 10 &+ UInt64(a[i] - 0x30)
+                    i += 1
+                }
+                var vb: UInt64 = 0
+                while j < b.count && b[j] >= 0x30 && b[j] <= 0x39 {
+                    vb = vb &* 10 &+ UInt64(b[j] - 0x30)
+                    j += 1
+                }
+                if va != vb { return va < vb }
+                continue
+            }
+            if ca != cb { return ca < cb }
+            i += 1
+            j += 1
+        }
+        if i != a.count || j != b.count { return i == a.count }
+        return lhs.utf8.lexicographicallyPrecedes(rhs.utf8)
     }
 
     /// 解码 JSON 对象。
@@ -93,6 +244,9 @@ public final class CryptoService {
     /// 单次加密共享载荷，分别封装各目标内容密钥并签名整个信封。
     public func seal(header: [String: Any], headerBytes: Data, plaintext: Data,
                      recipients: [[String: Any]]) throws -> [String: Any] {
+        guard !recipients.isEmpty, try Self.encode(header) == headerBytes else {
+            throw NativeFailure.invalid
+        }
         let key = SymmetricKey(size: .bits256)
         let contentKey = key.withUnsafeBytes { Data($0) }
         let ephemeral = Curve25519.KeyAgreement.PrivateKey()
@@ -122,12 +276,27 @@ public final class CryptoService {
     /// 先验证完整信封及目标绑定，再解封密钥和载荷。
     public func open(_ envelope: [String: Any], sourceKey: String, ownId: String) throws -> Data {
         var signed = envelope
-        guard let signature = signed.removeValue(forKey: "signature") as? String,
-              verify(try Self.encode(signed), signature: signature, publicKey: sourceKey),
+        guard let signature = signed.removeValue(forKey: "signature") as? String else {
+            throw NativeFailure.security
+        }
+        let canonical: Data
+        do {
+            canonical = try Self.encode(signed)
+        } catch {
+            throw NativeFailure.security
+        }
+        var verified = verify(canonical, signature: signature, publicKey: sourceKey)
+        if !verified,
+           let legacy = try? Self.legacyAppleEnvelopeData(signed),
+           legacy != canonical {
+            // 兼容升级前旧版 macOS 数字键顺序签发的历史队列/在途信封，仍严格执行 Ed25519 验签。
+            verified = verify(legacy, signature: signature, publicKey: sourceKey)
+        }
+        guard verified,
               let header = envelope["header"] as? [String: Any],
               let headerText = envelope["headerBytes"] as? String,
               let headerBytes = Data(base64Encoded: headerText),
-              NSDictionary(dictionary: try Self.object(headerBytes)).isEqual(to: header),
+              (try? Self.encode(header)) == headerBytes,
               let targets = header["targets"] as? [String], targets.contains(ownId),
               let keys = envelope["keys"] as? [String: String], let wrappedText = keys[ownId],
               let wrapped = Data(base64Encoded: wrappedText),

@@ -2,6 +2,7 @@
 #define ZCLIP_NATIVE_JSON_UTIL_H_
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,11 +22,15 @@ Json ParseJsonObject(const std::string& text);
 /// 解析任意合法 JSON；格式错误统一返回受控错误。
 Json ParseJson(const std::string& text);
 
-/// 生成键顺序稳定、不含浮点数的 UTF-8 JSON 字节。
+/// 生成键按 UTF-8 字节字典序稳定排列、不含浮点数的 UTF-8 JSON 文本。
 std::string StableJson(const Json& value);
 
-/// 将 JSON 对象编码为协议签名使用的字节。
+/// 将 JSON 对象编码为协议签名使用的统一规范字节。
 Bytes CanonicalBytes(const Json& value);
+
+/// 为旧版 macOS `JSONSerialization.sortedKeys` 签发的多目标信封生成精确验签字节；
+/// 仅接受严格五字段内容信封结构，其余对象返回空。
+std::optional<Bytes> LegacyAppleEnvelopeBytes(const Json& signed_envelope);
 
 /// 标准 Base64 编码，不带换行。
 std::string Base64Encode(const Bytes& bytes);
