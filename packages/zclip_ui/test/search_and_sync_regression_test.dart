@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zclip_core/zclip_core.dart';
 import 'package:zclip_platform/zclip_platform.dart';
@@ -40,6 +41,9 @@ class SearchableMemoryController extends ZClipController {
 
   /// 记录每次 searchCancel 作用域。
   final List<String> cancelledScopes = <String>[];
+
+  /// 记录每次复制的目标记录标识。
+  final List<String> copiedIds = <String>[];
 
   /// 按 `scope:query` 挂起指定查询，模拟慢查询与快速输入竞争。
   final Map<String, Completer<void>> searchGates = <String, Completer<void>>{};
@@ -131,6 +135,8 @@ class SearchableMemoryController extends ZClipController {
       return null;
     }
     if (name == 'copy') {
+      final id = arguments['id'] as String?;
+      if (id != null) copiedIds.add(id);
       notifyListeners();
       return true;
     }
@@ -365,5 +371,78 @@ void main() {
       controller.searchCalls.where((c) => c['scope'] == 'floating'),
       hasLength(beforeReveal + 2),
     );
+  });
+
+  testWidgets('浮窗输入未满 200ms 即隐藏再展开，historyVersion 未变仍重新查询且复制匹配项', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(420, 640);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = SearchableMemoryController([
+      {
+        'id': 'rec-apple',
+        'kind': 'text',
+        'title': '苹果笔记',
+        'preview': '第一项内容',
+        'sourceName': '测试 Mac',
+        'created': 200,
+        'bytes': 12,
+      },
+      {
+        'id': 'rec-banana',
+        'kind': 'text',
+        'title': '香蕉清单',
+        'preview': '目标匹配项',
+        'sourceName': '测试 Mac',
+        'created': 100,
+        'bytes': 12,
+      },
+    ]);
+
+    await tester.pumpWidget(
+      ZClipApp(
+        platform: ClientPlatform.macos,
+        controller: controller,
+        floating: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('苹果笔记'), findsOneWidget);
+    expect(find.text('香蕉清单'), findsOneWidget);
+
+    // 输入“香蕉”后在 200ms 去抖到期前立即隐藏浮窗。
+    await tester.enterText(find.byType(TextField), '香蕉');
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(controller.searchCalls, isEmpty);
+
+    controller.setFloatingVisible(false);
+    await tester.pump(const Duration(milliseconds: 300));
+    // 隐藏期间去抖已取消，不得触发后台搜索。
+    expect(controller.searchCalls, isEmpty);
+
+    // historyVersion 未变时重新展开：必须立即补齐“香蕉”查询，列表与输入保持一致。
+    controller.setFloatingVisible(true, focusGeneration: 'reopen-pending');
+    await tester.pumpAndSettle();
+    expect(controller.searchCalls, hasLength(1));
+    expect(controller.searchCalls.single['query'], '香蕉');
+    expect(find.text('香蕉清单'), findsOneWidget);
+    expect(find.text('苹果笔记'), findsNothing);
+
+    // 回车复制的是当前匹配项“香蕉清单”，绝不会复制隐藏前的第一项“苹果笔记”。
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(controller.copiedIds, ['rec-banana']);
+
+    // 清空搜索词后同样在 200ms 内隐藏再展开，historyVersion 未变也应恢复完整列表。
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump(const Duration(milliseconds: 50));
+    controller.setFloatingVisible(false);
+    await tester.pump(const Duration(milliseconds: 300));
+    controller.setFloatingVisible(true, focusGeneration: 'reopen-clear');
+    await tester.pumpAndSettle();
+    expect(find.text('苹果笔记'), findsOneWidget);
+    expect(find.text('香蕉清单'), findsOneWidget);
   });
 }

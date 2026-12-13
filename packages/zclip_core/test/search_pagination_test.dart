@@ -275,4 +275,71 @@ void main() {
       throwsA(isA<ZClipException>().having((e) => e.code, 'code', 'invalid')),
     );
   });
+
+  test('只读摘要 historySummary 与 tasksDigest 准确反映变化且不复制列表', () async {
+    final clock = FakeClock();
+    final store = SpyStore(clock);
+    final platform = FakePlatform(clock);
+    final engine = SyncEngine(
+      store: store,
+      crypto: FakeCrypto('a'),
+      transport: FakeTransport('a', clock, <String, FakeTransport>{}),
+      platform: platform,
+      now: clock.now,
+    );
+    await engine.initialize();
+    addTearDown(engine.close);
+
+    expect(engine.historySummary, (0, null, null, null));
+    final emptyTasksDigest = engine.tasksDigest;
+
+    // 新增两条历史记录，首尾摘要与长度应同步推进。
+    platform.externalCopy('第一条');
+    await Future<void>.delayed(Duration.zero);
+    final afterFirst = engine.historySummary;
+    expect(afterFirst.$1, 1);
+    expect(afterFirst.$2, isA<String>());
+    expect(afterFirst.$4, afterFirst.$2);
+
+    platform.externalCopy('第二条');
+    await Future<void>.delayed(Duration.zero);
+    final afterSecond = engine.historySummary;
+    expect(afterSecond.$1, 2);
+    expect(afterSecond.$2, isNot(afterFirst.$2));
+    expect(afterSecond.$4, afterFirst.$2);
+
+    // 仅改设置不影响历史摘要与任务摘要。
+    await engine.updateSettings({'theme': 'dark'});
+    expect(engine.historySummary, afterSecond);
+    expect(engine.tasksDigest, emptyTasksDigest);
+
+    // 删除最新一条后首部退回第一条，清空后恢复空摘要。
+    await engine.deleteHistory(afterSecond.$2 as String);
+    expect(engine.historySummary, afterFirst);
+    await engine.clearHistory();
+    expect(engine.historySummary, (0, null, null, null));
+
+    // 从存储恢复含任务的引擎并验证任务摘要随任务集合变化。
+    final taskStore = SpyStore(clock);
+    final nowMillis = clock.now().millisecondsSinceEpoch;
+    taskStore.values['tasks|e1:peer-1'] = {
+      'id': 'e1:peer-1',
+      'eventId': 'e1',
+      'target': 'peer-1',
+      'status': 'pending',
+      'phase': 'live',
+      'created': nowMillis,
+      'expires': nowMillis + 60000,
+    };
+    final withTasks = SyncEngine(
+      store: taskStore,
+      crypto: FakeCrypto('b'),
+      transport: FakeTransport('b', clock, <String, FakeTransport>{}),
+      platform: FakePlatform(clock),
+      now: clock.now,
+    );
+    await withTasks.initialize();
+    addTearDown(withTasks.close);
+    expect(withTasks.tasksDigest, isNot(emptyTasksDigest));
+  });
 }

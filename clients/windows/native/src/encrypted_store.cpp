@@ -91,43 +91,6 @@ bool ContainsIgnoreCase(const std::string& source, const std::string& query) {
   }
 }
 
-/// 读取记录内容类型，兼容旧存储仅在加密 content 中保存 kind 的格式。
-std::string RowKind(const Json& row) {
-  const auto top = row.find("kind");
-  if (top != row.end() && top->is_string()) {
-    const std::string value = top->get<std::string>();
-    if (!value.empty()) return value;
-  }
-  const auto content = row.find("content");
-  if (content != row.end() && content->is_object()) {
-    const auto nested = content->find("kind");
-    if (nested != content->end() && nested->is_string()) {
-      const std::string value = nested->get<std::string>();
-      if (!value.empty()) return value;
-    }
-  }
-  return {};
-}
-
-/// 判断对象是否包含可搜索的查询文本。
-bool MatchesSearch(const Json& row, const std::string& query) {
-  if (query.empty()) return true;
-  std::string text;
-  if (row.contains("title") && row["title"].is_string()) {
-    text += row["title"].get<std::string>();
-  }
-  if (row.contains("sourceName") && row["sourceName"].is_string()) {
-    text += "\n" + row["sourceName"].get<std::string>();
-  }
-  if (row.contains("content") && row["content"].is_object()) {
-    const auto& content = row["content"];
-    if (content.contains("text") && content["text"].is_string()) {
-      text += "\n" + content["text"].get<std::string>();
-    }
-  }
-  return ContainsIgnoreCase(text, query);
-}
-
 /// 创建不覆盖的数据库文件，随后设置私有 ACL。
 void CreateDatabaseFile(const std::filesystem::path& path) {
   HANDLE handle =
@@ -252,6 +215,115 @@ std::optional<Json> EncryptedStore::Get(const std::string& collection,
   return Decrypt(ciphertext, collection, id);
 }
 
+bool EncryptedStore::ValidateCursor(
+    std::optional<std::int64_t> before_created,
+    const std::optional<std::string>& before_id) {
+  const bool has_cursor = before_created.has_value() || before_id.has_value();
+  if (has_cursor &&
+      (!before_created.has_value() || !before_id.has_value() ||
+       before_id->empty() || before_id->size() > 512)) {
+    Fail(ErrorCode::kInvalid, "分页游标参数无效");
+  }
+  return has_cursor;
+}
+
+bool EncryptedStore::AfterCursor(std::int64_t created, const std::string& id,
+                                 std::int64_t before_created,
+                                 const std::string& before_id) {
+  return created < before_created ||
+         (created == before_created && id > before_id);
+}
+
+std::string EncryptedStore::RowKind(const Json& row) {
+  const auto top = row.find("kind");
+  if (top != row.end() && top->is_string()) {
+    const std::string value = top->get<std::string>();
+    if (!value.empty()) return value;
+  }
+  const auto content = row.find("content");
+  if (content != row.end() && content->is_object()) {
+    const auto nested = content->find("kind");
+    if (nested != content->end() && nested->is_string()) {
+      const std::string value = nested->get<std::string>();
+      if (!value.empty()) return value;
+    }
+  }
+  return {};
+}
+
+bool EncryptedStore::MatchesSearch(const Json& row, const std::string& query) {
+  if (query.empty()) return true;
+  std::string text;
+  if (row.contains("title") && row["title"].is_string()) {
+    text += row["title"].get<std::string>();
+  }
+  if (row.contains("sourceName") && row["sourceName"].is_string()) {
+    text += "\n" + row["sourceName"].get<std::string>();
+  }
+  if (row.contains("content") && row["content"].is_object()) {
+    const auto& content = row["content"];
+    if (content.contains("text") && content["text"].is_string()) {
+      text += "\n" + content["text"].get<std::string>();
+    }
+  }
+  return ContainsIgnoreCase(text, query);
+}
+
+std::vector<Json> EncryptedStore::ScanRows(
+    const std::string& collection, const ScanOptions& options,
+    const std::function<bool()>& should_cancel,
+    const std::function<std::optional<ScannedRow>()>& next_row) {
+  Validate(collection, "", true);
+  if (options.offset < 0 || options.limit <= 0 ||
+      options.limit > std::numeric_limits<std::int32_t>::max()) {
+    Fail(ErrorCode::kInvalid, "分页参数无效");
+  }
+  if (options.kind.size() > 32) {
+    Fail(ErrorCode::kInvalid, "内容类型参数无效");
+  }
+  const bool has_cursor =
+      ValidateCursor(options.before_created, options.before_id);
+  if (should_cancel && should_cancel()) return {};
+  const bool envelopes = collection == "envelopes";
+  // SQL 已经跳过 offset 时不再在内存中重复跳过。
+  const int skip = options.sql_paged ? 0 : options.offset;
+  std::vector<Json> result;
+  result.reserve(static_cast<std::size_t>(std::min(options.limit, 256)));
+  int matched = 0;
+  while (true) {
+    if (should_cancel && should_cancel()) return {};
+    std::optional<ScannedRow> entry = next_row();
+    if (!entry.has_value()) break;
+    if (entry->id.empty()) Fail(ErrorCode::kStorage, "本机记录标识损坏");
+    if (has_cursor && !options.sql_cursor &&
+        !AfterCursor(entry->created, entry->id, *options.before_created,
+                     *options.before_id)) {
+      continue;
+    }
+    if (!envelopes && !entry->decode) {
+      Fail(ErrorCode::kStorage, "本机记录解码回调缺失");
+    }
+    Json row = envelopes ? Json{{"id", entry->id}} : entry->decode();
+    const std::string effective_kind = RowKind(row);
+    if (!options.kind.empty() && effective_kind != options.kind) continue;
+    if (!MatchesSearch(row, options.query)) continue;
+    if (matched < skip) {
+      ++matched;
+      continue;
+    }
+    if (collection == "history") {
+      if (!row.contains("kind") && !effective_kind.empty()) {
+        row["kind"] = effective_kind;
+      }
+      row.erase("content");
+    }
+    if (!row.contains("id")) row["id"] = entry->id;
+    result.push_back(std::move(row));
+    if (static_cast<int>(result.size()) == options.limit) break;
+  }
+  return result;
+}
+
 std::vector<Json> EncryptedStore::List(
     const std::string& collection, int offset, int limit,
     const std::string& query, const std::string& kind,
@@ -266,12 +338,7 @@ std::vector<Json> EncryptedStore::List(
   if (kind.size() > 32) {
     Fail(ErrorCode::kInvalid, "内容类型参数无效");
   }
-  const bool has_cursor = before_created.has_value() || before_id.has_value();
-  if (has_cursor &&
-      (!before_created.has_value() || !before_id.has_value() ||
-       before_id->empty() || before_id->size() > 512)) {
-    Fail(ErrorCode::kInvalid, "分页游标参数无效");
-  }
+  const bool has_cursor = ValidateCursor(before_created, before_id);
   if (should_cancel && should_cancel()) return {};
   const bool envelopes = collection == "envelopes";
   // 无搜索词且无类型过滤时由 SQLite 直接按既有索引跳过 offset，避免无谓解密。
@@ -321,39 +388,34 @@ std::vector<Json> EncryptedStore::List(
            SQLITE_OK)) {
     Fail(ErrorCode::kStorage, "无法绑定分页参数");
   }
-  std::vector<Json> result;
-  result.reserve(static_cast<std::size_t>(std::min(limit, 256)));
-  // SQL 已经跳过 offset 时不再在内存中重复跳过。
-  const int skip = paged ? 0 : offset;
-  int matched = 0;
-  while (true) {
-    if (should_cancel && should_cancel()) return {};
-    const int status = sqlite3_step(statement.get());
-    if (status == SQLITE_DONE) break;
-    if (status != SQLITE_ROW) Fail(ErrorCode::kStorage, "扫描本机记录失败");
-    const std::string id = ColumnText(statement.get(), 0);
-    if (id.empty()) Fail(ErrorCode::kStorage, "本机记录标识损坏");
-    Json row = envelopes
-                   ? Json{{"id", id}}
-                   : Decrypt(ColumnBlob(statement.get(), 1), collection, id);
-    const std::string effective_kind = RowKind(row);
-    if (!kind.empty() && effective_kind != kind) continue;
-    if (!MatchesSearch(row, query)) continue;
-    if (matched < skip) {
-      ++matched;
-      continue;
-    }
-    if (collection == "history") {
-      if (!row.contains("kind") && !effective_kind.empty()) {
-        row["kind"] = effective_kind;
-      }
-      row.erase("content");
-    }
-    if (!row.contains("id")) row["id"] = id;
-    result.push_back(std::move(row));
-    if (static_cast<int>(result.size()) == limit) break;
-  }
-  return result;
+  ScanOptions options;
+  options.offset = offset;
+  options.limit = limit;
+  options.query = query;
+  options.kind = kind;
+  options.before_created = before_created;
+  options.before_id = before_id;
+  options.sql_paged = paged;
+  options.sql_cursor = has_cursor;
+  return ScanRows(collection, options, should_cancel,
+                  [&]() -> std::optional<ScannedRow> {
+                    const int status = sqlite3_step(statement.get());
+                    if (status == SQLITE_DONE) return std::nullopt;
+                    if (status != SQLITE_ROW) {
+                      Fail(ErrorCode::kStorage, "扫描本机记录失败");
+                    }
+                    std::string id = ColumnText(statement.get(), 0);
+                    if (id.empty()) Fail(ErrorCode::kStorage, "本机记录标识损坏");
+                    ScannedRow row;
+                    row.id = id;
+                    if (!envelopes) {
+                      row.decode = [this, raw = statement.get(), &collection,
+                                    id = std::move(id)]() {
+                        return Decrypt(ColumnBlob(raw, 1), collection, id);
+                      };
+                    }
+                    return row;
+                  });
 }
 
 void EncryptedStore::Commit(const Json& mutations) {

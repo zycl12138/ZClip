@@ -11,7 +11,7 @@
 | packages/zclip_core | 纯 Dart 模型、契约、SyncEngine、信任及投递状态机 |
 | packages/zclip_platform | 纯 Dart 平台标识，只影响装配和布局 |
 | packages/zclip_ui | 可注入控制器的历史、设备、设置、发送弹窗及浮窗正文；支持游标分页、主副窗独立搜索取消、按历史版本抑制无关重搜，以及 Windows 206/66 DIP、Ctrl+Shift+V 和 Segoe UI 参数 |
-| packages/zclip_desktop | macOS 与 Windows 共用的桌面主控制器、浮窗代理、通道服务适配、有界串行复制队列、可见性感知快照同步、平台默认配置和图片缓存预算；不依赖客户端源码 |
+| packages/zclip_desktop | macOS 与 Windows 共用的桌面主控制器（含并发命令在途计数、O(1) 历史摘要与线性零拷贝任务/成员摘要去重）、浮窗代理、通道服务适配、有界串行复制队列、版本对齐的可见性感知快照同步、平台默认配置和图片缓存预算；不依赖客户端源码 |
 | clients/macos/lib/platform | 基于 `zclip_desktop` 装配的 `MacServices`、`MacController` 与 `FloatingController`，注入 macOS 默认配置（`我的 Mac`、`⌘⇧V`、菜单栏提示）并保留旧设置迁移 |
 | clients/macos/native | 独立 Swift 包：剪贴板、应用密钥文件、密码运算、支持类型/游标/作用域取消的加密 SQLite、Bonjour/TLS、快捷键事务协调器，以及可内存测试的窗口表面、原生按钮和吸附状态 |
 | clients/macos/macos/Runner | 主窗口、菜单栏、全局快捷键两阶段事务、独立浮窗、按可见性同步快照、生命周期和方法通道 |

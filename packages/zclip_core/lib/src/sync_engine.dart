@@ -107,8 +107,31 @@ class SyncEngine {
   /// 历史元数据，不包含完整正文和图片。
   List<JsonMap> get history => List.unmodifiable(_history);
 
+  /// 历史列表长度与首尾关键字段的只读摘要，不复制历史列表，供通知去重使用。
+  (int, Object?, Object?, Object?) get historySummary {
+    if (_history.isEmpty) return (0, null, null, null);
+    final first = _history.first;
+    final last = _history.last;
+    return (_history.length, first['id'], first['historyOnly'], last['id']);
+  }
+
   /// 包含真实逐目标阶段的任务。
   List<JsonMap> get tasks => List.unmodifiable(_tasks);
+
+  /// 任务列表关键投递状态的只读摘要，直接遍历内部任务而不复制列表（按任务数线性计算）。
+  int get tasksDigest {
+    var hash = _tasks.length;
+    for (final task in _tasks) {
+      hash = Object.hash(
+        hash,
+        task['id'],
+        task['status'],
+        task['phase'],
+        task['historyOnly'],
+      );
+    }
+    return hash;
+  }
 
   /// 未授权的发现候选，不能作为信任依据。
   List<JsonMap> get candidates => List.unmodifiable(_candidates.values);

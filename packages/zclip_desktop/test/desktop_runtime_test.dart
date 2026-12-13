@@ -320,10 +320,29 @@ void main() {
     const channel = MethodChannel('zclip/ui');
     const codec = StandardMethodCodec();
     final uiCalls = <MethodCall>[];
+    final appliedVersions = <String, int>{};
+    void recordVersions(Map<dynamic, dynamic> map) {
+      for (final key in [
+        'historyVersion',
+        'tasksVersion',
+        'membersVersion',
+        'appearanceVersion',
+      ]) {
+        if (map[key] is int) appliedVersions[key] = map[key] as int;
+      }
+    }
+
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
       call,
     ) async {
       uiCalls.add(call);
+      if (call.method == 'publishFloating' && call.arguments is Map) {
+        recordVersions(call.arguments as Map);
+        return {
+          'delivered': true,
+          'versions': Map<String, int>.of(appliedVersions),
+        };
+      }
       return null;
     });
     addTearDown(
@@ -376,11 +395,16 @@ void main() {
     await controller.command('delete', {'id': 'h1'});
     expect(uiCalls.where((c) => c.method == 'publishFloating'), isEmpty);
 
-    // 显式展开浮窗：返回最新完整快照。
+    // 显式展开浮窗：携带空的已确认版本，返回最新完整快照。
     Map<String, dynamic>? revealReply;
     await binding.defaultBinaryMessenger.handlePlatformMessage(
       'zclip/ui',
-      codec.encodeMethodCall(const MethodCall('floatingVisibility', true)),
+      codec.encodeMethodCall(
+        MethodCall('floatingVisibility', {
+          'visible': true,
+          'versions': Map<String, int>.of(appliedVersions),
+        }),
+      ),
       (data) {
         revealReply = Map<String, dynamic>.from(
           codec.decodeEnvelope(data!) as Map,
@@ -390,17 +414,29 @@ void main() {
     expect(revealReply?['ready'], isTrue);
     expect(revealReply?['history'], isEmpty);
     expect(revealReply?['historyVersion'], controller.state['historyVersion']);
+    expect(revealReply?['appearanceVersion'], isA<int>());
+    recordVersions(revealReply!);
 
-    // 再次隐藏再展开（无变化）：返回 unchanged，不再复制历史。
+    // 再次隐藏再展开（携带已确认版本且无变化）：返回 unchanged，不再复制历史。
     await binding.defaultBinaryMessenger.handlePlatformMessage(
       'zclip/ui',
-      codec.encodeMethodCall(const MethodCall('floatingVisibility', false)),
+      codec.encodeMethodCall(
+        MethodCall('floatingVisibility', {
+          'visible': false,
+          'versions': Map<String, int>.of(appliedVersions),
+        }),
+      ),
       (_) {},
     );
     Map<String, dynamic>? unchangedReply;
     await binding.defaultBinaryMessenger.handlePlatformMessage(
       'zclip/ui',
-      codec.encodeMethodCall(const MethodCall('floatingVisibility', true)),
+      codec.encodeMethodCall(
+        MethodCall('floatingVisibility', {
+          'visible': true,
+          'versions': Map<String, int>.of(appliedVersions),
+        }),
+      ),
       (data) {
         unchangedReply = Map<String, dynamic>.from(
           codec.decodeEnvelope(data!) as Map,
@@ -422,7 +458,188 @@ void main() {
     expect(partial['partial'], isTrue);
     expect(partial.containsKey('history'), isFalse);
     expect(partial.containsKey('tasks'), isFalse);
+    expect(partial.containsKey('historyVersion'), isFalse);
+    expect(partial['appearanceVersion'], isA<int>());
     expect((partial['settings'] as Map)['theme'], 'dark');
+  });
+
+  test('快速显隐丢弃推送或展开回复时按轻量版本对齐补齐，不丢快照也不重复全量传输', () async {
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('zclip/ui');
+    const codec = StandardMethodCodec();
+    final appliedVersions = <String, int>{};
+    var dropNextPublish = false;
+    void recordVersions(Map<dynamic, dynamic> map) {
+      for (final key in [
+        'historyVersion',
+        'tasksVersion',
+        'membersVersion',
+        'appearanceVersion',
+      ]) {
+        if (map[key] is int) appliedVersions[key] = map[key] as int;
+      }
+    }
+
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'publishFloating' && call.arguments is Map) {
+        if (dropNextPublish) {
+          return {
+            'delivered': false,
+            'versions': Map<String, int>.of(appliedVersions),
+          };
+        }
+        recordVersions(call.arguments as Map);
+        return {
+          'delivered': true,
+          'versions': Map<String, int>.of(appliedVersions),
+        };
+      }
+      return null;
+    });
+    addTearDown(
+      () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    final store = FakeStore();
+    store.values['history|h1'] = {
+      'id': 'h1',
+      'created': DateTime.now().millisecondsSinceEpoch,
+      'kind': 'text',
+      'title': '初始记录',
+      'preview': '初始记录',
+      'sourceName': '测试电脑',
+      'bytes': 12,
+      'content': {'kind': 'text', 'text': '初始记录'},
+    };
+    final controller = await createController(store: store);
+
+    Future<Map<String, dynamic>?> notifyVisibility(bool visible) async {
+      Map<String, dynamic>? reply;
+      await binding.defaultBinaryMessenger.handlePlatformMessage(
+        'zclip/ui',
+        codec.encodeMethodCall(
+          MethodCall('floatingVisibility', {
+            'visible': visible,
+            'versions': Map<String, int>.of(appliedVersions),
+          }),
+        ),
+        (data) {
+          final decoded = codec.decodeEnvelope(data!);
+          if (decoded is Map) reply = Map<String, dynamic>.from(decoded);
+        },
+      );
+      return reply;
+    }
+
+    // 首次展开并由副窗确认收到完整快照。
+    final initial = await notifyVisibility(true);
+    expect(initial?['history'], hasLength(1));
+    recordVersions(initial!);
+
+    // 场景 1：原生刚隐藏但主引擎尚未收到隐藏事件，publishFloating 被原生丢弃。
+    dropNextPublish = true;
+    await controller.command('delete', {'id': 'h1'});
+    await Future<void>.delayed(Duration.zero);
+    await notifyVisibility(false);
+    dropNextPublish = false;
+
+    // 再次展开：仅增量补发变化的 history，不重发未变化的 tasks 与 members。
+    final recoveredHistory = await notifyVisibility(true);
+    expect(recoveredHistory?['unchanged'], isNot(true));
+    expect(recoveredHistory?['partial'], isTrue);
+    expect(recoveredHistory?['history'], isEmpty);
+    expect(recoveredHistory?.containsKey('tasks'), isFalse);
+    expect(recoveredHistory?.containsKey('members'), isFalse);
+    recordVersions(recoveredHistory!);
+
+    // 场景 2：隐藏期间改主题，快速“展开->立刻隐藏”导致展开回复被原生丢弃（未更新 appliedVersions）。
+    await notifyVisibility(false);
+    await controller.command('settings', {'theme': 'dark'});
+    final droppedReveal = await notifyVisibility(true);
+    expect(droppedReveal?['partial'], isTrue);
+    expect((droppedReveal?['settings'] as Map)['theme'], 'dark');
+    // 故意不调用 recordVersions，模拟原生隐藏丢弃该次回复。
+    await notifyVisibility(false);
+
+    // 再次真正展开：因副窗确认版本仍落后，主引擎补发该增量，确认后再次显隐返回 unchanged。
+    final recoveredTheme = await notifyVisibility(true);
+    expect(recoveredTheme?['unchanged'], isNot(true));
+    expect(recoveredTheme?['partial'], isTrue);
+    expect((recoveredTheme?['settings'] as Map)['theme'], 'dark');
+    expect(recoveredTheme?.containsKey('history'), isFalse);
+    recordVersions(recoveredTheme!);
+
+    await notifyVisibility(false);
+    final aligned = await notifyVisibility(true);
+    expect(aligned?['unchanged'], isTrue);
+  });
+
+  test('并发异步命令重叠退出后在途计数归零，失败和初始化重叠均不吞后续通知', () async {
+    // 复现主窗口用例：两个并发 refreshDesktop 重叠后，核心更新设置仍必须通知监听者。
+    final controller = await createController();
+    var count = 0;
+    controller.addListener(() => count++);
+    await Future.wait([
+      controller.command('refreshDesktop'),
+      controller.command('refreshDesktop'),
+    ]);
+    count = 0;
+    await controller.engine.updateSettings({'theme': 'dark'});
+    expect(count, 1);
+    expect((controller.state['settings'] as Map)['theme'], 'dark');
+
+    // 并发重叠中一个先完成修改状态，另一个后完成抛错：最后离开时合并通知一次，且不阻塞后续。
+    final overlapBridge = _GatedDesktopBridge();
+    final overlap = await createController(bridge: overlapBridge);
+    var overlapCount = 0;
+    overlap.addListener(() => overlapCount++);
+    final applyGate = Completer<void>();
+    overlapBridge.applyGate = applyGate;
+    overlapBridge.failGatedApply = true;
+    final failing = overlap.command('refreshDesktop');
+    final succeeding = overlap.command('openSettings');
+    await succeeding;
+    expect(overlapCount, 0);
+    applyGate.complete();
+    await expectLater(failing, throwsA(isA<ZClipException>()));
+    expect(overlapCount, 1);
+    expect(overlap.state['requestedPage'], isNotNull);
+    overlapCount = 0;
+    await overlap.engine.updateSettings({'theme': 'dark'});
+    expect(overlapCount, 1);
+
+    // 初始化与命令并发重叠时，初始化通知与后续变更通知均不丢失。
+    final initGate = Completer<void>();
+    final initBridge = _GatedDesktopBridge()..initGate = initGate;
+    final boot = DesktopController(
+      store: FakeStore(),
+      crypto: FakeCrypto(),
+      transport: FakeTransport(),
+      platform: FakePlatform(),
+      bridge: initBridge,
+      defaults: DesktopDefaults.windows(),
+    );
+    var bootCount = 0;
+    boot.addListener(() => bootCount++);
+    addTearDown(() async {
+      await boot.engine.close();
+      boot.dispose();
+    });
+    final initializing = boot.initialize();
+    await Future<void>.delayed(Duration.zero);
+    await boot.command('shortcutFailed');
+    initGate.complete();
+    await initializing;
+    expect(boot.state['ready'], isTrue);
+    expect(boot.state['notice'], contains('全局快捷键注册失败'));
+    expect(bootCount, greaterThanOrEqualTo(1));
+    bootCount = 0;
+    await boot.engine.updateSettings({'theme': 'dark'});
+    expect(bootCount, 1);
   });
 
   test('浮窗代理合并增量快照时不丢历史，且 state 更新保留焦点代次', () async {
@@ -461,6 +678,7 @@ void main() {
     );
     final focusBefore = controller.state['focusGeneration'];
     expect(focusBefore, isA<String>());
+    Map<String, dynamic>? ackVersions;
     await binding.defaultBinaryMessenger.handlePlatformMessage(
       'zclip/ui',
       codec.encodeMethodCall(
@@ -468,15 +686,20 @@ void main() {
           'partial': true,
           'ready': true,
           'floatingVisible': true,
-          'historyVersion': 1,
+          'appearanceVersion': 2,
           'settings': {'theme': 'dark'},
         }),
       ),
-      (_) {},
+      (data) {
+        ackVersions = Map<String, dynamic>.from(
+          codec.decodeEnvelope(data!) as Map,
+        );
+      },
     );
     expect((controller.state['history'] as List), hasLength(1));
     expect((controller.state['settings'] as Map)['theme'], 'dark');
     expect(controller.state['focusGeneration'], focusBefore);
+    expect(ackVersions, {'historyVersion': 1, 'appearanceVersion': 2});
     controller.dispose();
   });
 
@@ -602,6 +825,36 @@ void main() {
     await controller.command('shortcutFailed');
     expect(controller.state['notice'], contains('菜单栏入口'));
   });
+}
+
+/// 可阻塞初始化或桌面应用的内存桥接替身，用于验证并发命令与失败重叠场景。
+class _GatedDesktopBridge extends FakeBridge {
+  /// 初始化阻塞门闩。
+  Completer<void>? initGate;
+
+  /// `desktop.apply` 阻塞门闩。
+  Completer<void>? applyGate;
+
+  /// `desktop.apply` 放行后是否模拟失败。
+  bool failGatedApply = false;
+
+  /// 在指定方法上按测试门闩挂起或抛出受控错误。
+  @override
+  Future<dynamic> call(String method, [JsonMap arguments = const {}]) async {
+    if (method == 'initialize' && initGate != null) {
+      await initGate!.future;
+    }
+    if (method == 'desktop.apply' && applyGate != null) {
+      final gate = applyGate!;
+      applyGate = null;
+      await gate.future;
+      if (failGatedApply) {
+        failGatedApply = false;
+        throw const ZClipException('desktop', '模拟桌面应用失败');
+      }
+    }
+    return super.call(method, arguments);
+  }
 }
 
 /// 可按 `scope:query` 阻塞指定查询的内存存储替身，用于验证并发搜索隔离。

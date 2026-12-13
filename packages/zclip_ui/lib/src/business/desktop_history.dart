@@ -30,6 +30,8 @@ class _HistoryState extends State<_History> {
   bool _staleWhileHidden = false;
   String? _lastFocus;
   String _lastQuery = '';
+  String _loadedQuery = '';
+  String? _loadedKind;
   TextRange _lastComposition = TextRange.empty;
   bool _wasVisible = true;
   Object? _lastHistoryVersion;
@@ -130,8 +132,12 @@ class _HistoryState extends State<_History> {
       final visible = state['floatingVisible'] != false;
       if (!visible) {
         _wasVisible = false;
+        // 去抖尚未触发、在途远程搜索或加载尚未落盘时隐藏，必须在下次展开重新同步查询。
+        final hadPendingQuery =
+            (_debounce?.isActive ?? false) || _remoteSearching || _loading;
         _debounce?.cancel();
-        if (_remoteSearching) _staleWhileHidden = true;
+        _debounce = null;
+        if (hadPendingQuery) _staleWhileHidden = true;
         _cancelRemoteSearch();
         _generation++;
         _loading = false;
@@ -165,9 +171,14 @@ class _HistoryState extends State<_History> {
       _lastHistorySignature = signature!;
     }
     if (revealed) {
+      final queryOutOfSync =
+          _query.text != _loadedQuery || _kind != _loadedKind;
       // 未携带 historyVersion 的旧/测试控制器在显式展开时保守刷新一次；
-      // 真实运行时仅在历史变化或隐藏期间中断查询时重查。
-      if (!hasVersion || historyChanged || _staleWhileHidden) {
+      // 真实运行时在历史变化、隐藏期间中断待查/在途查询，或输入框/筛选与当前列表不一致时重查。
+      if (!hasVersion ||
+          historyChanged ||
+          _staleWhileHidden ||
+          queryOutOfSync) {
         _staleWhileHidden = false;
         _reload();
       }
@@ -295,6 +306,8 @@ class _HistoryState extends State<_History> {
     if (!mounted || generation != _generation) return;
     setState(() {
       _records = append ? [..._records, ...records] : records;
+      _loadedQuery = queryText;
+      _loadedKind = _kind;
       _more = records.length == _pageSize;
       _loading = false;
       if (!_records.any((r) => r['id'] == _selected)) {

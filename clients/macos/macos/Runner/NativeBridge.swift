@@ -20,6 +20,8 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
     private var snapshot: [String: Any] = [:]
     private var floatingUI: FlutterMethodChannel?
     private var floatingVisible = false
+    private var floatingAppliedVersions: [String: Int] = [:]
+    private var floatingVisibilitySeq: UInt64 = 0
     private var quitting = false
     private(set) var terminationPending = false
     private lazy var clipboard = ClipboardService { [weak self] event in self?.emit(event) }
@@ -31,19 +33,24 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
     visibility: { [weak self] visible in
         guard let self, self.floatingVisible != visible else { return }
         self.floatingVisible = visible
+        self.floatingVisibilitySeq &+= 1
+        let seq = self.floatingVisibilitySeq
         if !visible {
             self.floatingUI?.invokeMethod("visibility", arguments: false)
-            self.ui.invokeMethod("floatingVisibility", arguments: false)
+            self.ui.invokeMethod(
+                "floatingVisibility",
+                arguments: ["visible": false, "versions": self.floatingAppliedVersions]
+            )
             return
         }
-        // 显式展开时向主引擎拉取最新增量或全量快照，隐藏期间不推送历史数据。
-        self.ui.invokeMethod("floatingVisibility", arguments: true) { [weak self] reply in
-            guard let self, self.floatingVisible else { return }
+        // 显式展开时携带副窗已实际落地的轻量版本向量向主引擎对齐，隐藏期间不推送历史数据。
+        self.ui.invokeMethod(
+            "floatingVisibility",
+            arguments: ["visible": true, "versions": self.floatingAppliedVersions]
+        ) { [weak self] reply in
+            guard let self, self.floatingVisible, self.floatingVisibilitySeq == seq else { return }
             if let state = reply as? [String: Any], state["unchanged"] as? Bool != true {
-                self.floatingUI?.invokeMethod(
-                    "state",
-                    arguments: state.merging(["floatingVisible": true]) { _, current in current }
-                )
+                self.deliverFloatingState(state)
             } else {
                 self.floatingUI?.invokeMethod("visibility", arguments: true)
             }
@@ -77,23 +84,24 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
                 self.desktop.update(self.snapshot)
                 result(nil)
             } else if call.method == "publishFloating", let state = call.arguments as? [String: Any] {
-                if self.floatingVisible {
-                    self.floatingUI?.invokeMethod(
-                        "state",
-                        arguments: state.merging(["floatingVisible": true]) { _, current in current }
-                    )
+                guard self.floatingVisible, self.floatingUI != nil else {
+                    result(["delivered": false, "versions": self.floatingAppliedVersions])
+                    return
                 }
-                result(nil)
+                self.deliverFloatingState(state) { [weak self] delivered in
+                    guard let self else {
+                        result(["delivered": false])
+                        return
+                    }
+                    result(["delivered": delivered, "versions": self.floatingAppliedVersions])
+                }
             } else if call.method == "publish", let state = call.arguments as? [String: Any] {
                 for key in ["ready", "identity", "settings"] where state[key] != nil {
                     self.snapshot[key] = state[key]
                 }
                 self.desktop.update(self.snapshot)
                 if self.floatingVisible {
-                    self.floatingUI?.invokeMethod(
-                        "state",
-                        arguments: state.merging(["floatingVisible": true]) { _, current in current }
-                    )
+                    self.deliverFloatingState(state)
                 }
                 result(nil)
             } else { result(FlutterMethodNotImplemented) }
@@ -126,10 +134,44 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
         }
     }
 
+    /// 合并副引擎实际落地的轻量版本号，逐项取较大值防止乱序回执倒退进度。
+    private func mergeFloatingVersions(_ raw: Any?) {
+        guard let map = raw as? [String: Any] else { return }
+        for key in ["historyVersion", "tasksVersion", "membersVersion", "appearanceVersion"] {
+            guard let value = (map[key] as? NSNumber)?.intValue else { continue }
+            if let existing = floatingAppliedVersions[key], existing >= value { continue }
+            floatingAppliedVersions[key] = value
+        }
+    }
+
+    /// 将快照投递给副引擎并等待落地回执；仅在副引擎实际处理后推进已确认版本。
+    private func deliverFloatingState(_ state: [String: Any], completion: ((Bool) -> Void)? = nil) {
+        guard let floatingUI else {
+            completion?(false)
+            return
+        }
+        floatingUI.invokeMethod(
+            "state",
+            arguments: state.merging(["floatingVisible": true]) { _, current in current }
+        ) { [weak self] reply in
+            guard let self else {
+                completion?(false)
+                return
+            }
+            if let versions = reply as? [String: Any] {
+                self.mergeFloatingVersions(versions)
+                completion?(true)
+            } else {
+                completion?(false)
+            }
+        }
+    }
+
     /// 为副引擎仅注册状态读取和主引擎命令转发；隐藏时只返回轻量元数据。
     private func registerFloating(_ engine: FlutterEngine) {
         let proxy = FlutterMethodChannel(name: "zclip/ui", binaryMessenger: engine.binaryMessenger)
         floatingUI = proxy
+        floatingAppliedVersions = [:]
         proxy.setMethodCallHandler { [weak self] call, result in
             guard let self else { return }
             if call.method == "snapshot" {
@@ -137,10 +179,13 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
                     result(self.snapshot.merging(["floatingVisible": false]) { _, current in current })
                     return
                 }
+                let seq = self.floatingVisibilitySeq
                 self.ui.invokeMethod("floatingSnapshot", arguments: nil) { [weak self] reply in
                     guard let self else { return }
-                    if let state = reply as? [String: Any] {
-                        result(state.merging(["floatingVisible": self.floatingVisible]) { _, current in current })
+                    if self.floatingVisible, self.floatingVisibilitySeq == seq,
+                       let state = reply as? [String: Any] {
+                        self.mergeFloatingVersions(state)
+                        result(state.merging(["floatingVisible": true]) { _, current in current })
                     } else {
                         result(self.snapshot.merging(["floatingVisible": self.floatingVisible]) { _, current in current })
                     }

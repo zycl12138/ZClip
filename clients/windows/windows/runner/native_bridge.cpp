@@ -134,13 +134,24 @@ NativeBridge::NativeBridge(DesktopService* desktop, HWND window,
           result->Success();
         } else if (call.method_name() == "publishFloating" &&
                    call.arguments() != nullptr) {
-          if (floating_visible_ && floating_ui_ != nullptr) {
-            floating_ui_->InvokeMethod(
-                "state",
-                std::make_unique<EncodableValue>(ToEncodable(
-                    WithVisibility(FromEncodable(*call.arguments()), true))));
+          const Json state = FromEncodable(*call.arguments());
+          if (!floating_visible_ || floating_ui_ == nullptr ||
+              !state.is_object()) {
+            result->Success(ToEncodable(
+                Json{{"delivered", false},
+                     {"versions", FloatingVersionsJson()}}));
+            return;
           }
-          result->Success();
+          auto shared = std::shared_ptr<flutter::MethodResult<EncodableValue>>(
+              result.release());
+          auto alive = alive_;
+          DeliverFloatingState(
+              state, [this, alive, shared](bool delivered) {
+                if (!alive->load()) return;
+                shared->Success(ToEncodable(
+                    Json{{"delivered", delivered},
+                         {"versions", FloatingVersionsJson()}}));
+              });
         } else if (call.method_name() == "publish" &&
                    call.arguments() != nullptr) {
           const Json state = FromEncodable(*call.arguments());
@@ -150,9 +161,7 @@ NativeBridge::NativeBridge(DesktopService* desktop, HWND window,
             }
             if (desktop_ != nullptr) desktop_->UpdateSnapshot(snapshot_);
             if (floating_visible_ && floating_ui_ != nullptr) {
-              floating_ui_->InvokeMethod(
-                  "state", std::make_unique<EncodableValue>(
-                               ToEncodable(WithVisibility(state, true))));
+              DeliverFloatingState(state);
             }
           }
           result->Success();
@@ -216,9 +225,74 @@ NativeBridge::~NativeBridge() {
   event_channel_->SetStreamHandler(nullptr);
 }
 
+void NativeBridge::MergeFloatingVersions(const Json& raw) {
+  if (!raw.is_object()) return;
+  for (const char* key : {"historyVersion", "tasksVersion", "membersVersion",
+                          "appearanceVersion"}) {
+    const auto item = raw.find(key);
+    if (item == raw.end() || !item->is_number_integer() ||
+        item->is_number_float()) {
+      continue;
+    }
+    const std::int64_t value = item->get<std::int64_t>();
+    const auto existing = floating_applied_versions_.find(key);
+    if (existing != floating_applied_versions_.end() &&
+        existing->second >= value) {
+      continue;
+    }
+    floating_applied_versions_[key] = value;
+  }
+}
+
+Json NativeBridge::FloatingVersionsJson() const {
+  Json versions = Json::object();
+  for (const auto& entry : floating_applied_versions_) {
+    versions[entry.first] = entry.second;
+  }
+  return versions;
+}
+
+void NativeBridge::DeliverFloatingState(Json state,
+                                        std::function<void(bool)> completion) {
+  if (floating_ui_ == nullptr) {
+    if (completion) completion(false);
+    return;
+  }
+  auto alive = alive_;
+  auto forward =
+      std::make_unique<flutter::MethodResultFunctions<EncodableValue>>(
+          [this, alive, completion](const EncodableValue* value) {
+            if (!alive->load()) return;
+            bool delivered = false;
+            if (value != nullptr) {
+              const Json versions = FromEncodable(*value);
+              if (versions.is_object()) {
+                MergeFloatingVersions(versions);
+                delivered = true;
+              }
+            }
+            if (completion) completion(delivered);
+          },
+          [alive, completion](const std::string&, const std::string&,
+                              const EncodableValue*) {
+            if (!alive->load()) return;
+            if (completion) completion(false);
+          },
+          [alive, completion]() {
+            if (!alive->load()) return;
+            if (completion) completion(false);
+          });
+  floating_ui_->InvokeMethod(
+      "state",
+      std::make_unique<EncodableValue>(
+          ToEncodable(WithVisibility(std::move(state), true))),
+      std::move(forward));
+}
+
 void NativeBridge::RegisterFloating(flutter::BinaryMessenger* messenger) {
   floating_ui_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(
       messenger, "zclip/ui", &flutter::StandardMethodCodec::GetInstance());
+  floating_applied_versions_.clear();
   floating_ui_->SetMethodCallHandler(
       [this](const flutter::MethodCall<EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
@@ -231,15 +305,18 @@ void NativeBridge::RegisterFloating(flutter::BinaryMessenger* messenger) {
           auto shared = std::shared_ptr<flutter::MethodResult<EncodableValue>>(
               result.release());
           auto alive = alive_;
+          const std::uint64_t seq = floating_visibility_seq_;
           auto forward =
               std::make_unique<flutter::MethodResultFunctions<EncodableValue>>(
-                  [this, alive, shared](const EncodableValue* value) {
+                  [this, alive, shared, seq](const EncodableValue* value) {
                     if (!alive->load()) return;
-                    if (value != nullptr) {
+                    if (floating_visible_ && floating_visibility_seq_ == seq &&
+                        value != nullptr) {
                       const Json state = FromEncodable(*value);
                       if (state.is_object()) {
-                        shared->Success(ToEncodable(
-                            WithVisibility(state, floating_visible_)));
+                        MergeFloatingVersions(state);
+                        shared->Success(
+                            ToEncodable(WithVisibility(state, true)));
                         return;
                       }
                     }
@@ -309,6 +386,8 @@ void NativeBridge::Emit(Json event) {
 void NativeBridge::SetFloatingVisible(bool visible) {
   if (floating_visible_ == visible) return;
   floating_visible_ = visible;
+  ++floating_visibility_seq_;
+  const std::uint64_t seq = floating_visibility_seq_;
   if (!visible) {
     if (floating_ui_ != nullptr) {
       floating_ui_->InvokeMethod(
@@ -316,7 +395,9 @@ void NativeBridge::SetFloatingVisible(bool visible) {
     }
     if (ui_channel_ != nullptr) {
       ui_channel_->InvokeMethod(
-          "floatingVisibility", std::make_unique<EncodableValue>(false));
+          "floatingVisibility",
+          std::make_unique<EncodableValue>(ToEncodable(
+              Json{{"visible", false}, {"versions", FloatingVersionsJson()}})));
     }
     return;
   }
@@ -327,44 +408,47 @@ void NativeBridge::SetFloatingVisible(bool visible) {
     }
     return;
   }
-  // 显式展开时向主引擎拉取最新增量或全量快照，隐藏期间不推送历史数据。
+  // 显式展开时携带副窗实际落地版本向主引擎对齐，隐藏期间不推送历史数据。
   auto alive = alive_;
   auto forward =
       std::make_unique<flutter::MethodResultFunctions<EncodableValue>>(
-          [this, alive](const EncodableValue* value) {
-            if (!alive->load() || !floating_visible_ || floating_ui_ == nullptr) {
+          [this, alive, seq](const EncodableValue* value) {
+            if (!alive->load() || !floating_visible_ ||
+                floating_visibility_seq_ != seq || floating_ui_ == nullptr) {
               return;
             }
             if (value != nullptr) {
               const Json state = FromEncodable(*value);
               if (state.is_object() && !state.value("unchanged", false)) {
-                floating_ui_->InvokeMethod(
-                    "state", std::make_unique<EncodableValue>(
-                                 ToEncodable(WithVisibility(state, true))));
+                DeliverFloatingState(state);
                 return;
               }
             }
             floating_ui_->InvokeMethod(
                 "visibility", std::make_unique<EncodableValue>(true));
           },
-          [this, alive](const std::string&, const std::string&,
-                        const EncodableValue*) {
-            if (!alive->load() || !floating_visible_ || floating_ui_ == nullptr) {
+          [this, alive, seq](const std::string&, const std::string&,
+                             const EncodableValue*) {
+            if (!alive->load() || !floating_visible_ ||
+                floating_visibility_seq_ != seq || floating_ui_ == nullptr) {
               return;
             }
             floating_ui_->InvokeMethod(
                 "visibility", std::make_unique<EncodableValue>(true));
           },
-          [this, alive]() {
-            if (!alive->load() || !floating_visible_ || floating_ui_ == nullptr) {
+          [this, alive, seq]() {
+            if (!alive->load() || !floating_visible_ ||
+                floating_visibility_seq_ != seq || floating_ui_ == nullptr) {
               return;
             }
             floating_ui_->InvokeMethod(
                 "visibility", std::make_unique<EncodableValue>(true));
           });
-  ui_channel_->InvokeMethod("floatingVisibility",
-                            std::make_unique<EncodableValue>(true),
-                            std::move(forward));
+  ui_channel_->InvokeMethod(
+      "floatingVisibility",
+      std::make_unique<EncodableValue>(ToEncodable(
+          Json{{"visible", true}, {"versions", FloatingVersionsJson()}})),
+      std::move(forward));
 }
 
 void NativeBridge::FocusFloating() {

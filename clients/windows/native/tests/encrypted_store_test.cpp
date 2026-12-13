@@ -180,67 +180,131 @@ TEST_F(EncryptedStoreTest, SearchesDecryptedFieldsBeforePaging) {
   EXPECT_TRUE(store->List("history", 0, 10, "missing").empty());
 }
 
-/// 类型与关键字组合过滤、游标续扫不重解密前页，并兼容旧记录与提前取消。
-TEST_F(EncryptedStoreTest, CombinesKindQueryCursorLegacyAndCancellation) {
-  auto store = Open();
-  store->Commit(Json::array({
+/// 纯内存扫描回归：复用真实过滤、游标续扫、旧记录回退与提前取消逻辑，不操作任何数据库或文件。
+TEST(EncryptedStoreScanTest, CombinesKindQueryCursorLegacyAndCancellation) {
+  struct MemoryRecord {
+    std::string id;
+    std::int64_t created;
+    Json payload;
+    bool fail_decode = false;
+  };
+  // 按真实 records_order 索引顺序（created DESC, id ASC）构造纯内存测试数据。
+  std::vector<MemoryRecord> records = {
+      {"h4",
+       30,
+       Json{{"created", 30},
+            {"kind", "link"},
+            {"title", "alpha latest"},
+            {"content", {{"kind", "link"}, {"text", "https://c.example"}}}},
+       false},
+      {"h2",
+       20,
+       Json{{"created", 20},
+            {"kind", "text"},
+            {"title", "alpha text"},
+            {"content", {{"kind", "text"}, {"text", "alpha body"}}}},
+       false},
+      {"h3",
+       20,
+       Json{{"created", 20},
+            {"kind", "link"},
+            {"title", "alpha link"},
+            {"content", {{"kind", "link"}, {"text", "https://b.example"}}}},
+       false},
       // 模拟旧记录：顶层缺少 kind，仅加密 content 中存在 kind。
-      Json{{"collection", "history"},
-           {"id", "h1"},
-           {"value",
-            {{"created", 10},
-             {"title", "alpha legacy"},
-             {"content", {{"kind", "link"}, {"text", "https://a.example"}}}}}},
-      Json{{"collection", "history"},
-           {"id", "h2"},
-           {"value",
-            {{"created", 20},
-             {"kind", "text"},
-             {"title", "alpha text"},
-             {"content", {{"kind", "text"}, {"text", "alpha body"}}}}}},
-      Json{{"collection", "history"},
-           {"id", "h3"},
-           {"value",
-            {{"created", 20},
-             {"kind", "link"},
-             {"title", "alpha link"},
-             {"content", {{"kind", "link"}, {"text", "https://b.example"}}}}}},
-      Json{{"collection", "history"},
-           {"id", "h4"},
-           {"value",
-            {{"created", 30},
-             {"kind", "link"},
-             {"title", "alpha latest"},
-             {"content", {{"kind", "link"}, {"text", "https://c.example"}}}}}},
-  }));
-  const auto first = store->List("history", 0, 1, "alpha", "link");
+      {"h1",
+       10,
+       Json{{"created", 10},
+            {"title", "alpha legacy"},
+            {"content", {{"kind", "link"}, {"text", "https://a.example"}}}},
+       false},
+  };
+
+  auto run_scan = [&](const ScanOptions& options,
+                      const std::function<bool()>& should_cancel,
+                      std::vector<std::string>& decoded_ids) {
+    std::size_t index = 0;
+    return EncryptedStore::ScanRows(
+        "history", options, should_cancel,
+        [&]() -> std::optional<ScannedRow> {
+          if (index >= records.size()) return std::nullopt;
+          const auto& item = records[index++];
+          ScannedRow row;
+          row.id = item.id;
+          row.created = item.created;
+          row.decode = [&item, &decoded_ids]() {
+            decoded_ids.push_back(item.id);
+            if (item.fail_decode) {
+              throw NativeError(ErrorCode::kSecurity, "模拟密文已损坏");
+            }
+            return item.payload;
+          };
+          return row;
+        });
+  };
+
+  // 第一页命中 limit=1 后立即停止，不再解码后续记录。
+  ScanOptions first_options;
+  first_options.limit = 1;
+  first_options.query = "ALPHA";
+  first_options.kind = "link";
+  std::vector<std::string> first_decoded;
+  const auto first = run_scan(first_options, {}, first_decoded);
   ASSERT_EQ(first.size(), 1u);
   EXPECT_EQ(first[0]["id"], "h4");
+  EXPECT_FALSE(first[0].contains("content"));
+  EXPECT_EQ(first_decoded, std::vector<std::string>({"h4"}));
 
-  store.reset();
-  // 篡改第一页已返回的记录：第二页按游标续扫不得再次解密 h4。
-  ExecuteRaw(path_,
-             "UPDATE records SET value=zeroblob(length(value)) "
-             "WHERE collection='history' AND id='h4'");
-  store = Open();
-  const auto second = store->List("history", 0, 2, "alpha", "link",
-                                  std::int64_t{30}, std::string("h4"));
+  // 标记第一页末项解码会抛错：第二页按游标续扫不得再次解码 h4，并兼容旧记录 kind 回退。
+  records[0].fail_decode = true;
+  ScanOptions second_options;
+  second_options.limit = 2;
+  second_options.query = "alpha";
+  second_options.kind = "link";
+  second_options.before_created = 30;
+  second_options.before_id = "h4";
+  std::vector<std::string> second_decoded;
+  const auto second = run_scan(second_options, {}, second_decoded);
   ASSERT_EQ(second.size(), 2u);
   EXPECT_EQ(second[0]["id"], "h3");
   EXPECT_EQ(second[1]["id"], "h1");
   EXPECT_EQ(second[1]["kind"], "link");
   EXPECT_FALSE(second[1].contains("content"));
+  EXPECT_EQ(second_decoded, std::vector<std::string>({"h2", "h3", "h1"}));
 
-  // 已取消查询直接中止，不读取被篡改记录。
-  const auto cancelled =
-      store->List("history", 0, 10, "alpha", "", std::nullopt, std::nullopt,
-                  []() { return true; });
+  // 同时间戳游标按 id ASC 严格推进，不重复返回 h2。
+  EXPECT_TRUE(EncryptedStore::AfterCursor(20, "h3", 20, "h2"));
+  EXPECT_FALSE(EncryptedStore::AfterCursor(20, "h2", 20, "h2"));
+  EXPECT_FALSE(EncryptedStore::AfterCursor(30, "h4", 20, "h2"));
+  EXPECT_EQ(EncryptedStore::RowKind(records[3].payload), "link");
+  EXPECT_TRUE(EncryptedStore::MatchesSearch(records[3].payload, "LEGACY"));
+
+  // 扫描中途取消应立即返回空列表，不继续解码剩余记录。
+  records[0].fail_decode = false;
+  ScanOptions cancel_options;
+  cancel_options.limit = 10;
+  cancel_options.query = "alpha";
+  std::vector<std::string> cancel_decoded;
+  const auto cancelled = run_scan(
+      cancel_options, [&]() { return !cancel_decoded.empty(); },
+      cancel_decoded);
   EXPECT_TRUE(cancelled.empty());
+  EXPECT_EQ(cancel_decoded, std::vector<std::string>({"h4"}));
 
-  // 不完整游标返回受控错误。
+  // 不完整游标与非法分页边界返回受控错误。
+  ScanOptions bad_cursor;
+  bad_cursor.limit = 10;
+  bad_cursor.before_created = 30;
+  std::vector<std::string> unused_decoded;
+  EXPECT_THROW(run_scan(bad_cursor, {}, unused_decoded), NativeError);
   EXPECT_THROW(
-      store->List("history", 0, 10, "", "", std::int64_t{30}, std::nullopt),
+      EncryptedStore::ValidateCursor(std::nullopt, std::string("h4")),
       NativeError);
+  EXPECT_THROW(EncryptedStore::ValidateCursor(30, std::string()), NativeError);
+
+  ScanOptions bad_limit;
+  bad_limit.limit = 0;
+  EXPECT_THROW(run_scan(bad_limit, {}, unused_decoded), NativeError);
 }
 
 /// 事务中任一写入失败时整体回滚，之前的写入不会残留。

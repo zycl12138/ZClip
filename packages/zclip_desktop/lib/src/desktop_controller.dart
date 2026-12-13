@@ -77,10 +77,12 @@ class DesktopController extends ZClipController {
   bool _ready = false;
   bool _closed = false;
   bool _quitting = false;
-  bool _inCommand = false;
-  bool _engineDirtyInCommand = false;
+  // 在途命令与初始化计数器：允许异步命令并发重叠，最后一个退出时合并通知。
+  int _activeCommands = 0;
+  bool _pendingPublish = false;
+  bool _forceNotifyPending = false;
   bool _floatingVisible = false;
-  bool _floatingSynced = false;
+  int _floatingSendSeq = 0;
   Future<void>? _quitFuture;
   String? _error;
   String? _systemNotice;
@@ -96,19 +98,18 @@ class DesktopController extends ZClipController {
   Object? _floatingAppearanceKey;
   Object? _lastSentNativeMetaKey;
   Object? _lastMainUiKey;
-  int _lastSentFloatingHistoryVersion = -1;
-  int _lastSentFloatingTasksVersion = -1;
-  int _lastSentFloatingMembersVersion = -1;
-  int _lastSentFloatingAppearanceVersion = -1;
+  _FloatingVersions _ackedFloating = _FloatingVersions.empty;
+  _FloatingVersions _sentFloating = _FloatingVersions.empty;
 
   /// 恢复数据并建立主副窗口状态同步。
   Future<void> initialize() async {
+    _activeCommands++;
     try {
       await prepareBridge?.call();
       _ui.setMethodCallHandler(_handleUiCall);
       _changes = engine.changes.listen((_) {
-        if (_inCommand) {
-          _engineDirtyInCommand = true;
+        if (_activeCommands > 0) {
+          _pendingPublish = true;
           return;
         }
         _publish();
@@ -121,25 +122,20 @@ class DesktopController extends ZClipController {
           }
         }
       });
-      _inCommand = true;
-      try {
-        await bridge.call('initialize');
-        if (seedDefaults) {
-          await seedDesktopSettings(store, defaults);
-        }
-        await engine.initialize();
-        _desktop = await _applyDesktop();
-        _ready = true;
-      } finally {
-        _inCommand = false;
-        _engineDirtyInCommand = false;
+      await bridge.call('initialize');
+      if (seedDefaults) {
+        await seedDesktopSettings(store, defaults);
       }
+      await engine.initialize();
+      _desktop = await _applyDesktop();
+      _ready = true;
     } catch (error) {
       _error = error is ZClipException
           ? error.message
           : '初始化失败，请检查应用密钥文件、存储和系统权限';
+    } finally {
+      _finishCommand(forceNotify: true);
     }
-    _publish(forceNotify: true);
   }
 
   /// 处理来自原生桥接或副窗口的受控通道调用。
@@ -152,17 +148,40 @@ class DesktopController extends ZClipController {
       );
     }
     if (call.method == 'floatingVisibility') {
-      final visible = call.arguments == true;
+      final raw = call.arguments;
+      final visible = raw is Map ? raw['visible'] == true : raw == true;
+      final versions = raw is Map && raw['versions'] is Map
+          ? _FloatingVersions.fromMap(raw['versions'] as Map)
+          : null;
+      _floatingSendSeq++;
+      if (versions != null) {
+        _ackedFloating = versions;
+        _sentFloating = versions;
+      } else {
+        // 未携带副窗确认版本时，回退到最近确认版本，避免隐藏期间丢弃的发送永久失步。
+        _sentFloating = _ackedFloating;
+      }
       _floatingVisible = visible;
       if (!visible) return null;
-      _refreshVersions();
-      final payload = _buildFloatingPayload(full: !_floatingSynced);
-      return payload ?? <String, dynamic>{'unchanged': true};
+      final settings = engine.settings;
+      _refreshVersions(settings);
+      final built = _buildFloatingPayload(
+        full: !_sentFloating.isComplete,
+        settings: settings,
+      );
+      if (built == null) return <String, dynamic>{'unchanged': true};
+      _sentFloating = built.target;
+      return built.payload;
     }
     if (call.method == 'floatingSnapshot') {
       _floatingVisible = true;
-      _refreshVersions();
-      return _buildFloatingPayload(full: true);
+      _floatingSendSeq++;
+      final settings = engine.settings;
+      _refreshVersions(settings);
+      final built = _buildFloatingPayload(full: true, settings: settings);
+      if (built == null) return null;
+      _sentFloating = built.target;
+      return built.payload;
     }
     return null;
   }
@@ -225,8 +244,7 @@ class DesktopController extends ZClipController {
       default:
         break;
     }
-    final previousInCommand = _inCommand;
-    _inCommand = true;
+    _activeCommands++;
     var mutated = false;
     try {
       switch (name) {
@@ -291,14 +309,22 @@ class DesktopController extends ZClipController {
           throw const ZClipException('command', '不支持的操作');
       }
     } finally {
-      _inCommand = previousInCommand;
-      final dirty = _engineDirtyInCommand;
-      if (!previousInCommand) _engineDirtyInCommand = false;
-      if (!previousInCommand && (mutated || dirty)) {
-        _publish();
-      }
+      _finishCommand(mutated: mutated);
     }
     return null;
+  }
+
+  /// 退出命令或初始化临界区；最后一个在途调用离开时合并发布并发变更。
+  void _finishCommand({bool mutated = false, bool forceNotify = false}) {
+    if (mutated || forceNotify) _pendingPublish = true;
+    if (forceNotify) _forceNotifyPending = true;
+    if (_activeCommands > 0) _activeCommands--;
+    if (_activeCommands == 0 && _pendingPublish) {
+      final force = _forceNotifyPending;
+      _pendingPublish = false;
+      _forceNotifyPending = false;
+      _publish(forceNotify: force);
+    }
   }
 
   /// 按窗口作用域执行有界分页搜索，过期响应直接丢弃避免串扰。
@@ -414,8 +440,8 @@ class DesktopController extends ZClipController {
     return value is Map ? Map<String, dynamic>.from(value) : {};
   }
 
-  /// 以 O(1) 首尾签名和轻量摘要推进各区域版本号，避免全量深比较。
-  void _refreshVersions() {
+  /// 使用不复制历史/任务/成员列表的只读摘要推进版本号：历史检测为 O(1)，任务与成员按当前条目数线性计算。
+  void _refreshVersions(JsonMap settings) {
     final nextHistorySig = _historySignature();
     if (nextHistorySig != _historySig) {
       _historySig = nextHistorySig;
@@ -431,51 +457,34 @@ class DesktopController extends ZClipController {
       _membersDigest = nextMembersDigest;
       _membersVersion++;
     }
-    final nextAppearanceKey = _floatingAppearanceKeyOf();
+    final nextAppearanceKey = _floatingAppearanceKeyOf(settings);
     if (nextAppearanceKey != _floatingAppearanceKey) {
       _floatingAppearanceKey = nextAppearanceKey;
       _floatingAppearanceVersion++;
     }
   }
 
-  /// 仅抽取历史长度、首尾标识与实时写入标记，实现常数级历史变更检测。
-  (int, Object?, Object?, Object?) _historySignature() {
-    final items = engine.history;
-    if (items.isEmpty) return (0, null, null, null);
-    final first = items.first;
-    final last = items.last;
-    return (items.length, first['id'], first['historyOnly'], last['id']);
-  }
+  /// 读取核心历史长度与首尾标识只读摘要，真正 O(1) 且不复制列表。
+  (int, Object?, Object?, Object?) _historySignature() => engine.historySummary;
 
-  /// 对任务投递关键字段做零分配摘要，不复制任务映射。
-  int _tasksDigestOf() {
-    final items = engine.tasks;
-    var hash = items.length;
-    for (final task in items) {
-      hash = Object.hash(
-        hash,
-        task['id'],
-        task['status'],
-        task['phase'],
-        task['historyOnly'],
-      );
-    }
-    return hash;
-  }
+  /// 读取核心任务状态只读摘要，不复制任务列表，按当前任务数线性遍历。
+  int _tasksDigestOf() => engine.tasksDigest;
 
-  /// 对受信成员关键字段做零分配摘要。
+  /// 直接遍历当前组声明中的成员列表计算摘要，不复制成员列表或成员映射（按成员数线性计算）。
   int _membersDigestOf() {
-    final items = engine.members;
+    final items = engine.group?['body']?['members'] as List?;
+    if (items == null || items.isEmpty) return 0;
     var hash = items.length;
-    for (final member in items) {
-      hash = Object.hash(hash, member['id'], member['name'], member['role']);
+    for (final item in items) {
+      if (item is Map) {
+        hash = Object.hash(hash, item['id'], item['name'], item['role']);
+      }
     }
     return hash;
   }
 
   /// 提取浮窗渲染依赖的轻量外观和能力字段。
-  Object _floatingAppearanceKeyOf() {
-    final settings = engine.settings;
+  Object _floatingAppearanceKeyOf(JsonMap settings) {
     return (
       _ready,
       _error,
@@ -490,19 +499,17 @@ class DesktopController extends ZClipController {
   }
 
   /// 提取各端原生顶栏、托盘/菜单栏与固定按钮依赖的状态字段。
-  Object _nativeMetaKeyOf() {
-    final settings = engine.settings;
+  Object _nativeMetaKeyOf(JsonMap settings, JsonMap identity) {
     return (
       _ready,
-      engine.identity['name'],
+      identity['name'],
       settings['sync'],
       settings['floatingPinned'],
     );
   }
 
-  /// 提取主窗口状态变更摘要，过滤成功复制等无状态变化的重复通知。
-  Object _mainUiKeyOf() {
-    final settings = engine.settings;
+  /// 提取主窗口状态变更摘要，过滤成功复制等无状态变化的重复通知（小集合按当前条目数线性计算）。
+  Object _mainUiKeyOf(JsonMap settings, JsonMap identity) {
     var settingsHash = settings.length;
     for (final entry in settings.entries) {
       final value = entry.value;
@@ -520,15 +527,18 @@ class DesktopController extends ZClipController {
     for (final entry in _desktop.entries) {
       desktopHash = Object.hash(desktopHash, entry.key, entry.value);
     }
+    final candidates = engine.candidates;
+    final pairings = engine.pairings;
+    final connections = engine.connections;
     var netHash = Object.hash(
-      engine.candidates.length,
-      engine.pairings.length,
-      engine.connections.length,
+      candidates.length,
+      pairings.length,
+      connections.length,
     );
-    for (final item in engine.candidates) {
+    for (final item in candidates) {
       netHash = Object.hash(netHash, item['id'], item['name'], item['pairing']);
     }
-    for (final item in engine.pairings) {
+    for (final item in pairings) {
       netHash = Object.hash(
         netHash,
         item['id'],
@@ -537,7 +547,7 @@ class DesktopController extends ZClipController {
         item['code'],
       );
     }
-    for (final item in engine.connections) {
+    for (final item in connections) {
       netHash = Object.hash(
         netHash,
         item['id'],
@@ -552,8 +562,8 @@ class DesktopController extends ZClipController {
       _error,
       _systemNotice ?? engine.notice,
       _requestedPage,
-      engine.identity['id'],
-      engine.identity['name'],
+      identity['id'],
+      identity['name'],
       groupBody?['id'],
       groupBody?['revision'],
       engine.isAdmin,
@@ -568,66 +578,127 @@ class DesktopController extends ZClipController {
     );
   }
 
-  /// 按需构造副窗口快照：无变更返回空，增量变更省略未改动的大列表。
-  JsonMap? _buildFloatingPayload({required bool full}) {
-    final sendFull = full || !_floatingSynced;
-    final includeHistory =
-        sendFull || _historyVersion != _lastSentFloatingHistoryVersion;
-    final includeTasks =
-        sendFull || _tasksVersion != _lastSentFloatingTasksVersion;
-    final includeMembers =
-        sendFull || _membersVersion != _lastSentFloatingMembersVersion;
+  /// 按需构造副窗口快照：无变更返回空，增量变更仅携带实际变化区域及对应版本号，不提前标记已确认。
+  ({JsonMap payload, _FloatingVersions target})? _buildFloatingPayload({
+    required bool full,
+    required JsonMap settings,
+  }) {
+    final sendFull = full || !_sentFloating.isComplete;
+    final includeHistory = sendFull || _historyVersion != _sentFloating.history;
+    final includeTasks = sendFull || _tasksVersion != _sentFloating.tasks;
+    final includeMembers = sendFull || _membersVersion != _sentFloating.members;
     final appearanceChanged =
-        sendFull ||
-        _floatingAppearanceVersion != _lastSentFloatingAppearanceVersion;
+        sendFull || _floatingAppearanceVersion != _sentFloating.appearance;
     if (!includeHistory &&
         !includeTasks &&
         !includeMembers &&
         !appearanceChanged) {
       return null;
     }
-    _floatingSynced = true;
-    _lastSentFloatingHistoryVersion = _historyVersion;
-    _lastSentFloatingTasksVersion = _tasksVersion;
-    _lastSentFloatingMembersVersion = _membersVersion;
-    _lastSentFloatingAppearanceVersion = _floatingAppearanceVersion;
-    return {
-      'ready': _ready,
-      'desktop': _desktop,
-      'error': _error,
-      'settings': engine.settings,
-      'historyVersion': _historyVersion,
-      'tasksVersion': _tasksVersion,
-      'membersVersion': _membersVersion,
-      if (!sendFull) 'partial': true,
-      if (includeHistory) 'history': engine.history,
-      if (includeTasks) 'tasks': engine.tasks,
-      if (includeMembers) 'members': engine.members,
-    };
+    final target = _FloatingVersions(
+      history: includeHistory ? _historyVersion : _sentFloating.history,
+      tasks: includeTasks ? _tasksVersion : _sentFloating.tasks,
+      members: includeMembers ? _membersVersion : _sentFloating.members,
+      appearance: appearanceChanged
+          ? _floatingAppearanceVersion
+          : _sentFloating.appearance,
+    );
+    return (
+      payload: {
+        'ready': _ready,
+        'desktop': _desktop,
+        'error': _error,
+        'settings': settings,
+        if (!sendFull) 'partial': true,
+        if (includeHistory) 'historyVersion': _historyVersion,
+        if (includeTasks) 'tasksVersion': _tasksVersion,
+        if (includeMembers) 'membersVersion': _membersVersion,
+        if (appearanceChanged) 'appearanceVersion': _floatingAppearanceVersion,
+        if (includeHistory) 'history': engine.history,
+        if (includeTasks) 'tasks': engine.tasks,
+        if (includeMembers) 'members': engine.members,
+      },
+      target: target,
+    );
   }
 
   /// 仅向原生推送必要元数据，仅在副窗可见且相关字段变化时推送副窗状态。
   void _publish({bool forceNotify = false}) {
-    _refreshVersions();
-    final mainKey = _mainUiKeyOf();
+    final settings = engine.settings;
+    final identity = engine.identity;
+    _refreshVersions(settings);
+    final mainKey = _mainUiKeyOf(settings, identity);
     if (forceNotify || mainKey != _lastMainUiKey) {
       _lastMainUiKey = mainKey;
       notifyListeners();
     }
     if (_closed) return;
-    final nativeMetaKey = _nativeMetaKeyOf();
+    final nativeMetaKey = _nativeMetaKeyOf(settings, identity);
     if (nativeMetaKey != _lastSentNativeMetaKey) {
       _lastSentNativeMetaKey = nativeMetaKey;
       _invokeUi('publishMeta', {
         'ready': _ready,
-        'identity': engine.identity,
-        'settings': engine.settings,
+        'identity': identity,
+        'settings': settings,
       });
     }
     if (_floatingVisible) {
-      final floatingPayload = _buildFloatingPayload(full: !_floatingSynced);
-      if (floatingPayload != null) {
-        _invokeUi('publishFloating', floatingPayload);
+      final built = _buildFloatingPayload(
+        full: !_sentFloating.isComplete,
+        settings: settings,
+      );
+      if (built != null) {
+        _publishFloating(built.payload, built.target);
+      }
+    }
+  }
+
+  /// 发送副窗快照并按原生回执维护确认版本；被隐藏丢弃时回退已发版本以便再次展开补齐。
+  void _publishFloating(JsonMap payload, _FloatingVersions target) {
+    final seq = ++_floatingSendSeq;
+    _sentFloating = target;
+    try {
+      unawaited(
+        _ui
+            .invokeMethod<dynamic>('publishFloating', payload)
+            .then(
+              (reply) {
+                if (_closed) return;
+                if (reply == false) {
+                  if (_floatingSendSeq == seq) {
+                    _sentFloating = _ackedFloating;
+                  }
+                  return;
+                }
+                if (reply is Map) {
+                  final versions = reply['versions'];
+                  final delivered = reply['delivered'];
+                  if (versions is Map) {
+                    _ackedFloating = _ackedFloating.maxWith(
+                      _FloatingVersions.fromMap(versions),
+                    );
+                  } else if (delivered == true) {
+                    _ackedFloating = _ackedFloating.maxWith(target);
+                  }
+                  if (delivered == false && _floatingSendSeq == seq) {
+                    _sentFloating = _ackedFloating;
+                  }
+                  return;
+                }
+                if (reply == true) {
+                  _ackedFloating = _ackedFloating.maxWith(target);
+                }
+              },
+              onError: (_) {
+                if (!_closed && _floatingSendSeq == seq) {
+                  _sentFloating = _ackedFloating;
+                }
+              },
+            ),
+      );
+    } on MissingPluginException {
+      if (_floatingSendSeq == seq) {
+        _sentFloating = _ackedFloating;
       }
     }
   }
@@ -675,6 +746,8 @@ class DesktopFloatingController extends ZClipController {
         if (call.method == 'state') {
           _applyIncomingState(Map<String, dynamic>.from(call.arguments as Map));
           notifyListeners();
+          // 返回实际落地的轻量版本向量，供原生与主引擎对齐快照进度。
+          return _appliedVersions();
         } else if (call.method == 'focus') {
           _state = {..._state, 'focusGeneration': newId()};
           notifyListeners();
@@ -714,6 +787,17 @@ class DesktopFloatingController extends ZClipController {
     }
   }
 
+  /// 返回副窗当前已实际应用的四类版本号，便于快速显隐切换时按需补齐。
+  JsonMap _appliedVersions() => {
+    if (_state['historyVersion'] is int)
+      'historyVersion': _state['historyVersion'],
+    if (_state['tasksVersion'] is int) 'tasksVersion': _state['tasksVersion'],
+    if (_state['membersVersion'] is int)
+      'membersVersion': _state['membersVersion'],
+    if (_state['appearanceVersion'] is int)
+      'appearanceVersion': _state['appearanceVersion'],
+  };
+
   /// 展示主引擎已经提交的快照。
   @override
   JsonMap get state => _state;
@@ -730,4 +814,58 @@ class DesktopFloatingController extends ZClipController {
     _state = {'ready': false, 'floatingVisible': false};
     super.dispose();
   }
+}
+
+/// 副窗口已确认或最近发送的四类区域版本号，用于显隐切换时轻量版本对齐。
+final class _FloatingVersions {
+  /// 创建四类版本号记录；-1 表示副窗口尚未持有该区域快照。
+  const _FloatingVersions({
+    required this.history,
+    required this.tasks,
+    required this.members,
+    required this.appearance,
+  });
+
+  /// 从通道版本字典解析副窗口实际持有的各区域版本号。
+  factory _FloatingVersions.fromMap(Map<dynamic, dynamic> map) {
+    int read(String key) => map[key] is int ? map[key] as int : -1;
+    return _FloatingVersions(
+      history: read('historyVersion'),
+      tasks: read('tasksVersion'),
+      members: read('membersVersion'),
+      appearance: read('appearanceVersion'),
+    );
+  }
+
+  /// 尚未完成任何同步的初始版本向量。
+  static const empty = _FloatingVersions(
+    history: -1,
+    tasks: -1,
+    members: -1,
+    appearance: -1,
+  );
+
+  /// 历史快照版本号。
+  final int history;
+
+  /// 任务快照版本号。
+  final int tasks;
+
+  /// 成员快照版本号。
+  final int members;
+
+  /// 外观与能力快照版本号。
+  final int appearance;
+
+  /// 是否已具备全部四类初始快照，决定后续能否仅发送增量 partial 更新。
+  bool get isComplete =>
+      history >= 0 && tasks >= 0 && members >= 0 && appearance >= 0;
+
+  /// 逐项取较大版本，防止乱序异步回执回退已确认进度。
+  _FloatingVersions maxWith(_FloatingVersions other) => _FloatingVersions(
+    history: history >= other.history ? history : other.history,
+    tasks: tasks >= other.tasks ? tasks : other.tasks,
+    members: members >= other.members ? members : other.members,
+    appearance: appearance >= other.appearance ? appearance : other.appearance,
+  );
 }

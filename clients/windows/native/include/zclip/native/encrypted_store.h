@@ -15,6 +15,36 @@ struct sqlite3;
 
 namespace zclip::native {
 
+/// 待扫描的单条存储行句柄；解密延迟到通过游标过滤且未取消后执行。
+struct ScannedRow {
+  /// 记录标识。
+  std::string id;
+  /// 记录创建时间，用于纯内存游标续扫顺序校验。
+  std::int64_t created = 0;
+  /// 延迟解码回调；信封集合或游标之前的记录不会触发解码。
+  std::function<Json()> decode;
+};
+
+/// 分页扫描参数，供 SQLite 查询与纯内存单元测试复用同一过滤和取消实现。
+struct ScanOptions {
+  /// 跳过的匹配条数。
+  int offset = 0;
+  /// 最多返回的匹配条数。
+  int limit = 10000;
+  /// 关键字过滤串，空字符串表示不按文本筛选。
+  std::string query;
+  /// 内容类型过滤串，空字符串表示不按类型筛选。
+  std::string kind;
+  /// 游标上一页末项创建时间。
+  std::optional<std::int64_t> before_created;
+  /// 游标上一页末项记录标识。
+  std::optional<std::string> before_id;
+  /// 是否已由 SQL 层完成 LIMIT/OFFSET 分页。
+  bool sql_paged = false;
+  /// 是否已由 SQL 层完成游标区间过滤。
+  bool sql_cursor = false;
+};
+
 /// 单表分集合保存业务对象；所有值经过认证加密。
 class EncryptedStore {
  public:
@@ -26,6 +56,27 @@ class EncryptedStore {
 
   EncryptedStore(const EncryptedStore&) = delete;
   EncryptedStore& operator=(const EncryptedStore&) = delete;
+
+  /// 校验分页游标必须成对出现且标识合法；返回是否启用游标。
+  static bool ValidateCursor(std::optional<std::int64_t> before_created,
+                             const std::optional<std::string>& before_id);
+
+  /// 判断记录是否严格位于游标之后（与 created DESC, id ASC 一致）。
+  static bool AfterCursor(std::int64_t created, const std::string& id,
+                          std::int64_t before_created,
+                          const std::string& before_id);
+
+  /// 读取记录内容类型，兼容旧存储仅在加密 content 中保存 kind 的格式。
+  static std::string RowKind(const Json& row);
+
+  /// 判断解密记录的标题、来源或正文是否包含目标关键字（不区分大小写）。
+  static bool MatchesSearch(const Json& row, const std::string& query);
+
+  /// 供真实 SQLite 游标与纯内存测试共用的有界扫描核心，支持组合过滤、游标、旧记录与提前取消。
+  static std::vector<Json> ScanRows(
+      const std::string& collection, const ScanOptions& options,
+      const std::function<bool()>& should_cancel,
+      const std::function<std::optional<ScannedRow>()>& next_row);
 
   /// 读取完整对象并核对认证标签。
   std::optional<Json> Get(const std::string& collection, const std::string& id);

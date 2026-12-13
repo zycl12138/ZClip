@@ -95,6 +95,16 @@ class NativeBridge {
   /// 判断作用域搜索代次是否已过期。
   bool IsSearchCancelled(const std::string& scope, std::uint64_t token);
 
+  /// 合并副引擎已实际应用的轻量版本号，逐项取较大值防止乱序回执倒退进度。
+  void MergeFloatingVersions(const zclip::native::Json& raw);
+
+  /// 返回副引擎当前已确认的版本号字典，供主引擎按需对齐增量快照。
+  zclip::native::Json FloatingVersionsJson() const;
+
+  /// 将快照投递给副引擎并等待落地回执；仅在副引擎实际处理后推进已确认版本。
+  void DeliverFloatingState(zclip::native::Json state,
+                            std::function<void(bool)> completion = {});
+
   /// 处理主线程剪贴板与窗口命令。
   void HandleMainCall(const std::string& method,
                       const zclip::native::Json& args,
@@ -162,6 +172,8 @@ class NativeBridge {
 
   zclip::native::Json snapshot_ = zclip::native::Json::object();
   bool floating_visible_ = false;
+  std::map<std::string, std::int64_t> floating_applied_versions_;
+  std::uint64_t floating_visibility_seq_ = 0;
   bool restored_checkpoint_ = false;
   bool quit_watchdog_active_ = false;
   zclip::native::Json capture_checkpoint_;
