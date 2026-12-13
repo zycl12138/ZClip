@@ -23,6 +23,7 @@ extension TrustOperations on SyncEngine {
     final settings = {..._settings, 'name': name.trim()};
     await store.commit([
       StoreMutation('meta', 'group', snapshot),
+      StoreMutation('meta', 'groupRevision', {'value': 1}),
       StoreMutation('meta', 'settings', settings),
     ]);
     _group = snapshot;
@@ -39,6 +40,8 @@ extension TrustOperations on SyncEngine {
     final pending = _tasks.where((t) => t['status'] == 'pending').toList();
     await store.commit([
       const StoreMutation('meta', 'group', null),
+      const StoreMutation('meta', 'groupRevision', null),
+      const StoreMutation('meta', 'peerCapabilities', null),
       for (final task in pending)
         StoreMutation('tasks', task['id'] as String, {
           ...task,
@@ -51,8 +54,10 @@ extension TrustOperations on SyncEngine {
     _group = null;
     _pairUntil = 0;
     _issuedGroupRevision = 0;
+    _activeGrant = null;
     _pairings.clear();
-    _pendingGrants.clear();
+    _recoveryGrants.clear();
+    _peerCapabilities.clear();
     _blockedDevices.clear();
     for (final id in _sessions.keys.toList()) {
       await _dropSession(id, disconnect: true, degradeTasks: false);
@@ -70,8 +75,14 @@ extension TrustOperations on SyncEngine {
         ? now().add(const Duration(minutes: 5)).millisecondsSinceEpoch
         : 0;
     if (!allow) {
-      _pendingGrants.clear();
-      for (final id in _pairings.keys.toList()) {
+      _activeGrant = null;
+      _recoveryGrants.clear();
+      final pendingIds = <String>{
+        ..._pairings.keys,
+        for (final entry in _sessions.entries)
+          if (entry.value['pendingGrant'] != null) entry.key,
+      };
+      for (final id in pendingIds) {
         await _dropSession(id, disconnect: true, degradeTasks: false);
       }
       _pairings.clear();
@@ -141,6 +152,7 @@ extension TrustOperations on SyncEngine {
       ),
     });
     await _broadcastGroup();
+    await _advancePendingPairing();
   });
 
   /// 校验管理签名和成员绑定，拒绝畸形或重复身份。
@@ -216,8 +228,30 @@ extension TrustOperations on SyncEngine {
                   !allowed.contains(_identity['id'])),
         )
         .toList();
+    final adoptedRevision = body['revision'] as int;
+    final nextIssued = adoptedRevision > _issuedGroupRevision
+        ? adoptedRevision
+        : _issuedGroupRevision;
+    final selfIsAdmin = (body['members'] as List).any(
+      (m) =>
+          (m as Map)['id'] == _identity['id'] &&
+          (m['role'] as String) == 'admin',
+    );
+    final nextCapabilities = <String, List<String>>{};
+    var capabilitiesChanged = false;
+    for (final entry in _peerCapabilities.entries) {
+      if (allowed.contains(entry.key)) {
+        nextCapabilities[entry.key] = entry.value.toList()..sort();
+      } else {
+        capabilitiesChanged = true;
+      }
+    }
     await store.commit([
       StoreMutation('meta', 'group', snapshot),
+      if (selfIsAdmin || nextIssued > _issuedGroupRevision)
+        StoreMutation('meta', 'groupRevision', {'value': nextIssued}),
+      if (capabilitiesChanged || nextCapabilities.isNotEmpty)
+        StoreMutation('meta', 'peerCapabilities', nextCapabilities),
       for (final task in revokedTasks)
         StoreMutation('tasks', task['id'] as String, {
           ...task,
@@ -225,16 +259,38 @@ extension TrustOperations on SyncEngine {
         }),
     ]);
     _group = snapshot;
-    final adoptedRevision = body['revision'] as int;
-    if (adoptedRevision > _issuedGroupRevision) {
-      _issuedGroupRevision = adoptedRevision;
-    }
-    _pendingGrants.removeWhere(
-      (_, entry) =>
-          (entry['snapshot']['body']['revision'] as int) <= adoptedRevision,
-    );
+    _issuedGroupRevision = nextIssued;
+    _peerCapabilities.removeWhere((key, _) => !allowed.contains(key));
     for (final task in revokedTasks) {
       task['status'] = 'revoked';
+    }
+    // 成员状态推进后立即作废基于旧版本的挂起 grant 与失效会话，防止迟到确认复活被撤销成员或覆盖新名单。
+    final activeGrant = _activeGrant;
+    if (activeGrant != null &&
+        ((activeGrant['baseRevision'] as int) != adoptedRevision ||
+            (activeGrant['snapshot']['body']['revision'] as int) <=
+                adoptedRevision)) {
+      final staleId = activeGrant['connectionId'] as String?;
+      _activeGrant = null;
+      if (staleId != null &&
+          _sessions.containsKey(staleId) &&
+          _sessions[staleId]?['authorized'] != true) {
+        await _dropSession(staleId, disconnect: true, degradeTasks: false);
+      }
+    }
+    _recoveryGrants.removeWhere(
+      (_, entry) =>
+          (entry['baseRevision'] as int) != adoptedRevision ||
+          (entry['snapshot']['body']['revision'] as int) <= adoptedRevision,
+    );
+    for (final entry in _sessions.entries.toList()) {
+      final pendingGrant = entry.value['pendingGrant'] as JsonMap?;
+      if (pendingGrant != null &&
+          ((pendingGrant['baseRevision'] as int) != adoptedRevision ||
+              (pendingGrant['snapshot']['body']['revision'] as int) <=
+                  adoptedRevision)) {
+        await _dropSession(entry.key, disconnect: true, degradeTasks: false);
+      }
     }
     await _configure();
     await platform.setCaptureEnabled(enabled);
@@ -253,14 +309,45 @@ extension TrustOperations on SyncEngine {
     _notify();
   }
 
+  /// 记录并按需持久化经签名握手验证的对端协议能力，能力未变时不写库。
+  Future<void> _recordPeerCapabilities(String peerId, JsonMap helloBody) async {
+    final raw = helloBody['capabilities'];
+    final next = raw is List ? raw.whereType<String>().toSet() : <String>{};
+    final previous = _peerCapabilities[peerId];
+    final unchanged =
+        previous != null &&
+        previous.length == next.length &&
+        previous.containsAll(next);
+    _peerCapabilities[peerId] = next;
+    if (unchanged || !members.any((m) => m['id'] == peerId)) return;
+    final persisted = <String, List<String>>{
+      for (final entry in _peerCapabilities.entries)
+        if (members.any((m) => m['id'] == entry.key))
+          entry.key: (entry.value.toList()..sort()),
+    };
+    await store.commit([StoreMutation('meta', 'peerCapabilities', persisted)]);
+  }
+
   /// 立即剔除失效会话并按需降级无其他在线连接的待发任务，最后关闭底层连接。
   Future<void> _dropSession(
     String id, {
     bool disconnect = false,
     bool degradeTasks = true,
+    bool preserveRecoveryGrant = false,
   }) async {
     final session = _sessions.remove(id);
     _pairings.remove(id);
+    if (_activeGrant?['connectionId'] == id) {
+      final grant = _activeGrant!;
+      _activeGrant = null;
+      if (preserveRecoveryGrant &&
+          pairingEnabled &&
+          (grant['expires'] as int) > now().millisecondsSinceEpoch &&
+          (grant['baseRevision'] as int) ==
+              (_group?['body']?['revision'] as int? ?? -1)) {
+        _recoveryGrants[grant['peer']['id'] as String] = grant;
+      }
+    }
     final peerId = session?['peer']?['id'];
     if (degradeTasks && peerId != null) {
       final hasOtherAuthorized = _sessions.values.any(
@@ -322,13 +409,12 @@ extension TrustOperations on SyncEngine {
     }
   }
 
-  /// 双方明确核对后，管理端先签发并发送 grant，待对端确认入组后再落盘成员变更。
+  /// 双方明确核对后，管理端串行签发并发送 grant，先持久化已用版本号再等待对端确认入组。
   Future<void> _completePairing(String id) async {
     final pairing = _pairings[id];
     if (pairing == null ||
         pairing['localConfirmed'] != true ||
         pairing['remoteConfirmed'] != true ||
-        pairing['grant'] != null ||
         !isAdmin) {
       return;
     }
@@ -336,14 +422,18 @@ extension TrustOperations on SyncEngine {
     if (!pairingEnabled || (pairing['expires'] as int) <= current) {
       throw const ZClipException('pairing', '管理设备的配对窗口已关闭');
     }
+    if (_activeGrant != null) {
+      // 同时只允许一笔未决 grant 在途；其他已确认配对保留在队列中等待当前入组提交后再基于最新名单签发。
+      return;
+    }
     final peer = Map<String, dynamic>.from(pairing['peer'] as Map);
     if (members.any((m) => m['id'] == peer['id'])) {
       throw const ZClipException('pairing', '这台设备已经是成员');
     }
-    final currentRevision = _group!['body']['revision'] as int;
+    final baseRevision = _group!['body']['revision'] as int;
     final nextRevision =
-        (currentRevision > _issuedGroupRevision
-            ? currentRevision
+        (baseRevision > _issuedGroupRevision
+            ? baseRevision
             : _issuedGroupRevision) +
         1;
     final body = {
@@ -361,21 +451,56 @@ extension TrustOperations on SyncEngine {
         groupId: body['id'] as String,
       ),
     };
+    // 发送前先持久化已签发版本号，防止管理员重启后对同一 revision 重签不同成员状态。
+    await store.commit([
+      StoreMutation('meta', 'groupRevision', {'value': nextRevision}),
+    ]);
+    _issuedGroupRevision = nextRevision;
     // 先发送 grant，不提前写入本地成员名单，防止发送阶段断网后重试被误判为已入组或公钥冲突。
     try {
       await transport.send(id, {'type': 'grant', 'snapshot': snapshot});
     } on ZClipException catch (error) {
       if (error.code != 'network') rethrow;
       await _dropSession(id, disconnect: true, degradeTasks: false);
+      await _advancePendingPairing();
       throw const ZClipException('network', '配对授权发送失败，请重新发起配对');
     }
-    _issuedGroupRevision = nextRevision;
-    pairing['grant'] = snapshot;
-    _pendingGrants[peer['id'] as String] = {
-      'snapshot': snapshot,
+    _activeGrant = {
+      'connectionId': id,
       'peer': peer,
+      'snapshot': snapshot,
+      'baseRevision': baseRevision,
       'expires': pairing['expires'],
     };
+  }
+
+  /// 在无在途 grant 时按序推进下一笔双方已确认的有效配对，保证基于最新已提交成员名单串行签发。
+  Future<void> _advancePendingPairing() async {
+    while (_activeGrant == null && isAdmin && pairingEnabled) {
+      final current = now().millisecondsSinceEpoch;
+      String? nextId;
+      for (final entry in _pairings.entries) {
+        final pairing = entry.value;
+        if (pairing['localConfirmed'] == true &&
+            pairing['remoteConfirmed'] == true &&
+            (pairing['expires'] as int) > current &&
+            _sessions.containsKey(entry.key)) {
+          nextId = entry.key;
+          break;
+        }
+      }
+      if (nextId == null) return;
+      try {
+        await _completePairing(nextId);
+      } on ZClipException catch (error) {
+        if (error.code == 'network') continue;
+        if (error.code == 'pairing') {
+          await _dropSession(nextId, disconnect: true, degradeTasks: false);
+          continue;
+        }
+        rethrow;
+      }
+    }
   }
 
   /// 处理原生发现和网络状态，所有消息仍需业务授权。
@@ -401,7 +526,7 @@ extension TrustOperations on SyncEngine {
         'nonce': newId(),
         'groupId': _group?['body']?['id'],
         'adminKey': _group?['body']?['adminKey'],
-        'capabilities': const ['notAcceptedReceipt'],
+        'capabilities': const ['notAcceptedReceipt', 'canonicalEnvelope'],
       };
       _sessions[id] = {
         'id': id,
@@ -420,7 +545,9 @@ extension TrustOperations on SyncEngine {
         await _dropSession(id, disconnect: true);
       }
     } else if (type == 'disconnected') {
-      await _dropSession(id);
+      final hadActiveGrant = _activeGrant?['connectionId'] == id;
+      await _dropSession(id, preserveRecoveryGrant: true);
+      if (hadActiveGrant) await _advancePendingPairing();
     } else if (type == 'message') {
       try {
         await _message(id, Map<String, dynamic>.from(event['message'] as Map));
@@ -490,6 +617,7 @@ extension TrustOperations on SyncEngine {
       }
       session['peer'] = peer;
       session['remoteHello'] = body;
+      await _recordPeerCapabilities(peer['id'] as String, body);
       final known = members.where((m) => m['id'] == peer['id']).firstOrNull;
       if (known != null) {
         if (known['signingKey'] != peer['signingKey'] ||
@@ -501,19 +629,25 @@ extension TrustOperations on SyncEngine {
         await _authorizeSession(id);
       } else {
         final current = now().millisecondsSinceEpoch;
-        final pendingGrant = _pendingGrants[peer['id']];
+        final recoveryGrant = _recoveryGrants[peer['id']];
         if (isAdmin &&
             pairingEnabled &&
-            pendingGrant != null &&
-            (pendingGrant['expires'] as int) > current &&
+            _activeGrant == null &&
+            recoveryGrant != null &&
+            (recoveryGrant['expires'] as int) > current &&
+            (recoveryGrant['baseRevision'] as int) ==
+                (_group?['body']?['revision'] as int? ?? -1) &&
             body['groupId'] == _group?['body']?['id'] &&
             body['adminKey'] == _group?['body']?['adminKey'] &&
-            pendingGrant['peer']['signingKey'] == peer['signingKey'] &&
-            pendingGrant['peer']['exchangeKey'] == peer['exchangeKey'] &&
-            pendingGrant['peer']['tlsPin'] == peer['tlsPin']) {
-          // 仅允许在有效配对期限内恢复刚签发但确认中断的同设备授权，仍需核对签名快照后才放行业务。
-          session['pendingGrant'] = pendingGrant;
+            recoveryGrant['peer']['signingKey'] == peer['signingKey'] &&
+            recoveryGrant['peer']['exchangeKey'] == peer['exchangeKey'] &&
+            recoveryGrant['peer']['tlsPin'] == peer['tlsPin']) {
+          // 仅允许在无并发签发、基础版本未变更且配对未过期时恢复确认中断的同设备授权，仍需核对签名快照后才放行业务。
+          session['pendingGrant'] = recoveryGrant;
           return;
+        }
+        if (body['groupId'] == null) {
+          _recoveryGrants.remove(peer['id']);
         }
         if (!((_group == null &&
                 body['groupId'] is String &&
@@ -592,29 +726,39 @@ extension TrustOperations on SyncEngine {
       return;
     }
     if (type == 'membership' && session['authorized'] != true && isAdmin) {
-      final pendingSnapshot =
-          _pairings[id]?['grant'] as JsonMap? ??
-          session['pendingGrant']?['snapshot'] as JsonMap?;
-      final expires =
-          (_pairings[id]?['expires'] ?? session['pendingGrant']?['expires'])
-              as int?;
-      if (pendingSnapshot != null &&
-          expires != null &&
+      final peerId = session['peer']?['id'] as String?;
+      JsonMap? pending;
+      var fromActive = false;
+      if (_activeGrant != null && _activeGrant!['connectionId'] == id) {
+        pending = _activeGrant;
+        fromActive = true;
+      } else if (_activeGrant == null &&
+          peerId != null &&
+          session['pendingGrant'] != null &&
+          identical(_recoveryGrants[peerId], session['pendingGrant'])) {
+        pending = session['pendingGrant'] as JsonMap;
+      }
+      final current = now().millisecondsSinceEpoch;
+      if (pending != null &&
           pairingEnabled &&
-          expires > now().millisecondsSinceEpoch) {
+          (pending['expires'] as int) > current &&
+          (pending['baseRevision'] as int) ==
+              (_group?['body']?['revision'] as int? ?? -1)) {
+        final pendingSnapshot = pending['snapshot'] as JsonMap;
         final incoming = Map<String, dynamic>.from(message['snapshot'] as Map);
         if (incoming['signature'] != pendingSnapshot['signature'] ||
             base64Encode(canonicalBytes(incoming['body'])) !=
                 base64Encode(canonicalBytes(pendingSnapshot['body']))) {
           throw const ZClipException('authorization', '配对授权确认与签发状态不一致');
         }
-        final peerId = session['peer']?['id'] as String?;
-        await _adoptGroup(pendingSnapshot);
+        if (fromActive) _activeGrant = null;
         _pairings.remove(id);
         session.remove('pendingGrant');
-        if (peerId != null) _pendingGrants.remove(peerId);
+        if (peerId != null) _recoveryGrants.remove(peerId);
+        await _adoptGroup(pendingSnapshot);
         await _authorizeSession(id);
         await _broadcastGroup(excludeConnectionId: id);
+        await _advancePendingPairing();
         return;
       }
     }

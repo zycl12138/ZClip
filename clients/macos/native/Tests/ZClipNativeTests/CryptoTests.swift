@@ -88,7 +88,7 @@ final class CryptoTests: XCTestCase {
             "empty": NSNull(),
             "text": "\u{08}\u{0C}\n\r\t\u{00}\u{1F}/\"\\中文😀",
         ]
-        let encoded = try CryptoService.encode(object)
+        let encoded = try CryptoService.canonicalEncode(object)
         let text = String(data: encoded, encoding: .utf8)
         XCTAssertEqual(
             text,
@@ -98,12 +98,12 @@ final class CryptoTests: XCTestCase {
         )
         // 从 JSONSerialization 解析出的 NSNumber 布尔与整数也必须稳定区分。
         let parsed = try CryptoService.object(encoded)
-        XCTAssertEqual(try CryptoService.encode(parsed), encoded)
-        XCTAssertThrowsError(try CryptoService.encode(["bad": 1.5]))
-        XCTAssertThrowsError(try CryptoService.encode(["bad": Double(1.0)]))
+        XCTAssertEqual(try CryptoService.canonicalEncode(parsed), encoded)
+        XCTAssertThrowsError(try CryptoService.canonicalEncode(["bad": 1.5]))
+        XCTAssertThrowsError(try CryptoService.canonicalEncode(["bad": Double(1.0)]))
     }
 
-    /// 验证包含 02aaa/10aaa/2aaa 真实长度十六进制设备键的跨端多目标交叉向量、旧签名兼容及篡改阻断。
+    /// 验证包含 02aaa/10aaa/2aaa 与超 UInt64 长数字串设备键的跨端多目标交叉向量、旧签名兼容及篡改阻断。
     func testCrossPlatformMultiTargetVectorAndLegacySignatureCompatibility() throws {
         let id02 = "02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         let id10 = "10aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -124,7 +124,7 @@ final class CryptoTests: XCTestCase {
             "tick": 42000,
             "targets": [id02, id10, id2],
         ]
-        XCTAssertEqual(try CryptoService.encode(header).base64EncodedString(), headerBytesB64)
+        XCTAssertEqual(try CryptoService.canonicalEncode(header).base64EncodedString(), headerBytesB64)
 
         let baseEnvelope: [String: Any] = [
             "header": header,
@@ -138,8 +138,8 @@ final class CryptoTests: XCTestCase {
             ],
         ]
 
-        // 1. 统一规范签名与旧版 Apple 数字排序签名均由各自精确签名字节产生且互不相同。
-        let canonicalBytes = try CryptoService.encode(baseEnvelope)
+        // 1. 统一规范签名与旧版 Foundation 数字排序签名均由各自精确签名字节产生且互不相同。
+        let canonicalBytes = try CryptoService.canonicalEncode(baseEnvelope)
         let legacyBytes = try XCTUnwrap(CryptoService.legacyAppleEnvelopeData(baseEnvelope))
         let foundationLegacy = try JSONSerialization.data(
             withJSONObject: baseEnvelope,
@@ -147,6 +147,27 @@ final class CryptoTests: XCTestCase {
         )
         XCTAssertEqual(legacyBytes, foundationLegacy)
         XCTAssertNotEqual(canonicalBytes, legacyBytes)
+
+        // 校验超 UInt64 长数字串设备键在真实 Foundation 中的旧排序（18446744073709551616 排在 18446744073709551615 前）。
+        let u64MaxKey = "18446744073709551615aaaaaaaaaaaa"
+        let u64WrapKey = "18446744073709551616aaaaaaaaaaaa"
+        let longDigitEnvelope: [String: Any] = [
+            "header": header,
+            "headerBytes": headerBytesB64,
+            "body": "AQ==",
+            "ephemeral": "AQ==",
+            "keys": [u64MaxKey: "m", u64WrapKey: "w"],
+        ]
+        let longDigitCanonical = String(data: try CryptoService.canonicalEncode(longDigitEnvelope), encoding: .utf8)!
+        let longDigitLegacy = String(data: try XCTUnwrap(CryptoService.legacyAppleEnvelopeData(longDigitEnvelope)), encoding: .utf8)!
+        XCTAssertLessThan(
+            longDigitCanonical.range(of: "\"\(u64MaxKey)\":")!.lowerBound,
+            longDigitCanonical.range(of: "\"\(u64WrapKey)\":")!.lowerBound
+        )
+        XCTAssertLessThan(
+            longDigitLegacy.range(of: "\"\(u64WrapKey)\":")!.lowerBound,
+            longDigitLegacy.range(of: "\"\(u64MaxKey)\":")!.lowerBound
+        )
 
         var canonicalEnvelope = baseEnvelope
         canonicalEnvelope["signature"] =
@@ -192,7 +213,7 @@ final class CryptoTests: XCTestCase {
         ]
         let sealed = try sender.seal(
             header: sealedHeader,
-            headerBytes: CryptoService.encode(sealedHeader),
+            headerBytes: CryptoService.canonicalEncode(sealedHeader),
             plaintext: expectedPlaintext,
             recipients: [
                 ["id": id2, "exchangeKey": try rec1.identity()["exchangeKey"]!],
@@ -201,7 +222,7 @@ final class CryptoTests: XCTestCase {
         )
         var signedOnly = sealed
         let sealedSig = try XCTUnwrap(signedOnly.removeValue(forKey: "signature") as? String)
-        XCTAssertTrue(sender.verify(try CryptoService.encode(signedOnly), signature: sealedSig, publicKey: sourceKey))
+        XCTAssertTrue(sender.verify(try CryptoService.canonicalEncode(signedOnly), signature: sealedSig, publicKey: sourceKey))
         XCTAssertFalse(
             sender.verify(try XCTUnwrap(CryptoService.legacyAppleEnvelopeData(signedOnly)),
                           signature: sealedSig, publicKey: sourceKey)

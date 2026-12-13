@@ -42,7 +42,8 @@ class SyncEngine {
   final _tasks = <JsonMap>[];
   final _candidates = <String, JsonMap>{};
   final _pairings = <String, JsonMap>{};
-  final _pendingGrants = <String, JsonMap>{};
+  final _recoveryGrants = <String, JsonMap>{};
+  final _peerCapabilities = <String, Set<String>>{};
   final _watermarks = <String, int>{};
   final _envelopeIds = <String>{};
   final _receiptExpiries = <String, int>{};
@@ -52,6 +53,7 @@ class SyncEngine {
   Timer? _timer;
   JsonMap _identity = {};
   JsonMap? _group;
+  JsonMap? _activeGrant;
   JsonMap _settings = {
     'sync': true,
     'autoWrite': true,
@@ -159,7 +161,24 @@ class SyncEngine {
     final saved = await store.get('meta', 'group');
     if (saved != null) await _validateGroup(saved);
     _group = saved;
-    _issuedGroupRevision = saved?['body']?['revision'] as int? ?? 0;
+    final savedGroupRevision =
+        (await store.get('meta', 'groupRevision'))?['value'] as int? ?? 0;
+    final groupRevision = saved?['body']?['revision'] as int? ?? 0;
+    // 兼容旧存储（无 meta|groupRevision）并防止管理员重启后复签同一 revision。
+    _issuedGroupRevision = savedGroupRevision > groupRevision
+        ? savedGroupRevision
+        : groupRevision;
+    final savedCapabilities = await store.get('meta', 'peerCapabilities');
+    if (saved != null && savedCapabilities != null) {
+      final allowed = members.map((m) => m['id']).toSet();
+      for (final entry in savedCapabilities.entries) {
+        if (allowed.contains(entry.key) && entry.value is List) {
+          _peerCapabilities[entry.key] = (entry.value as List)
+              .whereType<String>()
+              .toSet();
+        }
+      }
+    }
     _discoveryEnabled = saved != null;
     _history
       ..addAll(await store.list('history', limit: 0x7fffffff))

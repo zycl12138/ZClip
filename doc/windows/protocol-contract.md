@@ -120,7 +120,7 @@ code = SHA256(exporter || transcript) 前 12 位十六进制（大写，四位�
 
 消息类型：`hello`、`pairConfirm`、`grant`、`membership`、`probe`、`probeReply`、`content`、`receipt`。
 
-`hello` 体：`{version:1,device,nonce,groupId,adminKey,capabilities?}`，由设备签名私钥签名；新端声明 `capabilities:["notAcceptedReceipt"]` 以协商可验证永久拒收回执能力，对未声明该字段的旧端保持向后兼容。
+`hello` 体：`{version:1,device,nonce,groupId,adminKey,capabilities?}`，由设备签名私钥签名；新端声明 `capabilities:["notAcceptedReceipt","canonicalEnvelope"]`，分别协商可验证永久拒收回执能力与统一规范多目标信封验签能力，对未声明该字段的旧端保持向后兼容。
 
 `hello.device`：`{id,name,signingKey,exchangeKey,tlsPin}`。
 
@@ -130,7 +130,7 @@ code = SHA256(exporter || transcript) 前 12 位十六进制（大写，四位�
 
 回执体：`{eventId,sequence,groupId,source,target,status,historyOnly,expires}`，由接收方设备签名。`status` 为 `received`、`written`、`writeFailed` 或 `notAccepted`；仅当对端握手声明 `notAcceptedReceipt` 且已认证内容因超出本机单条/历史容量上限被永久拒收时，接收方才签发并持久化 `notAccepted` 回执并推进防重放水位，避免队头阻塞且不误报成功；对旧端不回传 `notAccepted`。
 
-配对签发顺序：双方确认核对码后，管理端先签发并发送 `grant`，待加入方核验落盘并回传与该签名快照逐字节一致的 `membership` 后才落盘成员变更并广播给其他有效成员；发送或回包中断可在有效配对期限内安全恢复，未完成授权前拒绝业务消息。
+配对签发顺序：双方确认核对码后，管理端按单笔串行方式签发（同时仅允许一笔未决 `grant` 在途），先持久化已签发版本号 `meta|groupRevision`（旧存储无该键时自动兼容回退到 `group.revision`）再发送 `grant`，待加入方核验落盘并回传与该签名快照逐字节一致的 `membership` 后才落盘成员变更、广播给其他有效成员并继续推进下一笔排队配对；发送或回包中断可在基础版本未变更且配对未过期时安全恢复，成员撤销、关闭配对窗口或超期会立即作废并清理失效挂起会话，未完成授权前拒绝业务消息。
 
 任务状态：`pending`、`received`、`written`、`writeFailed`、`expired`、`revoked`、`notAccepted`；`phase` 为 `live|backfill`。
 
@@ -145,7 +145,8 @@ code = SHA256(exporter || transcript) 前 12 位十六进制（大写，四位�
   `HKDF-SHA256(sharedSecret, salt=headerBytes, info="zclip.wrap.v1.<targetId>", 32)`。
 - 封装内容密钥的 AAD：`headerBytes || targetId UTF-8`。
 - 信封：`header,headerBytes,body,ephemeral,keys,signature`；签名为设备私钥对移除 `signature` 后统一规范 JSON（键按 UTF-8 字节字典序）的 Ed25519 签名。
-- 历史队列与旧端兼容：两端新建 `seal` 统一按 UTF-8 字节字典序编码签名；`open` 先按统一规范字节验签，仅当主验签失败且信封严格为已知五字段结构（`body,ephemeral,header,headerBytes,keys`）时，再按旧版 macOS `JSONSerialization.sortedKeys` 的精确数字键排序字节执行一次 Ed25519 验签，严禁绕过签名校验或放宽结构限制。
+- 历史队列与旧端兼容：两端新建 `seal` 统一按 UTF-8 字节字典序编码签名（macOS 仅在签名路径使用 `canonicalEncode`，普通存储与网络帧维持原生 Foundation 编码开销）；`open` 先按统一规范字节验签，仅当主验签失败且信封严格为已知五字段结构（`body,ephemeral,header,headerBytes,keys`）时，再按旧版 macOS `JSONSerialization.sortedKeys` 的精确字节（macOS 直接复用 Foundation，Windows 按精确兼容比较复现，覆盖超 `UInt64` 长数字串键）执行一次 Ed25519 验签，严禁绕过签名校验或放宽结构限制。
+- 旧版接收端多目标兼容边界：当多目标投递中包含未声明 `canonicalEnvelope` 能力的旧端（如未升级的旧版 macOS）时，发送端自动为每个旧端签发单目标信封（`keys` 仅含单个设备键，UTF-8 字典序与旧版 `sortedKeys` 逐字节一致），其余已声明 `canonicalEnvelope` 的新端继续共用一份多目标规范信封；离线旧端按持久化 `meta|peerCapabilities` 判定，无记录时保守采用单目标兼容信封，不降低加密或验签强度。
 - 设备标识：`SHA256(Ed25519 public raw)` 的十六进制前 32 字符。
 - `tlsPin`：DER 证书 SHA-256 小写十六进制。
 

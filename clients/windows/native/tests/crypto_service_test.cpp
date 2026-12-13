@@ -248,6 +248,27 @@ TEST(CryptoServiceTest, CrossPlatformMultiTargetVectorAndLegacySignature) {
   EXPECT_LT(legacy_text.find("\"" + id2 + "\":"),
             legacy_text.find("\"" + id10 + "\":"));
 
+  // 验证超 UInt64 长数字串键与 macOS Foundation 真实旧排序完全一致（回绕值 0 排在 UInt64 最大值前）。
+  const std::string u64_max_key = "18446744073709551615aaaaaaaaaaaa";
+  const std::string u64_wrap_key = "18446744073709551616aaaaaaaaaaaa";
+  const Json long_digit_envelope = {
+      {"header", header},
+      {"headerBytes", header_bytes_b64},
+      {"body", "AQ=="},
+      {"ephemeral", "AQ=="},
+      {"keys", {{u64_max_key, "m"}, {u64_wrap_key, "w"}}},
+  };
+  const std::string long_canonical =
+      zclip::native::BytesString(zclip::native::CanonicalBytes(long_digit_envelope));
+  const auto long_legacy =
+      zclip::native::LegacyAppleEnvelopeBytes(long_digit_envelope);
+  ASSERT_TRUE(long_legacy.has_value());
+  const std::string long_legacy_text = zclip::native::BytesString(*long_legacy);
+  EXPECT_LT(long_canonical.find("\"" + u64_max_key + "\":"),
+            long_canonical.find("\"" + u64_wrap_key + "\":"));
+  EXPECT_LT(long_legacy_text.find("\"" + u64_wrap_key + "\":"),
+            long_legacy_text.find("\"" + u64_max_key + "\":"));
+
   Json canonical_envelope = base_envelope;
   canonical_envelope["signature"] =
       "2qc3RDAxM32FqZ2t7d8akW72bjvwLpD6dw73hOStu0VYzBYN3bNof1341aRJOSqyuymbTEHG"

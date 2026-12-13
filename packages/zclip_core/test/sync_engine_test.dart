@@ -1346,4 +1346,295 @@ void main() {
     expect(receiver.engine.history[2]['historyOnly'], isTrue);
     expect(receiver.engine.history[3]['historyOnly'], isFalse);
   });
+
+  test('并发配对入组串行签发不丢成员，三端最终名单与版本一致', () async {
+    final c = TestNode('c', clock, a.transport.network);
+    addTearDown(c.engine.close);
+    await c.engine.initialize();
+    await a.engine.createGroup('管理 Mac');
+    await a.engine.allowPairing(true);
+    await b.engine.join('a', '成员 B');
+    await c.engine.join('a', '成员 C');
+    await settle(
+      () =>
+          a.engine.pairings.length == 2 &&
+          b.engine.pairings.isNotEmpty &&
+          c.engine.pairings.isNotEmpty,
+    );
+    await a.engine.confirmPairing('a-b');
+    await a.engine.confirmPairing('a-c');
+    // 未收到成员确认前，未确认成员不得进入管理员有效名单。
+    expect(a.engine.members.map((m) => m['id']), ['a']);
+
+    await Future.wait([
+      b.engine.confirmPairing('a-b'),
+      c.engine.confirmPairing('a-c'),
+    ]);
+    await settle(
+      () =>
+          a.engine.members.length == 3 &&
+          b.engine.members.length == 3 &&
+          c.engine.members.length == 3,
+    );
+    expect(a.engine.members.map((m) => m['id']).toSet(), {'a', 'b', 'c'});
+    expect(b.engine.members.map((m) => m['id']).toSet(), {'a', 'b', 'c'});
+    expect(c.engine.members.map((m) => m['id']).toSet(), {'a', 'b', 'c'});
+    expect(a.engine.group!['body']['revision'], 3);
+    expect(b.engine.group!['body']['revision'], 3);
+    expect(c.engine.group!['body']['revision'], 3);
+  });
+
+  test('挂起 grant 期间撤销旧成员会作废并清理失效会话，迟到旧确认不能复活被撤销成员', () async {
+    await pair(a, b);
+    final c = TestNode('c', clock, a.transport.network);
+    addTearDown(c.engine.close);
+    await c.engine.initialize();
+    await c.engine.join('a', '待加入 C');
+    await settle(
+      () => a.engine.pairings.isNotEmpty && c.engine.pairings.isNotEmpty,
+    );
+
+    // 模拟 C 收到包含 B 的 grant（rev 3），但回包中断使 grant 处于挂起态。
+    c.transport.failSendTypeOnce = 'membership';
+    await a.engine.confirmPairing('a-c');
+    await c.engine.confirmPairing('a-c');
+    await settle(
+      () =>
+          c.engine.group != null &&
+          a.engine.connections.every((s) => s['peerId'] != 'c'),
+    );
+    expect(c.engine.group!['body']['revision'], 3);
+    expect(c.engine.members.map((m) => m['id']), contains('b'));
+
+    // 管理员在挂起期间撤销旧成员 B -> rev 4，仅剩 [a]。
+    await a.engine.revoke('b');
+    expect(a.engine.group!['body']['revision'], 4);
+    expect(a.engine.members.map((m) => m['id']), ['a']);
+
+    // C 稍后重连并发送旧 rev 3 快照（含已撤销的 B），管理端必须拒绝且不能复活 B。
+    await c.transport.connect('a');
+    await settle();
+    expect(a.engine.members.map((m) => m['id']), ['a']);
+    expect(a.engine.members.any((m) => m['id'] == 'b'), isFalse);
+    expect(
+      a.engine.connections.any(
+        (s) => s['peerId'] == 'c' && s['authorized'] == true,
+      ),
+      isFalse,
+    );
+
+    // 另一场景：D 正在在线会话中等待含旧成员 E 的 grant 确认，此时管理员撤销 E 须立即作废并清理 D 的挂起会话。
+    await a.engine.allowPairing(true);
+    final e = TestNode('e', clock, a.transport.network);
+    addTearDown(e.engine.close);
+    await e.engine.initialize();
+    await e.engine.join('a', '旧成员 E');
+    await settle(() => a.engine.pairings.any((p) => p['id'] == 'a-e'));
+    await a.engine.confirmPairing('a-e');
+    await e.engine.confirmPairing('a-e');
+    await settle(() => a.engine.members.any((m) => m['id'] == 'e'));
+
+    final d = TestNode('d', clock, a.transport.network);
+    addTearDown(d.engine.close);
+    await d.engine.initialize();
+    await d.engine.join('a', '在线挂起 D');
+    await settle(() => a.engine.pairings.any((p) => p['id'] == 'a-d'));
+    a.transport.dropSendTypeOnce = 'grant';
+    await a.engine.confirmPairing('a-d');
+    await d.engine.confirmPairing('a-d');
+    await settle(() => a.transport.sent.any((m) => m['type'] == 'grant'));
+    await a.engine.revoke('e');
+    expect(a.engine.members.map((m) => m['id']), ['a']);
+    expect(a.engine.pairings, isEmpty);
+    expect(a.engine.connections.any((s) => s['peerId'] == 'd'), isFalse);
+    await a.engine.allowPairing(false);
+  });
+
+  test('管理员签发 grant 后重启保留已用 revision，不与已签快照发生同版本冲突且兼容旧存储', () async {
+    await a.engine.createGroup('管理 Mac');
+    await a.engine.allowPairing(true);
+    await b.engine.join('a', '成员 B');
+    await settle(
+      () => a.engine.pairings.isNotEmpty && b.engine.pairings.isNotEmpty,
+    );
+
+    // B 收到并落盘 rev 2（[a, b]），但回传确认断网，A 本地仍停留在 rev 1（[a]）。
+    b.transport.failSendTypeOnce = 'membership';
+    await a.engine.confirmPairing('a-b');
+    await b.engine.confirmPairing('a-b');
+    await settle(() => b.engine.group != null);
+    expect(a.engine.group!['body']['revision'], 1);
+    expect(b.engine.group!['body']['revision'], 2);
+
+    // 管理员重启后必须记住 revision 2 已签发，再配对 C 时必须签发 revision 3 而非复签 2。
+    await a.restart();
+    await a.engine.allowPairing(true);
+    final c = TestNode('c', clock, a.transport.network);
+    addTearDown(c.engine.close);
+    await c.engine.initialize();
+    await c.engine.join('a', '成员 C');
+    await settle(
+      () => a.engine.pairings.isNotEmpty && c.engine.pairings.isNotEmpty,
+    );
+    await a.engine.confirmPairing('a-c');
+    await c.engine.confirmPairing('a-c');
+    await settle(
+      () =>
+          c.engine.group != null &&
+          a.engine.members.length == 2 &&
+          a.engine.connections.any(
+            (s) => s['peerId'] == 'c' && s['authorized'] == true,
+          ),
+    );
+    expect(a.engine.group!['body']['revision'], 3);
+    expect(c.engine.group!['body']['revision'], 3);
+
+    // 旧存储缺少 meta|groupRevision 时重启仍可正常恢复并按既有 group.revision 递增。
+    a.store.values.remove('meta|groupRevision');
+    await a.restart();
+    expect(a.engine.group!['body']['revision'], 3);
+    await a.engine.revoke('c');
+    expect(a.engine.group!['body']['revision'], 4);
+  });
+
+  test('关闭配对窗口或配对过期后拒绝迟到确认并清理挂起会话', () async {
+    await a.engine.createGroup('管理 Mac');
+    await a.engine.allowPairing(true);
+    await b.engine.join('a', '成员 B');
+    await settle(
+      () => a.engine.pairings.isNotEmpty && b.engine.pairings.isNotEmpty,
+    );
+    b.transport.failSendTypeOnce = 'membership';
+    await a.engine.confirmPairing('a-b');
+    await b.engine.confirmPairing('a-b');
+    await settle(
+      () =>
+          b.engine.group != null &&
+          a.engine.connections.every((s) => s['peerId'] != 'b'),
+    );
+
+    // 关闭配对窗口后，即使 B 携带已签发快照重连也必须被拒绝。
+    await a.engine.allowPairing(false);
+    await b.transport.connect('a');
+    await settle();
+    expect(a.engine.members.map((m) => m['id']), ['a']);
+    expect(
+      a.engine.connections.any(
+        (s) => s['peerId'] == 'b' && s['authorized'] == true,
+      ),
+      isFalse,
+    );
+  });
+
+  test('多目标包含旧 macOS 端时按能力降级单目标兼容信封，全为新端时共用规范多目标信封', () async {
+    const id2 = '2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const id10 = '10aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    final net = <String, FakeTransport>{};
+    final admin = TestNode('a', clock, net);
+    final oldMac = TestNode(id2, clock, net);
+    final newPeer = TestNode(id10, clock, net);
+    addTearDown(admin.engine.close);
+    addTearDown(oldMac.engine.close);
+    addTearDown(newPeer.engine.close);
+    await admin.engine.initialize();
+    await oldMac.engine.initialize();
+    await newPeer.engine.initialize();
+
+    // 模拟 oldMac 为旧端（握手不含 canonicalEnvelope 能力），newPeer 为新端。
+    oldMac.transport.legacyHello = true;
+    await admin.engine.createGroup('管理 Mac');
+    await admin.engine.allowPairing(true);
+    await oldMac.engine.join('a', '旧版 Mac');
+    await settle(
+      () =>
+          admin.engine.pairings.isNotEmpty && oldMac.engine.pairings.isNotEmpty,
+    );
+    await admin.engine.confirmPairing('$id2-a');
+    await oldMac.engine.confirmPairing('$id2-a');
+    await settle(
+      () => oldMac.engine.group != null && admin.engine.members.length == 2,
+    );
+
+    await newPeer.engine.join('a', '新版端');
+    await settle(
+      () =>
+          admin.engine.pairings.isNotEmpty &&
+          newPeer.engine.pairings.isNotEmpty,
+    );
+    await admin.engine.confirmPairing('$id10-a');
+    await newPeer.engine.confirmPairing('$id10-a');
+    await settle(
+      () =>
+          newPeer.engine.group != null &&
+          admin.engine.members.length == 3 &&
+          admin.engine.connections
+                  .where((c) => c['authorized'] == true)
+                  .length ==
+              2,
+    );
+    await settle();
+
+    // 发送给 [oldMac, newPeer]：oldMac 必须收到单目标信封（无多键排序分歧），两端均成功解封。
+    await admin.engine.send(
+      const ClipboardContent(kind: ContentKind.text, text: '旧新混发模拟'),
+      [id2, id10],
+    );
+    await settle(
+      () =>
+          oldMac.engine.history.length == 1 &&
+          newPeer.engine.history.length == 1 &&
+          admin.engine.tasks.every((t) => t['status'] != 'pending'),
+    );
+    final sentToOld = admin.transport.sent
+        .where((m) => m['type'] == 'content' && m['delivery']?['target'] == id2)
+        .last;
+    expect(sentToOld['envelope']['header']['targets'], [id2]);
+    // 全部目标完成后分拆信封与常规信封均已清理。
+    expect(
+      admin.store.values.keys.where((key) => key.startsWith('envelopes|')),
+      isEmpty,
+    );
+
+    // 若全部目标均为支持 canonicalEnvelope 的新端，则共用一份规范多目标信封。
+    final newPeer2 = TestNode('02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', clock, net);
+    addTearDown(newPeer2.engine.close);
+    await newPeer2.engine.initialize();
+    await newPeer2.engine.join('a', '新版端二');
+    await settle(
+      () =>
+          admin.engine.pairings.isNotEmpty &&
+          newPeer2.engine.pairings.isNotEmpty,
+    );
+    await admin.engine.confirmPairing('02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-a');
+    await newPeer2.engine.confirmPairing('02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-a');
+    await settle(
+      () =>
+          newPeer2.engine.group != null &&
+          admin.engine.members.length == 4 &&
+          admin.engine.connections
+                  .where((c) => c['authorized'] == true)
+                  .length ==
+              3,
+    );
+    await settle();
+
+    await admin.engine.send(
+      const ClipboardContent(kind: ContentKind.text, text: '全员新端共享信封'),
+      [id10, '02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'],
+    );
+    await settle(
+      () =>
+          newPeer.engine.history.length == 2 &&
+          newPeer2.engine.history.length == 1,
+    );
+    final sharedSent = admin.transport.sent
+        .where(
+          (m) => m['type'] == 'content' && m['delivery']?['target'] == id10,
+        )
+        .last;
+    expect(sharedSent['envelope']['header']['targets'], [
+      '02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      id10,
+    ]);
+  });
 }

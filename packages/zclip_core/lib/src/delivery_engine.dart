@@ -37,6 +37,18 @@ extension DeliveryOperations on SyncEngine {
     return capabilities is List && capabilities.contains('notAcceptedReceipt');
   }
 
+  /// 检查目标成员是否已通过签名握手声明支持统一规范多目标信封验签。
+  bool _peerSupportsCanonicalEnvelope(String peerId) {
+    final live = _sessions.values
+        .where((s) => s['authorized'] == true && s['peer']?['id'] == peerId)
+        .firstOrNull;
+    final liveCaps = live?['remoteHello']?['capabilities'];
+    if (liveCaps is List) {
+      return liveCaps.contains('canonicalEnvelope');
+    }
+    return _peerCapabilities[peerId]?.contains('canonicalEnvelope') == true;
+  }
+
   /// 先原子接纳本机记录和任务，再开始网络发送。
   Future<void> _createEvent(
     ClipboardContent content,
@@ -91,22 +103,62 @@ extension DeliveryOperations on SyncEngine {
             events.values.fold<int>(0, (a, b) => a + b) + content.byteLength <=
                 policy.queueBytes);
     final createdTasks = <JsonMap>[];
-    JsonMap? envelope;
+    final envelopes = <String, JsonMap>{};
     if (accepted && active.isNotEmpty) {
-      envelope = await crypto.seal(
-        header,
-        canonicalBytes(content.toMap()),
-        active,
-      );
+      final plaintext = canonicalBytes(content.toMap());
+      final allCanonical =
+          active.length == 1 ||
+          active.every(
+            (target) => _peerSupportsCanonicalEnvelope(target['id'] as String),
+          );
+      if (allCanonical) {
+        envelopes[id] = await crypto.seal(header, plaintext, active);
+      } else {
+        // 多目标包含未声明 canonicalEnvelope 的旧端（如旧版 macOS）时，
+        // 为旧端签发单目标信封以保证其旧版 sortedKeys 验签一致，新端继续共用一份规范多目标信封。
+        final canonicalTargets = <JsonMap>[];
+        for (final target in active) {
+          final targetId = target['id'] as String;
+          if (_peerSupportsCanonicalEnvelope(targetId)) {
+            canonicalTargets.add(target);
+          } else {
+            final singleHeader = <String, dynamic>{
+              ...header,
+              'targets': [targetId],
+            };
+            envelopes['$id:$targetId'] = await crypto.seal(
+              singleHeader,
+              plaintext,
+              [target],
+            );
+          }
+        }
+        if (canonicalTargets.isNotEmpty) {
+          final canonicalHeader = <String, dynamic>{
+            ...header,
+            'targets': canonicalTargets.map((m) => m['id']).toList()..sort(),
+          };
+          envelopes[id] = await crypto.seal(
+            canonicalHeader,
+            plaintext,
+            canonicalTargets,
+          );
+        }
+      }
     }
     for (final target in active) {
+      final targetId = target['id'] as String;
       final online = _sessions.values.any(
-        (s) => s['authorized'] == true && s['peer']?['id'] == target['id'],
+        (s) => s['authorized'] == true && s['peer']?['id'] == targetId,
       );
+      final envelopeId = envelopes.containsKey('$id:$targetId')
+          ? '$id:$targetId'
+          : id;
       createdTasks.add({
-        'id': '$id:${target['id'] as String}',
+        'id': '$id:$targetId',
         'eventId': id,
-        'target': target['id'],
+        if (envelopeId != id) 'envelopeId': envelopeId,
+        'target': targetId,
         'groupId': header['groupId'],
         'sequence': sequence,
         'created': current,
@@ -121,13 +173,14 @@ extension DeliveryOperations on SyncEngine {
       StoreMutation('meta', 'sequence', {'value': sequence}),
       if (captureOperation != null)
         StoreMutation('meta', 'captureCheckpoint', captureOperation),
-      if (envelope != null) StoreMutation('envelopes', id, envelope),
+      for (final entry in envelopes.entries)
+        StoreMutation('envelopes', entry.key, entry.value),
       for (final task in createdTasks)
         StoreMutation('tasks', task['id'] as String, task),
     ]);
     _sequence = sequence;
     if (captureOperation != null) _captureCheckpoint = captureOperation;
-    if (envelope != null) _envelopeIds.add(id);
+    _envelopeIds.addAll(envelopes.keys);
     _insertHistorySummary({...record}..remove('content'));
     _tasks.addAll(createdTasks);
     _notice = !accepted
@@ -190,7 +243,9 @@ extension DeliveryOperations on SyncEngine {
       if (task['inFlight'] == true && tick - (task['sentTick'] as int) < 5000) {
         continue;
       }
-      final envelope = await store.get('envelopes', task['eventId'] as String);
+      final envelopeKey =
+          task['envelopeId'] as String? ?? task['eventId'] as String;
+      final envelope = await store.get('envelopes', envelopeKey);
       if (envelope == null) {
         throw const ZClipException('storage', '待发内容缺失，已停止投递');
       }
@@ -490,13 +545,33 @@ extension DeliveryOperations on SyncEngine {
         )
         .map((entry) => entry.key)
         .toList();
-    for (final connectionId in expiredPairingIds) {
-      await _dropSession(connectionId, disconnect: true);
+    var activeGrantExpired = false;
+    if (_activeGrant != null &&
+        ((_activeGrant!['expires'] as int) <= current || !pairingEnabled)) {
+      final staleId = _activeGrant!['connectionId'] as String;
+      activeGrantExpired = true;
+      if (!expiredPairingIds.contains(staleId)) {
+        expiredPairingIds.add(staleId);
+      }
     }
-    if (_pendingGrants.isNotEmpty) {
-      _pendingGrants.removeWhere(
+    for (final entry in _sessions.entries.toList()) {
+      final pendingGrant = entry.value['pendingGrant'] as JsonMap?;
+      if (pendingGrant != null &&
+          ((pendingGrant['expires'] as int) <= current || !pairingEnabled) &&
+          !expiredPairingIds.contains(entry.key)) {
+        expiredPairingIds.add(entry.key);
+      }
+    }
+    for (final connectionId in expiredPairingIds) {
+      await _dropSession(connectionId, disconnect: true, degradeTasks: false);
+    }
+    if (_recoveryGrants.isNotEmpty) {
+      _recoveryGrants.removeWhere(
         (_, entry) => (entry['expires'] as int) <= current || !pairingEnabled,
       );
+    }
+    if (activeGrantExpired) {
+      await _advancePendingPairing();
     }
     final mutations = <StoreMutation>[];
     final expired = _tasks
@@ -559,7 +634,7 @@ extension DeliveryOperations on SyncEngine {
     if (_envelopeIds.isNotEmpty) {
       final retainedEnvelopes = _tasks
           .where((t) => t['status'] == 'pending' && !expired.contains(t))
-          .map((t) => t['eventId'])
+          .map((t) => t['envelopeId'] as String? ?? t['eventId'] as String)
           .toSet();
       // 启动时恢复引用摘要，周期清理不再反复扫描解密数据库。
       for (final id in _envelopeIds) {
