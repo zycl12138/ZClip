@@ -325,22 +325,38 @@ class SyncEngine {
     _notify();
   });
 
-  /// 按实际存储数据搜索，原生实现分批解密并取消旧界面查询。
+  /// 按类型、关键字和游标执行有界原生分页搜索；空查询同样下推分页，并按窗口作用域取消旧查询。
   Future<List<JsonMap>> search(
     String query, {
     ContentKind? kind,
     int offset = 0,
+    int limit = 100,
+    int? beforeCreated,
+    String? beforeId,
+    String? scope,
   }) async {
-    final records = await store.list(
+    if (offset < 0 || limit <= 0) {
+      throw const ZClipException('invalid', '分页参数无效');
+    }
+    if ((beforeCreated == null) != (beforeId == null) ||
+        (beforeId != null && beforeId.isEmpty)) {
+      throw const ZClipException('invalid', '分页游标不完整');
+    }
+    final normalizedQuery = query.trim().isEmpty ? '' : query;
+    final pageLimit = limit > 100 ? 100 : limit;
+    final boundedLimit = pageLimit > policy.historyCount
+        ? policy.historyCount
+        : pageLimit;
+    return store.list(
       'history',
-      query: query,
-      limit: policy.historyCount,
+      offset: offset,
+      limit: boundedLimit,
+      query: normalizedQuery,
+      kind: kind?.name,
+      beforeCreated: beforeCreated,
+      beforeId: beforeId,
+      scope: scope,
     );
-    return records
-        .where((r) => kind == null || r['kind'] == kind.name)
-        .skip(offset)
-        .take(100)
-        .toList();
   }
 
   /// 获取完整内容，只在预览或取用时解密加载。

@@ -54,19 +54,27 @@ class MethodChannelDesktopServices
     return value == null ? null : Map<String, dynamic>.from(value as Map);
   }
 
-  /// 查询分页摘要；正文搜索由原生后台扫描执行。
+  /// 查询分页摘要；正文搜索、类型筛选与游标续扫由原生后台执行。
   @override
   Future<List<JsonMap>> list(
     String collection, {
     int offset = 0,
     int limit = 10000,
     String query = '',
+    String? kind,
+    int? beforeCreated,
+    String? beforeId,
+    String? scope,
   }) async {
     final rows = await call('store.list', {
       'collection': collection,
       'offset': offset,
       'limit': limit,
       'query': query,
+      if (kind != null && kind.isNotEmpty) 'kind': kind,
+      'beforeCreated': ?beforeCreated,
+      if (beforeId != null && beforeId.isNotEmpty) 'beforeId': beforeId,
+      if (scope != null && scope.isNotEmpty) 'scope': scope,
     }) as List;
     return rows.map((row) => Map<String, dynamic>.from(row as Map)).toList();
   }

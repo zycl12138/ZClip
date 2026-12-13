@@ -3,6 +3,36 @@ import Crypto
 import SQLite3
 import Darwin
 
+/// 按窗口作用域维护搜索代次，确保同作用域的新查询或取消尽早中止旧扫描，且主副窗互不串扰。
+public final class SearchCancellationTracker {
+    private let lock = NSLock()
+    private var generations: [String: UInt64] = [:]
+
+    /// 创建空的跨线程作用域取消跟踪器。
+    public init() {}
+
+    /// 为作用域登记新一轮查询并返回单调递增代次。
+    public func begin(scope: String) -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        let next = (generations[scope] ?? 0) &+ 1
+        generations[scope] = next
+        return next
+    }
+
+    /// 主动使指定作用域当前在途查询失效。
+    public func cancel(scope: String) {
+        _ = begin(scope: scope)
+    }
+
+    /// 检查指定作用域和代次的查询是否已被更新请求或取消替代。
+    public func isCancelled(scope: String, token: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return generations[scope] != token
+    }
+}
+
 /// 单表分集合保存业务对象；所有值和内容索引都经过认证加密。
 public final class EncryptedStore {
     private var database: OpaquePointer?
@@ -53,40 +83,166 @@ public final class EncryptedStore {
         return try decrypt(value(statement, column: 0), collection: collection, id: id)
     }
 
-    /// 使用单一查询游标扫描，历史搜索在内存中逐条解密匹配。
-    public func list(collection: String, offset: Int, limit: Int, query: String) throws -> [[String: Any]] {
-        try validate(collection, "")
-        guard offset >= 0, limit > 0, limit <= Int32.max else { throw NativeFailure.invalid }
-        let statement = try prepare(collection == "envelopes"
-            ? "SELECT id FROM records WHERE collection=? ORDER BY created DESC,id"
-            : "SELECT id,value FROM records WHERE collection=? ORDER BY created DESC,id")
-        defer { sqlite3_finalize(statement) }
-        try bind(collection, to: statement, at: 1)
+    /// 校验分页游标参数必须成对出现且标识合法。
+    public static func validateCursor(beforeCreated: Int64?, beforeId: String?) throws -> Bool {
+        switch (beforeCreated, beforeId) {
+        case (nil, nil):
+            return false
+        case (.some, .some(let id)) where !id.isEmpty && id.utf8.count <= 512:
+            return true
+        default:
+            throw NativeFailure.invalid
+        }
+    }
+
+    /// 读取记录的内容类型，兼容旧历史仅在加密 content 内保存 kind 的格式。
+    public static func rowKind(_ row: [String: Any]) -> String? {
+        if let kind = row["kind"] as? String, !kind.isEmpty { return kind }
+        if let content = row["content"] as? [String: Any],
+           let kind = content["kind"] as? String, !kind.isEmpty {
+            return kind
+        }
+        return nil
+    }
+
+    /// 判断解密记录的标题、来源或正文是否包含目标关键字（不区分大小写）。
+    public static func matchesQuery(_ row: [String: Any], query: String) -> Bool {
+        if query.isEmpty { return true }
+        let content = row["content"] as? [String: Any] ?? [:]
+        let search = [row["title"], row["sourceName"], content["text"]]
+            .compactMap { $0 as? String }.joined(separator: "\n")
+        return search.localizedCaseInsensitiveContains(query)
+    }
+
+    /// 供真实 SQLite 游标与纯内存单元测试共用的有界扫描核心：支持类型与关键字组合、旧记录兼容及提前取消。
+    public static func scanRows(
+        collection: String,
+        offset: Int,
+        limit: Int,
+        query: String,
+        kind: String? = nil,
+        sqlPaged: Bool = false,
+        shouldCancel: () -> Bool = { false },
+        nextRow: () throws -> (id: String, decode: () throws -> [String: Any])?
+    ) throws -> [[String: Any]] {
+        guard Self.collections.contains(collection),
+              offset >= 0, limit > 0, limit <= Int32.max else {
+            throw NativeFailure.invalid
+        }
+        let normalizedKind = kind?.isEmpty == false ? kind : nil
+        if let normalizedKind, normalizedKind.utf8.count > 32 {
+            throw NativeFailure.invalid
+        }
         var result: [[String: Any]] = []
+        result.reserveCapacity(min(limit, 256))
+        let skip = sqlPaged ? 0 : offset
         var matched = 0
         while true {
-            let status = sqlite3_step(statement)
-            if status == SQLITE_DONE { break }
-            guard status == SQLITE_ROW, let raw = sqlite3_column_text(statement, 0) else {
-                throw NativeFailure.storage
+            if shouldCancel() { return [] }
+            guard let entry = try nextRow() else { break }
+            var row: [String: Any]
+            if collection == "envelopes" {
+                row = ["id": entry.id]
+            } else {
+                row = try entry.decode()
             }
-            let id = String(cString: raw)
-            var row = collection == "envelopes" ? ["id": id] as [String: Any]
-                : try decrypt(value(statement, column: 1), collection: collection, id: id)
-            if !query.isEmpty {
-                let content = row["content"] as? [String: Any] ?? [:]
-                let search = [row["title"], row["sourceName"], content["text"]]
-                    .compactMap { $0 as? String }.joined(separator: "\n")
-                if !search.localizedCaseInsensitiveContains(query) { continue }
+            let effectiveKind = Self.rowKind(row)
+            if let normalizedKind, effectiveKind != normalizedKind { continue }
+            if !query.isEmpty, !Self.matchesQuery(row, query: query) { continue }
+            if matched < skip {
+                matched += 1
+                continue
             }
-            matched += 1
-            if matched <= offset { continue }
-            if collection == "history" { row.removeValue(forKey: "content") }
-            if row["id"] == nil { row["id"] = id }
+            if collection == "history" {
+                if row["kind"] == nil, let effectiveKind {
+                    row["kind"] = effectiveKind
+                }
+                row.removeValue(forKey: "content")
+            }
+            if row["id"] == nil { row["id"] = entry.id }
             result.append(row)
             if result.count == limit { break }
         }
         return result
+    }
+
+    /// 使用既有索引分页扫描；无类型与关键字过滤时将分页下推 SQL，支持游标续扫和提前取消。
+    public func list(
+        collection: String,
+        offset: Int,
+        limit: Int,
+        query: String,
+        kind: String? = nil,
+        beforeCreated: Int64? = nil,
+        beforeId: String? = nil,
+        shouldCancel: () -> Bool = { false }
+    ) throws -> [[String: Any]] {
+        try validate(collection, "")
+        guard offset >= 0, limit > 0, limit <= Int32.max else { throw NativeFailure.invalid }
+        let normalizedKind = kind?.isEmpty == false ? kind : nil
+        if let normalizedKind, normalizedKind.utf8.count > 32 {
+            throw NativeFailure.invalid
+        }
+        let hasCursor = try Self.validateCursor(beforeCreated: beforeCreated, beforeId: beforeId)
+        if shouldCancel() { return [] }
+        let envelopes = collection == "envelopes"
+        let sqlPaged = query.isEmpty && normalizedKind == nil
+        let sql: String
+        switch (envelopes, hasCursor, sqlPaged) {
+        case (false, false, false):
+            sql = "SELECT id,value FROM records WHERE collection=? ORDER BY created DESC,id"
+        case (false, false, true):
+            sql = "SELECT id,value FROM records WHERE collection=? ORDER BY created DESC,id LIMIT ? OFFSET ?"
+        case (false, true, false):
+            sql = "SELECT id,value FROM records WHERE collection=? AND created<=? AND (created<? OR id>?) ORDER BY created DESC,id"
+        case (false, true, true):
+            sql = "SELECT id,value FROM records WHERE collection=? AND created<=? AND (created<? OR id>?) ORDER BY created DESC,id LIMIT ? OFFSET ?"
+        case (true, false, false):
+            sql = "SELECT id FROM records WHERE collection=? ORDER BY created DESC,id"
+        case (true, false, true):
+            sql = "SELECT id FROM records WHERE collection=? ORDER BY created DESC,id LIMIT ? OFFSET ?"
+        case (true, true, false):
+            sql = "SELECT id FROM records WHERE collection=? AND created<=? AND (created<? OR id>?) ORDER BY created DESC,id"
+        case (true, true, true):
+            sql = "SELECT id FROM records WHERE collection=? AND created<=? AND (created<? OR id>?) ORDER BY created DESC,id LIMIT ? OFFSET ?"
+        }
+        let statement = try prepare(sql)
+        defer { sqlite3_finalize(statement) }
+        try bind(collection, to: statement, at: 1)
+        var nextIndex: Int32 = 2
+        if hasCursor, let beforeCreated, let beforeId {
+            guard sqlite3_bind_int64(statement, nextIndex, beforeCreated) == SQLITE_OK,
+                  sqlite3_bind_int64(statement, nextIndex + 1, beforeCreated) == SQLITE_OK else {
+                throw NativeFailure.storage
+            }
+            try bind(beforeId, to: statement, at: nextIndex + 2)
+            nextIndex += 3
+        }
+        if sqlPaged {
+            guard sqlite3_bind_int64(statement, nextIndex, Int64(limit)) == SQLITE_OK,
+                  sqlite3_bind_int64(statement, nextIndex + 1, Int64(offset)) == SQLITE_OK else {
+                throw NativeFailure.storage
+            }
+        }
+        return try Self.scanRows(
+            collection: collection,
+            offset: offset,
+            limit: limit,
+            query: query,
+            kind: normalizedKind,
+            sqlPaged: sqlPaged,
+            shouldCancel: shouldCancel
+        ) {
+            let status = sqlite3_step(statement)
+            if status == SQLITE_DONE { return nil }
+            guard status == SQLITE_ROW, let raw = sqlite3_column_text(statement, 0) else {
+                throw NativeFailure.storage
+            }
+            let id = String(cString: raw)
+            return (id: id, decode: {
+                try self.decrypt(self.value(statement, column: 1), collection: collection, id: id)
+            })
+        }
     }
 
     /// 事务前完成序列化与加密，事务中只执行短暂的参数化写入。

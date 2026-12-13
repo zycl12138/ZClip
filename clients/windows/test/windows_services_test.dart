@@ -62,7 +62,24 @@ void main() {
     final identity = await services.identity();
     expect(identity['id'], 'windows-test');
     expect((await services.get('history', 'row-1'))?['changed'], isTrue);
-    expect(await services.list('history', offset: 10, limit: 20), hasLength(1));
+    expect(
+      await services.list(
+        'history',
+        offset: 10,
+        limit: 20,
+        query: 'key',
+        kind: 'link',
+        beforeCreated: 500,
+        beforeId: 'prev-id',
+        scope: 'main',
+      ),
+      hasLength(1),
+    );
+    final listCall = calls.firstWhere((call) => call.method == 'store.list');
+    expect(listCall.arguments['kind'], 'link');
+    expect(listCall.arguments['beforeCreated'], 500);
+    expect(listCall.arguments['beforeId'], 'prev-id');
+    expect(listCall.arguments['scope'], 'main');
     await services.commit([
       const StoreMutation('meta', 'settings', {'sync': true}),
     ]);

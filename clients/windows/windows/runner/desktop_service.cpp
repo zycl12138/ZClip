@@ -1486,17 +1486,18 @@ struct DesktopService::Impl {
 
   /// 解析并注册新快捷键，保留旧组合直到提交。
   Json Prepare(const Json& shortcut) {
-    ShortcutSpec spec = ParseShortcut(shortcut);
+    const ShortcutSpec spec = ParseShortcut(shortcut);
     const std::string ticket = zclip::native::RandomHex(8);
-    if (current_hotkey_id != 0 && current_shortcut == shortcut) {
-      pending_shortcuts[ticket] = PendingShortcut{0, shortcut, true};
+    if (current_hotkey_id != 0 && current_spec.has_value() &&
+        *current_spec == spec) {
+      pending_shortcuts[ticket] = PendingShortcut{0, shortcut, spec, true};
       return Json{{"ticket", ticket}};
     }
     const int id = next_hotkey_id++;
     if (!RegisterHotKey(main, id, spec.modifiers, spec.virtual_key)) {
       FailShortcut("快捷键已被其他应用占用，请选择其他组合");
     }
-    pending_shortcuts[ticket] = PendingShortcut{id, shortcut, false};
+    pending_shortcuts[ticket] = PendingShortcut{id, shortcut, spec, false};
     return Json{{"ticket", ticket}};
   }
 
@@ -1508,6 +1509,7 @@ struct DesktopService::Impl {
     }
     if (found->second.unchanged) {
       current_shortcut = found->second.value;
+      current_spec = found->second.spec;
       pending_shortcuts.erase(found);
       return;
     }
@@ -1517,6 +1519,7 @@ struct DesktopService::Impl {
     }
     current_hotkey_id = found->second.id;
     current_shortcut = found->second.value;
+    current_spec = found->second.spec;
     pending_shortcuts.erase(found);
   }
 
@@ -1531,9 +1534,13 @@ struct DesktopService::Impl {
   /// 首次应用或显式更新时注册当前快捷键。
   void ApplyShortcut(const Json& shortcut) {
     if (!pending_shortcuts.empty()) return;
-    if (current_hotkey_id != 0 && current_shortcut == shortcut) return;
     try {
       const ShortcutSpec spec = ParseShortcut(shortcut);
+      if (current_hotkey_id != 0 && current_spec.has_value() &&
+          *current_spec == spec) {
+        current_shortcut = shortcut;
+        return;
+      }
       if (current_hotkey_id != 0 && !UnregisterHotKey(main, current_hotkey_id)) {
         throw zclip::native::NativeError(zclip::native::ErrorCode::kSecurity,
                                          "无法更新全局快捷键");
@@ -1546,15 +1553,13 @@ struct DesktopService::Impl {
       }
       current_hotkey_id = id;
       current_shortcut = shortcut;
+      current_spec = spec;
     } catch (const std::exception&) {
-      if (current_hotkey_id == 0 && current_shortcut.is_object()) {
-        try {
-          const ShortcutSpec spec = ParseShortcut(current_shortcut);
-          const int id = next_hotkey_id++;
-          if (RegisterHotKey(main, id, spec.modifiers, spec.virtual_key)) {
-            current_hotkey_id = id;
-          }
-        } catch (...) {
+      if (current_hotkey_id == 0 && current_spec.has_value()) {
+        const int id = next_hotkey_id++;
+        if (RegisterHotKey(main, id, current_spec->modifiers,
+                           current_spec->virtual_key)) {
+          current_hotkey_id = id;
         }
       }
       if (callbacks.emit) {
@@ -1567,6 +1572,11 @@ struct DesktopService::Impl {
   struct ShortcutSpec {
     UINT modifiers = 0;
     UINT virtual_key = 0;
+
+    /// 比较规范化后的修饰键和虚拟键码，忽略缺失 false 字段的差异。
+    bool operator==(const ShortcutSpec& other) const {
+      return modifiers == other.modifiers && virtual_key == other.virtual_key;
+    }
   };
 
   /// 解析快捷键 JSON。
@@ -2198,11 +2208,13 @@ struct DesktopService::Impl {
   struct PendingShortcut {
     int id = 0;
     Json value;
+    ShortcutSpec spec{};
     bool unchanged = false;
   };
   std::map<std::string, PendingShortcut> pending_shortcuts;
   int current_hotkey_id = 0;
   Json current_shortcut = Json::object();
+  std::optional<ShortcutSpec> current_spec;
   int next_hotkey_id = 0x5A10;
 
   /// 全局鼠标钩子只能有一个服务实例。

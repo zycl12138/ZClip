@@ -91,6 +91,24 @@ bool ContainsIgnoreCase(const std::string& source, const std::string& query) {
   }
 }
 
+/// 读取记录内容类型，兼容旧存储仅在加密 content 中保存 kind 的格式。
+std::string RowKind(const Json& row) {
+  const auto top = row.find("kind");
+  if (top != row.end() && top->is_string()) {
+    const std::string value = top->get<std::string>();
+    if (!value.empty()) return value;
+  }
+  const auto content = row.find("content");
+  if (content != row.end() && content->is_object()) {
+    const auto nested = content->find("kind");
+    if (nested != content->end() && nested->is_string()) {
+      const std::string value = nested->get<std::string>();
+      if (!value.empty()) return value;
+    }
+  }
+  return {};
+}
+
 /// 判断对象是否包含可搜索的查询文本。
 bool MatchesSearch(const Json& row, const std::string& query) {
   if (query.empty()) return true;
@@ -234,29 +252,73 @@ std::optional<Json> EncryptedStore::Get(const std::string& collection,
   return Decrypt(ciphertext, collection, id);
 }
 
-std::vector<Json> EncryptedStore::List(const std::string& collection, int offset,
-                                       int limit, const std::string& query) {
+std::vector<Json> EncryptedStore::List(
+    const std::string& collection, int offset, int limit,
+    const std::string& query, const std::string& kind,
+    std::optional<std::int64_t> before_created,
+    std::optional<std::string> before_id,
+    const std::function<bool()>& should_cancel) {
   Validate(collection, "", true);
   if (offset < 0 || limit <= 0 ||
       limit > std::numeric_limits<std::int32_t>::max()) {
     Fail(ErrorCode::kInvalid, "分页参数无效");
   }
+  if (kind.size() > 32) {
+    Fail(ErrorCode::kInvalid, "内容类型参数无效");
+  }
+  const bool has_cursor = before_created.has_value() || before_id.has_value();
+  if (has_cursor &&
+      (!before_created.has_value() || !before_id.has_value() ||
+       before_id->empty() || before_id->size() > 512)) {
+    Fail(ErrorCode::kInvalid, "分页游标参数无效");
+  }
+  if (should_cancel && should_cancel()) return {};
   const bool envelopes = collection == "envelopes";
-  // 无搜索词时由 SQLite 直接按索引跳过 offset，避免逐条解密被跳过的记录。
-  const bool paged = query.empty();
-  static constexpr const char* kSql[2][2] = {
-      {"SELECT id,value FROM records WHERE collection=? "
-       "ORDER BY created DESC,id",
-       "SELECT id,value FROM records WHERE collection=? "
-       "ORDER BY created DESC,id LIMIT ? OFFSET ?"},
-      {"SELECT id FROM records WHERE collection=? ORDER BY created DESC,id",
-       "SELECT id FROM records WHERE collection=? ORDER BY created DESC,id "
-       "LIMIT ? OFFSET ?"},
+  // 无搜索词且无类型过滤时由 SQLite 直接按既有索引跳过 offset，避免无谓解密。
+  const bool paged = query.empty() && kind.empty();
+  static constexpr const char* kSql[2][2][2] = {
+      {
+          {"SELECT id,value FROM records WHERE collection=? "
+           "ORDER BY created DESC,id",
+           "SELECT id,value FROM records WHERE collection=? "
+           "ORDER BY created DESC,id LIMIT ? OFFSET ?"},
+          {"SELECT id,value FROM records WHERE collection=? "
+           "AND created<=? AND (created<? OR id>?) "
+           "ORDER BY created DESC,id",
+           "SELECT id,value FROM records WHERE collection=? "
+           "AND created<=? AND (created<? OR id>?) "
+           "ORDER BY created DESC,id LIMIT ? OFFSET ?"},
+      },
+      {
+          {"SELECT id FROM records WHERE collection=? ORDER BY created DESC,id",
+           "SELECT id FROM records WHERE collection=? ORDER BY created DESC,id "
+           "LIMIT ? OFFSET ?"},
+          {"SELECT id FROM records WHERE collection=? "
+           "AND created<=? AND (created<? OR id>?) "
+           "ORDER BY created DESC,id",
+           "SELECT id FROM records WHERE collection=? "
+           "AND created<=? AND (created<? OR id>?) "
+           "ORDER BY created DESC,id LIMIT ? OFFSET ?"},
+      },
   };
-  StatementPtr statement = Prepare(database_, kSql[envelopes ? 1 : 0][paged ? 1 : 0]);
+  StatementPtr statement = Prepare(
+      database_, kSql[envelopes ? 1 : 0][has_cursor ? 1 : 0][paged ? 1 : 0]);
   BindText(statement.get(), 1, collection);
-  if (paged && (sqlite3_bind_int64(statement.get(), 2, limit) != SQLITE_OK ||
-                sqlite3_bind_int64(statement.get(), 3, offset) != SQLITE_OK)) {
+  int next_index = 2;
+  if (has_cursor) {
+    if (sqlite3_bind_int64(statement.get(), next_index, *before_created) !=
+            SQLITE_OK ||
+        sqlite3_bind_int64(statement.get(), next_index + 1, *before_created) !=
+            SQLITE_OK) {
+      Fail(ErrorCode::kStorage, "无法绑定分页游标参数");
+    }
+    BindText(statement.get(), next_index + 2, *before_id);
+    next_index += 3;
+  }
+  if (paged &&
+      (sqlite3_bind_int64(statement.get(), next_index, limit) != SQLITE_OK ||
+       sqlite3_bind_int64(statement.get(), next_index + 1, offset) !=
+           SQLITE_OK)) {
     Fail(ErrorCode::kStorage, "无法绑定分页参数");
   }
   std::vector<Json> result;
@@ -265,6 +327,7 @@ std::vector<Json> EncryptedStore::List(const std::string& collection, int offset
   const int skip = paged ? 0 : offset;
   int matched = 0;
   while (true) {
+    if (should_cancel && should_cancel()) return {};
     const int status = sqlite3_step(statement.get());
     if (status == SQLITE_DONE) break;
     if (status != SQLITE_ROW) Fail(ErrorCode::kStorage, "扫描本机记录失败");
@@ -273,12 +336,19 @@ std::vector<Json> EncryptedStore::List(const std::string& collection, int offset
     Json row = envelopes
                    ? Json{{"id", id}}
                    : Decrypt(ColumnBlob(statement.get(), 1), collection, id);
+    const std::string effective_kind = RowKind(row);
+    if (!kind.empty() && effective_kind != kind) continue;
     if (!MatchesSearch(row, query)) continue;
     if (matched < skip) {
       ++matched;
       continue;
     }
-    if (collection == "history") row.erase("content");
+    if (collection == "history") {
+      if (!row.contains("kind") && !effective_kind.empty()) {
+        row["kind"] = effective_kind;
+      }
+      row.erase("content");
+    }
     if (!row.contains("id")) row["id"] = id;
     result.push_back(std::move(row));
     if (static_cast<int>(result.size()) == limit) break;

@@ -14,6 +14,7 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
     private lazy var crypto = CryptoService(vault: FileSecretVault(
         directory: dataRoot.appendingPathComponent("Secrets", isDirectory: true)))
     private var store: EncryptedStore?
+    private let searchTracker = SearchCancellationTracker()
     private var sink: FlutterEventSink?
     private var buffered: [[String: Any]] = []
     private var snapshot: [String: Any] = [:]
@@ -30,7 +31,23 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
     visibility: { [weak self] visible in
         guard let self, self.floatingVisible != visible else { return }
         self.floatingVisible = visible
-        self.floatingUI?.invokeMethod("visibility", arguments: visible)
+        if !visible {
+            self.floatingUI?.invokeMethod("visibility", arguments: false)
+            self.ui.invokeMethod("floatingVisibility", arguments: false)
+            return
+        }
+        // 显式展开时向主引擎拉取最新增量或全量快照，隐藏期间不推送历史数据。
+        self.ui.invokeMethod("floatingVisibility", arguments: true) { [weak self] reply in
+            guard let self, self.floatingVisible else { return }
+            if let state = reply as? [String: Any], state["unchanged"] as? Bool != true {
+                self.floatingUI?.invokeMethod(
+                    "state",
+                    arguments: state.merging(["floatingVisible": true]) { _, current in current }
+                )
+            } else {
+                self.floatingUI?.invokeMethod("visibility", arguments: true)
+            }
+        }
     },
     request: { [weak self] name, arguments, completion in
         guard let self, self.snapshot["ready"] as? Bool == true else {
@@ -55,10 +72,29 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
         channel.setMethodCallHandler { [weak self] call, result in self?.handle(call, result: result) }
         ui.setMethodCallHandler { [weak self] call, result in
             guard let self else { return }
-            if call.method == "publish", let state = call.arguments as? [String: Any] {
-                self.snapshot = state
-                self.desktop.update(state)
-                self.floatingUI?.invokeMethod("state", arguments: state.merging(["floatingVisible": self.floatingVisible]) { _, current in current })
+            if call.method == "publishMeta", let meta = call.arguments as? [String: Any] {
+                self.snapshot.merge(meta) { _, incoming in incoming }
+                self.desktop.update(self.snapshot)
+                result(nil)
+            } else if call.method == "publishFloating", let state = call.arguments as? [String: Any] {
+                if self.floatingVisible {
+                    self.floatingUI?.invokeMethod(
+                        "state",
+                        arguments: state.merging(["floatingVisible": true]) { _, current in current }
+                    )
+                }
+                result(nil)
+            } else if call.method == "publish", let state = call.arguments as? [String: Any] {
+                for key in ["ready", "identity", "settings"] where state[key] != nil {
+                    self.snapshot[key] = state[key]
+                }
+                self.desktop.update(self.snapshot)
+                if self.floatingVisible {
+                    self.floatingUI?.invokeMethod(
+                        "state",
+                        arguments: state.merging(["floatingVisible": true]) { _, current in current }
+                    )
+                }
                 result(nil)
             } else { result(FlutterMethodNotImplemented) }
         }
@@ -90,14 +126,26 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
         }
     }
 
-    /// 为副引擎仅注册状态读取和主引擎命令转发。
+    /// 为副引擎仅注册状态读取和主引擎命令转发；隐藏时只返回轻量元数据。
     private func registerFloating(_ engine: FlutterEngine) {
         let proxy = FlutterMethodChannel(name: "zclip/ui", binaryMessenger: engine.binaryMessenger)
         floatingUI = proxy
         proxy.setMethodCallHandler { [weak self] call, result in
             guard let self else { return }
-            if call.method == "snapshot" { result(self.snapshot.merging(["floatingVisible": self.floatingVisible]) { _, current in current }) }
-            else if call.method == "command" {
+            if call.method == "snapshot" {
+                if !self.floatingVisible {
+                    result(self.snapshot.merging(["floatingVisible": false]) { _, current in current })
+                    return
+                }
+                self.ui.invokeMethod("floatingSnapshot", arguments: nil) { [weak self] reply in
+                    guard let self else { return }
+                    if let state = reply as? [String: Any] {
+                        result(state.merging(["floatingVisible": self.floatingVisible]) { _, current in current })
+                    } else {
+                        result(self.snapshot.merging(["floatingVisible": self.floatingVisible]) { _, current in current })
+                    }
+                }
+            } else if call.method == "command" {
                 self.ui.invokeMethod("command", arguments: call.arguments, result: result)
             } else { result(FlutterMethodNotImplemented) }
         }
@@ -120,14 +168,30 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
     /// 校验基本参数，把 UI 操作留在主队列，密码和数据库操作交给串行后台。
     private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         let args = call.arguments as? [String: Any] ?? [:]
+        if call.method == "store.cancelSearch" {
+            if let scope = args["scope"] as? String, !scope.isEmpty {
+                searchTracker.cancel(scope: scope)
+            }
+            result(nil)
+            return
+        }
         if call.method.hasPrefix("clipboard.") || call.method.hasPrefix("desktop.") {
             handleMain(call.method, args: args, result: result)
             return
         }
+        var shouldCancel: () -> Bool = { false }
+        if call.method == "store.list",
+           let scope = args["scope"] as? String, !scope.isEmpty {
+            let token = searchTracker.begin(scope: scope)
+            shouldCancel = { [weak self] in
+                guard let self else { return true }
+                return self.searchTracker.isCancelled(scope: scope, token: token)
+            }
+        }
         worker.async { [weak self] in
             guard let self else { return }
             do {
-                let value = try self.background(call.method, args: args)
+                let value = try self.background(call.method, args: args, shouldCancel: shouldCancel)
                 DispatchQueue.main.async { result(value) }
             } catch {
                 DispatchQueue.main.async { result(self.failure(error)) }
@@ -136,7 +200,11 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
     }
 
     /// 执行不阻塞窗口的持久化、密码和网络命令。
-    private func background(_ method: String, args: [String: Any]) throws -> Any? {
+    private func background(
+        _ method: String,
+        args: [String: Any],
+        shouldCancel: () -> Bool
+    ) throws -> Any? {
         switch method {
         case "initialize":
             let root = dataRoot
@@ -152,9 +220,18 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
         case "store.get":
             return try requiredStore().get(collection: string(args, "collection"), id: string(args, "id"))
         case "store.list":
-            return try requiredStore().list(collection: string(args, "collection"),
-                offset: args["offset"] as? Int ?? 0, limit: args["limit"] as? Int ?? 10000,
-                query: args["query"] as? String ?? "")
+            let beforeCreated = (args["beforeCreated"] as? NSNumber)?.int64Value
+            let beforeId = args["beforeId"] as? String
+            return try requiredStore().list(
+                collection: string(args, "collection"),
+                offset: args["offset"] as? Int ?? 0,
+                limit: args["limit"] as? Int ?? 10000,
+                query: args["query"] as? String ?? "",
+                kind: args["kind"] as? String,
+                beforeCreated: beforeCreated,
+                beforeId: beforeId,
+                shouldCancel: shouldCancel
+            )
         case "store.commit":
             guard let mutations = args["mutations"] as? [[String: Any]] else { throw NativeFailure.invalid }
             try requiredStore().commit(mutations)
@@ -217,7 +294,17 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
                 result(["reduceTransparency": NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
                     "reduceMotion": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion])
             case "desktop.shortcut":
-                try desktop.shortcut(args)
+                let shortcut = args["shortcut"] as? [String: Any] ?? args
+                try desktop.shortcut(shortcut)
+                result(nil)
+            case "desktop.shortcut.prepare":
+                let shortcut = args["shortcut"] as? [String: Any] ?? args
+                result(["ticket": try desktop.prepareShortcut(shortcut)])
+            case "desktop.shortcut.commit":
+                try desktop.commitShortcut(string(args, "ticket"))
+                result(nil)
+            case "desktop.shortcut.rollback":
+                desktop.rollbackShortcut(args["ticket"] as? String ?? "")
                 result(nil)
             case "desktop.appearancePreview":
                 desktop.appearancePreview(args)
@@ -267,6 +354,14 @@ final class NativeBridge: NSObject, FlutterStreamHandler {
             return FlutterError(code: "captureIdentity", message: "无法读取系统启动代次，未创建剪贴板历史；请重新启动应用", details: nil)
         case NativeFailure.invalid:
             return FlutterError(code: "invalid", message: "数据格式、图片尺寸或大小不符合当前限制", details: nil)
+        case ShortcutFailure.invalid:
+            return FlutterError(code: "shortcut", message: "快捷键需要带 ⌘、Ctrl 或 Option 的字母或数字组合", details: nil)
+        case ShortcutFailure.conflict:
+            return FlutterError(code: "shortcut", message: "快捷键已被其他应用占用，请选择其他组合", details: nil)
+        case ShortcutFailure.expired:
+            return FlutterError(code: "shortcut", message: "快捷键注册已失效，请重新保存", details: nil)
+        case ShortcutFailure.unregisterFailed:
+            return FlutterError(code: "shortcut", message: "无法释放旧快捷键，已保留原设置", details: nil)
         default:
             return FlutterError(code: "security", message: "安全校验或密钥访问失败，已停止对应操作", details: nil)
         }

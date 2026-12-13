@@ -123,14 +123,37 @@ NativeBridge::NativeBridge(DesktopService* desktop, HWND window,
   ui_channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
-        if (call.method_name() == "publish" && call.arguments() != nullptr) {
-          snapshot_ = FromEncodable(*call.arguments());
-          if (desktop_ != nullptr) desktop_->UpdateSnapshot(snapshot_);
-          if (floating_ui_ != nullptr) {
+        if (call.method_name() == "publishMeta" && call.arguments() != nullptr) {
+          const Json meta = FromEncodable(*call.arguments());
+          if (meta.is_object()) {
+            for (const auto& item : meta.items()) {
+              snapshot_[item.key()] = item.value();
+            }
+            if (desktop_ != nullptr) desktop_->UpdateSnapshot(snapshot_);
+          }
+          result->Success();
+        } else if (call.method_name() == "publishFloating" &&
+                   call.arguments() != nullptr) {
+          if (floating_visible_ && floating_ui_ != nullptr) {
             floating_ui_->InvokeMethod(
                 "state",
-                std::make_unique<EncodableValue>(
-                    ToEncodable(WithVisibility(snapshot_, floating_visible_))));
+                std::make_unique<EncodableValue>(ToEncodable(
+                    WithVisibility(FromEncodable(*call.arguments()), true))));
+          }
+          result->Success();
+        } else if (call.method_name() == "publish" &&
+                   call.arguments() != nullptr) {
+          const Json state = FromEncodable(*call.arguments());
+          if (state.is_object()) {
+            for (const char* key : {"ready", "identity", "settings"}) {
+              if (state.contains(key)) snapshot_[key] = state[key];
+            }
+            if (desktop_ != nullptr) desktop_->UpdateSnapshot(snapshot_);
+            if (floating_visible_ && floating_ui_ != nullptr) {
+              floating_ui_->InvokeMethod(
+                  "state", std::make_unique<EncodableValue>(
+                               ToEncodable(WithVisibility(state, true))));
+            }
           }
           result->Success();
         } else {
@@ -166,6 +189,7 @@ NativeBridge::NativeBridge(DesktopService* desktop, HWND window,
 }
 
 NativeBridge::~NativeBridge() {
+  alive_->store(false);
   if (worker_.joinable()) {
     {
       std::lock_guard<std::mutex> lock(worker_mutex_);
@@ -199,8 +223,42 @@ void NativeBridge::RegisterFloating(flutter::BinaryMessenger* messenger) {
       [this](const flutter::MethodCall<EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
         if (call.method_name() == "snapshot") {
-          result->Success(
-              ToEncodable(WithVisibility(snapshot_, floating_visible_)));
+          if (!floating_visible_ || ui_channel_ == nullptr) {
+            result->Success(
+                ToEncodable(WithVisibility(snapshot_, floating_visible_)));
+            return;
+          }
+          auto shared = std::shared_ptr<flutter::MethodResult<EncodableValue>>(
+              result.release());
+          auto alive = alive_;
+          auto forward =
+              std::make_unique<flutter::MethodResultFunctions<EncodableValue>>(
+                  [this, alive, shared](const EncodableValue* value) {
+                    if (!alive->load()) return;
+                    if (value != nullptr) {
+                      const Json state = FromEncodable(*value);
+                      if (state.is_object()) {
+                        shared->Success(ToEncodable(
+                            WithVisibility(state, floating_visible_)));
+                        return;
+                      }
+                    }
+                    shared->Success(ToEncodable(
+                        WithVisibility(snapshot_, floating_visible_)));
+                  },
+                  [this, alive, shared](const std::string&, const std::string&,
+                                        const EncodableValue*) {
+                    if (!alive->load()) return;
+                    shared->Success(ToEncodable(
+                        WithVisibility(snapshot_, floating_visible_)));
+                  },
+                  [this, alive, shared]() {
+                    if (!alive->load()) return;
+                    shared->Success(ToEncodable(
+                        WithVisibility(snapshot_, floating_visible_)));
+                  });
+          ui_channel_->InvokeMethod("floatingSnapshot", nullptr,
+                                    std::move(forward));
           return;
         }
         if (call.method_name() == "command" && call.arguments() != nullptr &&
@@ -249,11 +307,64 @@ void NativeBridge::Emit(Json event) {
 }
 
 void NativeBridge::SetFloatingVisible(bool visible) {
+  if (floating_visible_ == visible) return;
   floating_visible_ = visible;
-  if (floating_ui_ != nullptr) {
-    floating_ui_->InvokeMethod(
-        "visibility", std::make_unique<EncodableValue>(visible));
+  if (!visible) {
+    if (floating_ui_ != nullptr) {
+      floating_ui_->InvokeMethod(
+          "visibility", std::make_unique<EncodableValue>(false));
+    }
+    if (ui_channel_ != nullptr) {
+      ui_channel_->InvokeMethod(
+          "floatingVisibility", std::make_unique<EncodableValue>(false));
+    }
+    return;
   }
+  if (ui_channel_ == nullptr) {
+    if (floating_ui_ != nullptr) {
+      floating_ui_->InvokeMethod(
+          "visibility", std::make_unique<EncodableValue>(true));
+    }
+    return;
+  }
+  // 显式展开时向主引擎拉取最新增量或全量快照，隐藏期间不推送历史数据。
+  auto alive = alive_;
+  auto forward =
+      std::make_unique<flutter::MethodResultFunctions<EncodableValue>>(
+          [this, alive](const EncodableValue* value) {
+            if (!alive->load() || !floating_visible_ || floating_ui_ == nullptr) {
+              return;
+            }
+            if (value != nullptr) {
+              const Json state = FromEncodable(*value);
+              if (state.is_object() && !state.value("unchanged", false)) {
+                floating_ui_->InvokeMethod(
+                    "state", std::make_unique<EncodableValue>(
+                                 ToEncodable(WithVisibility(state, true))));
+                return;
+              }
+            }
+            floating_ui_->InvokeMethod(
+                "visibility", std::make_unique<EncodableValue>(true));
+          },
+          [this, alive](const std::string&, const std::string&,
+                        const EncodableValue*) {
+            if (!alive->load() || !floating_visible_ || floating_ui_ == nullptr) {
+              return;
+            }
+            floating_ui_->InvokeMethod(
+                "visibility", std::make_unique<EncodableValue>(true));
+          },
+          [this, alive]() {
+            if (!alive->load() || !floating_visible_ || floating_ui_ == nullptr) {
+              return;
+            }
+            floating_ui_->InvokeMethod(
+                "visibility", std::make_unique<EncodableValue>(true));
+          });
+  ui_channel_->InvokeMethod("floatingVisibility",
+                            std::make_unique<EncodableValue>(true),
+                            std::move(forward));
 }
 
 void NativeBridge::FocusFloating() {
@@ -405,6 +516,21 @@ void NativeBridge::ReplyError(
   if (result != nullptr) result->Error(code, message);
 }
 
+std::uint64_t NativeBridge::BeginSearchScope(const std::string& scope) {
+  std::lock_guard<std::mutex> lock(search_mutex_);
+  std::uint64_t next = search_generations_[scope] + 1;
+  if (next == 0) next = 1;
+  search_generations_[scope] = next;
+  return next;
+}
+
+bool NativeBridge::IsSearchCancelled(const std::string& scope,
+                                     std::uint64_t token) {
+  std::lock_guard<std::mutex> lock(search_mutex_);
+  const auto item = search_generations_.find(scope);
+  return item == search_generations_.end() || item->second != token;
+}
+
 void NativeBridge::HandleNativeCall(
     const flutter::MethodCall<EncodableValue>& call,
     std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
@@ -413,13 +539,31 @@ void NativeBridge::HandleNativeCall(
       call.arguments() == nullptr ? Json::object() : FromEncodable(*call.arguments());
   auto shared = std::shared_ptr<flutter::MethodResult<EncodableValue>>(
       result.release());
+  if (method == "store.cancelSearch") {
+    const std::string scope = StringArgument(args, "scope");
+    if (!scope.empty()) BeginSearchScope(scope);
+    ReplySuccess(shared, Json(nullptr));
+    return;
+  }
   if (method.rfind("clipboard.", 0) == 0 || method.rfind("desktop.", 0) == 0) {
     HandleMainCall(method, args, shared);
     return;
   }
-  Post([this, method, args, shared]() {
+  std::function<bool()> should_cancel;
+  if (method == "store.list") {
+    const std::string scope = StringArgument(args, "scope");
+    if (!scope.empty()) {
+      const std::uint64_t token = BeginSearchScope(scope);
+      auto alive = alive_;
+      should_cancel = [this, alive, scope, token]() {
+        if (!alive->load()) return true;
+        return IsSearchCancelled(scope, token);
+      };
+    }
+  }
+  Post([this, method, args, shared, should_cancel = std::move(should_cancel)]() {
     try {
-      const Json value = BackgroundCall(method, args);
+      const Json value = BackgroundCall(method, args, should_cancel);
       PostMain(
           [this, shared, value]() { ReplySuccess(shared, value); });
     } catch (const zclip::native::NativeError& error) {
@@ -632,7 +776,9 @@ Json NativeBridge::Initialize() {
   return nullptr;
 }
 
-Json NativeBridge::BackgroundCall(const std::string& method, const Json& args) {
+Json NativeBridge::BackgroundCall(
+    const std::string& method, const Json& args,
+    const std::function<bool()>& should_cancel) {
   if (method == "initialize") return Initialize();
   if (method == "network.stop" && network_ == nullptr) return nullptr;
   if (store_ == nullptr || crypto_ == nullptr) {
@@ -648,8 +794,20 @@ Json NativeBridge::BackgroundCall(const std::string& method, const Json& args) {
   if (method == "store.list") {
     const int offset = args.value("offset", 0);
     const int limit = args.value("limit", 10000);
+    const std::string kind = StringArgument(args, "kind");
+    std::optional<std::int64_t> before_created;
+    if (args.contains("beforeCreated") &&
+        args["beforeCreated"].is_number_integer() &&
+        !args["beforeCreated"].is_number_float()) {
+      before_created = args["beforeCreated"].get<std::int64_t>();
+    }
+    std::optional<std::string> before_id;
+    if (args.contains("beforeId") && args["beforeId"].is_string()) {
+      before_id = args["beforeId"].get<std::string>();
+    }
     return store_->List(zclip::native::RequiredString(args, "collection"), offset,
-                        limit, args.value("query", std::string()));
+                        limit, args.value("query", std::string()), kind,
+                        before_created, before_id, should_cancel);
   }
   if (method == "store.commit") {
     const auto item = args.find("mutations");

@@ -41,15 +41,26 @@ class FakeStore implements LocalStore {
     return value == null ? null : clone(value);
   }
 
-  /// 模拟原生摘要与搜索，所有数据均为测试构造。
+  /// 模拟原生摘要与有界搜索，支持类型过滤、游标续扫和旧记录兼容，所有数据均为测试构造。
   @override
   Future<List<JsonMap>> list(
     String collection, {
     int offset = 0,
     int limit = 10000,
     String query = '',
+    String? kind,
+    int? beforeCreated,
+    String? beforeId,
+    String? scope,
   }) async {
-    final rows =
+    if (offset < 0 || limit <= 0) {
+      throw const ZClipException('invalid', '分页参数无效');
+    }
+    if ((beforeCreated == null) != (beforeId == null) ||
+        (beforeId != null && beforeId.isEmpty)) {
+      throw const ZClipException('invalid', '分页游标不完整');
+    }
+    final ordered =
         values.entries
             .where((entry) => entry.key.startsWith('$collection|'))
             .map((entry) {
@@ -57,26 +68,54 @@ class FakeStore implements LocalStore {
               row['id'] ??= entry.key.substring(collection.length + 1);
               return row;
             })
-            .where(
-              (row) =>
-                  query.isEmpty ||
-                  '${row['title']} ${row['sourceName']} ${row['content']?['text']}'
-                      .toLowerCase()
-                      .contains(query.toLowerCase()),
-            )
             .toList()
-          ..sort(
-            (a, b) => (b['created'] as int? ?? 0).compareTo(
+          ..sort((a, b) {
+            final byCreated = (b['created'] as int? ?? 0).compareTo(
               a['created'] as int? ?? 0,
-            ),
-          );
-    return rows.skip(offset).take(limit).map((row) {
-      if (collection == 'history') row.remove('content');
-      if (collection == 'envelopes') {
-        return <String, dynamic>{'id': row['id'] ?? row['header']['id']};
+            );
+            if (byCreated != 0) return byCreated;
+            return (a['id'] as String).compareTo(b['id'] as String);
+          });
+    final result = <JsonMap>[];
+    final normalizedQuery = query.toLowerCase();
+    var matched = 0;
+    for (final row in ordered) {
+      if (beforeCreated != null && beforeId != null) {
+        final created = row['created'] as int? ?? 0;
+        final id = row['id'] as String;
+        if (created > beforeCreated ||
+            (created == beforeCreated && id.compareTo(beforeId) <= 0)) {
+          continue;
+        }
       }
-      return row;
-    }).toList();
+      final rowKind =
+          row['kind'] as String? ??
+          (row['content'] is Map
+              ? (row['content'] as Map)['kind'] as String?
+              : null);
+      if (kind != null && kind.isNotEmpty && rowKind != kind) continue;
+      if (normalizedQuery.isNotEmpty &&
+          !'${row['title']} ${row['sourceName']} ${row['content']?['text']}'
+              .toLowerCase()
+              .contains(normalizedQuery)) {
+        continue;
+      }
+      if (matched < offset) {
+        matched++;
+        continue;
+      }
+      if (collection == 'history') {
+        if (row['kind'] == null && rowKind != null) row['kind'] = rowKind;
+        row.remove('content');
+      }
+      if (collection == 'envelopes') {
+        result.add(<String, dynamic>{'id': row['id'] ?? row['header']['id']});
+      } else {
+        result.add(row);
+      }
+      if (result.length == limit) break;
+    }
+    return result;
   }
 
   /// 先验证后原子替换，不访问任何数据库。

@@ -6,7 +6,7 @@ Windows 独立 Flutter 应用、C++17 原生服务库和双引擎 Runner。
 
 - `lib/main.dart`：主入口 `main` 与副入口 `floatingMain`；两个入口共享同一 `zclip/ui` 通道，副引擎不创建第二个业务核心。
 - `lib/platform/windows_services.dart`：把 `zclip/native` 方法通道和 `zclip/events` 事件通道适配为共享核心契约。
-- `packages/zclip_desktop`：主控制器、浮窗代理、有界复制队列、Windows 默认名称/快捷键和图片缓存预算。
+- `packages/zclip_desktop`：与 macOS 共用的主控制器、浮窗代理、有界复制队列、可见性感知快照同步、平台默认名称/快捷键和图片缓存预算。
 - `native/`：OpenSSL 密码、Windows ACL 私有密钥、加密 SQLite、Win32 剪贴板/WIC、mdns + TLS 1.3 和 GoogleTest。
 - `windows/runner/`：主/副 Flutter 引擎、16 DIP 圆角窗口、原生顶部栏、托盘、快捷键事务、单实例和浮窗吸附/收起。
 

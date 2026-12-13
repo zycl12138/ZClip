@@ -16,8 +16,10 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -82,9 +84,16 @@ class NativeBridge {
   /// 初始化私有密钥、加密存储和局域网服务。
   zclip::native::Json Initialize();
 
-  /// 执行后台存储、密码和网络命令。
-  zclip::native::Json BackgroundCall(const std::string& method,
-                                     const zclip::native::Json& args);
+  /// 执行后台存储、密码和网络命令；列表查询可携带取消谓词。
+  zclip::native::Json BackgroundCall(
+      const std::string& method, const zclip::native::Json& args,
+      const std::function<bool()>& should_cancel = {});
+
+  /// 登记作用域搜索代次，使同作用域旧查询尽早停止。
+  std::uint64_t BeginSearchScope(const std::string& scope);
+
+  /// 判断作用域搜索代次是否已过期。
+  bool IsSearchCancelled(const std::string& scope, std::uint64_t token);
 
   /// 处理主线程剪贴板与窗口命令。
   void HandleMainCall(const std::string& method,
@@ -143,6 +152,10 @@ class NativeBridge {
   bool worker_stopping_ = false;
 
   std::mutex event_mutex_;
+  std::mutex search_mutex_;
+  std::map<std::string, std::uint64_t> search_generations_;
+  std::shared_ptr<std::atomic<bool>> alive_ =
+      std::make_shared<std::atomic<bool>>(true);
   zclip::native::MainThreadTasks main_replies_;
   std::deque<zclip::native::Json> queued_events_;
   std::deque<zclip::native::Json> pending_events_;

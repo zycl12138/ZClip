@@ -13,6 +13,8 @@ class _History extends StatefulWidget {
 }
 
 class _HistoryState extends State<_History> {
+  static const int _pageSize = 100;
+
   final _query = TextEditingController();
   final _searchFocus = FocusNode();
   final _scroll = ScrollController();
@@ -24,30 +26,45 @@ class _HistoryState extends State<_History> {
   int _generation = 0;
   bool _loading = false;
   bool _more = true;
+  bool _remoteSearching = false;
+  bool _staleWhileHidden = false;
   String? _lastFocus;
   String _lastQuery = '';
   TextRange _lastComposition = TextRange.empty;
   bool _wasVisible = true;
+  Object? _lastHistoryVersion;
+  (int, Object?, Object?, Object?) _lastHistorySignature = (
+    0,
+    null,
+    null,
+    null,
+  );
   // 窗口级复制反馈：请求代次只允许当前请求更新提示。
   int _copyGeneration = 0;
   String? _copyRequest;
   String? _copyRecord;
   String _copyPhase = '';
 
-  /// 订阅共享历史，并为浮窗搜索设置初始焦点。
+  /// 当前窗口对应的搜索作用域，主副窗口各自独立取消不串扰。
+  String get _scope => widget.floating ? 'floating' : 'main';
+
+  /// 订阅共享历史，并为可见浮窗搜索设置初始焦点。
   @override
   void initState() {
     super.initState();
-    _wasVisible = widget.controller.state['floatingVisible'] != false;
+    final state = widget.controller.state;
+    _wasVisible = state['floatingVisible'] != false;
+    _lastHistoryVersion = state['historyVersion'];
+    _lastHistorySignature = _historySignature(state['history']);
     widget.controller.addListener(_controllerChanged);
     _query.addListener(_queryChanged);
 
     _scroll.addListener(_scrollChanged);
     _reload();
-    if (widget.floating) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _searchFocus.requestFocus(),
-      );
+    if (widget.floating && _wasVisible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _searchFocus.requestFocus();
+      });
     }
   }
 
@@ -56,6 +73,8 @@ class _HistoryState extends State<_History> {
   void dispose() {
     widget.controller.removeListener(_controllerChanged);
     _debounce?.cancel();
+    _cancelRemoteSearch();
+    _generation++;
     // 销毁只清理状态与回调，不再触发重建。
     _invalidateCopyFeedback(notify: false);
     _query.dispose();
@@ -64,7 +83,7 @@ class _HistoryState extends State<_History> {
     super.dispose();
   }
 
-  /// 输入去抖，旧查询响应不能覆盖新查询。
+  /// 输入去抖，旧查询尽早取消且响应不能覆盖新查询。
   void _queryChanged() {
     final value = _query.value;
     final textChanged = value.text != _lastQuery;
@@ -84,6 +103,11 @@ class _HistoryState extends State<_History> {
     }
     if (textChanged) {
       _debounce?.cancel();
+      if (_remoteSearching) {
+        _cancelRemoteSearch();
+        _generation++;
+        _loading = false;
+      }
       _debounce = Timer(const Duration(milliseconds: 200), _reload);
     }
   }
@@ -98,13 +122,19 @@ class _HistoryState extends State<_History> {
     }
   }
 
-  /// 隐藏时合并数据变更，单纯唤回焦点不重复搜索或解密图片。
+  /// 隐藏时停止查询和反馈；非历史通知或单纯唤回焦点不再重复搜索。
   void _controllerChanged() {
+    final state = widget.controller.state;
     var revealed = false;
     if (widget.floating) {
-      final visible = widget.controller.state['floatingVisible'] != false;
+      final visible = state['floatingVisible'] != false;
       if (!visible) {
         _wasVisible = false;
+        _debounce?.cancel();
+        if (_remoteSearching) _staleWhileHidden = true;
+        _cancelRemoteSearch();
+        _generation++;
+        _loading = false;
         // 隐藏使旧复制反馈与回调失效，重新打开后旧请求不能写入新展示。
         _invalidateCopyFeedback();
         return;
@@ -112,17 +142,64 @@ class _HistoryState extends State<_History> {
       revealed = !_wasVisible;
       _wasVisible = true;
     }
-    final focus = widget.controller.state['focusGeneration'] as String?;
-    if (widget.floating && focus != null && focus != _lastFocus) {
+    final focus = state['focusGeneration'] as String?;
+    final focusChanged =
+        widget.floating && focus != null && focus != _lastFocus;
+    if (focusChanged) {
       _lastFocus = focus;
       // 显式唤回（含已可见时再次唤出）代表新的窗口展示代次，旧复制反馈失效。
       _invalidateCopyFeedback();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _searchFocus.requestFocus();
       });
-      if (!revealed) return;
     }
+    final hasVersion = state.containsKey('historyVersion');
+    final version = state['historyVersion'];
+    final signature = hasVersion ? null : _historySignature(state['history']);
+    final historyChanged = hasVersion
+        ? version != _lastHistoryVersion
+        : signature != _lastHistorySignature;
+    if (hasVersion) {
+      _lastHistoryVersion = version;
+    } else {
+      _lastHistorySignature = signature!;
+    }
+    if (revealed) {
+      // 未携带 historyVersion 的旧/测试控制器在显式展开时保守刷新一次；
+      // 真实运行时仅在历史变化或隐藏期间中断查询时重查。
+      if (!hasVersion || historyChanged || _staleWhileHidden) {
+        _staleWhileHidden = false;
+        _reload();
+      }
+      return;
+    }
+    if (focusChanged && !historyChanged) return;
+    if (!historyChanged) return;
     _reload();
+  }
+
+  /// 对未提供版本号的历史列表计算 O(1) 首尾签名，避免全量深比较。
+  (int, Object?, Object?, Object?) _historySignature(dynamic raw) {
+    if (raw is! List || raw.isEmpty) return (0, null, null, null);
+    final first = raw.first;
+    final last = raw.last;
+    return (
+      raw.length,
+      first is Map ? first['id'] : null,
+      first is Map ? first['historyOnly'] : null,
+      last is Map ? last['id'] : null,
+    );
+  }
+
+  /// 通知当前窗口作用域中止在途远程搜索，不影响另一窗口。
+  void _cancelRemoteSearch() {
+    if (!_remoteSearching) return;
+    _remoteSearching = false;
+    unawaited(
+      widget.controller
+          .command('searchCancel', {'scope': _scope})
+          .catchError((Object _) => null),
+    );
   }
 
   /// 使当前复制反馈失效：递增请求代次、取消计时，并通知原生取消。
@@ -152,42 +229,73 @@ class _HistoryState extends State<_History> {
 
   /// 数据变化或筛选变更时重置查询，隐藏浮窗等到下一次展开再更新。
   void _reload() {
+    _debounce?.cancel();
     if (widget.floating &&
         widget.controller.state['floatingVisible'] == false) {
+      _staleWhileHidden = true;
+      _cancelRemoteSearch();
       return;
     }
     unawaited(_load());
   }
 
-  /// 分页加载摘要，不把完整载荷复制到窗口快照。
+  /// 分页加载摘要；关键字查询携带类型、游标和窗口作用域，空查询避免全量复制列表。
   Future<void> _load({bool append = false}) async {
     final generation = ++_generation;
     final offset = append ? _records.length : 0;
+    final previousLast = append && _records.isNotEmpty ? _records.last : null;
+    final queryText = _query.text;
     _loading = true;
     List<JsonMap> records;
-    if (_query.text.trim().isEmpty) {
-      records = _rows(widget.controller.state['history'])
-          .where((r) => _kind == null || r['kind'] == _kind)
-          .skip(offset)
-          .take(100)
-          .toList();
+    if (queryText.trim().isEmpty) {
+      _cancelRemoteSearch();
+      final raw = widget.controller.state['history'] as List? ?? const [];
+      final page = <JsonMap>[];
+      var skipped = 0;
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final itemKind =
+            item['kind'] ??
+            (item['content'] is Map ? (item['content'] as Map)['kind'] : null);
+        if (_kind != null && itemKind != _kind) continue;
+        if (skipped < offset) {
+          skipped++;
+          continue;
+        }
+        page.add(Map<String, dynamic>.from(item));
+        if (page.length == _pageSize) break;
+      }
+      records = page;
     } else {
+      _remoteSearching = true;
+      final useCursor =
+          append &&
+          previousLast != null &&
+          previousLast['created'] is int &&
+          previousLast['id'] is String &&
+          (previousLast['id'] as String).isNotEmpty;
       try {
         records = _rows(
           await widget.controller.command('search', {
-            'query': _query.text,
+            'query': queryText,
             'kind': _kind,
-            'offset': offset,
+            'offset': useCursor ? 0 : offset,
+            'limit': _pageSize,
+            'scope': _scope,
+            if (useCursor) 'beforeCreated': previousLast['created'],
+            if (useCursor) 'beforeId': previousLast['id'],
           }),
         );
       } catch (_) {
         records = [];
+      } finally {
+        if (generation == _generation) _remoteSearching = false;
       }
     }
     if (!mounted || generation != _generation) return;
     setState(() {
       _records = append ? [..._records, ...records] : records;
-      _more = records.length == 100;
+      _more = records.length == _pageSize;
       _loading = false;
       if (!_records.any((r) => r['id'] == _selected)) {
         _selected = _records.firstOrNull?['id'] as String?;
@@ -307,7 +415,12 @@ class _HistoryState extends State<_History> {
   Widget build(BuildContext context) {
     final c = widget.controller;
     final deliveries = <String, List<JsonMap>>{};
-    for (final task in _rows(c.state['tasks'])) {
+    final rawTasks = c.state['tasks'] as List? ?? const [];
+    for (final rawTask in rawTasks) {
+      if (rawTask is! Map) continue;
+      final task = rawTask is JsonMap
+          ? rawTask
+          : Map<String, dynamic>.from(rawTask);
       deliveries.putIfAbsent(task['eventId'] as String, () => []).add(task);
     }
     return Focus(
@@ -351,6 +464,7 @@ class _HistoryState extends State<_History> {
                         ),
                         selected: _kind == entry.key,
                         onSelected: (_) {
+                          if (_kind == entry.key) return;
                           _kind = entry.key;
                           _reload();
                         },

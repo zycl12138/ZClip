@@ -26,6 +26,7 @@ class DesktopController extends ZClipController {
     this.copyCapacity = 128,
     this.uiChannelName = 'zclip/ui',
     this.prepareBridge,
+    this.seedDefaults = true,
   }) {
     engine = SyncEngine(
       store: store,
@@ -63,36 +64,55 @@ class DesktopController extends ZClipController {
   /// 平台可选的通道就绪等待，在订阅事件前完成；缺省不改变原有启动行为。
   final Future<void> Function()? prepareBridge;
 
+  /// 启动时是否向缺失字段补齐平台默认名称和快捷键；默认开启。
+  final bool seedDefaults;
+
   /// 唯一业务核心。
   late final SyncEngine engine;
   late final CopyRequestQueue _copies;
   late final MethodChannel _ui = MethodChannel(uiChannelName);
+  final Map<String, int> _searchGenerations = <String, int>{};
   StreamSubscription<void>? _changes;
   StreamSubscription<JsonMap>? _desktopEvents;
   bool _ready = false;
   bool _closed = false;
   bool _quitting = false;
+  bool _inCommand = false;
+  bool _engineDirtyInCommand = false;
+  bool _floatingVisible = false;
+  bool _floatingSynced = false;
   Future<void>? _quitFuture;
   String? _error;
   String? _systemNotice;
   String? _requestedPage;
   JsonMap _desktop = {};
+  int _historyVersion = 0;
+  (int, Object?, Object?, Object?) _historySig = (0, null, null, null);
+  int _tasksVersion = 0;
+  int _tasksDigest = 0;
+  int _membersVersion = 0;
+  int _membersDigest = 0;
+  int _floatingAppearanceVersion = 0;
+  Object? _floatingAppearanceKey;
+  Object? _lastSentNativeMetaKey;
+  Object? _lastMainUiKey;
+  int _lastSentFloatingHistoryVersion = -1;
+  int _lastSentFloatingTasksVersion = -1;
+  int _lastSentFloatingMembersVersion = -1;
+  int _lastSentFloatingAppearanceVersion = -1;
 
   /// 恢复数据并建立主副窗口状态同步。
   Future<void> initialize() async {
     try {
       await prepareBridge?.call();
-      _ui.setMethodCallHandler((call) async {
-        if (call.method == 'command') {
-          final args = Map<String, dynamic>.from(call.arguments as Map);
-          return command(
-            args['name'] as String,
-            Map<String, dynamic>.from(args['arguments'] as Map? ?? {}),
-          );
+      _ui.setMethodCallHandler(_handleUiCall);
+      _changes = engine.changes.listen((_) {
+        if (_inCommand) {
+          _engineDirtyInCommand = true;
+          return;
         }
-        return null;
+        _publish();
       });
-      _changes = engine.changes.listen((_) => _publish());
       _desktopEvents = platform.events.listen((event) {
         if (event['type'] == 'desktopCommand') {
           final name = event['name'];
@@ -101,17 +121,50 @@ class DesktopController extends ZClipController {
           }
         }
       });
-      await bridge.call('initialize');
-      await seedDesktopSettings(store, defaults);
-      await engine.initialize();
-      _desktop = await _applyDesktop();
-      _ready = true;
+      _inCommand = true;
+      try {
+        await bridge.call('initialize');
+        if (seedDefaults) {
+          await seedDesktopSettings(store, defaults);
+        }
+        await engine.initialize();
+        _desktop = await _applyDesktop();
+        _ready = true;
+      } finally {
+        _inCommand = false;
+        _engineDirtyInCommand = false;
+      }
     } catch (error) {
       _error = error is ZClipException
           ? error.message
           : '初始化失败，请检查应用密钥文件、存储和系统权限';
     }
-    _publish();
+    _publish(forceNotify: true);
+  }
+
+  /// 处理来自原生桥接或副窗口的受控通道调用。
+  Future<dynamic> _handleUiCall(MethodCall call) async {
+    if (call.method == 'command') {
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      return command(
+        args['name'] as String,
+        Map<String, dynamic>.from(args['arguments'] as Map? ?? {}),
+      );
+    }
+    if (call.method == 'floatingVisibility') {
+      final visible = call.arguments == true;
+      _floatingVisible = visible;
+      if (!visible) return null;
+      _refreshVersions();
+      final payload = _buildFloatingPayload(full: !_floatingSynced);
+      return payload ?? <String, dynamic>{'unchanged': true};
+    }
+    if (call.method == 'floatingSnapshot') {
+      _floatingVisible = true;
+      _refreshVersions();
+      return _buildFloatingPayload(full: true);
+    }
+    return null;
   }
 
   /// 生成界面和副窗口所需的元数据快照。
@@ -126,6 +179,7 @@ class DesktopController extends ZClipController {
     'notice': _systemNotice ?? engine.notice,
     'requestedPage': _requestedPage,
     'history': engine.history,
+    'historyVersion': _historyVersion,
     'tasks': engine.tasks,
     'members': engine.members,
     'candidates': engine.candidates,
@@ -151,36 +205,6 @@ class DesktopController extends ZClipController {
       throw const ZClipException('quitting', '应用正在退出，不再接纳新操作');
     }
     switch (name) {
-      case 'discover':
-        await engine.discoverDevices();
-      case 'createGroup':
-        await engine.createGroup(arguments['name'] as String);
-      case 'join':
-        await engine.join(
-          arguments['id'] as String,
-          arguments['name'] as String,
-        );
-      case 'allowPairing':
-        await engine.allowPairing(arguments['allow'] as bool);
-      case 'confirmPairing':
-        await engine.confirmPairing(arguments['id'] as String);
-      case 'rejectPairing':
-        await engine.rejectPairing(arguments['id'] as String);
-      case 'revoke':
-        await engine.revoke(arguments['id'] as String);
-      case 'resetGroup':
-        await engine.resetGroup();
-      case 'settings':
-        await _saveSettings(arguments);
-      case 'refreshDesktop':
-        _desktop = await _applyDesktop();
-      case 'toggleSync':
-        await engine.updateSettings({'sync': !engine.enabled});
-        _desktop = await _applyDesktop();
-      case 'openSettings':
-        _requestedPage = 'settings:${newId()}';
-      case 'shortcutFailed':
-        _systemNotice = '全局快捷键注册失败，可在设置中选择其他组合；托盘入口仍然可用';
       case 'copy':
         return _copies.submit(arguments['id'] as String);
       case 'appearancePreview':
@@ -190,37 +214,135 @@ class DesktopController extends ZClipController {
       case 'content':
         return (await engine.content(arguments['id'] as String)).toMap();
       case 'search':
-        return engine.search(
-          arguments['query'] as String? ?? '',
-          kind: arguments['kind'] == null
-              ? null
-              : ContentKind.values.byName(arguments['kind'] as String),
-          offset: arguments['offset'] as int? ?? 0,
-        );
-      case 'delete':
-        await engine.deleteHistory(arguments['id'] as String);
-      case 'clear':
-        await engine.clearHistory();
-      case 'send':
-        await engine.send(
-          ClipboardContent.fromMap(
-            Map<String, dynamic>.from(arguments['content'] as Map),
-          ),
-          List<String>.from(arguments['targets'] as List),
-        );
+        return _search(arguments);
+      case 'searchCancel':
+        await _cancelSearch(arguments['scope'] as String?);
+        return null;
       case 'selectImage':
         return bridge.call('clipboard.selectImage');
       case 'desktop':
         return bridge.call('desktop.action', arguments);
       default:
-        throw const ZClipException('command', '不支持的操作');
+        break;
     }
-    _publish();
+    final previousInCommand = _inCommand;
+    _inCommand = true;
+    var mutated = false;
+    try {
+      switch (name) {
+        case 'discover':
+          await engine.discoverDevices();
+          mutated = true;
+        case 'createGroup':
+          await engine.createGroup(arguments['name'] as String);
+          mutated = true;
+        case 'join':
+          await engine.join(
+            arguments['id'] as String,
+            arguments['name'] as String,
+          );
+          mutated = true;
+        case 'allowPairing':
+          await engine.allowPairing(arguments['allow'] as bool);
+          mutated = true;
+        case 'confirmPairing':
+          await engine.confirmPairing(arguments['id'] as String);
+          mutated = true;
+        case 'rejectPairing':
+          await engine.rejectPairing(arguments['id'] as String);
+          mutated = true;
+        case 'revoke':
+          await engine.revoke(arguments['id'] as String);
+          mutated = true;
+        case 'resetGroup':
+          await engine.resetGroup();
+          mutated = true;
+        case 'settings':
+          await _saveSettings(arguments);
+          mutated = true;
+        case 'refreshDesktop':
+          _desktop = await _applyDesktop();
+          mutated = true;
+        case 'toggleSync':
+          await engine.updateSettings({'sync': !engine.enabled});
+          _desktop = await _applyDesktop();
+          mutated = true;
+        case 'openSettings':
+          _requestedPage = 'settings:${newId()}';
+          mutated = true;
+        case 'shortcutFailed':
+          _systemNotice = '全局快捷键注册失败，可在设置中选择其他组合；${defaults.trayLabel}入口仍然可用';
+          mutated = true;
+        case 'delete':
+          await engine.deleteHistory(arguments['id'] as String);
+          mutated = true;
+        case 'clear':
+          await engine.clearHistory();
+          mutated = true;
+        case 'send':
+          await engine.send(
+            ClipboardContent.fromMap(
+              Map<String, dynamic>.from(arguments['content'] as Map),
+            ),
+            List<String>.from(arguments['targets'] as List),
+          );
+          mutated = true;
+        default:
+          throw const ZClipException('command', '不支持的操作');
+      }
+    } finally {
+      _inCommand = previousInCommand;
+      final dirty = _engineDirtyInCommand;
+      if (!previousInCommand) _engineDirtyInCommand = false;
+      if (!previousInCommand && (mutated || dirty)) {
+        _publish();
+      }
+    }
     return null;
+  }
+
+  /// 按窗口作用域执行有界分页搜索，过期响应直接丢弃避免串扰。
+  Future<List<JsonMap>> _search(JsonMap arguments) async {
+    final rawScope = arguments['scope'] as String?;
+    final scope = rawScope != null && rawScope.isNotEmpty ? rawScope : null;
+    int? generation;
+    if (scope != null) {
+      generation = (_searchGenerations[scope] ?? 0) + 1;
+      _searchGenerations[scope] = generation;
+    }
+    final rows = await engine.search(
+      arguments['query'] as String? ?? '',
+      kind: arguments['kind'] == null
+          ? null
+          : ContentKind.values.byName(arguments['kind'] as String),
+      offset: arguments['offset'] as int? ?? 0,
+      limit: arguments['limit'] as int? ?? 100,
+      beforeCreated: arguments['beforeCreated'] as int?,
+      beforeId: arguments['beforeId'] as String?,
+      scope: scope,
+    );
+    if (_closed || (scope != null && _searchGenerations[scope] != generation)) {
+      return <JsonMap>[];
+    }
+    return rows;
+  }
+
+  /// 通知原生层尽早中止对应作用域的过期搜索。
+  Future<void> _cancelSearch(String? rawScope) async {
+    if (rawScope == null || rawScope.isEmpty) return;
+    _searchGenerations[rawScope] = (_searchGenerations[rawScope] ?? 0) + 1;
+    try {
+      await bridge.call('store.cancelSearch', {'scope': rawScope});
+    } catch (_) {
+      // 旧桥接或测试替身不支持主动取消时静默忽略，代次校验仍会丢弃过期结果。
+    }
   }
 
   /// 等待已接纳复制和核心持久化落定，再释放原生资源。
   Future<void> _quit() async {
+    for (final scope in _searchGenerations.keys.toList()) {
+      await _cancelSearch(scope);
+    }
     await _copies.awaitIdle();
     await engine.close();
     _closed = true;
@@ -268,10 +390,12 @@ class DesktopController extends ZClipController {
         } catch (_) {
           // 新组合已准备但无法可靠提交，仍尝试撤销。
         }
-        if (settingsSaved && previousShortcut is Map) {
+        if (settingsSaved) {
           try {
             await engine.updateSettings({
-              'shortcut': Map<String, dynamic>.from(previousShortcut),
+              'shortcut': previousShortcut is Map
+                  ? Map<String, dynamic>.from(previousShortcut)
+                  : null,
             });
           } catch (_) {
             // 恢复失败时保留真实错误，由界面提示用户重新设置。
@@ -279,8 +403,8 @@ class DesktopController extends ZClipController {
         }
         rethrow;
       }
+      _systemNotice = null;
     }
-    _systemNotice = null;
     _desktop = await _applyDesktop();
   }
 
@@ -290,12 +414,228 @@ class DesktopController extends ZClipController {
     return value is Map ? Map<String, dynamic>.from(value) : {};
   }
 
-  /// 主动发布最新快照；副窗口不读取数据库。
-  void _publish() {
-    notifyListeners();
+  /// 以 O(1) 首尾签名和轻量摘要推进各区域版本号，避免全量深比较。
+  void _refreshVersions() {
+    final nextHistorySig = _historySignature();
+    if (nextHistorySig != _historySig) {
+      _historySig = nextHistorySig;
+      _historyVersion++;
+    }
+    final nextTasksDigest = _tasksDigestOf();
+    if (nextTasksDigest != _tasksDigest) {
+      _tasksDigest = nextTasksDigest;
+      _tasksVersion++;
+    }
+    final nextMembersDigest = _membersDigestOf();
+    if (nextMembersDigest != _membersDigest) {
+      _membersDigest = nextMembersDigest;
+      _membersVersion++;
+    }
+    final nextAppearanceKey = _floatingAppearanceKeyOf();
+    if (nextAppearanceKey != _floatingAppearanceKey) {
+      _floatingAppearanceKey = nextAppearanceKey;
+      _floatingAppearanceVersion++;
+    }
+  }
+
+  /// 仅抽取历史长度、首尾标识与实时写入标记，实现常数级历史变更检测。
+  (int, Object?, Object?, Object?) _historySignature() {
+    final items = engine.history;
+    if (items.isEmpty) return (0, null, null, null);
+    final first = items.first;
+    final last = items.last;
+    return (items.length, first['id'], first['historyOnly'], last['id']);
+  }
+
+  /// 对任务投递关键字段做零分配摘要，不复制任务映射。
+  int _tasksDigestOf() {
+    final items = engine.tasks;
+    var hash = items.length;
+    for (final task in items) {
+      hash = Object.hash(
+        hash,
+        task['id'],
+        task['status'],
+        task['phase'],
+        task['historyOnly'],
+      );
+    }
+    return hash;
+  }
+
+  /// 对受信成员关键字段做零分配摘要。
+  int _membersDigestOf() {
+    final items = engine.members;
+    var hash = items.length;
+    for (final member in items) {
+      hash = Object.hash(hash, member['id'], member['name'], member['role']);
+    }
+    return hash;
+  }
+
+  /// 提取浮窗渲染依赖的轻量外观和能力字段。
+  Object _floatingAppearanceKeyOf() {
+    final settings = engine.settings;
+    return (
+      _ready,
+      _error,
+      settings['theme'],
+      settings['windowFrosted'],
+      settings['floatingPinned'],
+      settings['floatingWindowTranslucency'],
+      _desktop['materialSupported'],
+      _desktop['reduceTransparency'],
+      _desktop['reduceMotion'],
+    );
+  }
+
+  /// 提取各端原生顶栏、托盘/菜单栏与固定按钮依赖的状态字段。
+  Object _nativeMetaKeyOf() {
+    final settings = engine.settings;
+    return (
+      _ready,
+      engine.identity['name'],
+      settings['sync'],
+      settings['floatingPinned'],
+    );
+  }
+
+  /// 提取主窗口状态变更摘要，过滤成功复制等无状态变化的重复通知。
+  Object _mainUiKeyOf() {
+    final settings = engine.settings;
+    var settingsHash = settings.length;
+    for (final entry in settings.entries) {
+      final value = entry.value;
+      if (value is Map) {
+        var nested = value.length;
+        for (final item in value.entries) {
+          nested = Object.hash(nested, item.key, item.value);
+        }
+        settingsHash = Object.hash(settingsHash, entry.key, nested);
+      } else {
+        settingsHash = Object.hash(settingsHash, entry.key, value);
+      }
+    }
+    var desktopHash = _desktop.length;
+    for (final entry in _desktop.entries) {
+      desktopHash = Object.hash(desktopHash, entry.key, entry.value);
+    }
+    var netHash = Object.hash(
+      engine.candidates.length,
+      engine.pairings.length,
+      engine.connections.length,
+    );
+    for (final item in engine.candidates) {
+      netHash = Object.hash(netHash, item['id'], item['name'], item['pairing']);
+    }
+    for (final item in engine.pairings) {
+      netHash = Object.hash(
+        netHash,
+        item['id'],
+        item['localConfirmed'],
+        item['remoteConfirmed'],
+        item['code'],
+      );
+    }
+    for (final item in engine.connections) {
+      netHash = Object.hash(
+        netHash,
+        item['id'],
+        item['peerId'],
+        item['authorized'],
+        item['error'],
+      );
+    }
+    final groupBody = engine.group?['body'] as Map?;
+    return (
+      _ready,
+      _error,
+      _systemNotice ?? engine.notice,
+      _requestedPage,
+      engine.identity['id'],
+      engine.identity['name'],
+      groupBody?['id'],
+      groupBody?['revision'],
+      engine.isAdmin,
+      engine.pairingEnabled,
+      _historyVersion,
+      _tasksVersion,
+      _membersVersion,
+      _floatingAppearanceVersion,
+      settingsHash,
+      desktopHash,
+      netHash,
+    );
+  }
+
+  /// 按需构造副窗口快照：无变更返回空，增量变更省略未改动的大列表。
+  JsonMap? _buildFloatingPayload({required bool full}) {
+    final sendFull = full || !_floatingSynced;
+    final includeHistory =
+        sendFull || _historyVersion != _lastSentFloatingHistoryVersion;
+    final includeTasks =
+        sendFull || _tasksVersion != _lastSentFloatingTasksVersion;
+    final includeMembers =
+        sendFull || _membersVersion != _lastSentFloatingMembersVersion;
+    final appearanceChanged =
+        sendFull ||
+        _floatingAppearanceVersion != _lastSentFloatingAppearanceVersion;
+    if (!includeHistory &&
+        !includeTasks &&
+        !includeMembers &&
+        !appearanceChanged) {
+      return null;
+    }
+    _floatingSynced = true;
+    _lastSentFloatingHistoryVersion = _historyVersion;
+    _lastSentFloatingTasksVersion = _tasksVersion;
+    _lastSentFloatingMembersVersion = _membersVersion;
+    _lastSentFloatingAppearanceVersion = _floatingAppearanceVersion;
+    return {
+      'ready': _ready,
+      'desktop': _desktop,
+      'error': _error,
+      'settings': engine.settings,
+      'historyVersion': _historyVersion,
+      'tasksVersion': _tasksVersion,
+      'membersVersion': _membersVersion,
+      if (!sendFull) 'partial': true,
+      if (includeHistory) 'history': engine.history,
+      if (includeTasks) 'tasks': engine.tasks,
+      if (includeMembers) 'members': engine.members,
+    };
+  }
+
+  /// 仅向原生推送必要元数据，仅在副窗可见且相关字段变化时推送副窗状态。
+  void _publish({bool forceNotify = false}) {
+    _refreshVersions();
+    final mainKey = _mainUiKeyOf();
+    if (forceNotify || mainKey != _lastMainUiKey) {
+      _lastMainUiKey = mainKey;
+      notifyListeners();
+    }
     if (_closed) return;
+    final nativeMetaKey = _nativeMetaKeyOf();
+    if (nativeMetaKey != _lastSentNativeMetaKey) {
+      _lastSentNativeMetaKey = nativeMetaKey;
+      _invokeUi('publishMeta', {
+        'ready': _ready,
+        'identity': engine.identity,
+        'settings': engine.settings,
+      });
+    }
+    if (_floatingVisible) {
+      final floatingPayload = _buildFloatingPayload(full: !_floatingSynced);
+      if (floatingPayload != null) {
+        _invokeUi('publishFloating', floatingPayload);
+      }
+    }
+  }
+
+  /// 安全调用主副窗口通道；单元测试未注册通道时不产生未处理异常。
+  void _invokeUi(String method, JsonMap payload) {
     try {
-      unawaited(_ui.invokeMethod<void>('publish', state).catchError((_) {}));
+      unawaited(_ui.invokeMethod<void>(method, payload).catchError((_) {}));
     } on MissingPluginException {
       // 单元测试或尚未注册原生通道时不保留未处理异常。
     }
@@ -333,19 +673,23 @@ class DesktopFloatingController extends ZClipController {
       await prepareBridge?.call();
       _ui.setMethodCallHandler((call) async {
         if (call.method == 'state') {
-          _state = Map<String, dynamic>.from(call.arguments as Map);
+          _applyIncomingState(Map<String, dynamic>.from(call.arguments as Map));
           notifyListeners();
         } else if (call.method == 'focus') {
           _state = {..._state, 'focusGeneration': newId()};
           notifyListeners();
         } else if (call.method == 'visibility') {
-          _state = {..._state, 'floatingVisible': call.arguments == true};
+          final visible = call.arguments == true;
+          if (_state['floatingVisible'] == visible) return null;
+          _state = {..._state, 'floatingVisible': visible};
           notifyListeners();
         }
         return null;
       });
       final snapshot = await _ui.invokeMethod<dynamic>('snapshot');
-      if (snapshot is Map) _state = Map<String, dynamic>.from(snapshot);
+      if (snapshot is Map) {
+        _applyIncomingState(Map<String, dynamic>.from(snapshot));
+      }
     } catch (error) {
       _state = {
         'ready': false,
@@ -354,6 +698,20 @@ class DesktopFloatingController extends ZClipController {
       };
     }
     notifyListeners();
+  }
+
+  /// 合并增量或全量快照，保留显式唤回焦点代次与未变化的大列表。
+  void _applyIncomingState(JsonMap incoming) {
+    final focus = _state['focusGeneration'];
+    final partial = incoming.remove('partial') == true;
+    if (partial) {
+      _state = {..._state, ...incoming};
+    } else {
+      _state = incoming;
+    }
+    if (focus != null && !_state.containsKey('focusGeneration')) {
+      _state['focusGeneration'] = focus;
+    }
   }
 
   /// 展示主引擎已经提交的快照。

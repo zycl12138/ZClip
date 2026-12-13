@@ -1,4 +1,4 @@
-/// Windows 桌面客户端共享运行时。
+/// Windows 与 macOS 桌面客户端共享运行时。
 library;
 
 export 'src/copy_queue.dart';

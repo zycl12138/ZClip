@@ -7,12 +7,16 @@ abstract interface class LocalStore {
   /// 读取单条完整记录。
   Future<JsonMap?> get(String collection, String id);
 
-  /// 分页查询；历史摘要必须移除完整载荷。
+  /// 分页查询；历史摘要必须移除完整载荷，支持类型过滤、游标续扫和按作用域取消旧查询。
   Future<List<JsonMap>> list(
     String collection, {
     int offset = 0,
     int limit = 10000,
     String query = '',
+    String? kind,
+    int? beforeCreated,
+    String? beforeId,
+    String? scope,
   });
 
   /// 原子提交全部变更，失败时整体回滚。

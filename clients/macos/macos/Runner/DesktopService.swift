@@ -50,11 +50,24 @@ private final class EdgeHandle: NSView {
 }
 
 
-/// Carbon 只注册用户选择的组合，不监听全局文本输入。
+/// Carbon 只注册用户选择的组合，不监听全局文本输入，并忽略未提交的临时热键。
 private func zclipHotKey(_ next: EventHandlerCallRef?, _ event: EventRef?,
                         _ context: UnsafeMutableRawPointer?) -> OSStatus {
-    guard let context else { return noErr }
-    Unmanaged<DesktopService>.fromOpaque(context).takeUnretainedValue().toggle()
+    guard let context, let event else { return noErr }
+    var hotKeyID = EventHotKeyID()
+    let status = GetEventParameter(
+        event,
+        EventParamName(kEventParamDirectObject),
+        EventParamType(typeEventHotKeyID),
+        nil,
+        MemoryLayout<EventHotKeyID>.size,
+        nil,
+        &hotKeyID
+    )
+    guard status == noErr else { return noErr }
+    Unmanaged<DesktopService>.fromOpaque(context)
+        .takeUnretainedValue()
+        .handleHotKey(id: hotKeyID.id)
     return noErr
 }
 
@@ -100,10 +113,29 @@ final class DesktopService: NSObject, NSWindowDelegate, NSToolbarDelegate {
     private var floatingSurface: WindowSurfaceController?
     private var quickHeader: QuickHeaderView?
     private var floatingEngine: FlutterEngine?
-    private var shortcutReference: EventHotKeyRef?
+    private lazy var shortcuts = ShortcutCoordinator<EventHotKeyRef>(
+        register: { spec, id in
+            var modifiers: UInt32 = 0
+            if spec.meta { modifiers |= UInt32(cmdKey) }
+            if spec.ctrl { modifiers |= UInt32(controlKey) }
+            if spec.alt { modifiers |= UInt32(optionKey) }
+            if spec.shift { modifiers |= UInt32(shiftKey) }
+            var reference: EventHotKeyRef?
+            let status = RegisterEventHotKey(
+                spec.keyCode,
+                modifiers,
+                EventHotKeyID(signature: 0x5A434C50, id: id),
+                GetApplicationEventTarget(),
+                0,
+                &reference
+            )
+            return status == noErr ? reference : nil
+        },
+        unregister: { reference in
+            UnregisterEventHotKey(reference) == noErr
+        }
+    )
     private var eventHandler: EventHandlerRef?
-    private var shortcutSerial: UInt32 = 0
-    private var shortcutValue: NSDictionary?
     private var globalMonitor: Any?
     private var localMonitor: Any?
     private var trackingTimer: Timer?
@@ -326,9 +358,10 @@ final class DesktopService: NSObject, NSWindowDelegate, NSToolbarDelegate {
             translucency: effectiveFloatingTranslucency)
         floatingController?.backgroundColor = .clear
         quickHeader?.apply(pinned: pinned)
-        let shortcut = settings["shortcut"] as? [String: Any] ?? ["key": "v", "meta": true, "shift": true]
-        if shortcutValue?.isEqual(to: shortcut) != true {
-            do { try self.shortcut(shortcut) } catch { command("shortcutFailed") }
+        do {
+            try shortcuts.applyIfNeeded(settings["shortcut"] as? [String: Any])
+        } catch {
+            command("shortcutFailed")
         }
         if !pinned || !autoEdge { edge = nil; expand() }
         else if wasAnimating && !transition.active { dock() }
@@ -375,29 +408,30 @@ final class DesktopService: NSObject, NSWindowDelegate, NSToolbarDelegate {
             translucency: effectiveFloatingTranslucency)
     }
 
-    /// 注册新组合成功后才释放旧组合，失败保留原配置。
+    /// 仅响应当前已提交生效的快捷键，忽略 prepare 阶段尚未提交的新组合。
+    func handleHotKey(id: UInt32) {
+        guard shortcuts.matchesActive(hotKeyID: id) else { return }
+        toggle()
+    }
+
+    /// 临时注册新组合并保留旧组合，返回事务票据。
+    func prepareShortcut(_ value: [String: Any]) throws -> String {
+        try shortcuts.prepare(value)
+    }
+
+    /// 设置保存成功后提交新组合并释放旧组合。
+    func commitShortcut(_ ticket: String) throws {
+        try shortcuts.commit(ticket)
+    }
+
+    /// 保存或提交失败时撤销未提交的新组合，旧组合继续生效。
+    func rollbackShortcut(_ ticket: String) {
+        shortcuts.rollback(ticket)
+    }
+
+    /// 兼容直接应用快捷键的调用入口，先注册成功再释放旧组合。
     func shortcut(_ value: [String: Any]) throws {
-        let codes: [String: UInt32] = [
-            "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
-            "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19,
-            "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29,
-            "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
-        ]
-        guard let key = value["key"] as? String, let code = codes[key.lowercased()] else { throw CocoaError(.validationMissingMandatoryProperty) }
-        var modifiers: UInt32 = 0
-        if value["meta"] as? Bool == true { modifiers |= UInt32(cmdKey) }
-        if value["ctrl"] as? Bool == true { modifiers |= UInt32(controlKey) }
-        if value["alt"] as? Bool == true { modifiers |= UInt32(optionKey) }
-        guard modifiers != 0 else { throw CocoaError(.validationMissingMandatoryProperty) }
-        if value["shift"] as? Bool == true { modifiers |= UInt32(shiftKey) }
-        shortcutSerial += 1
-        var next: EventHotKeyRef?
-        let result = RegisterEventHotKey(code, modifiers, EventHotKeyID(signature: 0x5A434C50, id: shortcutSerial),
-            GetApplicationEventTarget(), 0, &next)
-        guard result == noErr, let next else { throw CocoaError(.featureUnsupported) }
-        if let shortcutReference { UnregisterEventHotKey(shortcutReference) }
-        shortcutReference = next
-        shortcutValue = value as NSDictionary
+        try shortcuts.applyIfNeeded(value)
     }
 
 
@@ -559,7 +593,7 @@ final class DesktopService: NSObject, NSWindowDelegate, NSToolbarDelegate {
         quickHeader?.cancelInteraction()
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
-        if let shortcutReference { UnregisterEventHotKey(shortcutReference) }
+        shortcuts.shutdown()
         if let eventHandler { RemoveEventHandler(eventHandler) }
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)

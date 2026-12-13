@@ -1,8 +1,4 @@
-import 'package:flutter/painting.dart';
+import 'package:zclip_desktop/zclip_desktop.dart';
 
-/// 每个 macOS 界面引擎使用有界缓存，保留当前图片并避免累计大量预览。
-void configureImageBudget() {
-  final cache = PaintingBinding.instance.imageCache;
-  cache.maximumSizeBytes = 24 * 1024 * 1024;
-  cache.maximumSize = 64;
-}
+/// 每个 macOS 界面引擎复用共享有界图片缓存预算，保留当前图片并避免累计大量预览。
+void configureImageBudget() => configureDesktopImageBudget();

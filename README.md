@@ -14,7 +14,7 @@ packages/
   zclip_core/           纯 Dart 信任、投递、去重及恢复核心
   zclip_platform/       纯 Dart 平台标识及原生能力适配边界
   zclip_ui/             共享主题、业务三页及独立浮窗
-  zclip_desktop/        Windows 桌面主控制器、浮窗代理与有界复制队列
+  zclip_desktop/        macOS 与 Windows 共享桌面主控制器、浮窗代理与有界复制队列
 server/                Go 服务进程及业务模块边界
 scripts/               依赖、检查和开发启动命令
 doc/                   架构、原型及工程说明

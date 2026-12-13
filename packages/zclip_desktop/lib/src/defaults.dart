@@ -21,6 +21,16 @@ class DesktopDefaults {
     collapsedNavigationWidth: 66,
   );
 
+  /// macOS 默认设备名称与 `⌘+⇧+V` 快捷键。
+  factory DesktopDefaults.macos() => const DesktopDefaults(
+    deviceName: '我的 Mac',
+    shortcut: {'key': 'v', 'meta': true, 'shift': true},
+    platformLabel: 'macOS',
+    expandedNavigationWidth: 192,
+    collapsedNavigationWidth: 66,
+    trayLabel: '菜单栏',
+  );
+
   /// 默认设备名称，只在既有设置缺少名称时写入。
   final String deviceName;
 

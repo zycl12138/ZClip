@@ -180,6 +180,69 @@ TEST_F(EncryptedStoreTest, SearchesDecryptedFieldsBeforePaging) {
   EXPECT_TRUE(store->List("history", 0, 10, "missing").empty());
 }
 
+/// 类型与关键字组合过滤、游标续扫不重解密前页，并兼容旧记录与提前取消。
+TEST_F(EncryptedStoreTest, CombinesKindQueryCursorLegacyAndCancellation) {
+  auto store = Open();
+  store->Commit(Json::array({
+      // 模拟旧记录：顶层缺少 kind，仅加密 content 中存在 kind。
+      Json{{"collection", "history"},
+           {"id", "h1"},
+           {"value",
+            {{"created", 10},
+             {"title", "alpha legacy"},
+             {"content", {{"kind", "link"}, {"text", "https://a.example"}}}}}},
+      Json{{"collection", "history"},
+           {"id", "h2"},
+           {"value",
+            {{"created", 20},
+             {"kind", "text"},
+             {"title", "alpha text"},
+             {"content", {{"kind", "text"}, {"text", "alpha body"}}}}}},
+      Json{{"collection", "history"},
+           {"id", "h3"},
+           {"value",
+            {{"created", 20},
+             {"kind", "link"},
+             {"title", "alpha link"},
+             {"content", {{"kind", "link"}, {"text", "https://b.example"}}}}}},
+      Json{{"collection", "history"},
+           {"id", "h4"},
+           {"value",
+            {{"created", 30},
+             {"kind", "link"},
+             {"title", "alpha latest"},
+             {"content", {{"kind", "link"}, {"text", "https://c.example"}}}}}},
+  }));
+  const auto first = store->List("history", 0, 1, "alpha", "link");
+  ASSERT_EQ(first.size(), 1u);
+  EXPECT_EQ(first[0]["id"], "h4");
+
+  store.reset();
+  // 篡改第一页已返回的记录：第二页按游标续扫不得再次解密 h4。
+  ExecuteRaw(path_,
+             "UPDATE records SET value=zeroblob(length(value)) "
+             "WHERE collection='history' AND id='h4'");
+  store = Open();
+  const auto second = store->List("history", 0, 2, "alpha", "link",
+                                  std::int64_t{30}, std::string("h4"));
+  ASSERT_EQ(second.size(), 2u);
+  EXPECT_EQ(second[0]["id"], "h3");
+  EXPECT_EQ(second[1]["id"], "h1");
+  EXPECT_EQ(second[1]["kind"], "link");
+  EXPECT_FALSE(second[1].contains("content"));
+
+  // 已取消查询直接中止，不读取被篡改记录。
+  const auto cancelled =
+      store->List("history", 0, 10, "alpha", "", std::nullopt, std::nullopt,
+                  []() { return true; });
+  EXPECT_TRUE(cancelled.empty());
+
+  // 不完整游标返回受控错误。
+  EXPECT_THROW(
+      store->List("history", 0, 10, "", "", std::int64_t{30}, std::nullopt),
+      NativeError);
+}
+
 /// 事务中任一写入失败时整体回滚，之前的写入不会残留。
 TEST_F(EncryptedStoreTest, RollsBackWholeCommitOnFailure) {
   Open().reset();

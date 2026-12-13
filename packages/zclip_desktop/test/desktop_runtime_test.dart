@@ -314,4 +314,327 @@ void main() {
     expect(controller.state['ready'], isFalse);
     expect(controller.state.containsKey('history'), isFalse);
   });
+
+  test('副窗隐藏时不传输历史快照，仅元数据变化更新原生，显式展开恢复最新快照', () async {
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('zclip/ui');
+    const codec = StandardMethodCodec();
+    final uiCalls = <MethodCall>[];
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      uiCalls.add(call);
+      return null;
+    });
+    addTearDown(
+      () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    final store = FakeStore();
+    store.values['history|h1'] = {
+      'id': 'h1',
+      'created': DateTime.now().millisecondsSinceEpoch,
+      'kind': 'text',
+      'title': '初始记录',
+      'preview': '初始记录',
+      'sourceName': '测试电脑',
+      'bytes': 12,
+      'content': {'kind': 'text', 'text': '初始记录'},
+    };
+    final controller = await createController(store: store);
+    // 初始化只推送必要原生元数据，隐藏期间不推送历史和任务。
+    expect(uiCalls.where((c) => c.method == 'publishMeta'), hasLength(1));
+    expect(uiCalls.where((c) => c.method == 'publishFloating'), isEmpty);
+    final meta = Map<String, dynamic>.from(
+      uiCalls.firstWhere((c) => c.method == 'publishMeta').arguments as Map,
+    );
+    expect(meta['ready'], isTrue);
+    expect(meta.containsKey('history'), isFalse);
+    expect(meta.containsKey('tasks'), isFalse);
+    uiCalls.clear();
+
+    // 成功复制不改变任何业务状态，不触发重复通知或通道推送。
+    var notifications = 0;
+    controller.addListener(() => notifications++);
+    expect(await controller.command('copy', {'id': 'h1'}), isTrue);
+    expect(notifications, 0);
+    expect(uiCalls, isEmpty);
+
+    // 隐藏期间修改仅主窗口关心的偏好（如侧栏折叠），只触发一次主窗通知，不推副窗。
+    await controller.command('settings', {'sidebarCollapsed': true});
+    expect(notifications, 1);
+    expect(uiCalls.where((c) => c.method == 'publishFloating'), isEmpty);
+    // 隐藏期间切换同步开关：更新原生托盘/菜单栏元数据，不推副窗大快照。
+    await controller.command('toggleSync');
+    expect(uiCalls.where((c) => c.method == 'publishMeta'), hasLength(1));
+    expect(uiCalls.where((c) => c.method == 'publishFloating'), isEmpty);
+    uiCalls.clear();
+
+    // 隐藏期间删除历史：不向副窗传输。
+    await controller.command('delete', {'id': 'h1'});
+    expect(uiCalls.where((c) => c.method == 'publishFloating'), isEmpty);
+
+    // 显式展开浮窗：返回最新完整快照。
+    Map<String, dynamic>? revealReply;
+    await binding.defaultBinaryMessenger.handlePlatformMessage(
+      'zclip/ui',
+      codec.encodeMethodCall(const MethodCall('floatingVisibility', true)),
+      (data) {
+        revealReply = Map<String, dynamic>.from(
+          codec.decodeEnvelope(data!) as Map,
+        );
+      },
+    );
+    expect(revealReply?['ready'], isTrue);
+    expect(revealReply?['history'], isEmpty);
+    expect(revealReply?['historyVersion'], controller.state['historyVersion']);
+
+    // 再次隐藏再展开（无变化）：返回 unchanged，不再复制历史。
+    await binding.defaultBinaryMessenger.handlePlatformMessage(
+      'zclip/ui',
+      codec.encodeMethodCall(const MethodCall('floatingVisibility', false)),
+      (_) {},
+    );
+    Map<String, dynamic>? unchangedReply;
+    await binding.defaultBinaryMessenger.handlePlatformMessage(
+      'zclip/ui',
+      codec.encodeMethodCall(const MethodCall('floatingVisibility', true)),
+      (data) {
+        unchangedReply = Map<String, dynamic>.from(
+          codec.decodeEnvelope(data!) as Map,
+        );
+      },
+    );
+    expect(unchangedReply?['unchanged'], isTrue);
+
+    // 浮窗可见时修改主题：仅发送增量 partial 状态，不重复复制 history 和 tasks。
+    uiCalls.clear();
+    await controller.command('settings', {'theme': 'dark'});
+    final floatingPushes = uiCalls
+        .where((c) => c.method == 'publishFloating')
+        .toList();
+    expect(floatingPushes, hasLength(1));
+    final partial = Map<String, dynamic>.from(
+      floatingPushes.single.arguments as Map,
+    );
+    expect(partial['partial'], isTrue);
+    expect(partial.containsKey('history'), isFalse);
+    expect(partial.containsKey('tasks'), isFalse);
+    expect((partial['settings'] as Map)['theme'], 'dark');
+  });
+
+  test('浮窗代理合并增量快照时不丢历史，且 state 更新保留焦点代次', () async {
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('zclip/ui');
+    const codec = StandardMethodCodec();
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'snapshot') {
+        return {
+          'ready': true,
+          'floatingVisible': true,
+          'historyVersion': 1,
+          'history': [
+            {'id': 'h1', 'title': '保留记录'},
+          ],
+          'tasks': <Object>[],
+          'settings': {'theme': 'light'},
+        };
+      }
+      return null;
+    });
+    addTearDown(
+      () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    final controller = DesktopFloatingController();
+    await controller.initialize();
+    await binding.defaultBinaryMessenger.handlePlatformMessage(
+      'zclip/ui',
+      codec.encodeMethodCall(const MethodCall('focus')),
+      (_) {},
+    );
+    final focusBefore = controller.state['focusGeneration'];
+    expect(focusBefore, isA<String>());
+    await binding.defaultBinaryMessenger.handlePlatformMessage(
+      'zclip/ui',
+      codec.encodeMethodCall(
+        const MethodCall('state', {
+          'partial': true,
+          'ready': true,
+          'floatingVisible': true,
+          'historyVersion': 1,
+          'settings': {'theme': 'dark'},
+        }),
+      ),
+      (_) {},
+    );
+    expect((controller.state['history'] as List), hasLength(1));
+    expect((controller.state['settings'] as Map)['theme'], 'dark');
+    expect(controller.state['focusGeneration'], focusBefore);
+    controller.dispose();
+  });
+
+  test('按作用域取消过期搜索且主副窗互不串扰', () async {
+    final firstMain = Completer<void>();
+    final floatingQuery = Completer<void>();
+    final store = _GatedSearchStore({
+      'main:a': firstMain,
+      'floating:keep': floatingQuery,
+    });
+    store.values['history|h1'] = {
+      'id': 'h1',
+      'created': 10,
+      'kind': 'text',
+      'title': 'a keep',
+      'content': {'kind': 'text', 'text': 'a keep'},
+    };
+    final bridge = FakeBridge();
+    final controller = DesktopController(
+      store: store,
+      crypto: FakeCrypto(),
+      transport: FakeTransport(),
+      platform: FakePlatform(),
+      bridge: bridge,
+      defaults: DesktopDefaults.windows(),
+    );
+    await controller.initialize();
+    addTearDown(() async {
+      await controller.engine.close();
+      controller.dispose();
+    });
+
+    final staleMain = controller.command('search', {
+      'query': 'a',
+      'scope': 'main',
+    });
+    final activeFloating = controller.command('search', {
+      'query': 'keep',
+      'scope': 'floating',
+    });
+    // 主窗发起更新查询，旧主窗结果应被丢弃，但不影响副窗。
+    final freshMain = controller.command('search', {
+      'query': 'keep',
+      'scope': 'main',
+    });
+    firstMain.complete();
+    floatingQuery.complete();
+    expect(await staleMain, isEmpty);
+    expect(await freshMain, hasLength(1));
+    expect(await activeFloating, hasLength(1));
+
+    // 主动取消主窗搜索会通知原生层。
+    bridge.calls.clear();
+    await controller.command('searchCancel', {'scope': 'main'});
+    expect(bridge.calls, contains('store.cancelSearch'));
+  });
+
+  test('macOS 默认值、菜单栏提示及首次无显式快捷键在冲突与失败下均正确回滚', () async {
+    final store = FakeStore();
+    final bridge = FakeBridge();
+    final controller = DesktopController(
+      store: store,
+      crypto: FakeCrypto('mac-test'),
+      transport: FakeTransport(),
+      platform: FakePlatform(),
+      bridge: bridge,
+      defaults: DesktopDefaults.macos(),
+      seedDefaults: false,
+    );
+    await controller.initialize();
+    addTearDown(() async {
+      await controller.engine.close();
+      controller.dispose();
+    });
+    expect(controller.engine.settings['shortcut'], isNull);
+
+    // 首次无显式快捷键 + 准备冲突：保持无显式快捷键，不提交也不回滚。
+    bridge.failPrepare = true;
+    bridge.calls.clear();
+    await expectLater(
+      controller.command('settings', {
+        'shortcut': {'key': 'k', 'meta': true, 'shift': true},
+      }),
+      throwsA(isA<ZClipException>()),
+    );
+    expect(bridge.calls, ['desktop.shortcut.prepare']);
+    expect(controller.engine.settings['shortcut'], isNull);
+    bridge.failPrepare = false;
+
+    // 首次无显式快捷键 + 存储保存失败：调用 rollback，保持无显式快捷键。
+    store.failNext = true;
+    bridge.calls.clear();
+    await expectLater(
+      controller.command('settings', {
+        'shortcut': {'key': 'k', 'meta': true, 'shift': true},
+      }),
+      throwsA(isA<ZClipException>()),
+    );
+    expect(bridge.calls, [
+      'desktop.shortcut.prepare',
+      'desktop.shortcut.rollback',
+    ]);
+    expect(controller.engine.settings['shortcut'], isNull);
+
+    // 首次无显式快捷键 + commit 失败：调用 rollback 并清除刚写入的新快捷键。
+    bridge.failCommit = true;
+    bridge.calls.clear();
+    await expectLater(
+      controller.command('settings', {
+        'shortcut': {'key': 'k', 'meta': true, 'shift': true},
+      }),
+      throwsA(isA<ZClipException>()),
+    );
+    expect(bridge.calls, [
+      'desktop.shortcut.prepare',
+      'desktop.shortcut.commit',
+      'desktop.shortcut.rollback',
+    ]);
+    expect(controller.engine.settings['shortcut'], isNull);
+    bridge.failCommit = false;
+
+    // macOS 快捷键失败提示文案保留“菜单栏入口”。
+    await controller.command('shortcutFailed');
+    expect(controller.state['notice'], contains('菜单栏入口'));
+  });
+}
+
+/// 可按 `scope:query` 阻塞指定查询的内存存储替身，用于验证并发搜索隔离。
+class _GatedSearchStore extends FakeStore {
+  /// 注入需手动放行的查询门闩映射。
+  _GatedSearchStore(this.gates);
+
+  /// 键为 `scope:query` 的阻塞门闩。
+  final Map<String, Completer<void>> gates;
+
+  /// 若命中测试门闩则先挂起，放行后再返回内存分页结果。
+  @override
+  Future<List<JsonMap>> list(
+    String collection, {
+    int offset = 0,
+    int limit = 10000,
+    String query = '',
+    String? kind,
+    int? beforeCreated,
+    String? beforeId,
+    String? scope,
+  }) async {
+    final gate = gates['${scope ?? ''}:$query'];
+    if (gate != null) await gate.future;
+    return super.list(
+      collection,
+      offset: offset,
+      limit: limit,
+      query: query,
+      kind: kind,
+      beforeCreated: beforeCreated,
+      beforeId: beforeId,
+      scope: scope,
+    );
+  }
 }

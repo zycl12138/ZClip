@@ -10,14 +10,14 @@
 |---|---|
 | packages/zclip_core | 纯 Dart 模型、契约、SyncEngine、信任及投递状态机 |
 | packages/zclip_platform | 纯 Dart 平台标识，只影响装配和布局 |
-| packages/zclip_ui | 可注入控制器的历史、设备、设置、发送弹窗及浮窗正文；Windows 增加向后兼容的 206/66 DIP、Ctrl+Shift+V 和 Segoe UI 参数 |
-| packages/zclip_desktop | Windows 使用的主控制器、浮窗代理、有界复制队列、默认配置和图片缓存预算；不依赖客户端源码 |
-| clients/macos/lib/platform | MacServices 实现核心契约，MacController 持有唯一核心，FloatingController 代理状态与命令 |
-| clients/macos/native | 独立 Swift 包：剪贴板、应用密钥文件、密码运算、加密 SQLite、Bonjour/TLS，以及可内存测试的窗口表面、原生按钮和吸附状态 |
-| clients/macos/macos/Runner | 主窗口、菜单栏、全局快捷键、独立浮窗、生命周期和方法通道 |
+| packages/zclip_ui | 可注入控制器的历史、设备、设置、发送弹窗及浮窗正文；支持游标分页、主副窗独立搜索取消、按历史版本抑制无关重搜，以及 Windows 206/66 DIP、Ctrl+Shift+V 和 Segoe UI 参数 |
+| packages/zclip_desktop | macOS 与 Windows 共用的桌面主控制器、浮窗代理、通道服务适配、有界串行复制队列、可见性感知快照同步、平台默认配置和图片缓存预算；不依赖客户端源码 |
+| clients/macos/lib/platform | 基于 `zclip_desktop` 装配的 `MacServices`、`MacController` 与 `FloatingController`，注入 macOS 默认配置（`我的 Mac`、`⌘⇧V`、菜单栏提示）并保留旧设置迁移 |
+| clients/macos/native | 独立 Swift 包：剪贴板、应用密钥文件、密码运算、支持类型/游标/作用域取消的加密 SQLite、Bonjour/TLS、快捷键事务协调器，以及可内存测试的窗口表面、原生按钮和吸附状态 |
+| clients/macos/macos/Runner | 主窗口、菜单栏、全局快捷键两阶段事务、独立浮窗、按可见性同步快照、生命周期和方法通道 |
 | clients/windows/lib | Windows 双入口、方法通道适配和真实控制器装配 |
-| clients/windows/native | C++17 独立服务库：OpenSSL 密码、Windows ACL 密钥、SQLite、Win32 剪贴板/WIC、mdns/TLS；含 GoogleTest |
-| clients/windows/windows/runner | 双 Flutter 引擎、主/副窗口、托盘、快捷键事务、浮窗吸附和生命周期 |
+| clients/windows/native | C++17 独立服务库：OpenSSL 密码、Windows ACL 密钥、支持类型/游标/提前取消的加密 SQLite、Win32 剪贴板/WIC、mdns/TLS；含 GoogleTest |
+| clients/windows/windows/runner | 双 Flutter 引擎、主/副窗口、托盘、快捷键事务、按可见性同步快照、浮窗吸附和生命周期 |
 | server | Go 健康检查及服务骨架，局域网能力不依赖它 |
 
 应用入口注入平台实现，UI 依赖核心模型和控制器边界，具体平台能力实现核心契约。核心不依赖 Flutter、SQLite 或原生网络库。平台枚举不能授予管理员权限。客户端之间不互相依赖。
@@ -38,7 +38,7 @@
 
 首次启动直接显示历史，单机使用不要求同步组或网络发现。在设备页主动搜索或创建同步配置后才启动首次网络服务；已有组恢复自动发现和连接。
 
-主引擎拥有唯一数据库、剪贴板监听和网络服务。副引擎只使用 zclip/ui 读取元数据快照并提交命令；正文按需查询，不启动第二个核心。主窗口关闭只是隐藏；明确退出先停止核心再释放原生服务。
+主引擎拥有唯一数据库、剪贴板监听和网络服务，通过 `zclip_desktop` 与 Windows 共享控制器和有界复制队列，并在退出时拒绝新请求、等待已接纳请求落定。原生仅接收轻量元数据维护顶栏与菜单栏，副引擎只使用 zclip/ui 在可见或显式展开时获取增量/最新快照并提交命令，隐藏期间不传输历史与任务大快照；正文按需查询，不启动第二个核心。主窗口关闭只是隐藏；明确退出先停止核心再释放原生服务。
 
 应用使用自己的私有文件自动保管密钥，不访问系统钥匙串。默认数据目录为应用沙盒的 Application Support/ZClip/Local-v1；业务 SQLite 值经过认证加密。密钥目录 0700、文件 0600。完整目录被取得后，不提供额外主密码保护。
 
