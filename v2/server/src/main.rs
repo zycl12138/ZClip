@@ -1,3 +1,116 @@
-//! ZClip v2 轻量中转服务端二进制入口占位。
+//! ZClip v2 轻量中转服务端可执行入口。
+//!
+//! 负责初始化脱敏日志、加载 `ZCLIP_SERVER_*` 环境变量配置、启动后台定期清理任务、
+//! 托管 `axum::serve` HTTP/WebSocket 服务，并监听 `Ctrl+C` / `SIGTERM` 实现优雅停机。
 
-fn main() {}
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+use tracing::{error, info};
+use tracing_subscriber::EnvFilter;
+use zclip_server::{build_router, spawn_cleanup_task, ServerConfig, ServerState};
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    init_tracing();
+
+    let config = match ServerConfig::from_env() {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            error!("服务端配置加载失败: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let bind_addr = config.bind_addr.clone();
+    let state = match ServerState::new(config) {
+        Ok(state) => Arc::new(state),
+        Err(err) => {
+            error!("服务端状态与存储初始化失败: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let listener = match TcpListener::bind(&bind_addr).await {
+        Ok(listener) => listener,
+        Err(err) => {
+            error!("监听地址 {bind_addr} 绑定失败: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let actual_addr = listener
+        .local_addr()
+        .map(|a| a.to_string())
+        .unwrap_or(bind_addr);
+    info!(
+        addr = %actual_addr,
+        data_dir = ?state.config.data_dir,
+        max_groups = state.config.max_groups,
+        max_staged_events_per_group = state.config.max_staged_events_per_group,
+        "zclip-server 已启动（零明文密文中转模式）"
+    );
+
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let cleanup_handle = spawn_cleanup_task(Arc::clone(&state), shutdown_rx);
+
+    let router = build_router(state);
+    let serve_result = axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown_signal())
+        .await;
+
+    let _ = shutdown_tx.send(true);
+    let _ = cleanup_handle.await;
+
+    match serve_result {
+        Ok(()) => {
+            info!("zclip-server 已优雅退出");
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            error!("服务运行异常退出: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// 初始化结构化日志订阅器（默认 `info`，支持通过 `RUST_LOG` 覆写）。
+fn init_tracing() {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(false)
+        .compact()
+        .init();
+}
+
+/// 监听 `Ctrl+C` 与 Unix `SIGTERM` 信号，触发优雅停机。
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sigterm) => {
+                let _ = sigterm.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {
+            info!("收到 Ctrl+C 信号，开始优雅停机");
+        }
+        _ = terminate => {
+            info!("收到 SIGTERM 信号，开始优雅停机");
+        }
+    }
+}
