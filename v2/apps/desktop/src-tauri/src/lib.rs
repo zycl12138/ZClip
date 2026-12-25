@@ -6,8 +6,11 @@
 //! - 快捷浮窗由 [`sleep::WindowLifecycleState`] 驱动可取消休眠倒计时，
 //!   闲置超时后彻底 `destroy()` 释放 WebView，回归纯 Rust 后台态。
 
+pub mod autostart;
 pub mod bridge;
 pub mod commands;
+pub mod notify;
+pub mod qrcode;
 pub mod runtime;
 pub mod settings;
 pub mod sleep;

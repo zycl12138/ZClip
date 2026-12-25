@@ -31,3 +31,6 @@ zclip-crypto.workspace = true
 zclip-net.workspace = true
 zclip-protocol.workspace = true
 zclip-storage.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys.workspace = true
