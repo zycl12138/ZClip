@@ -2,11 +2,11 @@
 //!
 //! 专用于 `zclip-core` 单元测试与多设备内存模拟，零磁盘 IO、不依赖 SQLite。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::RwLock;
 
 use zclip_protocol::membership::MembershipRecord;
-use zclip_protocol::types::{EventId, GroupId, MembershipId, OperationId};
+use zclip_protocol::types::{Digest32, EventId, GroupId, MembershipId, OperationId};
 
 use crate::traits::{
     DeviceRuntimeMeta, EventBlobRecord, HistoryCursor, HistoryEntry, HistoryPage, HistoryQuery,
@@ -182,6 +182,9 @@ impl Store for MemoryStore {
                     continue;
                 }
             }
+            if query.pinned_only && !entry.pinned {
+                continue;
+            }
             if let Some(ref kw) = keyword_lower {
                 let text_match = entry
                     .payload
@@ -240,13 +243,95 @@ impl Store for MemoryStore {
     }
 
     fn clear_history(&self) -> StoreResult<usize> {
+        self.clear_history_with_options(false)
+    }
+
+    fn set_history_pinned(&self, event_id: &EventId, pinned: bool) -> StoreResult<bool> {
         let mut guard = self
             .inner
             .write()
             .map_err(|_| StoreError::Corrupted("内存存储写锁中毒".to_string()))?;
-        let count = guard.history.len();
-        guard.history.clear();
-        Ok(count)
+        if let Some(entry) = guard.history.get_mut(event_id) {
+            entry.pinned = pinned;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn clear_history_with_options(&self, keep_pinned: bool) -> StoreResult<usize> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| StoreError::Corrupted("内存存储写锁中毒".to_string()))?;
+        let before = guard.history.len();
+        if keep_pinned {
+            guard.history.retain(|_, entry| entry.pinned);
+        } else {
+            guard.history.clear();
+        }
+        Ok(before.saturating_sub(guard.history.len()))
+    }
+
+    fn prune_history(
+        &self,
+        max_items: Option<usize>,
+        max_age_ms: Option<u64>,
+        now_ms: u64,
+    ) -> StoreResult<Vec<EventId>> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| StoreError::Corrupted("内存存储写锁中毒".to_string()))?;
+        let mut to_remove: BTreeSet<EventId> = BTreeSet::new();
+
+        if let Some(age_ms) = max_age_ms {
+            let cutoff = now_ms.saturating_sub(age_ms);
+            for (eid, entry) in &guard.history {
+                if !entry.pinned && entry.created_at_ms < cutoff {
+                    to_remove.insert(*eid);
+                }
+            }
+        }
+
+        if let Some(limit) = max_items {
+            let mut unpinned: Vec<(u64, EventId)> = guard
+                .history
+                .values()
+                .filter(|e| !e.pinned && !to_remove.contains(&e.event_id))
+                .map(|e| (e.created_at_ms, e.event_id))
+                .collect();
+            unpinned.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+            if unpinned.len() > limit {
+                for (_, eid) in unpinned.into_iter().skip(limit) {
+                    to_remove.insert(eid);
+                }
+            }
+        }
+
+        let removed: Vec<EventId> = to_remove.into_iter().collect();
+        for eid in &removed {
+            guard.history.remove(eid);
+        }
+        Ok(removed)
+    }
+
+    fn list_referenced_file_digests(&self) -> StoreResult<BTreeSet<Digest32>> {
+        let guard = self
+            .inner
+            .read()
+            .map_err(|_| StoreError::Corrupted("内存存储读锁中毒".to_string()))?;
+        let mut digests = BTreeSet::new();
+        for entry in guard.history.values() {
+            if let Some(ref manifest) = entry.payload.file_manifest {
+                for f in &manifest.files {
+                    for c in &f.chunks {
+                        digests.insert(c.ciphertext_digest);
+                    }
+                }
+            }
+        }
+        Ok(digests)
     }
 
     fn get_event_blob(&self, event_id: &EventId) -> StoreResult<Option<EventBlobRecord>> {

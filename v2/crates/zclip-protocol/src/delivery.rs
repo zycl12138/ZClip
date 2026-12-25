@@ -4,21 +4,23 @@
 //! 接收端验证来源签名、目标授权、密文摘要及防重放后才解密落盘并签发 `SignedReceipt`。
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use zclip_crypto::canonical::{canonical_digest, from_canonical_cbor, to_canonical_cbor};
 use zclip_crypto::e2ee::{
     decrypt_content_body, encrypt_content_body, unwrap_content_key, wrap_content_key_for_target,
-    ContentAad, ContentKey, WrapAad, BODY_OVERHEAD_LEN,
+    ContentAad, ContentKey, LocalStorageCipher, WrapAad, BODY_OVERHEAD_LEN,
 };
 use zclip_crypto::identity::DeviceKeyMaterial;
-use zclip_crypto::sha256;
 use zclip_crypto::signing::{sign_canonical, verify_canonical};
+use zclip_crypto::{random_bytes, sha256};
 
 use crate::membership::MemberInfo;
 use crate::types::{
     DeviceId, Digest32, EventId, GroupId, MembershipId, OperationId, Signature64, WrappedKeyBytes,
-    MAX_CIPHERTEXT_BYTES, MAX_CONTROL_TTL_MS, MAX_EVENT_TARGETS, MAX_EVENT_TTL_MS,
+    FILE_CHUNK_SIZE, MAX_CIPHERTEXT_BYTES, MAX_CONTROL_TTL_MS, MAX_DIRECT_FILE_BYTES,
+    MAX_EVENT_TARGETS, MAX_EVENT_TTL_MS, MAX_FILE_ITEMS_PER_EVENT, MAX_FILE_THUMBNAIL_BYTES,
 };
 use crate::{ProtocolError, ProtocolResult};
 
@@ -30,8 +32,10 @@ pub enum ContentKind {
     Text,
     /// HTTP/HTTPS 链接。
     Link,
-    /// PNG 格式图片。
+    /// PNG 格式图片（截图或直接复制的位图）。
     ImagePng,
+    /// 单个或多个文件/照片（流式分块端到端加密传输）。
+    File,
 }
 
 impl ContentKind {
@@ -41,6 +45,7 @@ impl ContentKind {
             Self::Text => 1,
             Self::Link => 2,
             Self::ImagePng => 3,
+            Self::File => 4,
         }
     }
 
@@ -50,9 +55,247 @@ impl ContentKind {
             1 => Some(Self::Text),
             2 => Some(Self::Link),
             3 => Some(Self::ImagePng),
+            4 => Some(Self::File),
             _ => None,
         }
     }
+}
+
+/// 单个加密文件分块的索引与密文摘要引用。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileChunkRef {
+    /// 分块在当前文件内的从零顺序号。
+    pub index: u32,
+    /// 该分块密文（`nonce24 || AEAD(chunk)`）的 SHA-256 摘要。
+    pub ciphertext_digest: Digest32,
+    /// 密文分块字节长度。
+    pub ciphertext_len: u32,
+}
+
+/// 单个共享文件或照片的端到端加密清单项。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileItemMeta {
+    /// 经严格安全净化的展示文件名（严禁包含路径穿越或目录分隔符）。
+    pub relative_name: String,
+    /// 推测的 MIME 类型（如 `image/jpeg`、`application/pdf`）。
+    pub mime_type: String,
+    /// 明文文件原始字节大小。
+    pub size_bytes: u64,
+    /// 明文文件整体 SHA-256 校验摘要。
+    pub sha256: Digest32,
+    /// 分块大小（字节，标准为 `FILE_CHUNK_SIZE` = 256 KiB）。
+    pub chunk_size: u32,
+    /// 按顺序排列的加密分块引用列表（空文件允许为空列表）。
+    pub chunks: Vec<FileChunkRef>,
+}
+
+/// 端到端加密文件传输清单（本身随剪贴板载荷整体端到端加密，服务端永不可见）。
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileTransferManifest {
+    /// 本次文件传输唯一标识（用于绑定分块加密 AAD，默认与事件 ID 对齐）。
+    pub transfer_id: EventId,
+    /// 本次文件传输专用的 32 字节随机对称主密钥（严禁写入日志或暴露给服务端）。
+    #[serde(with = "serde_bytes")]
+    pub file_key: [u8; 32],
+    /// 全部文件明文总大小（字节）。
+    pub total_size_bytes: u64,
+    /// 共享的文件与照片条目列表（1..=64 项）。
+    pub files: Vec<FileItemMeta>,
+}
+
+impl fmt::Debug for FileTransferManifest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FileTransferManifest")
+            .field("transfer_id", &self.transfer_id)
+            .field("file_key", &"[REDACTED]")
+            .field("total_size_bytes", &self.total_size_bytes)
+            .field("file_count", &self.files.len())
+            .finish()
+    }
+}
+
+impl FileTransferManifest {
+    /// 构造一份带随机 `file_key` 的文件传输清单并执行安全预算校验。
+    pub fn new(
+        transfer_id: EventId,
+        files: Vec<FileItemMeta>,
+        max_total_bytes: u64,
+    ) -> ProtocolResult<Self> {
+        let manifest = Self {
+            transfer_id,
+            file_key: random_bytes::<32>(),
+            total_size_bytes: files.iter().map(|f| f.size_bytes).sum(),
+            files,
+        };
+        manifest.validate(max_total_bytes)?;
+        Ok(manifest)
+    }
+
+    /// 校验文件清单条目数、文件名安全、总大小上限与分块元数据一致性。
+    pub fn validate(&self, max_total_bytes: u64) -> ProtocolResult<()> {
+        if self.files.is_empty() || self.files.len() > MAX_FILE_ITEMS_PER_EVENT {
+            return Err(ProtocolError::BudgetExceeded(format!(
+                "文件条目数量 {} 超出范围 1..={MAX_FILE_ITEMS_PER_EVENT}",
+                self.files.len()
+            )));
+        }
+        let ceiling = max_total_bytes.min(MAX_DIRECT_FILE_BYTES);
+        let mut computed_total = 0u64;
+        for file in &self.files {
+            if file.relative_name.is_empty()
+                || file.relative_name.contains('/')
+                || file.relative_name.contains('\\')
+                || file.relative_name == "."
+                || file.relative_name == ".."
+                || file.relative_name.contains('\0')
+            {
+                return Err(ProtocolError::BindingMismatch(
+                    "文件清单包含不安全的文件名".to_string(),
+                ));
+            }
+            if file.chunk_size == 0 || file.chunk_size as usize > FILE_CHUNK_SIZE * 4 {
+                return Err(ProtocolError::BudgetExceeded(
+                    "文件分块大小非法".to_string(),
+                ));
+            }
+            let expected_chunks = if file.size_bytes == 0 {
+                0
+            } else {
+                file.size_bytes.div_ceil(file.chunk_size as u64)
+            };
+            if file.chunks.len() as u64 != expected_chunks {
+                return Err(ProtocolError::BindingMismatch(
+                    "文件分块数量与文件字节大小不匹配".to_string(),
+                ));
+            }
+            for (idx, chunk) in file.chunks.iter().enumerate() {
+                if chunk.index as usize != idx {
+                    return Err(ProtocolError::BindingMismatch(
+                        "文件分块索引不连续".to_string(),
+                    ));
+                }
+                if (chunk.ciphertext_len as usize) < BODY_OVERHEAD_LEN {
+                    return Err(ProtocolError::BindingMismatch(
+                        "文件密文分块长度低于认证加密最小开销".to_string(),
+                    ));
+                }
+            }
+            computed_total = computed_total.saturating_add(file.size_bytes);
+        }
+        if computed_total != self.total_size_bytes {
+            return Err(ProtocolError::BindingMismatch(
+                "文件清单总大小与子项累加不一致".to_string(),
+            ));
+        }
+        if self.total_size_bytes > ceiling {
+            return Err(ProtocolError::BudgetExceeded(format!(
+                "文件总大小 {} 字节超出上限 {} 字节",
+                self.total_size_bytes, ceiling
+            )));
+        }
+        Ok(())
+    }
+
+    /// 返回全部文件关联的加密分块总数。
+    pub fn total_chunks(&self) -> usize {
+        self.files.iter().map(|f| f.chunks.len()).sum()
+    }
+
+    /// 返回清单中第一个文件的展示名。
+    pub fn primary_name(&self) -> Option<&str> {
+        self.files.first().map(|f| f.relative_name.as_str())
+    }
+}
+
+/// 净化任意文件名：去除路径分隔符、控制字符与目录穿越序列，确保只保留安全单层文件名。
+pub fn sanitize_file_name(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or("file").trim();
+    let cleaned: String = base
+        .chars()
+        .filter(|&c| !c.is_control() && c != '/' && c != '\\' && c != '\0')
+        .take(180)
+        .collect();
+    let trimmed = cleaned.trim_matches('.').trim();
+    if trimmed.is_empty() || cleaned == "." || cleaned == ".." {
+        "untitled.bin".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// 根据文件扩展名推断常见 MIME 类型（覆盖照片、文档、压缩包与媒体文件）。
+pub fn guess_mime_type(file_name: &str) -> &'static str {
+    let ext = file_name
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "heic" | "heif" => "image/heic",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "txt" | "md" | "log" => "text/plain",
+        "json" => "application/json",
+        "csv" => "text/csv",
+        "zip" => "application/zip",
+        "tar" | "gz" | "tgz" => "application/gzip",
+        "7z" => "application/x-7z-compressed",
+        "mp4" | "mov" => "video/mp4",
+        "mp3" | "wav" | "m4a" => "audio/mpeg",
+        "doc" | "docx" => "application/msword",
+        "xls" | "xlsx" => "application/vnd.ms-excel",
+        "ppt" | "pptx" => "application/vnd.ms-powerpoint",
+        _ => "application/octet-stream",
+    }
+}
+
+/// 构造单个文件分块的域分离关联认证数据（防止跨事件、跨文件或跨分块调包）。
+fn file_chunk_aad(transfer_id: &EventId, file_index: u32, chunk_index: u32) -> [u8; 41] {
+    let mut aad = [0u8; 41];
+    aad[..17].copy_from_slice(b"zclip:file-chunk:");
+    aad[17..33].copy_from_slice(transfer_id.as_bytes());
+    aad[33..37].copy_from_slice(&file_index.to_be_bytes());
+    aad[37..41].copy_from_slice(&chunk_index.to_be_bytes());
+    aad
+}
+
+/// 使用文件传输专用主密钥加密单个明文分块，返回 `(密文体, 密文 SHA-256 摘要)`。
+pub fn encrypt_file_chunk(
+    transfer_id: &EventId,
+    file_key: &[u8; 32],
+    file_index: u32,
+    chunk_index: u32,
+    plaintext_chunk: &[u8],
+) -> ProtocolResult<(Vec<u8>, Digest32)> {
+    let cipher = LocalStorageCipher::derive(file_key, "file_chunk")?;
+    let aad = file_chunk_aad(transfer_id, file_index, chunk_index);
+    let ciphertext = cipher.encrypt(plaintext_chunk, &aad)?;
+    let digest = Digest32(sha256(&ciphertext));
+    Ok((ciphertext, digest))
+}
+
+/// 核验分块密文摘要并解密单个文件分块（摘要不匹配或 AAD 错绑立即阻断）。
+pub fn decrypt_file_chunk(
+    transfer_id: &EventId,
+    file_key: &[u8; 32],
+    file_index: u32,
+    chunk_index: u32,
+    expected_digest: &Digest32,
+    ciphertext_chunk: &[u8],
+) -> ProtocolResult<Vec<u8>> {
+    if sha256(ciphertext_chunk) != expected_digest.0 {
+        return Err(ProtocolError::BindingMismatch(
+            "文件密文分块 SHA-256 摘要校验失败".to_string(),
+        ));
+    }
+    let cipher = LocalStorageCipher::derive(file_key, "file_chunk")?;
+    let aad = file_chunk_aad(transfer_id, file_index, chunk_index);
+    Ok(cipher.decrypt(ciphertext_chunk, &aad)?)
 }
 
 /// 端到端加密内部的明文剪贴板载荷（仅在源端与授权目标端内存中以明文存在）。
@@ -60,16 +303,19 @@ impl ContentKind {
 pub struct ClipboardPayload {
     /// 内容类型。
     pub kind: ContentKind,
-    /// 文本或链接正文（图片场景下可存简短尺寸说明，不含像素）。
+    /// 文本或链接正文（图片场景下为尺寸说明，文件场景下为文件名与大小摘要）。
     pub text: Option<String>,
-    /// PNG 图片原始字节（仅 `ImagePng` 使用）。
+    /// PNG 图片原始字节（`ImagePng` 存原图；`File` 照片场景下可选存 ≤ 64 KiB 预览缩略图）。
     #[serde(default, with = "serde_bytes")]
     pub image_png: Option<Vec<u8>>,
-    /// 图片宽度（像素）。
+    /// 图片或照片缩略图宽度（像素）。
     pub image_width: Option<u32>,
-    /// 图片高度（像素）。
+    /// 图片或照片缩略图高度（像素）。
     pub image_height: Option<u32>,
-    /// 是否具备桌面实时自动写入资格（启动采集、手动补发永久为 `false`）。
+    /// 文件/照片分块传输清单（仅 `ContentKind::File` 使用）。
+    #[serde(default)]
+    pub file_manifest: Option<FileTransferManifest>,
+    /// 是否具备桌面实时自动写入资格（启动采集、手动补发与大文件永久为 `false`）。
     pub realtime_eligible: bool,
 }
 
@@ -82,6 +328,7 @@ impl ClipboardPayload {
             image_png: None,
             image_width: None,
             image_height: None,
+            file_manifest: None,
             realtime_eligible,
         }
     }
@@ -94,6 +341,7 @@ impl ClipboardPayload {
             image_png: None,
             image_width: None,
             image_height: None,
+            file_manifest: None,
             realtime_eligible,
         }
     }
@@ -106,6 +354,33 @@ impl ClipboardPayload {
             image_png: Some(bytes),
             image_width: Some(width),
             image_height: Some(height),
+            file_manifest: None,
+            realtime_eligible,
+        }
+    }
+
+    /// 构造文件/照片分块传输载荷（自动校验可选缩略图不超过 64 KiB）。
+    pub fn files(
+        manifest: FileTransferManifest,
+        thumbnail_png: Option<(Vec<u8>, u32, u32)>,
+        realtime_eligible: bool,
+    ) -> Self {
+        let summary_text = format_file_manifest_label(&manifest);
+        let (thumb_bytes, w, h) = match thumbnail_png {
+            Some((bytes, width, height))
+                if !bytes.is_empty() && bytes.len() <= MAX_FILE_THUMBNAIL_BYTES =>
+            {
+                (Some(bytes), Some(width), Some(height))
+            }
+            _ => (None, None, None),
+        };
+        Self {
+            kind: ContentKind::File,
+            text: Some(summary_text),
+            image_png: thumb_bytes,
+            image_width: w,
+            image_height: h,
+            file_manifest: Some(manifest),
             realtime_eligible,
         }
     }
@@ -125,7 +400,52 @@ impl ClipboardPayload {
                 let h = self.image_height.unwrap_or(0);
                 format!("图片 ({w}×{h})")
             }
+            ContentKind::File => {
+                if let Some(ref manifest) = self.file_manifest {
+                    format_file_manifest_label(manifest)
+                        .chars()
+                        .take(max_chars)
+                        .collect()
+                } else {
+                    self.text
+                        .as_deref()
+                        .unwrap_or("文件传输")
+                        .chars()
+                        .take(max_chars)
+                        .collect()
+                }
+            }
         }
+    }
+}
+
+/// 生成文件清单的人类可读摘要标签（如 `report.pdf (2.4 MB)` 或 `photo.jpg 等 3 个文件 (12.8 MB)`）。
+pub fn format_file_manifest_label(manifest: &FileTransferManifest) -> String {
+    let size_label = format_human_bytes(manifest.total_size_bytes);
+    match manifest.files.len() {
+        0 => format!("文件 ({size_label})"),
+        1 => format!("{} ({size_label})", manifest.files[0].relative_name),
+        n => format!(
+            "{} 等 {n} 个文件 ({size_label})",
+            manifest.files[0].relative_name
+        ),
+    }
+}
+
+/// 将字节数格式化为简洁可读单位（B / KB / MB / GB）。
+pub fn format_human_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.2} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.1} KB", b / KB)
+    } else {
+        format!("{bytes} B")
     }
 }
 
@@ -748,8 +1068,15 @@ impl SignedCancel {
 
 /// 将剪贴板明文载荷编码为内部二进制字节（加密后进入密文体，不直接暴露于网络）。
 pub fn encode_payload_bytes(payload: &ClipboardPayload, out: &mut Vec<u8>) -> ProtocolResult<()> {
-    // 文本/短载荷走规范 CBOR；超 64KiB 的图片载荷采用简单二进制帧：[kind:1B][realtime:1B][w:4B][h:4B][text_len:4B][text][img_len:4B][img]
-    // 避免大图片被规范 CBOR 64KiB 控制面预算拦截，同时零额外内存拷贝。
+    // 含文件传输清单时采用 v3 帧（支持 500 MiB 分块清单不受 64 KiB 规范 CBOR 限制）。
+    if payload.file_manifest.is_some() || payload.text.as_ref().is_some_and(|t| t.len() > 32 * 1024)
+    {
+        out.push(0x03);
+        ciborium::into_writer(payload, out)
+            .map_err(|e| ProtocolError::BindingMismatch(format!("编码扩展剪贴板载荷失败: {e}")))?;
+        return Ok(());
+    }
+    // 超 32KiB 的纯图片载荷采用 v2 快速二进制帧，零额外拷贝。
     if payload
         .image_png
         .as_ref()
@@ -781,6 +1108,8 @@ pub fn decode_payload_bytes(bytes: &[u8]) -> ProtocolResult<ClipboardPayload> {
         .ok_or_else(|| ProtocolError::BindingMismatch("明文载荷为空".to_string()))?;
     match tag {
         0x01 => Ok(from_canonical_cbor(rest)?),
+        0x03 => ciborium::from_reader(rest)
+            .map_err(|e| ProtocolError::BindingMismatch(format!("解码扩展剪贴板载荷失败: {e}"))),
         0x02 => {
             if rest.len() < 18 {
                 return Err(ProtocolError::BindingMismatch(
@@ -816,6 +1145,7 @@ pub fn decode_payload_bytes(bytes: &[u8]) -> ProtocolResult<ClipboardPayload> {
                 image_png: Some(img_bytes.to_vec()),
                 image_width: (image_width > 0).then_some(image_width),
                 image_height: (image_height > 0).then_some(image_height),
+                file_manifest: None,
                 realtime_eligible,
             })
         }
@@ -933,5 +1263,50 @@ mod tests {
         assert_eq!(decoded.kind, ContentKind::ImagePng);
         assert_eq!(decoded.image_png.unwrap().len(), big_img.len());
         assert!(!decoded.realtime_eligible);
+    }
+
+    #[test]
+    fn file_chunk_encryption_and_manifest_validation() {
+        let transfer_id = EventId::random();
+        let key = random_bytes::<32>();
+        let plain = b"file-chunk-payload-for-e2ee-test";
+        let (ct, digest) = encrypt_file_chunk(&transfer_id, &key, 0, 0, plain).unwrap();
+        let opened = decrypt_file_chunk(&transfer_id, &key, 0, 0, &digest, &ct).unwrap();
+        assert_eq!(opened, plain);
+        // 跨分块索引调包必须失败。
+        assert!(decrypt_file_chunk(&transfer_id, &key, 0, 1, &digest, &ct).is_err());
+
+        assert_eq!(sanitize_file_name("../../etc/passwd"), "passwd");
+        assert_eq!(sanitize_file_name("..\\..\\evil.exe"), "evil.exe");
+        assert_eq!(sanitize_file_name("..."), "untitled.bin");
+        assert_eq!(guess_mime_type("vacation.JPG"), "image/jpeg");
+
+        let manifest = FileTransferManifest {
+            transfer_id,
+            file_key: key,
+            total_size_bytes: plain.len() as u64,
+            files: vec![FileItemMeta {
+                relative_name: "hello.txt".to_string(),
+                mime_type: "text/plain".to_string(),
+                size_bytes: plain.len() as u64,
+                sha256: Digest32(sha256(plain)),
+                chunk_size: FILE_CHUNK_SIZE as u32,
+                chunks: vec![FileChunkRef {
+                    index: 0,
+                    ciphertext_digest: digest,
+                    ciphertext_len: ct.len() as u32,
+                }],
+            }],
+        };
+        manifest.validate(MAX_DIRECT_FILE_BYTES).unwrap();
+        let debug_str = format!("{manifest:?}");
+        assert!(debug_str.contains("[REDACTED]"));
+
+        let payload = ClipboardPayload::files(manifest.clone(), None, false);
+        let mut encoded = Vec::new();
+        encode_payload_bytes(&payload, &mut encoded).unwrap();
+        let decoded = decode_payload_bytes(&encoded).unwrap();
+        assert_eq!(decoded.kind, ContentKind::File);
+        assert_eq!(decoded.file_manifest, Some(manifest));
     }
 }

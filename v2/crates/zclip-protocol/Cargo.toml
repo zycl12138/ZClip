@@ -7,6 +7,7 @@ license.workspace = true
 description = "ZClip v2 协议层：强类型标识、无账号平等设备组状态机、投递/回执/取消契约与精简线格式"
 
 [dependencies]
+ciborium.workspace = true
 hex.workspace = true
 serde.workspace = true
 serde_bytes.workspace = true

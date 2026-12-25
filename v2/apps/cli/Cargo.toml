@@ -1,0 +1,25 @@
+[package]
+name = "zclip-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "ZClip v2 极致轻量化命令行客户端（支持文本、图片、文件收发、配对与无头同步守护）"
+
+[[bin]]
+name = "zclip"
+path = "src/main.rs"
+
+[dependencies]
+dirs.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zclip-core.workspace = true
+zclip-crypto.workspace = true
+zclip-net.workspace = true
+zclip-protocol.workspace = true
+zclip-storage.workspace = true

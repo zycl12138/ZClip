@@ -164,6 +164,9 @@ pub trait ClipboardBackend: Send + Sync {
                 let rgba = decode_png_to_rgba(png_bytes)?;
                 self.write_image_rgba(&rgba)
             }
+            ContentKind::File => Err(ClipboardError::InvalidPayload(
+                "文件类型需通过本地还原文件路径写入系统剪贴板".to_string(),
+            )),
         }
     }
 }

@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::delivery::{DeliveryDescriptor, SignedCancel, SignedReceipt};
 use crate::membership::MembershipRecord;
-use crate::types::{EventId, GroupId, MembershipId};
+use crate::types::{Digest32, EventId, GroupId, MembershipId};
 
-/// 设备间（局域网或中转）交换的统一业务帧枚举。
+/// 设备间（局域网、P2P 直连或中转）交换的统一业务帧枚举。
 ///
 /// 注意：密文正文大载荷可单独流式传输或随帧附带，但严禁出现任何明文剪贴板正文。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +34,40 @@ pub enum WireMessage {
     Receipt(SignedReceipt),
     /// 精确任务取消指令（撤销或拒收）。
     Cancel(SignedCancel),
+    /// 流式拉取文件事件的单个端到端加密分块（局域网 TLS 1.3 或 QUIC P2P 直连使用）。
+    FileChunkRequest {
+        /// 所属剪贴板文件事件标识。
+        event_id: EventId,
+        /// 清单内的文件索引（从 0 开始）。
+        file_index: u32,
+        /// 文件内的分块索引（从 0 开始）。
+        chunk_index: u32,
+        /// 期望校验的密文分块 SHA-256 摘要。
+        ciphertext_digest: Digest32,
+    },
+    /// 返回端到端加密的文件分块密文体（接收端须核验摘要后再以分块 AAD 解密）。
+    FileChunkResponse {
+        /// 所属剪贴板文件事件标识。
+        event_id: EventId,
+        /// 清单内的文件索引。
+        file_index: u32,
+        /// 文件内的分块索引。
+        chunk_index: u32,
+        /// 密文分块 SHA-256 摘要。
+        ciphertext_digest: Digest32,
+        /// `nonce24 || AEAD(chunk_plaintext)` 密文分块字节。
+        #[serde(with = "serde_bytes")]
+        ciphertext_body: Vec<u8>,
+    },
+    /// 拉取文件分块失败时的轻量脱敏错误响应。
+    FileChunkError {
+        /// 所属剪贴板文件事件标识。
+        event_id: EventId,
+        /// 机器可读错误码（如 `chunk_not_found`、`access_denied`）。
+        code: String,
+        /// 脱敏错误说明。
+        message: String,
+    },
     /// 轻量错误通告（不含明文与密钥）。
     Error {
         /// 固定机器可读错误码。

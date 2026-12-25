@@ -886,7 +886,8 @@ async fn handle_ws_inbound_frame(
         }
         RelayWsFrame::BindRoute { .. }
         | RelayWsFrame::RouteBound { .. }
-        | RelayWsFrame::Pong { .. } => {}
+        | RelayWsFrame::Pong { .. }
+        | RelayWsFrame::P2pSignal { .. } => {}
     }
 }
 

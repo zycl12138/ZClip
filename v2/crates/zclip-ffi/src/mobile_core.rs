@@ -241,6 +241,7 @@ impl MobileCore {
         let query = HistoryQuery {
             kind,
             keyword,
+            pinned_only: false,
             cursor,
             limit,
         };
@@ -384,6 +385,7 @@ pub(crate) fn dispatch_mobile_outbound(
         is_local: true,
         is_startup: false,
         is_backfill: false,
+        pinned: false,
     };
 
     engine

@@ -23,8 +23,23 @@ pub const MAX_MEMBERSHIP_LOG_RECORDS: usize = 4096;
 /// 单条成员变更记录直接引用的前置依赖最大数量。
 pub const MAX_RECORD_DEPS: usize = 16;
 
-/// 单条剪贴板密文载荷硬上限（32 MiB，涵盖高清截图与长文本）。
+/// 单条剪贴板内联密文载荷硬上限（32 MiB，涵盖高清截图与长文本）。
 pub const MAX_CIPHERTEXT_BYTES: usize = 32 * 1024 * 1024;
+
+/// 局域网与 P2P 直连通道单次文件传输默认总大小硬上限（500 MiB，全程流式分块加密，内存恒定 ≤ 4 MiB）。
+pub const MAX_DIRECT_FILE_BYTES: u64 = 500 * 1024 * 1024;
+
+/// 远程中转服务端默认单次文件传输总大小上限（50 MiB，服务端可通过配置调整）。
+pub const DEFAULT_RELAY_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
+
+/// 流式文件分块加密的标准明文分块大小（256 KiB）。
+pub const FILE_CHUNK_SIZE: usize = 256 * 1024;
+
+/// 单次剪贴板文件事件允许携带的最大文件条目数（防止清单体积膨胀）。
+pub const MAX_FILE_ITEMS_PER_EVENT: usize = 64;
+
+/// 照片或文件事件附带预览缩略图的硬上限（64 KiB）。
+pub const MAX_FILE_THUMBNAIL_BYTES: usize = 64 * 1024;
 
 /// 剪贴板事件默认最大有效期（7 天，单位毫秒）。
 pub const MAX_EVENT_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;

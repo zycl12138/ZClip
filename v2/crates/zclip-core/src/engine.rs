@@ -460,6 +460,7 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             is_local: true,
             is_startup: input.is_startup,
             is_backfill: false,
+            pinned: false,
         };
 
         self.store
@@ -569,11 +570,134 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             is_local: true,
             is_startup: false,
             is_backfill: false,
+            pinned: false,
         };
 
         self.store
             .save_outbound_event_atomic(&meta, &entry, Some(&blob), &tasks)?;
         Ok(event_id)
+    }
+
+    /// 主动发布一条剪贴板或文件事件（兼容单机模式：无对端时仅加密落盘历史，有对端时同步入队出站）。
+    pub fn publish_local_payload(
+        &self,
+        event_id: EventId,
+        payload: ClipboardPayload,
+    ) -> CoreResult<usize> {
+        let _guard = self.lock_runtime()?;
+        let mut meta = self.load_meta_required()?;
+        if meta.paused {
+            return Err(CoreError::InvalidState(
+                "同步处于暂停状态，禁止发送内容".to_string(),
+            ));
+        }
+
+        let group_state = self.evaluate_group(&meta.current_group_id)?;
+        let peers = group_state.peer_members(&meta.self_membership_id);
+
+        let now_ms = self.clock.now_ms();
+        let source_seq = meta.next_source_seq;
+        let expires_at_ms = now_ms.saturating_add(MAX_EVENT_TTL_MS);
+
+        let (blob, tasks) = if peers.is_empty() {
+            (None, Vec::new())
+        } else {
+            let envelope = seal_clipboard_envelope(
+                event_id,
+                meta.current_group_id,
+                meta.self_membership_id,
+                &self.keys,
+                source_seq,
+                &peers,
+                &payload,
+                now_ms,
+                MAX_EVENT_TTL_MS,
+            )?;
+            let outbox_tasks: Vec<OutboxTask> = peers
+                .iter()
+                .map(|member| OutboxTask {
+                    event_id,
+                    target_membership_id: member.membership_id,
+                    origin_group_id: meta.current_group_id,
+                    status: OutboxStatus::Pending,
+                    created_at_ms: now_ms,
+                    expires_at_ms,
+                    updated_at_ms: now_ms,
+                    retry_count: 0,
+                    last_error: None,
+                })
+                .collect();
+            let blob = EventBlobRecord {
+                event_id,
+                descriptor: envelope.descriptor,
+                ciphertext_body: envelope.ciphertext_body,
+            };
+            (Some(blob), outbox_tasks)
+        };
+
+        meta.next_source_seq = meta.next_source_seq.saturating_add(1);
+        meta.last_local_op_ms = now_ms;
+
+        let entry = HistoryEntry {
+            event_id,
+            origin_group_id: meta.current_group_id,
+            source_device_id: self.device_id(),
+            source_membership_id: meta.self_membership_id,
+            source_seq,
+            created_at_ms: now_ms,
+            expires_at_ms,
+            kind: payload.kind,
+            payload,
+            is_local: true,
+            is_startup: false,
+            is_backfill: false,
+            pinned: false,
+        };
+
+        self.store
+            .save_outbound_event_atomic(&meta, &entry, blob.as_ref(), &tasks)?;
+        Ok(tasks.len())
+    }
+
+    /// 设置或取消单条历史记录的收藏置顶状态。
+    pub fn set_history_pinned(&self, event_id: &EventId, pinned: bool) -> CoreResult<bool> {
+        Ok(self.store.set_history_pinned(event_id, pinned)?)
+    }
+
+    /// 按选项清空本地历史（`keep_pinned == true` 时保留全部收藏条目）。
+    pub fn clear_history_with_options(&self, keep_pinned: bool) -> CoreResult<usize> {
+        Ok(self.store.clear_history_with_options(keep_pinned)?)
+    }
+
+    /// 按最大条数与保留时长自动清理过期未收藏历史，返回被删除的事件 ID 列表。
+    pub fn prune_history(
+        &self,
+        max_items: Option<usize>,
+        max_age_ms: Option<u64>,
+    ) -> CoreResult<Vec<EventId>> {
+        let now_ms = self.clock.now_ms();
+        Ok(self.store.prune_history(max_items, max_age_ms, now_ms)?)
+    }
+
+    /// 收集全部现存文件历史记录引用的加密分块摘要集合（用于密文仓孤立分块 GC）。
+    pub fn list_referenced_file_digests(&self) -> CoreResult<BTreeSet<Digest32>> {
+        Ok(self.store.list_referenced_file_digests()?)
+    }
+
+    /// 更新本机持久化展示名称。
+    pub fn update_display_name(
+        &self,
+        new_name: impl Into<String>,
+    ) -> CoreResult<DeviceRuntimeMeta> {
+        let _guard = self.lock_runtime()?;
+        let mut meta = self.load_meta_required()?;
+        let trimmed = new_name.into().trim().to_string();
+        if trimmed.is_empty() {
+            return Err(CoreError::InvalidState("设备名称不能为空".to_string()));
+        }
+        meta.display_name = trimmed.chars().take(64).collect();
+        self.store.save_meta(&meta)?;
+        Ok(meta)
     }
 
     /// 分页查询本地历史轻量摘要列表。
@@ -875,6 +999,7 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             is_local: false,
             is_startup: false,
             is_backfill,
+            pinned: false,
         };
         let replay = ReplayEntry {
             source_membership_id: desc.source_membership_id,
@@ -1370,6 +1495,15 @@ fn payload_content_fingerprint(payload: &ClipboardPayload) -> Digest32 {
             buf.extend_from_slice(&sha256(img));
         }
         None => buf.push(0),
+    }
+    if let Some(ref manifest) = payload.file_manifest {
+        buf.push(1);
+        buf.extend_from_slice(&manifest.total_size_bytes.to_be_bytes());
+        for f in &manifest.files {
+            buf.extend_from_slice(f.sha256.as_bytes());
+        }
+    } else {
+        buf.push(0);
     }
     Digest32(sha256(&buf))
 }

@@ -1489,7 +1489,21 @@ async fn handle_inbound_connection(
                 .is_some_and(|cb| cb(&cancel));
             write_cbor_frame(&mut tls_stream, &LanWirePacket::ControlAck { ok }).await?;
         }
-        WireMessage::Receipt(_) | WireMessage::Error { .. } => {
+        WireMessage::FileChunkRequest { event_id, .. } => {
+            write_cbor_frame(
+                &mut tls_stream,
+                &LanWirePacket::Message(WireMessage::FileChunkError {
+                    event_id,
+                    code: "not_implemented".to_string(),
+                    message: "文件分块处理器尚未挂载".to_string(),
+                }),
+            )
+            .await?;
+        }
+        WireMessage::FileChunkResponse { .. }
+        | WireMessage::FileChunkError { .. }
+        | WireMessage::Receipt(_)
+        | WireMessage::Error { .. } => {
             write_cbor_frame(&mut tls_stream, &LanWirePacket::ControlAck { ok: true }).await?;
         }
     }

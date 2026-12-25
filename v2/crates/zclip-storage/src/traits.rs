@@ -5,6 +5,8 @@
 //! - 历史列表查询仅返回轻量 `HistorySummary`（不含图片大字节），真正复制或预览时才按需读取完整载荷；
 //! - 成员安全日志（`members`）与防重放进度（`replay_guard`）独立于剪贴板历史，清理历史绝不丢失安全状态。
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use zclip_crypto::CryptoError;
@@ -90,11 +92,26 @@ pub struct HistoryEntry {
     pub is_startup: bool,
     /// 是否为离线补收内容（永久不具备实时自动写入资格）。
     pub is_backfill: bool,
+    /// 是否已被用户收藏/置顶（收藏项受清空历史与自动容量清理保护）。
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 impl HistoryEntry {
     /// 提取用于历史列表展示的轻量摘要（不含图片大载荷，控制内存占用）。
     pub fn to_summary(&self) -> HistorySummary {
+        let (file_count, total_file_bytes, primary_file_name) = self
+            .payload
+            .file_manifest
+            .as_ref()
+            .map(|m| {
+                (
+                    m.files.len(),
+                    m.total_size_bytes,
+                    m.primary_name().map(str::to_string),
+                )
+            })
+            .unwrap_or((0, 0, None));
         HistorySummary {
             event_id: self.event_id,
             created_at_ms: self.created_at_ms,
@@ -105,8 +122,12 @@ impl HistoryEntry {
             is_local: self.is_local,
             is_startup: self.is_startup,
             is_backfill: self.is_backfill,
+            pinned: self.pinned,
             image_width: self.payload.image_width,
             image_height: self.payload.image_height,
+            file_count,
+            total_file_bytes,
+            primary_file_name,
         }
     }
 }
@@ -132,10 +153,22 @@ pub struct HistorySummary {
     pub is_startup: bool,
     /// 是否离线补收。
     pub is_backfill: bool,
-    /// 图片宽度（若为图片）。
+    /// 是否已收藏置顶。
+    #[serde(default)]
+    pub pinned: bool,
+    /// 图片宽度（若为图片或照片缩略图）。
     pub image_width: Option<u32>,
-    /// 图片高度（若为图片）。
+    /// 图片高度（若为图片或照片缩略图）。
     pub image_height: Option<u32>,
+    /// 文件传输条目数量（非文件类型为 0）。
+    #[serde(default)]
+    pub file_count: usize,
+    /// 文件传输总字节大小（非文件类型为 0）。
+    #[serde(default)]
+    pub total_file_bytes: u64,
+    /// 首个共享文件展示名称（非文件类型为 `None`）。
+    #[serde(default)]
+    pub primary_file_name: Option<String>,
 }
 
 /// 历史游标分页定位点（按 `(created_at_ms DESC, event_id DESC)` 严格全序翻页）。
@@ -154,6 +187,8 @@ pub struct HistoryQuery {
     pub kind: Option<ContentKind>,
     /// 按关键字不区分大小写匹配正文或摘要（`None` 或空串表示不限）。
     pub keyword: Option<String>,
+    /// 是否仅筛选已收藏/置顶条目。
+    pub pinned_only: bool,
     /// 分页续扫游标（`None` 表示从最新一条开始）。
     pub cursor: Option<HistoryCursor>,
     /// 单页有界最大条数。
@@ -165,6 +200,7 @@ impl Default for HistoryQuery {
         Self {
             kind: None,
             keyword: None,
+            pinned_only: false,
             cursor: None,
             limit: 50,
         }
@@ -330,6 +366,23 @@ pub trait Store: Send + Sync {
 
     /// 清空全部本地历史记录，返回清理条数（绝不清理成员安全记录与防重放进度）。
     fn clear_history(&self) -> StoreResult<usize>;
+
+    /// 设置或取消单条历史记录的收藏置顶状态（存在并更新时返回 `true`）。
+    fn set_history_pinned(&self, event_id: &EventId, pinned: bool) -> StoreResult<bool>;
+
+    /// 按选项清空本地历史记录（`keep_pinned == true` 时保留所有收藏条目）。
+    fn clear_history_with_options(&self, keep_pinned: bool) -> StoreResult<usize>;
+
+    /// 按最大保留条数与最老过期时长清理未收藏历史，返回被删除的 `EventId` 列表（便于回收孤立文件块）。
+    fn prune_history(
+        &self,
+        max_items: Option<usize>,
+        max_age_ms: Option<u64>,
+        now_ms: u64,
+    ) -> StoreResult<Vec<EventId>>;
+
+    /// 收集所有现存文件历史条目引用的密文分块摘要集合（供密文仓孤立分块垃圾回收）。
+    fn list_referenced_file_digests(&self) -> StoreResult<BTreeSet<Digest32>>;
 
     /// 读取指定事件的共享加密载荷包。
     fn get_event_blob(&self, event_id: &EventId) -> StoreResult<Option<EventBlobRecord>>;

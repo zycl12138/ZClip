@@ -472,6 +472,7 @@ impl DesktopRuntime {
         let query = HistoryQuery {
             kind: req.kind,
             keyword: req.keyword,
+            pinned_only: false,
             cursor,
             limit: req.limit.unwrap_or(30).clamp(1, 100),
         };
@@ -626,6 +627,11 @@ impl DesktopRuntime {
                     ));
                 }
                 ClipboardPayload::text(trimmed.to_string(), false)
+            }
+            Some(ContentKind::File) => {
+                return Err(RuntimeError::InvalidArgument(
+                    "文件分享请通过选择文件或拖拽上传接口发送".to_string(),
+                ));
             }
             None => {
                 let raw = req.text.unwrap_or_else(|| "ZClip 单机演示条目".to_string());
@@ -1034,6 +1040,7 @@ fn count_history_once<S: Store>(store: &S) -> RuntimeResult<usize> {
         let page = store.query_history(&HistoryQuery {
             kind: None,
             keyword: None,
+            pinned_only: false,
             cursor,
             limit: 200,
         })?;

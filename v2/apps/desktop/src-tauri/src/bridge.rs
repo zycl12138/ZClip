@@ -660,6 +660,7 @@ fn write_payload_to_clipboard(
             let rgba = decode_png_to_rgba(png).map_err(|e| e.to_string())?;
             clipboard.write_image_rgba(&rgba).map_err(|e| e.to_string())
         }
+        ContentKind::File => Err("文件类型需先下载到本地后再写入文件剪贴板".to_string()),
     }
 }
 

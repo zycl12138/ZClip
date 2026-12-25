@@ -7,9 +7,13 @@ license.workspace = true
 description = "ZClip v2 存储层：统一 Store 契约、纯内存测试替身与基于应用层加密的 SQLite 存储"
 
 [dependencies]
+ciborium.workspace = true
+hex.workspace = true
+image.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_bytes.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 zclip-crypto.workspace = true
 zclip-protocol.workspace = true

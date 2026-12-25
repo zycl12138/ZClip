@@ -188,6 +188,20 @@ fn handle_inbound_frame(
         } => {
             handle_ws_cancel(state, session, out_tx, to_membership_id, cancel, now_ms);
         }
+        RelayWsFrame::P2pSignal {
+            target_membership_id,
+            from_membership_id,
+            signal,
+        } => {
+            let _ = state.try_send_online(
+                &target_membership_id,
+                RelayWsFrame::P2pSignal {
+                    target_membership_id,
+                    from_membership_id,
+                    signal,
+                },
+            );
+        }
         RelayWsFrame::Ping { ts_ms } => {
             let _ = out_tx.try_send(RelayWsFrame::Pong { ts_ms });
         }

@@ -6,10 +6,12 @@
 //! - `sqlite`：基于 `rusqlite` 的应用层加密 SQLite 实现（落盘零明文、短事务、密文流式搜索分页、
 //!   安全成员记录与剪贴板历史完全隔离）。
 
+pub mod file_vault;
 pub mod memory;
 pub mod sqlite;
 pub mod traits;
 
+pub use file_vault::{EncryptedFileVault, SealedFilesOutcome};
 pub use memory::MemoryStore;
 pub use sqlite::SqliteStore;
 pub use traits::{

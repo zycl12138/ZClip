@@ -173,6 +173,7 @@ async fn sqlite_backed_two_device_e2ee_sync_search_copy_queue_and_restart_recove
         .query_history(&HistoryQuery {
             kind: Some(ContentKind::Text),
             keyword: Some("rust".to_string()),
+            pinned_only: false,
             cursor: None,
             limit: 10,
         })
@@ -184,6 +185,7 @@ async fn sqlite_backed_two_device_e2ee_sync_search_copy_queue_and_restart_recove
         .query_history(&HistoryQuery {
             kind: None,
             keyword: None,
+            pinned_only: false,
             cursor: None,
             limit: 2,
         })
@@ -195,6 +197,7 @@ async fn sqlite_backed_two_device_e2ee_sync_search_copy_queue_and_restart_recove
         .query_history(&HistoryQuery {
             kind: None,
             keyword: None,
+            pinned_only: false,
             cursor: page1.next_cursor,
             limit: 2,
         })
