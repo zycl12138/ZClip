@@ -2,14 +2,15 @@
  * ZClip v2 快捷浮窗视图模块（`#/quick`）。
  *
  * 交互与低内存要点：
- * - 顶部自动聚焦搜索框（200ms 防抖）+ 固定图钉切换按钮 + 关闭按钮；
- * - 支持键盘上下方向键移动选中项、回车或单击立即触发串行复制（展示“已复制”高亮后非固定态自动隐藏）；
+ * - 顶部自动聚焦搜索框（200ms 防抖）+ 仅看收藏切换 + 固定图钉切换 + 关闭按钮；
+ * - 支持键盘上下方向键移动选中项、`Enter` 复制、以及 `1`–`9` 数字键（搜索框为空时直按，或任意时刻 `Alt/Ctrl/Cmd + 1..9`）瞬时复制；
  * - 严格尊重中文输入法组词态（`event.isComposing || event.keyCode === 229`），按 `Esc` 优先取消候选词绝不误关窗；
  * - 每次复制请求携带最新 `windowGeneration`，彻底杜绝慢复制回调误关新唤出的浮窗。
  */
 import {
   copyHistoryItem,
   formatContentKindLabel,
+  formatHumanBytes,
   formatTimestamp,
   getDesktopSettings,
   getRuntimeSummary,
@@ -33,10 +34,11 @@ export function mountQuickView(
   let items: HistorySummaryDto[] = [];
   let selectedIndex = 0;
   let keyword = '';
+  let pinnedOnly = false;
   let pinned = false;
   let windowGeneration = 1;
   let copiedEventId: string | null = null;
-  let statusHint = '↑↓ 选择 · Enter 复制 · Esc 关闭';
+  let statusHint = '↑↓ 选择 · 1-9/Enter 复制 · Esc 关闭';
   let loading = false;
   let searchTimer: number | null = null;
   let copyHideTimer: number | null = null;
@@ -54,8 +56,13 @@ export function mountQuickView(
   const searchInput = document.createElement('input');
   searchInput.type = 'search';
   searchInput.className = 'quick-search';
-  searchInput.placeholder = '快速搜索历史剪贴板…';
+  searchInput.placeholder = '快速搜索历史（支持 1-9 速选）…';
   searchInput.autocomplete = 'off';
+
+  const favBtn = document.createElement('button');
+  favBtn.type = 'button';
+  favBtn.className = 'icon-btn';
+  favBtn.textContent = '★';
 
   const pinBtn = document.createElement('button');
   pinBtn.type = 'button';
@@ -68,7 +75,7 @@ export function mountQuickView(
   closeBtn.title = '关闭浮窗 (Esc)';
   closeBtn.textContent = '×';
 
-  header.append(searchInput, pinBtn, closeBtn);
+  header.append(searchInput, favBtn, pinBtn, closeBtn);
 
   const listEl = document.createElement('div');
   listEl.className = 'quick-list';
@@ -82,8 +89,10 @@ export function mountQuickView(
   shell.append(header, listEl, footer);
   container.append(shell);
 
-  /** 更新固定按钮与底栏提示状态。 */
+  /** 更新收藏筛选、固定按钮与底栏提示状态。 */
   function renderChrome(): void {
+    favBtn.className = `icon-btn${pinnedOnly ? ' pinned' : ''}`;
+    favBtn.title = pinnedOnly ? '当前仅显示收藏项（点击查看全部）' : '仅查看收藏置顶条目';
     pinBtn.className = `icon-btn${pinned ? ' pinned' : ''}`;
     pinBtn.title = pinned ? '已固定（失焦不自动隐藏，点击取消固定）' : '固定浮窗（失焦不自动隐藏）';
     hintSpan.textContent = statusHint;
@@ -103,9 +112,11 @@ export function mountQuickView(
         ? '正在检索…'
         : !isTauriRuntime()
           ? '纯浏览器预览模式：请在桌面应用中使用快捷浮窗'
-          : keyword.trim()
-            ? '未找到匹配的历史条目'
-            : '暂无剪贴板历史记录';
+          : pinnedOnly
+            ? '暂无已收藏的历史条目'
+            : keyword.trim()
+              ? '未找到匹配的历史条目'
+              : '暂无剪贴板历史记录';
       listEl.append(empty);
       return;
     }
@@ -129,13 +140,28 @@ export function mountQuickView(
       meta.className = 'quick-item-meta';
 
       const leftMeta = document.createElement('span');
-      leftMeta.textContent = isCopied
-        ? `${formatContentKindLabel(item.kind)} · 已复制`
-        : formatContentKindLabel(item.kind);
-      if (isCopied) {
-        leftMeta.style.color = 'var(--success)';
-        leftMeta.style.fontWeight = '600';
+      if (idx < 9) {
+        const kbd = document.createElement('span');
+        kbd.className = 'quick-kbd';
+        kbd.textContent = String(idx + 1);
+        leftMeta.append(kbd);
       }
+
+      const kindLabel =
+        item.kind === 'file'
+          ? `${formatContentKindLabel(item.kind)} · ${formatHumanBytes(item.totalFileBytes)}${
+              item.filesReadyLocally ? '' : '（待下载）'
+            }`
+          : formatContentKindLabel(item.kind);
+      const labelNode = document.createElement('span');
+      labelNode.textContent = `${item.pinned ? '★ ' : ''}${
+        isCopied ? `${kindLabel} · 已复制` : kindLabel
+      }`;
+      if (isCopied) {
+        labelNode.style.color = 'var(--success)';
+        labelNode.style.fontWeight = '600';
+      }
+      leftMeta.append(labelNode);
 
       const rightMeta = document.createElement('span');
       rightMeta.textContent = formatTimestamp(item.createdAtMs);
@@ -155,7 +181,7 @@ export function mountQuickView(
       row.addEventListener('click', () => {
         selectedIndex = idx;
         syncSelectionClass();
-        void triggerCopySelected();
+        void triggerCopyAtIndex(idx);
       });
 
       listEl.append(row);
@@ -185,6 +211,7 @@ export function mountQuickView(
     try {
       const page = await queryHistory({
         keyword: keyword.trim() || null,
+        pinnedOnly,
         limit: 30,
       });
       if (seq !== querySeq) {
@@ -224,9 +251,9 @@ export function mountQuickView(
     }
   }
 
-  /** 串行复制当前选中条目；非固定态展示短暂“已复制”反馈后按展示代次请求隐藏。 */
-  async function triggerCopySelected(): Promise<void> {
-    const target = items[selectedIndex];
+  /** 串行复制指定下标条目；非固定态展示短暂“已复制”反馈后按展示代次请求隐藏。 */
+  async function triggerCopyAtIndex(index: number): Promise<void> {
+    const target = items[index];
     if (!target || !isTauriRuntime()) {
       return;
     }
@@ -239,7 +266,7 @@ export function mountQuickView(
         return;
       }
       copiedEventId = target.eventId;
-      statusHint = '已复制到系统剪贴板';
+      statusHint = target.kind === 'file' ? '已将文件写入系统剪贴板' : '已复制到系统剪贴板';
       renderList();
 
       if (copyHideTimer !== null) {
@@ -247,7 +274,7 @@ export function mountQuickView(
       }
       copyHideTimer = window.setTimeout(() => {
         copiedEventId = null;
-        statusHint = '↑↓ 选择 · Enter 复制 · Esc 关闭';
+        statusHint = '↑↓ 选择 · 1-9/Enter 复制 · Esc 关闭';
         renderList();
         if (!pinned && requestGen === windowGeneration) {
           void hideQuickAfterCopy(requestGen);
@@ -268,6 +295,12 @@ export function mountQuickView(
     searchTimer = window.setTimeout(() => {
       void loadQuickHistory();
     }, 200);
+  });
+
+  // 仅看收藏切换
+  favBtn.addEventListener('click', () => {
+    pinnedOnly = !pinnedOnly;
+    void loadQuickHistory();
   });
 
   // 切换固定图钉状态
@@ -297,9 +330,8 @@ export function mountQuickView(
     }
   });
 
-  // 键盘导航与 Esc 保护（严格兼容中文输入法组词态，不误关窗）
+  // 键盘导航、1-9 速选与 Esc 保护（严格兼容中文输入法组词态，不误关窗）
   window.addEventListener('keydown', (event: KeyboardEvent) => {
-    // 中文/日文等输入法正在组词时，交由输入法自行处理 Escape / Enter / 方向键。
     if (event.isComposing || event.keyCode === 229) {
       return;
     }
@@ -310,6 +342,22 @@ export function mountQuickView(
         void hideQuickWindow();
       }
       return;
+    }
+
+    // 数字键 1-9 速选复制：搜索框为空时直接按 1-9，或任意时刻 Alt/Ctrl/Cmd + 1..9 均可触发。
+    if (event.key >= '1' && event.key <= '9') {
+      const withModifier = event.altKey || event.ctrlKey || event.metaKey;
+      const searchEmpty = searchInput.value.length === 0;
+      if (withModifier || searchEmpty) {
+        const idx = Number(event.key) - 1;
+        if (idx < items.length) {
+          event.preventDefault();
+          selectedIndex = idx;
+          syncSelectionClass();
+          void triggerCopyAtIndex(idx);
+          return;
+        }
+      }
     }
 
     if (event.key === 'ArrowDown') {
@@ -332,7 +380,7 @@ export function mountQuickView(
 
     if (event.key === 'Enter') {
       event.preventDefault();
-      void triggerCopySelected();
+      void triggerCopyAtIndex(selectedIndex);
     }
   });
 
@@ -341,7 +389,7 @@ export function mountQuickView(
     windowGeneration = payload.generation;
     pinned = payload.pinned;
     copiedEventId = null;
-    statusHint = '↑↓ 选择 · Enter 复制 · Esc 关闭';
+    statusHint = '↑↓ 选择 · 1-9/Enter 复制 · Esc 关闭';
     renderChrome();
     searchInput.focus();
     searchInput.select();
