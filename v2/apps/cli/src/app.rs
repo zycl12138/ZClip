@@ -1439,6 +1439,7 @@ fn build_lan_handlers(engine: Arc<SyncEngine<SqliteStore, SystemClock>>) -> LanH
         on_envelope,
         on_membership: Some(on_membership),
         on_cancel: None,
+        on_file_chunk_request: None,
     }
 }
 
@@ -1465,6 +1466,7 @@ fn build_relay_handlers(engine: Arc<SyncEngine<SqliteStore, SystemClock>>) -> Re
         on_envelope,
         on_membership: Some(on_membership),
         on_cancel: None,
+        on_p2p_signal: None,
     }
 }
 

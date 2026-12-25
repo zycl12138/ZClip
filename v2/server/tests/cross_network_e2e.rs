@@ -165,6 +165,7 @@ async fn full_cross_network_lan_relay_staging_backfill_and_recovery_e2e() {
                 }),
                 on_membership: None,
                 on_cancel: None,
+                on_file_chunk_request: None,
             },
         )
         .await
@@ -183,6 +184,7 @@ async fn full_cross_network_lan_relay_staging_backfill_and_recovery_e2e() {
                 ),
                 on_membership: None,
                 on_cancel: None,
+                on_file_chunk_request: None,
             },
         )
         .await
@@ -221,6 +223,7 @@ async fn full_cross_network_lan_relay_staging_backfill_and_recovery_e2e() {
                 }),
                 on_membership: None,
                 on_cancel: None,
+                on_p2p_signal: None,
             },
         )
         .await
@@ -237,6 +240,7 @@ async fn full_cross_network_lan_relay_staging_backfill_and_recovery_e2e() {
                 ),
                 on_membership: None,
                 on_cancel: None,
+                on_p2p_signal: None,
             },
         )
         .await
@@ -417,6 +421,7 @@ async fn full_cross_network_lan_relay_staging_backfill_and_recovery_e2e() {
                 ),
                 on_membership: None,
                 on_cancel: None,
+                on_file_chunk_request: None,
             },
         )
         .await

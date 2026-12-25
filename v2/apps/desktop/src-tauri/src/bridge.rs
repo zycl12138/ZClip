@@ -892,6 +892,7 @@ fn build_lan_handlers(
         on_envelope,
         on_membership: Some(on_membership),
         on_cancel: None,
+        on_file_chunk_request: None,
     }
 }
 
@@ -960,6 +961,7 @@ async fn maybe_connect_relay(
             })
         }),
         on_cancel: None,
+        on_p2p_signal: None,
     };
 
     if let Err(err) = transport.connect_ws(group_id, self_mid, handlers).await {
