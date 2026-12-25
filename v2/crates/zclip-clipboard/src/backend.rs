@@ -1,13 +1,15 @@
 //! 跨平台剪贴板读写后端抽象、RGBA/PNG 编解码与系统剪贴板实现。
 //!
 //! 安全与性能约束：
-//! - 严禁将剪贴板明文或像素字节写入日志或 `Debug` 输出；
+//! - 严禁将剪贴板明文、完整敏感文件路径或像素字节写入日志或 `Debug` 输出；
 //! - 单元测试通过 [`MockClipboardBackend`] 完全隔离，绝不读写本机真实剪贴板；
+//! - 优先通过平台原生变化序号快路径判重，剪贴板未变化时直接跳过读取以降低空转 CPU/内存占用；
 //! - PNG 编解码严格校验尺寸与体积上限（32 MiB），防范畸形图片导致内存暴涨。
 
 use std::borrow::Cow;
 use std::fmt;
 use std::io::Cursor;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -18,6 +20,8 @@ use tracing::{debug, warn};
 use zclip_crypto::{random_bytes, sha256};
 use zclip_protocol::delivery::{ClipboardPayload, ContentKind};
 use zclip_protocol::types::MAX_CIPHERTEXT_BYTES;
+
+use crate::native;
 
 /// 允许编码或解码的剪贴板 PNG 字节硬上限（32 MiB）。
 pub const MAX_CLIPBOARD_PNG_BYTES: usize = MAX_CIPHERTEXT_BYTES;
@@ -107,8 +111,9 @@ impl RawRgbaImage {
 
 /// 某一时刻从系统剪贴板读取到的原始快照。
 ///
-/// `Debug` 输出严格脱敏，仅记录元信息与长度，严禁输出明文内容。
-#[derive(Clone, PartialEq, Eq)]
+/// `Debug` 输出严格脱敏，仅记录元信息、`file_count` 与 `source_app`，
+/// 严禁输出明文内容、完整文件路径或像素数据。
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ClipboardSnapshot {
     /// 单调递增的剪贴板变化编号（用于操作代次判重）。
     pub change_count: u64,
@@ -116,6 +121,10 @@ pub struct ClipboardSnapshot {
     pub text: Option<String>,
     /// 读取到的原始 RGBA 图片（如有）。
     pub image_rgba: Option<RawRgbaImage>,
+    /// 读取到的本地普通文件路径列表（如有）。
+    pub file_paths: Vec<PathBuf>,
+    /// 复制时前台来源应用标识（如 `"1Password (com.1password.1password)"` 或 `"1password.exe"`）。
+    pub source_app: Option<String>,
     /// 是否被密码管理器等标记为隐藏/敏感项。
     pub is_concealed: bool,
 }
@@ -127,6 +136,8 @@ impl fmt::Debug for ClipboardSnapshot {
             .field("has_text", &self.text.is_some())
             .field("text_len", &self.text.as_ref().map_or(0, String::len))
             .field("image_rgba", &self.image_rgba)
+            .field("file_count", &self.file_paths.len())
+            .field("source_app", &self.source_app)
             .field("is_concealed", &self.is_concealed)
             .finish()
     }
@@ -136,6 +147,13 @@ impl fmt::Debug for ClipboardSnapshot {
 ///
 /// 生产环境由 [`SystemClipboard`] 实现，单测与仿真环境由 [`MockClipboardBackend`] 实现。
 pub trait ClipboardBackend: Send + Sync {
+    /// 读取轻量原生剪贴板变化序号快路径（未变化时监听器可直接跳过 `read_snapshot`）。
+    ///
+    /// 默认返回 `None`，表示后端不支持快路径序号查询，需回退调用 `read_snapshot`。
+    fn fast_change_count(&self) -> Option<u64> {
+        None
+    }
+
     /// 读取当前系统剪贴板快照。
     fn read_snapshot(&self) -> ClipboardResult<ClipboardSnapshot>;
 
@@ -144,6 +162,13 @@ pub trait ClipboardBackend: Send + Sync {
 
     /// 将原始 RGBA8 图片写入系统剪贴板。
     fn write_image_rgba(&self, image: &RawRgbaImage) -> ClipboardResult<()>;
+
+    /// 将本地文件路径列表写入系统剪贴板（默认返回不可用，由支持文件的后端覆盖）。
+    fn write_files(&self, _paths: &[PathBuf]) -> ClipboardResult<()> {
+        Err(ClipboardError::Unavailable(
+            "当前剪贴板后端不支持写入文件列表".to_string(),
+        ))
+    }
 
     /// 返回当前操作系统的启动代次标识（用于跨重启操作代次去重）。
     fn boot_id(&self) -> String;
@@ -266,16 +291,16 @@ pub fn decode_png_to_rgba(png_bytes: &[u8]) -> ClipboardResult<RawRgbaImage> {
 struct SystemClipboardState {
     /// 延迟初始化的 `arboard::Clipboard` 实例。
     clipboard: Option<arboard::Clipboard>,
-    /// 单调递增的变化计数（在无原生 `changeCount` 平台依靠内容 SHA-256 摘要变化推进）。
+    /// 单调递增的变化计数（优先使用平台原生序号，无原生序号平台依靠内容摘要推进）。
     change_count: u64,
     /// 最近一次观测到的内容摘要（不含明文）。
     last_content_digest: Option<[u8; 32]>,
 }
 
-/// 基于 `arboard` 的跨平台桌面系统剪贴板实现。
+/// 基于原生探针与 `arboard` 的跨平台桌面系统剪贴板实现。
 ///
-/// 在缺少原生 `changeCount` 的平台上通过内容 SHA-256 哈希单调推进 `change_count`，
-/// 全程严禁将剪贴板明文输出到日志。
+/// 在 macOS/Windows 上通过原生变化序号快路径避免空转读取，并支持隐藏项探测、
+/// 来源应用识别与本地文件列表读写；在无原生序号平台回退内容 SHA-256 摘要判重。
 pub struct SystemClipboard {
     state: Mutex<SystemClipboardState>,
     boot_id: String,
@@ -327,67 +352,126 @@ impl Default for SystemClipboard {
 }
 
 impl ClipboardBackend for SystemClipboard {
+    fn fast_change_count(&self) -> Option<u64> {
+        native::native_clipboard_sequence()
+    }
+
     fn read_snapshot(&self) -> ClipboardResult<ClipboardSnapshot> {
         let mut guard = self
             .state
             .lock()
             .map_err(|_| ClipboardError::Unavailable("剪贴板状态锁已中毒".to_string()))?;
-        let cb = Self::ensure_clipboard(&mut guard.clipboard)?;
 
-        // 优先尝试读取图片；若不存在图片再读取文本，与归一化优先级对齐。
-        let image_rgba = match cb.get_image() {
-            Ok(img) => {
-                let width = u32::try_from(img.width).unwrap_or(0);
-                let height = u32::try_from(img.height).unwrap_or(0);
-                let bytes = img.bytes.into_owned();
-                if validate_dimensions(width, height, bytes.len()).is_ok() {
-                    Some(RawRgbaImage {
-                        width,
-                        height,
-                        bytes,
-                    })
-                } else {
-                    warn!(width, height, "忽略尺寸越界的系统剪贴板图片");
-                    None
+        // 1. 先探测原生变化序号、隐藏标记与前台来源应用。
+        let native_seq = native::native_clipboard_sequence();
+        let is_concealed = native::is_native_clipboard_concealed();
+        let source_app = native::frontmost_app_identifier();
+
+        // 若系统已明确标记隐藏/敏感项，则短路不读取正文与文件，最大限度减少明文驻留。
+        if is_concealed {
+            let change_count = match native_seq {
+                Some(seq) => {
+                    guard.change_count = seq;
+                    seq
                 }
-            }
-            Err(arboard::Error::ContentNotAvailable) => None,
-            Err(e) => {
-                debug!(error = %e, "读取系统剪贴板图片返回非致命错误，尝试回退读取文本");
-                None
-            }
-        };
-
-        let text = if image_rgba.is_none() {
-            match cb.get_text() {
-                Ok(t) => Some(t),
-                Err(arboard::Error::ContentNotAvailable) => None,
-                Err(e) => {
-                    return Err(ClipboardError::ReadFailed(e.to_string()));
+                None => {
+                    guard.change_count = guard.change_count.saturating_add(1);
+                    guard.change_count
                 }
-            }
-        } else {
-            None
-        };
-
-        // 使用内容 SHA-256 哈希在跨平台统一推进单调 change_count（不保留任何明文）。
-        let digest = compute_snapshot_digest(text.as_deref(), image_rgba.as_ref());
-        if digest != guard.last_content_digest {
-            guard.change_count = guard.change_count.saturating_add(1);
-            guard.last_content_digest = digest;
+            };
+            guard.last_content_digest = None;
+            debug!(
+                change_count,
+                source_app = source_app.as_deref().unwrap_or("unknown"),
+                "检测到隐藏标记，已短路跳过系统剪贴板正文读取"
+            );
+            return Ok(ClipboardSnapshot {
+                change_count,
+                text: None,
+                image_rgba: None,
+                file_paths: Vec::new(),
+                source_app,
+                is_concealed: true,
+            });
         }
 
+        // 2. 优先尝试读取原生文件剪贴板列表（文件复制场景跳过图标位图与文件名文本读取）。
+        let file_paths = native::read_native_clipboard_files();
+        let (image_rgba, text) = if !file_paths.is_empty() {
+            (None, None)
+        } else {
+            let cb = Self::ensure_clipboard(&mut guard.clipboard)?;
+
+            // 优先尝试读取图片；若不存在图片再读取文本，与归一化优先级对齐。
+            let img = match cb.get_image() {
+                Ok(img) => {
+                    let width = u32::try_from(img.width).unwrap_or(0);
+                    let height = u32::try_from(img.height).unwrap_or(0);
+                    let bytes = img.bytes.into_owned();
+                    if validate_dimensions(width, height, bytes.len()).is_ok() {
+                        Some(RawRgbaImage {
+                            width,
+                            height,
+                            bytes,
+                        })
+                    } else {
+                        warn!(width, height, "忽略尺寸越界的系统剪贴板图片");
+                        None
+                    }
+                }
+                Err(arboard::Error::ContentNotAvailable) => None,
+                Err(e) => {
+                    debug!(error = %e, "读取系统剪贴板图片返回非致命错误，尝试回退读取文本");
+                    None
+                }
+            };
+
+            let txt = if img.is_none() {
+                match cb.get_text() {
+                    Ok(t) => Some(t),
+                    Err(arboard::Error::ContentNotAvailable) => None,
+                    Err(e) => {
+                        return Err(ClipboardError::ReadFailed(e.to_string()));
+                    }
+                }
+            } else {
+                None
+            };
+            (img, txt)
+        };
+
+        // 3. 优先对齐原生变化序号（保证与 fast_change_count 同源），无原生序号平台回退内容摘要推进。
+        let digest = compute_snapshot_digest(text.as_deref(), image_rgba.as_ref(), &file_paths);
+        let change_count = match native_seq {
+            Some(seq) => {
+                guard.change_count = seq;
+                guard.last_content_digest = digest;
+                seq
+            }
+            None => {
+                if digest != guard.last_content_digest {
+                    guard.change_count = guard.change_count.saturating_add(1);
+                    guard.last_content_digest = digest;
+                }
+                guard.change_count
+            }
+        };
+
         debug!(
-            change_count = guard.change_count,
+            change_count,
             has_text = text.is_some(),
             has_image = image_rgba.is_some(),
+            file_count = file_paths.len(),
+            source_app = source_app.as_deref().unwrap_or("unknown"),
             "完成一次系统剪贴板快照读取"
         );
 
         Ok(ClipboardSnapshot {
-            change_count: guard.change_count,
+            change_count,
             text,
             image_rgba,
+            file_paths,
+            source_app,
             is_concealed: false,
         })
     }
@@ -401,8 +485,11 @@ impl ClipboardBackend for SystemClipboard {
         cb.set_text(text.to_owned())
             .map_err(|e| ClipboardError::WriteFailed(e.to_string()))?;
 
-        let digest = compute_snapshot_digest(Some(text), None);
-        if digest != guard.last_content_digest {
+        let digest = compute_snapshot_digest(Some(text), None, &[]);
+        if let Some(seq) = native::native_clipboard_sequence() {
+            guard.change_count = seq;
+            guard.last_content_digest = digest;
+        } else if digest != guard.last_content_digest {
             guard.change_count = guard.change_count.saturating_add(1);
             guard.last_content_digest = digest;
         }
@@ -429,8 +516,11 @@ impl ClipboardBackend for SystemClipboard {
         cb.set_image(img_data)
             .map_err(|e| ClipboardError::WriteFailed(e.to_string()))?;
 
-        let digest = compute_snapshot_digest(None, Some(image));
-        if digest != guard.last_content_digest {
+        let digest = compute_snapshot_digest(None, Some(image), &[]);
+        if let Some(seq) = native::native_clipboard_sequence() {
+            guard.change_count = seq;
+            guard.last_content_digest = digest;
+        } else if digest != guard.last_content_digest {
             guard.change_count = guard.change_count.saturating_add(1);
             guard.last_content_digest = digest;
         }
@@ -443,13 +533,51 @@ impl ClipboardBackend for SystemClipboard {
         Ok(())
     }
 
+    fn write_files(&self, paths: &[PathBuf]) -> ClipboardResult<()> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| ClipboardError::Unavailable("剪贴板状态锁已中毒".to_string()))?;
+        native::write_native_clipboard_files(paths)?;
+
+        let digest = compute_snapshot_digest(None, None, paths);
+        if let Some(seq) = native::native_clipboard_sequence() {
+            guard.change_count = seq;
+            guard.last_content_digest = digest;
+        } else if digest != guard.last_content_digest {
+            guard.change_count = guard.change_count.saturating_add(1);
+            guard.last_content_digest = digest;
+        }
+        debug!(
+            change_count = guard.change_count,
+            file_count = paths.len(),
+            "已向系统剪贴板写入文件列表"
+        );
+        Ok(())
+    }
+
     fn boot_id(&self) -> String {
         self.boot_id.clone()
     }
 }
 
-/// 计算剪贴板快照内容的域分离 SHA-256 摘要（仅用于无原生 `changeCount` 平台变更检测）。
-fn compute_snapshot_digest(text: Option<&str>, image: Option<&RawRgbaImage>) -> Option<[u8; 32]> {
+/// 计算剪贴板快照内容的域分离 SHA-256 摘要（仅用于无原生序号平台变更检测）。
+fn compute_snapshot_digest(
+    text: Option<&str>,
+    image: Option<&RawRgbaImage>,
+    file_paths: &[PathBuf],
+) -> Option<[u8; 32]> {
+    if !file_paths.is_empty() {
+        let mut buf = Vec::new();
+        buf.push(b'F');
+        for path in file_paths {
+            let s = path.to_string_lossy();
+            let bytes = s.as_bytes();
+            buf.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+            buf.extend_from_slice(bytes);
+        }
+        return Some(sha256(&buf));
+    }
     if let Some(img) = image {
         let mut buf = Vec::with_capacity(9 + img.bytes.len());
         buf.push(b'I');
@@ -493,6 +621,7 @@ fn detect_system_boot_id() -> String {
 pub struct MockClipboardBackend {
     inner: Arc<Mutex<MockClipboardState>>,
     read_calls: Arc<AtomicU64>,
+    fast_check_calls: Arc<AtomicU64>,
     boot_id: String,
 }
 
@@ -500,6 +629,8 @@ struct MockClipboardState {
     snapshot: ClipboardSnapshot,
     written_texts: Vec<String>,
     written_images: Vec<RawRgbaImage>,
+    written_files: Vec<Vec<PathBuf>>,
+    fast_sequence_enabled: bool,
     fail_next_read: Option<String>,
 }
 
@@ -508,28 +639,33 @@ impl fmt::Debug for MockClipboardBackend {
         f.debug_struct("MockClipboardBackend")
             .field("boot_id", &self.boot_id)
             .field("read_calls", &self.read_count())
+            .field("fast_check_calls", &self.fast_check_count())
             .finish()
     }
 }
 
 impl MockClipboardBackend {
-    /// 创建一个空初始状态的模拟剪贴板后端。
+    /// 创建一个空初始状态的模拟剪贴板后端（默认开启原生序号快路径）。
     pub fn new(boot_id: impl Into<String>) -> Self {
         Self {
             inner: Arc::new(Mutex::new(MockClipboardState {
-                snapshot: ClipboardSnapshot {
-                    change_count: 0,
-                    text: None,
-                    image_rgba: None,
-                    is_concealed: false,
-                },
+                snapshot: ClipboardSnapshot::default(),
                 written_texts: Vec::new(),
                 written_images: Vec::new(),
+                written_files: Vec::new(),
+                fast_sequence_enabled: true,
                 fail_next_read: None,
             })),
             read_calls: Arc::new(AtomicU64::new(0)),
+            fast_check_calls: Arc::new(AtomicU64::new(0)),
             boot_id: boot_id.into(),
         }
+    }
+
+    /// 设置是否启用 `fast_change_count` 快路径模拟（设为 `false` 可测试无原生序号平台回退路径）。
+    pub fn set_fast_sequence_enabled(&self, enabled: bool) {
+        let mut guard = self.inner.lock().expect("mock 剪贴板写锁异常");
+        guard.fast_sequence_enabled = enabled;
     }
 
     /// 设置下一次读取将返回的完整快照。
@@ -540,10 +676,26 @@ impl MockClipboardBackend {
 
     /// 模拟用户复制一段文本（自动递增 `change_count`）。
     pub fn simulate_copy_text(&self, text: impl Into<String>) -> u64 {
+        self.simulate_copy_text_internal(text.into(), None)
+    }
+
+    /// 模拟用户在指定来源应用中复制一段文本（自动递增 `change_count`）。
+    pub fn simulate_copy_text_from_app(
+        &self,
+        text: impl Into<String>,
+        source_app: impl Into<String>,
+    ) -> u64 {
+        self.simulate_copy_text_internal(text.into(), Some(source_app.into()))
+    }
+
+    /// 内部统一更新文本快照状态。
+    fn simulate_copy_text_internal(&self, text: String, source_app: Option<String>) -> u64 {
         let mut guard = self.inner.lock().expect("mock 剪贴板写锁异常");
         guard.snapshot.change_count = guard.snapshot.change_count.saturating_add(1);
-        guard.snapshot.text = Some(text.into());
+        guard.snapshot.text = Some(text);
         guard.snapshot.image_rgba = None;
+        guard.snapshot.file_paths.clear();
+        guard.snapshot.source_app = source_app;
         guard.snapshot.is_concealed = false;
         guard.snapshot.change_count
     }
@@ -554,6 +706,34 @@ impl MockClipboardBackend {
         guard.snapshot.change_count = guard.snapshot.change_count.saturating_add(1);
         guard.snapshot.text = None;
         guard.snapshot.image_rgba = Some(image);
+        guard.snapshot.file_paths.clear();
+        guard.snapshot.source_app = None;
+        guard.snapshot.is_concealed = false;
+        guard.snapshot.change_count
+    }
+
+    /// 模拟用户复制一组本地文件（自动递增 `change_count`）。
+    pub fn simulate_copy_files(&self, paths: Vec<PathBuf>) -> u64 {
+        self.simulate_copy_files_internal(paths, None)
+    }
+
+    /// 模拟用户在指定来源应用中复制一组本地文件（自动递增 `change_count`）。
+    pub fn simulate_copy_files_from_app(
+        &self,
+        paths: Vec<PathBuf>,
+        source_app: impl Into<String>,
+    ) -> u64 {
+        self.simulate_copy_files_internal(paths, Some(source_app.into()))
+    }
+
+    /// 内部统一更新文件列表快照状态。
+    fn simulate_copy_files_internal(&self, paths: Vec<PathBuf>, source_app: Option<String>) -> u64 {
+        let mut guard = self.inner.lock().expect("mock 剪贴板写锁异常");
+        guard.snapshot.change_count = guard.snapshot.change_count.saturating_add(1);
+        guard.snapshot.text = None;
+        guard.snapshot.image_rgba = None;
+        guard.snapshot.file_paths = paths;
+        guard.snapshot.source_app = source_app;
         guard.snapshot.is_concealed = false;
         guard.snapshot.change_count
     }
@@ -564,6 +744,8 @@ impl MockClipboardBackend {
         guard.snapshot.change_count = guard.snapshot.change_count.saturating_add(1);
         guard.snapshot.text = Some(text.into());
         guard.snapshot.image_rgba = None;
+        guard.snapshot.file_paths.clear();
+        guard.snapshot.source_app = None;
         guard.snapshot.is_concealed = true;
         guard.snapshot.change_count
     }
@@ -574,14 +756,24 @@ impl MockClipboardBackend {
         guard.fail_next_read = Some(reason.into());
     }
 
-    /// 返回累计调用 `read_snapshot` 的次数（用于验证暂停期间零读取）。
+    /// 返回累计调用 `read_snapshot` 的次数（用于验证暂停与快路径期间零读取）。
     pub fn read_count(&self) -> u64 {
         self.read_calls.load(Ordering::Acquire)
     }
 
-    /// 清零读取计数器。
+    /// 清零 `read_snapshot` 调用计数器。
     pub fn reset_read_count(&self) {
         self.read_calls.store(0, Ordering::Release);
+    }
+
+    /// 返回累计调用 `fast_change_count` 的次数（用于验证快路径生效）。
+    pub fn fast_check_count(&self) -> u64 {
+        self.fast_check_calls.load(Ordering::Acquire)
+    }
+
+    /// 清零 `fast_change_count` 调用计数器。
+    pub fn reset_fast_check_count(&self) {
+        self.fast_check_calls.store(0, Ordering::Release);
     }
 
     /// 获取通过 `write_text` 写入过的历史文本副本。
@@ -601,9 +793,28 @@ impl MockClipboardBackend {
             .written_images
             .clone()
     }
+
+    /// 获取通过 `write_files` 写入过的历史文件路径列表副本。
+    pub fn written_files(&self) -> Vec<Vec<PathBuf>> {
+        self.inner
+            .lock()
+            .expect("mock 剪贴板读锁异常")
+            .written_files
+            .clone()
+    }
 }
 
 impl ClipboardBackend for MockClipboardBackend {
+    fn fast_change_count(&self) -> Option<u64> {
+        self.fast_check_calls.fetch_add(1, Ordering::AcqRel);
+        let guard = self.inner.lock().expect("mock 剪贴板读锁异常");
+        if guard.fast_sequence_enabled {
+            Some(guard.snapshot.change_count)
+        } else {
+            None
+        }
+    }
+
     fn read_snapshot(&self) -> ClipboardResult<ClipboardSnapshot> {
         self.read_calls.fetch_add(1, Ordering::AcqRel);
         let mut guard = self.inner.lock().expect("mock 剪贴板写锁异常");
@@ -619,6 +830,8 @@ impl ClipboardBackend for MockClipboardBackend {
         guard.snapshot.change_count = guard.snapshot.change_count.saturating_add(1);
         guard.snapshot.text = Some(text.to_string());
         guard.snapshot.image_rgba = None;
+        guard.snapshot.file_paths.clear();
+        guard.snapshot.source_app = None;
         guard.snapshot.is_concealed = false;
         Ok(())
     }
@@ -630,6 +843,25 @@ impl ClipboardBackend for MockClipboardBackend {
         guard.snapshot.change_count = guard.snapshot.change_count.saturating_add(1);
         guard.snapshot.text = None;
         guard.snapshot.image_rgba = Some(image.clone());
+        guard.snapshot.file_paths.clear();
+        guard.snapshot.source_app = None;
+        guard.snapshot.is_concealed = false;
+        Ok(())
+    }
+
+    fn write_files(&self, paths: &[PathBuf]) -> ClipboardResult<()> {
+        if paths.is_empty() {
+            return Err(ClipboardError::InvalidPayload(
+                "待写入的文件路径列表为空".to_string(),
+            ));
+        }
+        let mut guard = self.inner.lock().expect("mock 剪贴板写锁异常");
+        guard.written_files.push(paths.to_vec());
+        guard.snapshot.change_count = guard.snapshot.change_count.saturating_add(1);
+        guard.snapshot.text = None;
+        guard.snapshot.image_rgba = None;
+        guard.snapshot.file_paths = paths.to_vec();
+        guard.snapshot.source_app = None;
         guard.snapshot.is_concealed = false;
         Ok(())
     }
