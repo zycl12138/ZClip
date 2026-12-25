@@ -1252,7 +1252,7 @@ export function mountMainView(
         value: diagnostics?.p2pExternalAddr ?? '未观测到',
       },
       {
-        label: '本地 UDP / 局域网 TLS 端口',
+        label: '本地 UDP / TLS 端口',
         value: diagnostics
           ? `${diagnostics.p2pLocalUdpAddr ?? '—'} / :${diagnostics.lanListenPort ?? '—'}`
           : '—',

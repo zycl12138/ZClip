@@ -52,9 +52,11 @@ impl Drop for TempDirGuard {
     }
 }
 
-/// 调用已编译的 `zclip` 命令行二进制（隔离环境变量并指定独立 `--data-dir`）。
+/// 调用已编译的 `zclip` 命令行二进制（隔离环境变量并指定独立 `--data-dir`，支持跨机测试通过 `ZCLIP_TEST_BIN` 指定路径）。
 fn run_zclip(data_dir: &Path, args: &[&str], stdin_data: Option<&[u8]>) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_zclip"));
+    let bin =
+        std::env::var("ZCLIP_TEST_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_zclip").to_string());
+    let mut cmd = Command::new(bin);
     cmd.env_remove("ZCLIP_DATA_DIR")
         .env_remove("ZCLIP_RELAY_URL")
         .env_remove("ZCLIP_RELAY_PASSWORD")
