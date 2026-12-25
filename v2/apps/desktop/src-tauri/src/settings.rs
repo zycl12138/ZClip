@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use zclip_clipboard::default_excluded_apps;
 use zclip_crypto::canonical::{from_canonical_cbor, to_canonical_cbor};
 use zclip_crypto::e2ee::LocalStorageCipher;
 use zclip_crypto::{random_bytes, CryptoError};
@@ -41,6 +42,51 @@ pub enum ThemeMode {
     Dark,
 }
 
+/// 默认自动清理保留的最大未收藏历史条数。
+pub const DEFAULT_MAX_HISTORY_ITEMS: usize = 500;
+
+/// 默认自动清理保留的最长历史天数。
+pub const DEFAULT_MAX_HISTORY_DAYS: u32 = 30;
+
+/// 默认本地加密文件缓存配额上限（MiB）。
+pub const DEFAULT_MAX_CACHE_MB: u64 = 1024;
+
+/// 默认跨网经中转自动下载文件的大小阈值（MiB，超过则按需点击下载）。
+pub const DEFAULT_AUTO_DOWNLOAD_RELAY_FILE_MB: u64 = 2;
+
+/// 返回默认开启的布尔值（供 serde 向下兼容反序列化旧配置使用）。
+fn default_true() -> bool {
+    true
+}
+
+/// 返回默认历史保留条数。
+fn default_max_history_items() -> usize {
+    DEFAULT_MAX_HISTORY_ITEMS
+}
+
+/// 返回默认历史保留天数。
+fn default_max_history_days() -> u32 {
+    DEFAULT_MAX_HISTORY_DAYS
+}
+
+/// 返回默认缓存上限（MiB）。
+fn default_max_cache_mb() -> u64 {
+    DEFAULT_MAX_CACHE_MB
+}
+
+/// 返回默认跨网自动下载阈值（MiB）。
+fn default_auto_download_relay_file_mb() -> u64 {
+    DEFAULT_AUTO_DOWNLOAD_RELAY_FILE_MB
+}
+
+/// 返回默认备用公共 STUN 服务器列表。
+pub fn default_stun_servers() -> Vec<String> {
+    vec![
+        "stun.cloudflare.com:3478".to_string(),
+        "stun.l.google.com:19302".to_string(),
+    ]
+}
+
 /// 桌面端完整持久化设置结构。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopSettings {
@@ -64,6 +110,33 @@ pub struct DesktopSettings {
     pub relay_server_url: Option<String>,
     /// 可选的远程中转服务访问密码（严禁明文落盘或写入日志）。
     pub relay_password: Option<String>,
+    /// 是否开启登录时静默后台自启动。
+    #[serde(default)]
+    pub auto_start: bool,
+    /// 是否开启脱敏系统通知（收到新文件或设备入组时提示，绝不含明文正文）。
+    #[serde(default = "default_true")]
+    pub notifications_enabled: bool,
+    /// 自动跳过采集的应用黑名单（不区分大小写子串匹配，默认屏蔽常见密码管理器）。
+    #[serde(default = "default_excluded_apps")]
+    pub excluded_apps: Vec<String>,
+    /// 自动清理保留的最大未收藏历史条数（0 表示不限）。
+    #[serde(default = "default_max_history_items")]
+    pub max_history_items: usize,
+    /// 自动清理保留的最大未收藏历史天数（0 表示不限）。
+    #[serde(default = "default_max_history_days")]
+    pub max_history_days: u32,
+    /// 本地加密文件密文仓磁盘缓存配额上限（MiB）。
+    #[serde(default = "default_max_cache_mb")]
+    pub max_cache_mb: u64,
+    /// 是否启用跨网纯 Rust QUIC P2P UDP 打洞直连。
+    #[serde(default = "default_true")]
+    pub p2p_enabled: bool,
+    /// 备用公共 STUN 服务器列表（用于辅助检测 NAT 类型，格式 `host:port`）。
+    #[serde(default = "default_stun_servers")]
+    pub stun_servers: Vec<String>,
+    /// 经远程中转接收到文件时的自动下载体积阈值（MiB，超过则显示“点击下载”按需拉取）。
+    #[serde(default = "default_auto_download_relay_file_mb")]
+    pub auto_download_relay_file_mb: u64,
 }
 
 impl fmt::Debug for DesktopSettings {
@@ -82,6 +155,18 @@ impl fmt::Debug for DesktopSettings {
                 "relay_password",
                 &self.relay_password.as_ref().map(|_| "[REDACTED]"),
             )
+            .field("auto_start", &self.auto_start)
+            .field("notifications_enabled", &self.notifications_enabled)
+            .field("excluded_apps_count", &self.excluded_apps.len())
+            .field("max_history_items", &self.max_history_items)
+            .field("max_history_days", &self.max_history_days)
+            .field("max_cache_mb", &self.max_cache_mb)
+            .field("p2p_enabled", &self.p2p_enabled)
+            .field("stun_servers", &self.stun_servers)
+            .field(
+                "auto_download_relay_file_mb",
+                &self.auto_download_relay_file_mb,
+            )
             .finish()
     }
 }
@@ -99,6 +184,15 @@ impl Default for DesktopSettings {
             quick_keep_warm: false,
             relay_server_url: None,
             relay_password: None,
+            auto_start: false,
+            notifications_enabled: true,
+            excluded_apps: default_excluded_apps(),
+            max_history_items: DEFAULT_MAX_HISTORY_ITEMS,
+            max_history_days: DEFAULT_MAX_HISTORY_DAYS,
+            max_cache_mb: DEFAULT_MAX_CACHE_MB,
+            p2p_enabled: true,
+            stun_servers: default_stun_servers(),
+            auto_download_relay_file_mb: DEFAULT_AUTO_DOWNLOAD_RELAY_FILE_MB,
         }
     }
 }
@@ -173,6 +267,41 @@ impl DesktopSettings {
             }
         }
 
+        // 清洗并去重排除应用黑名单（最多 64 项）。
+        let mut clean_apps = Vec::new();
+        for app in self.excluded_apps.drain(..) {
+            let t = app.trim();
+            if !t.is_empty()
+                && !clean_apps
+                    .iter()
+                    .any(|existing: &String| existing.eq_ignore_ascii_case(t))
+            {
+                clean_apps.push(t.chars().take(64).collect());
+                if clean_apps.len() >= 64 {
+                    break;
+                }
+            }
+        }
+        self.excluded_apps = clean_apps;
+
+        // 清洗并去重备用 STUN 地址（最多 8 项）。
+        let mut clean_stun = Vec::new();
+        for addr in self.stun_servers.drain(..) {
+            let t = addr.trim();
+            if !t.is_empty() && t.contains(':') && !clean_stun.iter().any(|s| s == t) {
+                clean_stun.push(t.chars().take(128).collect());
+                if clean_stun.len() >= 8 {
+                    break;
+                }
+            }
+        }
+        self.stun_servers = clean_stun;
+
+        self.max_history_items = self.max_history_items.min(100_000);
+        self.max_history_days = self.max_history_days.min(3650);
+        self.max_cache_mb = self.max_cache_mb.clamp(64, 65_536);
+        self.auto_download_relay_file_mb = self.auto_download_relay_file_mb.min(50);
+
         Ok(())
     }
 
@@ -188,6 +317,15 @@ impl DesktopSettings {
             sleep_mode: self.sleep_mode(),
             relay_server_url: self.relay_server_url.clone(),
             has_relay_password: self.relay_password.is_some(),
+            auto_start: self.auto_start,
+            notifications_enabled: self.notifications_enabled,
+            excluded_apps: self.excluded_apps.clone(),
+            max_history_items: self.max_history_items,
+            max_history_days: self.max_history_days,
+            max_cache_mb: self.max_cache_mb,
+            p2p_enabled: self.p2p_enabled,
+            stun_servers: self.stun_servers.clone(),
+            auto_download_relay_file_mb: self.auto_download_relay_file_mb,
         }
     }
 }
@@ -214,6 +352,24 @@ pub struct DesktopSettingsView {
     pub relay_server_url: Option<String>,
     /// 是否已配置远程中转连接密码。
     pub has_relay_password: bool,
+    /// 是否开启登录静默自启。
+    pub auto_start: bool,
+    /// 是否开启脱敏系统通知。
+    pub notifications_enabled: bool,
+    /// 排除采集的应用黑名单。
+    pub excluded_apps: Vec<String>,
+    /// 自动清理最大未收藏历史条数（0 不限）。
+    pub max_history_items: usize,
+    /// 自动清理最大未收藏历史天数（0 不限）。
+    pub max_history_days: u32,
+    /// 本地加密文件缓存配额上限（MiB）。
+    pub max_cache_mb: u64,
+    /// 是否开启 P2P UDP 打洞直连。
+    pub p2p_enabled: bool,
+    /// 备用公共 STUN 服务器列表。
+    pub stun_servers: Vec<String>,
+    /// 跨网中转自动下载文件体积阈值（MiB）。
+    pub auto_download_relay_file_mb: u64,
 }
 
 /// 前端提交的部分设置更新请求。
@@ -239,6 +395,24 @@ pub struct UpdateSettingsRequest {
     /// 是否显式清空已保存的远程中转连接密码。
     #[serde(default)]
     pub clear_relay_password: bool,
+    /// 可选的开机静默自启开关。
+    pub auto_start: Option<bool>,
+    /// 可选的脱敏系统通知开关。
+    pub notifications_enabled: Option<bool>,
+    /// 可选的排除应用黑名单全量覆盖。
+    pub excluded_apps: Option<Vec<String>>,
+    /// 可选的最大未收藏历史保留条数。
+    pub max_history_items: Option<usize>,
+    /// 可选的最大未收藏历史保留天数。
+    pub max_history_days: Option<u32>,
+    /// 可选的本地加密文件缓存配额上限（MiB）。
+    pub max_cache_mb: Option<u64>,
+    /// 可选的 P2P 打洞总开关。
+    pub p2p_enabled: Option<bool>,
+    /// 可选的备用公共 STUN 服务器列表。
+    pub stun_servers: Option<Vec<String>>,
+    /// 可选的跨网中转自动下载阈值（MiB）。
+    pub auto_download_relay_file_mb: Option<u64>,
 }
 
 /// 偏好设置读写错误集合。

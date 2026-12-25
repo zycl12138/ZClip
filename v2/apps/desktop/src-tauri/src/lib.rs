@@ -25,7 +25,8 @@ use tauri::tray::TrayIconBuilder;
 #[cfg(not(target_os = "macos"))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry,
+    AppHandle, DragDropEvent, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent, Wry,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tracing::{error, info, warn};
@@ -56,6 +57,12 @@ const EVENT_STATE_CHANGED: &str = "zclip://state-changed";
 
 /// 向快捷浮窗发送唤出代次与固定态的事件名。
 const EVENT_QUICK_SHOWN: &str = "zclip://quick-shown";
+
+/// 向主窗口发送系统原生文件拖拽落点路径的事件名。
+const EVENT_FILES_DROPPED: &str = "zclip://files-dropped";
+
+/// 向主窗口发送文件拖拽悬停态变更的事件名。
+const EVENT_FILES_DRAG_HOVER: &str = "zclip://files-drag-hover";
 
 /// 托盘“暂停/恢复同步”菜单项句柄缓存，便于状态变更时原地更新文案。
 #[derive(Default)]
@@ -113,10 +120,12 @@ pub fn run() {
             let bridge = DesktopBridge::start(app_handle.clone(), Arc::clone(rt.inner()));
             app.manage(bridge);
 
-            // 默认首次启动打开一次主窗口方便立即可见；若设置了 ZCLIP_START_HIDDEN=1（如开机静默自启）则纯后台托盘常驻零 WebView。
-            let start_hidden = std::env::var("ZCLIP_START_HIDDEN")
+            // 默认首次启动打开一次主窗口方便立即可见；若设置了 ZCLIP_START_HIDDEN=1 或命令行携带 --hidden（开机静默自启）则纯后台托盘常驻零 WebView。
+            let env_hidden = std::env::var("ZCLIP_START_HIDDEN")
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false);
+            let arg_hidden = std::env::args().any(|a| a == "--hidden" || a == "--silent");
+            let start_hidden = env_hidden || arg_hidden;
             if !start_hidden {
                 if let Err(err) = open_or_focus_main_window(app_handle, rt.inner()) {
                     warn!(error = %err, "启动时打开主窗口失败，已降级为后台托盘常驻");
@@ -131,11 +140,20 @@ pub fn run() {
             commands::query_history,
             commands::get_history_detail,
             commands::copy_history_item,
+            commands::set_history_pinned,
             commands::delete_history_item,
             commands::clear_history,
+            commands::prune_history_now,
+            commands::get_cache_usage,
+            commands::send_files,
+            commands::pick_files_and_send,
+            commands::download_history_files,
+            commands::save_and_reveal_history_files,
+            commands::open_link_in_browser,
             commands::set_sync_paused,
             commands::add_demo_item,
             commands::get_device_group_info,
+            commands::approve_quarantined_member,
             commands::remove_group_member,
             commands::exit_device_group,
             commands::get_desktop_settings,
@@ -148,9 +166,14 @@ pub fn run() {
             commands::list_nearby_devices,
             commands::create_lan_pairing_invite,
             commands::cancel_lan_pairing_invite,
+            commands::create_relay_pairing_invite,
+            commands::cancel_relay_pairing_invite,
             commands::join_by_pairing_code,
             commands::trigger_sync_now,
             commands::test_relay_connection,
+            commands::get_network_diagnostics,
+            commands::probe_nat_now,
+            commands::trigger_p2p_punch_all,
         ]);
 
     let app = builder
@@ -391,6 +414,29 @@ pub(crate) fn open_or_focus_main_window(
         WindowEvent::Destroyed => {
             let _ = rt_for_events.on_main_destroyed();
             emit_state_changed(&app_for_events, &rt_for_events);
+        }
+        WindowEvent::DragDrop(DragDropEvent::Enter { .. }) => {
+            if let Some(w) = app_for_events.get_webview_window(MAIN_WINDOW_LABEL) {
+                let _ = w.emit(EVENT_FILES_DRAG_HOVER, true);
+            }
+        }
+        WindowEvent::DragDrop(DragDropEvent::Leave) => {
+            if let Some(w) = app_for_events.get_webview_window(MAIN_WINDOW_LABEL) {
+                let _ = w.emit(EVENT_FILES_DRAG_HOVER, false);
+            }
+        }
+        WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+            if let Some(w) = app_for_events.get_webview_window(MAIN_WINDOW_LABEL) {
+                let _ = w.emit(EVENT_FILES_DRAG_HOVER, false);
+                let path_strings: Vec<String> = paths
+                    .iter()
+                    .filter(|p| p.is_file())
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
+                if !path_strings.is_empty() {
+                    let _ = w.emit(EVENT_FILES_DROPPED, path_strings);
+                }
+            }
         }
         _ => {}
     });

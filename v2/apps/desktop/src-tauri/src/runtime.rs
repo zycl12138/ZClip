@@ -7,6 +7,7 @@
 //!   `zclip-clipboard` 与 `zclip-net`；
 //! - 为 Tauri IPC 命令层提供清晰、脱敏、可单元测试的业务接口。
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -25,8 +26,10 @@ use zclip_crypto::identity::DeviceKeyMaterial;
 use zclip_crypto::CryptoError;
 use zclip_protocol::delivery::{ClipboardPayload, ContentKind, EncryptedEnvelope};
 use zclip_protocol::membership::MembershipRecord;
-use zclip_protocol::types::{EventId, GroupId, MembershipId, PlatformKind};
-use zclip_storage::{HistoryCursor, HistoryQuery, HistorySummary, SqliteStore, Store, StoreError};
+use zclip_protocol::types::{EventId, GroupId, MembershipId, PlatformKind, MAX_DIRECT_FILE_BYTES};
+use zclip_storage::{
+    EncryptedFileVault, HistoryCursor, HistoryQuery, HistorySummary, SqliteStore, Store, StoreError,
+};
 
 use crate::settings::{
     DesktopSettings, DesktopSettingsView, SettingsError, SettingsStore, UpdateSettingsRequest,
@@ -55,19 +58,39 @@ pub type MembershipBroadcastHook = Arc<dyn Fn(GroupId, &[MembershipRecord]) + Se
 /// 外部中转服务器配置变更钩子（预留给 `zclip-net` 热更新中转连接，不传明文日志）。
 pub type RelayConfigHook = Arc<dyn Fn(Option<&str>, bool) + Send + Sync>;
 
+/// 外部文件列表写入系统剪贴板回调签名。
+pub type ClipboardFilesWriterHook = Arc<dyn Fn(&[PathBuf]) -> Result<(), String> + Send + Sync>;
+
+/// 外部排除应用黑名单热更新通知钩子。
+pub type ExcludedAppsHook = Arc<dyn Fn(Vec<String>) + Send + Sync>;
+
+/// 查询各对端成员当前活跃路由标签的钩子（返回 `"lan"` / `"p2p"` / `"relay"` / `"offline"`）。
+pub type MemberRoutesHook = Arc<dyn Fn() -> BTreeMap<MembershipId, String> + Send + Sync>;
+
+/// P2P 与 STUN 配置变更通知钩子。
+pub type P2pConfigHook = Arc<dyn Fn(bool, Vec<String>) + Send + Sync>;
+
 /// 外部平台能力注入钩子集合（默认全部安全空实现，便于单机启动与单元测试）。
 #[derive(Clone, Default)]
 pub struct ExternalHooks {
     /// 写入系统剪贴板回调（未注入时以安全空操作返回成功，方便单机验证串行队列）。
     pub clipboard_writer: Option<ClipboardWriterHook>,
+    /// 将本地验证通过的文件路径写入系统文件剪贴板回调。
+    pub clipboard_files_writer: Option<ClipboardFilesWriterHook>,
     /// 同步暂停态变更时通知原生剪贴板监听器。
     pub on_capture_paused_changed: Option<CaptureStateHook>,
+    /// 排除应用黑名单更新时热通知剪贴板监听器。
+    pub on_excluded_apps_changed: Option<ExcludedAppsHook>,
     /// 查询当前实际网络传输通道状态。
     pub query_channel_status: Option<NetworkStatusHook>,
+    /// 查询各对端成员当前实际路由状态。
+    pub query_member_routes: Option<MemberRoutesHook>,
     /// 成员变更记录广播回调。
     pub on_membership_broadcast: Option<MembershipBroadcastHook>,
     /// 远程中转地址/密码配置更新通知。
     pub on_relay_config_changed: Option<RelayConfigHook>,
+    /// P2P 开关与 STUN 配置更新通知。
+    pub on_p2p_config_changed: Option<P2pConfigHook>,
 }
 
 /// 当前同步通道展示状态。
@@ -78,6 +101,8 @@ pub enum SyncChannelStatus {
     LocalOnly,
     /// 局域网直连可用。
     LanDirect,
+    /// 跨网 QUIC P2P UDP 打洞直连可用。
+    P2pDirect,
     /// 通过远程自建密文中转通道传输。
     Relay,
 }
@@ -125,10 +150,13 @@ pub type RuntimeResult<T> = Result<T, RuntimeError>;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryQueryRequest {
-    /// 内容类型过滤（`text` / `link` / `image_png`），为空表示全部。
+    /// 内容类型过滤（`text` / `link` / `image_png` / `file`），为空表示全部。
     pub kind: Option<ContentKind>,
     /// 不区分大小写关键字过滤。
     pub keyword: Option<String>,
+    /// 是否仅显示已收藏/置顶条目。
+    #[serde(default)]
+    pub pinned_only: bool,
     /// 上页返回的续扫游标。
     pub cursor: Option<HistoryCursorDto>,
     /// 每页最大条数（默认 30，上限 100）。
@@ -165,10 +193,34 @@ pub struct HistorySummaryDto {
     pub is_startup: bool,
     /// 是否为离线补收。
     pub is_backfill: bool,
+    /// 是否已收藏置顶。
+    pub pinned: bool,
     /// 图片宽度（可选）。
     pub image_width: Option<u32>,
     /// 图片高度（可选）。
     pub image_height: Option<u32>,
+    /// 文件条目数（非文件类型为 0）。
+    pub file_count: usize,
+    /// 文件总大小（字节，非文件类型为 0）。
+    pub total_file_bytes: u64,
+    /// 首个文件名（非文件类型为 `None`）。
+    pub primary_file_name: Option<String>,
+    /// 文件分块是否全部就绪在本地密文仓（非文件类型恒为 `true`）。
+    pub files_ready_locally: bool,
+}
+
+/// 面向前端的单个共享文件详情 DTO。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileItemDetailDto {
+    /// 净化后的安全展示文件名。
+    pub relative_name: String,
+    /// 推断的 MIME 类型。
+    pub mime_type: String,
+    /// 文件大小（字节）。
+    pub size_bytes: u64,
+    /// 分块总数。
+    pub chunk_count: usize,
 }
 
 /// 面向前端的历史分页返回 DTO。
@@ -191,9 +243,9 @@ pub struct HistoryDetailDto {
     pub created_at_ms: u64,
     /// 内容类型。
     pub kind: ContentKind,
-    /// 完整文本或链接内容（图片时为尺寸说明）。
+    /// 完整文本或链接内容（图片时为尺寸说明，文件时为汇总标签）。
     pub text: Option<String>,
-    /// PNG 图片按需编码后的 data URL，仅用于单条预览，绝不常驻列表缓存。
+    /// PNG 图片或照片缩略图按需编码后的 data URL，仅用于单条预览，绝不常驻列表缓存。
     pub image_data_url: Option<String>,
     /// 图片宽度。
     pub image_width: Option<u32>,
@@ -207,6 +259,14 @@ pub struct HistoryDetailDto {
     pub is_startup: bool,
     /// 是否为离线补收。
     pub is_backfill: bool,
+    /// 是否已收藏置顶。
+    pub pinned: bool,
+    /// 共享文件条目列表（非文件类型为空数组）。
+    pub files: Vec<FileItemDetailDto>,
+    /// 文件总大小（字节）。
+    pub total_file_bytes: u64,
+    /// 文件全部分块是否已在本地密文仓就绪。
+    pub files_ready_locally: bool,
 }
 
 /// 单次串行复制执行结果 DTO。
@@ -237,6 +297,22 @@ pub struct GroupMemberDto {
     pub display_name: String,
     /// 是否为本机自身。
     pub is_self: bool,
+    /// 当前活跃传输通道标签（`self` / `lan` / `p2p` / `relay` / `offline`）。
+    pub active_route: String,
+}
+
+/// 待存续成员补充认可的并发冲突隔离成员 DTO。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuarantinedMemberDto {
+    /// 被隔离成员的入组标识。
+    pub membership_id: String,
+    /// 脱敏设备短码。
+    pub device_short_id: String,
+    /// 展示名称。
+    pub display_name: String,
+    /// 原邀请方入组短码。
+    pub inviter_short_id: String,
 }
 
 /// 面向前端的设备组与中转配置总览 DTO。
@@ -257,10 +333,38 @@ pub struct DeviceGroupInfoDto {
     pub members: Vec<GroupMemberDto>,
     /// 并发冲突中待存续成员补充认可的隔离成员数量。
     pub quarantined_count: usize,
+    /// 并发冲突中待审批的隔离成员明细列表。
+    pub quarantined_members: Vec<QuarantinedMemberDto>,
     /// 远程中转服务器地址（若已配置）。
     pub relay_server_url: Option<String>,
     /// 是否已配置远程中转连接密码。
     pub has_relay_password: bool,
+}
+
+/// 本地加密存储与文件缓存占用统计 DTO。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheUsageDto {
+    /// 加密 SQLite 主库及 WAL 文件占用（字节）。
+    pub sqlite_bytes: u64,
+    /// 加密文件分块仓占用（字节）。
+    pub vault_bytes: u64,
+    /// 总磁盘占用（字节）。
+    pub total_bytes: u64,
+    /// 当前历史记录条数。
+    pub history_count: usize,
+}
+
+/// 手动或自动清理历史与孤立加密分块的结果 DTO。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PruneResultDto {
+    /// 清理的历史条数（收藏项受保护）。
+    pub removed_history: usize,
+    /// 回收的孤立加密分块文件数。
+    pub removed_chunks: usize,
+    /// 清理后文件密文仓占用（字节）。
+    pub vault_bytes_after: u64,
 }
 
 /// 面向前端的运行态总览 DTO。
@@ -325,6 +429,8 @@ pub fn current_platform() -> PlatformKind {
 /// ZClip v2 桌面端共享核心运行时。
 pub struct DesktopRuntime {
     data_dir: PathBuf,
+    file_vault: Arc<EncryptedFileVault>,
+    received_files_dir: PathBuf,
     engine: Arc<SyncEngine<SqliteStore, SystemClock>>,
     copy_queue: SerialCopyQueue,
     settings_store: SettingsStore,
@@ -354,8 +460,11 @@ impl DesktopRuntime {
         let settings_store = SettingsStore::new(settings_path, keys.storage_master_key())?;
         let settings = settings_store.load_or_default()?;
 
-        // 3. 打开应用层端到端加密 SQLite 存储并启动同步核心引擎。
+        // 3. 打开应用层端到端加密 SQLite 存储、流式加密文件密文仓并启动同步核心引擎。
         let db_path = data_dir.join("zclip.sqlite");
+        let file_vault = Arc::new(EncryptedFileVault::open(data_dir.join("blobs"))?);
+        let received_files_dir = data_dir.join("received");
+        ensure_private_dir(&received_files_dir)?;
         let store = Arc::new(SqliteStore::open(&db_path, keys.storage_master_key())?);
         let clock = Arc::new(SystemClock::new());
         let engine = Arc::new(SyncEngine::init(
@@ -372,12 +481,36 @@ impl DesktopRuntime {
         let hooks_holder = Arc::new(RwLock::new(hooks));
         let engine_for_copy = Arc::clone(&engine);
         let hooks_for_copy = Arc::clone(&hooks_holder);
+        let vault_for_copy = Arc::clone(&file_vault);
+        let recv_dir_for_copy = received_files_dir.clone();
 
         // 5. 启动有界 FIFO 串行复制队列：写入系统剪贴板前先登记自身写入指纹防回环。
         let copy_writer = Arc::new(move |req: &CopyRequest, payload: &ClipboardPayload| {
             engine_for_copy
                 .record_self_write(payload)
                 .map_err(|e| format!("登记自身写入指纹失败: {e}"))?;
+
+            if payload.kind == ContentKind::File {
+                let manifest = payload
+                    .file_manifest
+                    .as_ref()
+                    .ok_or_else(|| "文件历史记录缺少传输清单".to_string())?;
+                if !vault_for_copy.has_all_chunks(manifest) {
+                    return Err("文件尚未下载到本地，请先点击「下载文件」".to_string());
+                }
+                let sub_dir = recv_dir_for_copy.join(&req.event_id.to_hex()[..12]);
+                let local_paths = vault_for_copy
+                    .materialize_files(manifest, &sub_dir)
+                    .map_err(|e| format!("还原本地文件失败: {e}"))?;
+                let files_writer = hooks_for_copy
+                    .read()
+                    .ok()
+                    .and_then(|guard| guard.clipboard_files_writer.clone());
+                if let Some(writer) = files_writer {
+                    writer(&local_paths)?;
+                }
+                return Ok(());
+            }
 
             let external_writer = hooks_for_copy
                 .read()
@@ -401,6 +534,8 @@ impl DesktopRuntime {
 
         Ok(Self {
             data_dir,
+            file_vault,
+            received_files_dir,
             engine,
             copy_queue,
             settings_store,
@@ -415,6 +550,16 @@ impl DesktopRuntime {
     /// 返回当前数据目录路径。
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    /// 返回流式端到端加密本地文件密文仓句柄。
+    pub fn file_vault(&self) -> &Arc<EncryptedFileVault> {
+        &self.file_vault
+    }
+
+    /// 返回接收文件默认还原目录路径。
+    pub fn received_files_dir(&self) -> &Path {
+        &self.received_files_dir
     }
 
     /// 返回底层同步引擎共享句柄（预留给后续网络/剪贴板集成层调用）。
@@ -472,13 +617,29 @@ impl DesktopRuntime {
         let query = HistoryQuery {
             kind: req.kind,
             keyword: req.keyword,
-            pinned_only: false,
+            pinned_only: req.pinned_only,
             cursor,
             limit: req.limit.unwrap_or(30).clamp(1, 100),
         };
 
         let page = self.engine.query_history(&query)?;
-        let items = page.items.into_iter().map(summary_to_dto).collect();
+        let items = page
+            .items
+            .into_iter()
+            .map(|item| {
+                let files_ready = if item.kind == ContentKind::File {
+                    self.engine
+                        .get_history_entry(&item.event_id)
+                        .ok()
+                        .flatten()
+                        .and_then(|e| e.payload.file_manifest)
+                        .is_some_and(|m| self.file_vault.has_all_chunks(&m))
+                } else {
+                    true
+                };
+                summary_to_dto(item, files_ready)
+            })
+            .collect();
         let next_cursor = page.next_cursor.map(|c| HistoryCursorDto {
             created_at_ms: c.created_at_ms,
             event_id: c.event_id.to_hex(),
@@ -487,7 +648,7 @@ impl DesktopRuntime {
         Ok(HistoryPageDto { items, next_cursor })
     }
 
-    /// 按需解密并加载单条完整历史详情（PNG 图片仅在此转为 base64 data URL 供单条预览）。
+    /// 按需解密并加载单条完整历史详情（PNG 图片或照片缩略图仅在此转为 base64 data URL 供单条预览）。
     pub fn get_history_detail(
         &self,
         event_id_hex: &str,
@@ -504,6 +665,24 @@ impl DesktopRuntime {
             .filter(|bytes| !bytes.is_empty())
             .map(|bytes| format!("data:image/png;base64,{}", BASE64_STANDARD.encode(bytes)));
 
+        let (files, total_file_bytes, files_ready_locally) = match entry.payload.file_manifest {
+            Some(ref manifest) => {
+                let ready = self.file_vault.has_all_chunks(manifest);
+                let items = manifest
+                    .files
+                    .iter()
+                    .map(|f| FileItemDetailDto {
+                        relative_name: f.relative_name.clone(),
+                        mime_type: f.mime_type.clone(),
+                        size_bytes: f.size_bytes,
+                        chunk_count: f.chunks.len(),
+                    })
+                    .collect();
+                (items, manifest.total_size_bytes, ready)
+            }
+            None => (Vec::new(), 0, true),
+        };
+
         Ok(Some(HistoryDetailDto {
             event_id: entry.event_id.to_hex(),
             created_at_ms: entry.created_at_ms,
@@ -516,7 +695,68 @@ impl DesktopRuntime {
             is_local: entry.is_local,
             is_startup: entry.is_startup,
             is_backfill: entry.is_backfill,
+            pinned: entry.pinned,
+            files,
+            total_file_bytes,
+            files_ready_locally,
         }))
+    }
+
+    /// 流式加密一组本地文件或照片入密文仓并发布为加密同步事件（全程峰值内存 ≤ 4 MiB）。
+    pub fn publish_local_files(
+        &self,
+        paths: Vec<PathBuf>,
+    ) -> RuntimeResult<(HistorySummaryDto, usize)> {
+        if self.engine.is_paused()? {
+            return Err(RuntimeError::InvalidArgument(
+                "当前处于暂停同步状态，请先恢复同步再发送文件".to_string(),
+            ));
+        }
+        let event_id = EventId::random();
+        let sealed = self
+            .file_vault
+            .seal_files(event_id, &paths, MAX_DIRECT_FILE_BYTES)?;
+        let payload = ClipboardPayload::files(sealed.manifest, sealed.thumbnail_png, false);
+        let outbound_count = self.engine.publish_local_payload(event_id, payload)?;
+        self.history_count.fetch_add(1, Ordering::Relaxed);
+        let entry = self
+            .engine
+            .get_history_entry(&event_id)?
+            .ok_or_else(|| RuntimeError::InvalidArgument("写入文件事件后未找到记录".to_string()))?;
+        Ok((summary_to_dto(entry.to_summary(), true), outbound_count))
+    }
+
+    /// 将本地密文仓中已下载完整的文件历史流式解密还原到指定目录（默认用户下载目录或 `received/`）。
+    pub fn materialize_history_files(
+        &self,
+        event_id_hex: &str,
+        dest_dir: Option<PathBuf>,
+    ) -> RuntimeResult<Vec<PathBuf>> {
+        let event_id = parse_event_id(event_id_hex)?;
+        let entry = self
+            .engine
+            .get_history_entry(&event_id)?
+            .ok_or_else(|| RuntimeError::InvalidArgument("历史记录不存在".to_string()))?;
+        let manifest = entry.payload.file_manifest.as_ref().ok_or_else(|| {
+            RuntimeError::InvalidArgument("该历史记录不是文件传输条目".to_string())
+        })?;
+        if !self.file_vault.has_all_chunks(manifest) {
+            return Err(RuntimeError::InvalidArgument(
+                "文件尚未完整下载到本地，请先点击下载".to_string(),
+            ));
+        }
+        let target_dir = dest_dir.unwrap_or_else(|| {
+            dirs::download_dir()
+                .map(|d| d.join("ZClip"))
+                .unwrap_or_else(|| self.received_files_dir.clone())
+        });
+        Ok(self.file_vault.materialize_files(manifest, &target_dir)?)
+    }
+
+    /// 切换单条历史记录的收藏/置顶状态。
+    pub fn set_history_pinned(&self, event_id_hex: &str, pinned: bool) -> RuntimeResult<bool> {
+        let event_id = parse_event_id(event_id_hex)?;
+        Ok(self.engine.set_history_pinned(&event_id, pinned)?)
     }
 
     /// 通过有界串行复制队列执行单条历史记录的按需解密与写入。
@@ -547,7 +787,7 @@ impl DesktopRuntime {
         })
     }
 
-    /// 删除单条本地历史记录（不影响设备组安全状态与防重放记录）。
+    /// 删除单条本地历史记录并自动回收孤立加密文件分块（不影响设备组安全状态与防重放记录）。
     pub fn delete_history_item(&self, event_id_hex: &str) -> RuntimeResult<bool> {
         let event_id = parse_event_id(event_id_hex)?;
         let deleted = self.engine.delete_history(&event_id)?;
@@ -557,15 +797,69 @@ impl DesktopRuntime {
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |c| {
                     Some(c.saturating_sub(1))
                 });
+            if let Ok(keep) = self.engine.list_referenced_file_digests() {
+                let _ = self.file_vault.gc_unreferenced(&keep);
+            }
         }
         Ok(deleted)
     }
 
     /// 清空全部本地历史记录，返回清理条数。
     pub fn clear_history(&self) -> RuntimeResult<usize> {
-        let cleared = self.engine.clear_history()?;
-        self.history_count.store(0, Ordering::Relaxed);
+        self.clear_history_with_options(false)
+    }
+
+    /// 按选项清空本地历史（`keep_pinned == true` 时保留全部收藏项）并回收孤立加密文件分块。
+    pub fn clear_history_with_options(&self, keep_pinned: bool) -> RuntimeResult<usize> {
+        let cleared = self.engine.clear_history_with_options(keep_pinned)?;
+        if let Ok(remaining) = count_history_once(self.engine.store().as_ref()) {
+            self.history_count.store(remaining, Ordering::Relaxed);
+        } else if !keep_pinned {
+            self.history_count.store(0, Ordering::Relaxed);
+        }
+        if let Ok(keep) = self.engine.list_referenced_file_digests() {
+            let _ = self.file_vault.gc_unreferenced(&keep);
+        }
         Ok(cleared)
+    }
+
+    /// 按当前保留策略清理过期及超限未收藏历史，并回收孤立加密分块文件。
+    pub fn prune_history_and_gc(&self) -> RuntimeResult<PruneResultDto> {
+        let settings = self.current_settings()?;
+        let max_items = (settings.max_history_items > 0).then_some(settings.max_history_items);
+        let max_age_ms = (settings.max_history_days > 0)
+            .then_some(u64::from(settings.max_history_days) * 24 * 60 * 60 * 1000);
+        let removed_ids = self.engine.prune_history(max_items, max_age_ms)?;
+        if !removed_ids.is_empty() {
+            if let Ok(remaining) = count_history_once(self.engine.store().as_ref()) {
+                self.history_count.store(remaining, Ordering::Relaxed);
+            }
+        }
+        let keep = self.engine.list_referenced_file_digests()?;
+        let removed_chunks = self.file_vault.gc_unreferenced(&keep)?;
+        let vault_bytes_after = self.file_vault.disk_usage_bytes()?;
+        Ok(PruneResultDto {
+            removed_history: removed_ids.len(),
+            removed_chunks,
+            vault_bytes_after,
+        })
+    }
+
+    /// 统计当前本地 SQLite 加密库与加密文件分块仓的磁盘占用。
+    pub fn disk_usage_summary(&self) -> RuntimeResult<CacheUsageDto> {
+        let mut sqlite_bytes = 0u64;
+        for fname in ["zclip.sqlite", "zclip.sqlite-wal", "zclip.sqlite-shm"] {
+            if let Ok(meta) = fs::metadata(self.data_dir.join(fname)) {
+                sqlite_bytes = sqlite_bytes.saturating_add(meta.len());
+            }
+        }
+        let vault_bytes = self.file_vault.disk_usage_bytes()?;
+        Ok(CacheUsageDto {
+            sqlite_bytes,
+            vault_bytes,
+            total_bytes: sqlite_bytes.saturating_add(vault_bytes),
+            history_count: self.history_count.load(Ordering::Relaxed),
+        })
     }
 
     /// 切换同步暂停或恢复状态，并通知外部剪贴板采集钩子。
@@ -661,7 +955,7 @@ impl DesktopRuntime {
                 let entry = self.engine.get_history_entry(&event_id)?.ok_or_else(|| {
                     RuntimeError::InvalidArgument("写入后未读取到记录".to_string())
                 })?;
-                Ok(summary_to_dto(entry.to_summary()))
+                Ok(summary_to_dto(entry.to_summary(), true))
             }
             other => Err(RuntimeError::InvalidArgument(format!(
                 "未能入库演示记录: {other:?}"
@@ -679,19 +973,39 @@ impl DesktopRuntime {
             .map_err(|_| RuntimeError::LockPoisoned)?
             .clone();
 
+        let member_routes = self
+            .hooks
+            .read()
+            .ok()
+            .and_then(|h| h.query_member_routes.clone())
+            .map(|cb| cb())
+            .unwrap_or_default();
+
         let self_mid = meta.self_membership_id;
         let mut members: Vec<GroupMemberDto> = group_state
             .active_members
             .values()
-            .map(|member| GroupMemberDto {
-                membership_id: member.membership_id.to_hex(),
-                device_short_id: format_short_hex(&member.device_id().to_hex()),
-                display_name: if member.membership_id == self_mid {
-                    settings.device_name.clone()
+            .map(|member| {
+                let is_self = member.membership_id == self_mid;
+                let active_route = if is_self {
+                    "self".to_string()
                 } else {
-                    member.display_name.clone()
-                },
-                is_self: member.membership_id == self_mid,
+                    member_routes
+                        .get(&member.membership_id)
+                        .cloned()
+                        .unwrap_or_else(|| "offline".to_string())
+                };
+                GroupMemberDto {
+                    membership_id: member.membership_id.to_hex(),
+                    device_short_id: format_short_hex(&member.device_id().to_hex()),
+                    display_name: if is_self {
+                        settings.device_name.clone()
+                    } else {
+                        member.display_name.clone()
+                    },
+                    is_self,
+                    active_route,
+                }
             })
             .collect();
         // 本机固定排在列表首位，其他设备按名称稳定排序。
@@ -700,6 +1014,17 @@ impl DesktopRuntime {
                 .cmp(&a.is_self)
                 .then_with(|| a.display_name.cmp(&b.display_name))
         });
+
+        let quarantined_members: Vec<QuarantinedMemberDto> = group_state
+            .quarantined_adds
+            .values()
+            .map(|q| QuarantinedMemberDto {
+                membership_id: q.record.membership_id.to_hex(),
+                device_short_id: format_short_hex(&hex::encode(q.record.subject.device_id)),
+                display_name: q.record.display_name.clone(),
+                inviter_short_id: format_short_hex(&q.record.inviter_membership_id.to_hex()),
+            })
+            .collect();
 
         let channel_status = self.resolve_channel_status(
             group_state.peer_members(&self_mid).len(),
@@ -713,10 +1038,35 @@ impl DesktopRuntime {
             group_short_id: format_short_hex(&meta.current_group_id.to_hex()),
             channel_status,
             members,
-            quarantined_count: group_state.quarantined_adds.len(),
+            quarantined_count: quarantined_members.len(),
+            quarantined_members,
             relay_server_url: settings.relay_server_url,
             has_relay_password: settings.relay_password.is_some(),
         })
+    }
+
+    /// 审批并认可并发冲突中被隔离的新成员邀请，随后向全组广播 `Approval` 签名记录。
+    pub fn approve_quarantined_member(
+        &self,
+        membership_id_hex: &str,
+    ) -> RuntimeResult<DeviceGroupInfoDto> {
+        let target_mid = MembershipId::from_hex(membership_id_hex).ok_or_else(|| {
+            RuntimeError::InvalidArgument("隔离成员 membershipId 格式无效".to_string())
+        })?;
+        let group_id = self.engine.current_group_id()?;
+        let (record, _outcome) = self.engine.approve_quarantined_member(target_mid)?;
+
+        let broadcast = self
+            .hooks
+            .read()
+            .map_err(|_| RuntimeError::LockPoisoned)?
+            .on_membership_broadcast
+            .clone();
+        if let Some(cb) = broadcast {
+            cb(group_id, std::slice::from_ref(&record));
+        }
+
+        self.get_device_group_info()
     }
 
     /// 移除同步组内指定对端成员，并通过预留网络钩子广播签名删除记录。
@@ -784,6 +1134,8 @@ impl DesktopRuntime {
     ) -> RuntimeResult<(DesktopSettingsView, QuickHideAction)> {
         let mut next = self.current_settings()?;
         let mut relay_changed = false;
+        let mut excluded_changed = false;
+        let mut p2p_changed = false;
 
         if let Some(name) = patch.device_name {
             next.device_name = name;
@@ -820,6 +1172,36 @@ impl DesktopRuntime {
                 relay_changed = true;
             }
         }
+        if let Some(auto_start) = patch.auto_start {
+            next.auto_start = auto_start;
+        }
+        if let Some(notifications_enabled) = patch.notifications_enabled {
+            next.notifications_enabled = notifications_enabled;
+        }
+        if let Some(excluded_apps) = patch.excluded_apps {
+            next.excluded_apps = excluded_apps;
+            excluded_changed = true;
+        }
+        if let Some(max_history_items) = patch.max_history_items {
+            next.max_history_items = max_history_items;
+        }
+        if let Some(max_history_days) = patch.max_history_days {
+            next.max_history_days = max_history_days;
+        }
+        if let Some(max_cache_mb) = patch.max_cache_mb {
+            next.max_cache_mb = max_cache_mb;
+        }
+        if let Some(p2p_enabled) = patch.p2p_enabled {
+            next.p2p_enabled = p2p_enabled;
+            p2p_changed = true;
+        }
+        if let Some(stun_servers) = patch.stun_servers {
+            next.stun_servers = stun_servers;
+            p2p_changed = true;
+        }
+        if let Some(auto_dl_mb) = patch.auto_download_relay_file_mb {
+            next.auto_download_relay_file_mb = auto_dl_mb;
+        }
 
         next.normalize_and_validate()?;
         self.settings_store.save(&next)?;
@@ -850,6 +1232,30 @@ impl DesktopRuntime {
             lc.set_pinned(next.quick_pinned);
             lc.set_sleep_mode(next.sleep_mode())
         };
+
+        if excluded_changed {
+            let hook = self
+                .hooks
+                .read()
+                .map_err(|_| RuntimeError::LockPoisoned)?
+                .on_excluded_apps_changed
+                .clone();
+            if let Some(cb) = hook {
+                cb(next.excluded_apps.clone());
+            }
+        }
+
+        if p2p_changed {
+            let hook = self
+                .hooks
+                .read()
+                .map_err(|_| RuntimeError::LockPoisoned)?
+                .on_p2p_config_changed
+                .clone();
+            if let Some(cb) = hook {
+                cb(next.p2p_enabled, next.stun_servers.clone());
+            }
+        }
 
         if relay_changed {
             let hook = self
@@ -1001,7 +1407,7 @@ impl DesktopRuntime {
 }
 
 /// 将存储层轻量历史摘要映射为面向前端的 DTO。
-fn summary_to_dto(item: HistorySummary) -> HistorySummaryDto {
+fn summary_to_dto(item: HistorySummary, files_ready_locally: bool) -> HistorySummaryDto {
     HistorySummaryDto {
         event_id: item.event_id.to_hex(),
         created_at_ms: item.created_at_ms,
@@ -1011,8 +1417,13 @@ fn summary_to_dto(item: HistorySummary) -> HistorySummaryDto {
         is_local: item.is_local,
         is_startup: item.is_startup,
         is_backfill: item.is_backfill,
+        pinned: item.pinned,
         image_width: item.image_width,
         image_height: item.image_height,
+        file_count: item.file_count,
+        total_file_bytes: item.total_file_bytes,
+        primary_file_name: item.primary_file_name,
+        files_ready_locally,
     }
 }
 
@@ -1239,6 +1650,71 @@ mod tests {
         let before = rt.get_device_group_info().expect("读取设备组信息应成功");
         let after = rt.exit_device_group().expect("退出设备组应成功");
         assert_ne!(before.self_membership_id, after.self_membership_id);
+        assert_eq!(rt.get_runtime_summary().unwrap().history_count, 1);
+
+        rt.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn file_publish_materialize_pin_and_prune_gc() {
+        let tmp = TempDirGuard::new("file_pin_prune");
+        fs::create_dir_all(&tmp.0).unwrap();
+        let src_file = tmp.0.join("sample_doc.txt");
+        let content = vec![b'Z'; 300 * 1024];
+        fs::write(&src_file, &content).unwrap();
+
+        let copied_files = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+        let copied_files_hook = Arc::clone(&copied_files);
+        let hooks = ExternalHooks {
+            clipboard_files_writer: Some(Arc::new(move |paths| {
+                copied_files_hook
+                    .lock()
+                    .unwrap()
+                    .extend(paths.iter().cloned());
+                Ok(())
+            })),
+            ..ExternalHooks::default()
+        };
+
+        let rt = DesktopRuntime::open_in_dir(tmp.0.join("data"), hooks).unwrap();
+        let (file_summary, _outbound) = rt.publish_local_files(vec![src_file]).unwrap();
+        assert_eq!(file_summary.kind, ContentKind::File);
+        assert_eq!(file_summary.file_count, 1);
+        assert!(file_summary.files_ready_locally);
+
+        let text_item = rt
+            .add_demo_clipboard_item(DemoClipboardRequest {
+                kind: Some(ContentKind::Text),
+                text: Some("需要收藏置顶的条目".to_string()),
+            })
+            .unwrap();
+        assert!(rt.set_history_pinned(&text_item.event_id, true).unwrap());
+
+        // 仅查收藏项应只命中 text_item。
+        let pinned_page = rt
+            .query_history(HistoryQueryRequest {
+                pinned_only: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(pinned_page.items.len(), 1);
+        assert_eq!(pinned_page.items[0].event_id, text_item.event_id);
+
+        // 复制文件条目触发还原并通过文件剪贴板回调写出本地路径。
+        let copy_res = rt
+            .copy_history_item(&file_summary.event_id, 1)
+            .await
+            .unwrap();
+        assert!(copy_res.ok);
+        let written = copied_files.lock().unwrap().clone();
+        assert_eq!(written.len(), 1);
+        assert_eq!(fs::read(&written[0]).unwrap(), content);
+
+        // 磁盘统计应反映密文仓占用；保留收藏清空历史后孤立分块应自动 GC 清零。
+        assert!(rt.disk_usage_summary().unwrap().vault_bytes > 256 * 1024);
+        let cleared = rt.clear_history_with_options(true).unwrap();
+        assert_eq!(cleared, 1);
+        assert_eq!(rt.disk_usage_summary().unwrap().vault_bytes, 0);
         assert_eq!(rt.get_runtime_summary().unwrap().history_count, 1);
 
         rt.shutdown().await;

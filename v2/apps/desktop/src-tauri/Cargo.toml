@@ -25,6 +25,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+url.workspace = true
 zclip-clipboard.workspace = true
 zclip-core.workspace = true
 zclip-crypto.workspace = true
