@@ -1,0 +1,21 @@
+[package]
+name = "zclip-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "ZClip v2 跨平台移动端共享内核门面与轻量 C ABI（面向 Android 主应用、iOS 主应用及低内存 Share Extension）"
+
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+base64.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zclip-core.workspace = true
+zclip-crypto.workspace = true
+zclip-protocol.workspace = true
+zclip-storage.workspace = true

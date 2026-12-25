@@ -1,0 +1,31 @@
+[package]
+name = "zclip-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "ZClip v2 Tauri 2 跨平台轻量化桌面端（支持窗口按需销毁与浮窗智能休眠）"
+
+[lib]
+name = "zclip_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+base64.workspace = true
+dirs.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri.workspace = true
+tauri-plugin-global-shortcut.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zclip-core.workspace = true
+zclip-crypto.workspace = true
+zclip-protocol.workspace = true
+zclip-storage.workspace = true

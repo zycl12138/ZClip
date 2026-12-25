@@ -1,0 +1,18 @@
+[package]
+name = "zclip-clipboard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "ZClip v2 跨平台桌面剪贴板监听、内容标准化与写入适配层"
+
+[dependencies]
+arboard.workspace = true
+image.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+zclip-crypto.workspace = true
+zclip-protocol.workspace = true
+zclip-storage.workspace = true

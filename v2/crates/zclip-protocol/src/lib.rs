@@ -9,6 +9,7 @@
 
 pub mod delivery;
 pub mod membership;
+pub mod relay;
 pub mod types;
 pub mod wire;
 
