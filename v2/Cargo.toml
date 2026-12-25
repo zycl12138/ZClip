@@ -1,0 +1,43 @@
+# ZClip v2 Rust 统一工作区配置
+[workspace]
+resolver = "2"
+members = [
+    "crates/zclip-crypto",
+    "crates/zclip-protocol",
+    "crates/zclip-storage",
+    "crates/zclip-core",
+]
+
+[workspace.package]
+version = "0.2.0-alpha.1"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT"
+
+[workspace.dependencies]
+# 序列化与确定性 CBOR
+serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
+ciborium = "0.2"
+
+# 纯 Rust 密码学组件（零 OpenSSL / C++ 依赖）
+ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
+x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
+chacha20poly1305 = { version = "0.10", features = ["std"] }
+sha2 = "0.10"
+hkdf = "0.12"
+rand = "0.8"
+zeroize = { version = "1", features = ["derive"] }
+
+# 存储与工具
+rusqlite = { version = "0.32", features = ["bundled"] }
+thiserror = "2"
+tracing = "0.1"
+hex = "0.4"
+tokio = { version = "1", features = ["sync", "rt", "macros", "time"] }
+
+# 内部 crate 引用
+zclip-crypto = { path = "crates/zclip-crypto" }
+zclip-protocol = { path = "crates/zclip-protocol" }
+zclip-storage = { path = "crates/zclip-storage" }
+zclip-core = { path = "crates/zclip-core" }

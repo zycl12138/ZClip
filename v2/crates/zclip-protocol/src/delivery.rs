@@ -1,0 +1,937 @@
+//! 剪贴板载荷、端到端投递描述符、目标签名回执与精确取消契约。
+//!
+//! 所有载荷在离开源设备前完成应用层端到端加密；
+//! 接收端验证来源签名、目标授权、密文摘要及防重放后才解密落盘并签发 `SignedReceipt`。
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+use zclip_crypto::canonical::{canonical_digest, from_canonical_cbor, to_canonical_cbor};
+use zclip_crypto::e2ee::{
+    decrypt_content_body, encrypt_content_body, unwrap_content_key, wrap_content_key_for_target,
+    ContentAad, ContentKey, WrapAad, BODY_OVERHEAD_LEN,
+};
+use zclip_crypto::identity::DeviceKeyMaterial;
+use zclip_crypto::sha256;
+use zclip_crypto::signing::{sign_canonical, verify_canonical};
+
+use crate::membership::MemberInfo;
+use crate::types::{
+    DeviceId, Digest32, EventId, GroupId, MembershipId, OperationId, Signature64, WrappedKeyBytes,
+    MAX_CIPHERTEXT_BYTES, MAX_CONTROL_TTL_MS, MAX_EVENT_TARGETS, MAX_EVENT_TTL_MS,
+};
+use crate::{ProtocolError, ProtocolResult};
+
+/// 剪贴板内容类型（用于快速筛选与展示图标，不含正文）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContentKind {
+    /// 纯文本。
+    Text,
+    /// HTTP/HTTPS 链接。
+    Link,
+    /// PNG 格式图片。
+    ImagePng,
+}
+
+impl ContentKind {
+    /// 转换为 SQLite 整型枚举码（零明文、低体积）。
+    pub fn as_code(self) -> i64 {
+        match self {
+            Self::Text => 1,
+            Self::Link => 2,
+            Self::ImagePng => 3,
+        }
+    }
+
+    /// 由 SQLite 整型枚举码恢复类型。
+    pub fn from_code(code: i64) -> Option<Self> {
+        match code {
+            1 => Some(Self::Text),
+            2 => Some(Self::Link),
+            3 => Some(Self::ImagePng),
+            _ => None,
+        }
+    }
+}
+
+/// 端到端加密内部的明文剪贴板载荷（仅在源端与授权目标端内存中以明文存在）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardPayload {
+    /// 内容类型。
+    pub kind: ContentKind,
+    /// 文本或链接正文（图片场景下可存简短尺寸说明，不含像素）。
+    pub text: Option<String>,
+    /// PNG 图片原始字节（仅 `ImagePng` 使用）。
+    #[serde(default, with = "serde_bytes")]
+    pub image_png: Option<Vec<u8>>,
+    /// 图片宽度（像素）。
+    pub image_width: Option<u32>,
+    /// 图片高度（像素）。
+    pub image_height: Option<u32>,
+    /// 是否具备桌面实时自动写入资格（启动采集、手动补发永久为 `false`）。
+    pub realtime_eligible: bool,
+}
+
+impl ClipboardPayload {
+    /// 构造纯文本载荷。
+    pub fn text(content: impl Into<String>, realtime_eligible: bool) -> Self {
+        Self {
+            kind: ContentKind::Text,
+            text: Some(content.into()),
+            image_png: None,
+            image_width: None,
+            image_height: None,
+            realtime_eligible,
+        }
+    }
+
+    /// 构造链接载荷。
+    pub fn link(url: impl Into<String>, realtime_eligible: bool) -> Self {
+        Self {
+            kind: ContentKind::Link,
+            text: Some(url.into()),
+            image_png: None,
+            image_width: None,
+            image_height: None,
+            realtime_eligible,
+        }
+    }
+
+    /// 构造 PNG 图片载荷。
+    pub fn image_png(bytes: Vec<u8>, width: u32, height: u32, realtime_eligible: bool) -> Self {
+        Self {
+            kind: ContentKind::ImagePng,
+            text: Some(format!("图片 {width}x{height}")),
+            image_png: Some(bytes),
+            image_width: Some(width),
+            image_height: Some(height),
+            realtime_eligible,
+        }
+    }
+
+    /// 生成不超过指定字符数的安全摘要（仅限本地界面展示，严禁写入网络明文或日志）。
+    pub fn preview_summary(&self, max_chars: usize) -> String {
+        match self.kind {
+            ContentKind::Text | ContentKind::Link => self
+                .text
+                .as_deref()
+                .unwrap_or_default()
+                .chars()
+                .take(max_chars)
+                .collect(),
+            ContentKind::ImagePng => {
+                let w = self.image_width.unwrap_or(0);
+                let h = self.image_height.unwrap_or(0);
+                format!("图片 ({w}×{h})")
+            }
+        }
+    }
+}
+
+/// 逐目标封装的对称密钥条目。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetWrappedKey {
+    /// 精确目标入组标识。
+    pub target_membership_id: MembershipId,
+    /// 固定 104 字节密钥封装材料。
+    pub wrapped_key: WrappedKeyBytes,
+}
+
+/// 源端签名的端到端投递描述符（随密文体一同经局域网或中转发送）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeliveryDescriptor {
+    /// 本次剪贴板事件唯一标识。
+    pub event_id: EventId,
+    /// 事件创建时的同步组标识。
+    pub origin_group_id: GroupId,
+    /// 来源设备标识。
+    pub source_device_id: DeviceId,
+    /// 来源入组标识。
+    pub source_membership_id: MembershipId,
+    /// 来源设备单调递增事件序号。
+    pub source_seq: u64,
+    /// 事件创建时冻结的精确目标入组 ID 列表（不可事后扩大范围）。
+    pub targets: Vec<MembershipId>,
+    /// 创建时间戳（Unix 毫秒）。
+    pub created_at_ms: u64,
+    /// 事件绝对过期时间戳（Unix 毫秒，不可延长）。
+    pub expires_at_ms: u64,
+    /// 密文体 `SHA-256(body)`。
+    pub ciphertext_digest: Digest32,
+    /// 密文体总字节长度（含 24B nonce 与 16B tag）。
+    pub ciphertext_length: u64,
+    /// 与 `targets` 一一对应的逐目标密钥封装列表。
+    pub wrapped_keys: Vec<TargetWrappedKey>,
+    /// 来源设备对本描述符的 Ed25519 签名。
+    pub signature: Signature64,
+}
+
+#[derive(Serialize)]
+struct UnsignedDescriptor<'a> {
+    event_id: EventId,
+    origin_group_id: GroupId,
+    source_device_id: DeviceId,
+    source_membership_id: MembershipId,
+    source_seq: u64,
+    targets: &'a [MembershipId],
+    created_at_ms: u64,
+    expires_at_ms: u64,
+    ciphertext_digest: Digest32,
+    ciphertext_length: u64,
+    wrapped_keys: &'a [TargetWrappedKey],
+}
+
+/// 完整的端到端加密事件包（签名描述符 + 密文载荷体）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncryptedEnvelope {
+    /// 源端签名的不可变描述符。
+    pub descriptor: DeliveryDescriptor,
+    /// `nonce24 || AEAD(plaintext)` 密文体。
+    pub ciphertext_body: Vec<u8>,
+}
+
+impl DeliveryDescriptor {
+    /// 计算描述符未签名体的规范 SHA-256 摘要（用于回执和取消指令强绑定）。
+    pub fn unsigned_digest(&self) -> ProtocolResult<Digest32> {
+        let digest = canonical_digest(&self.as_unsigned())?;
+        Ok(Digest32(digest))
+    }
+
+    /// 构造内容加解密对应的关联认证数据（AAD）。
+    pub fn content_aad(&self) -> ContentAad {
+        ContentAad {
+            event_id: self.event_id.0,
+            origin_group_id: self.origin_group_id.0,
+            source_device_id: self.source_device_id.0,
+            source_membership_id: self.source_membership_id.0,
+            source_seq: self.source_seq,
+            created_at_ms: self.created_at_ms,
+        }
+    }
+
+    /// 构造指定目标的密钥解封关联认证数据（AAD）。
+    pub fn wrap_aad(&self, target_membership_id: MembershipId) -> WrapAad {
+        WrapAad {
+            event_id: self.event_id.0,
+            origin_group_id: self.origin_group_id.0,
+            source_device_id: self.source_device_id.0,
+            source_membership_id: self.source_membership_id.0,
+            target_membership_id: target_membership_id.0,
+            ciphertext_digest: self.ciphertext_digest.0,
+        }
+    }
+
+    /// 校验描述符自身结构预算、来源签名与时间边界。
+    pub fn verify_source_signature(
+        &self,
+        source_signing_key: &[u8; 32],
+        now_ms: u64,
+    ) -> ProtocolResult<()> {
+        if self.targets.is_empty() || self.targets.len() > MAX_EVENT_TARGETS {
+            return Err(ProtocolError::BudgetExceeded(format!(
+                "投递目标数 {} 非法（允许 1..={MAX_EVENT_TARGETS}）",
+                self.targets.len()
+            )));
+        }
+        if self.targets.len() != self.wrapped_keys.len() {
+            return Err(ProtocolError::BindingMismatch(
+                "wrapped_keys 数量与 targets 不一致".to_string(),
+            ));
+        }
+        let target_set: BTreeSet<MembershipId> = self.targets.iter().copied().collect();
+        if target_set.len() != self.targets.len() {
+            return Err(ProtocolError::BindingMismatch(
+                "targets 存在重复目标".to_string(),
+            ));
+        }
+        for wk in &self.wrapped_keys {
+            if !target_set.contains(&wk.target_membership_id) {
+                return Err(ProtocolError::BindingMismatch(
+                    "wrapped_keys 包含未在 targets 中声明的成员".to_string(),
+                ));
+            }
+        }
+        if self.expires_at_ms < self.created_at_ms
+            || self.expires_at_ms - self.created_at_ms > MAX_EVENT_TTL_MS
+        {
+            return Err(ProtocolError::BudgetExceeded(
+                "事件有效期超出上限".to_string(),
+            ));
+        }
+        if now_ms > self.expires_at_ms {
+            return Err(ProtocolError::Expired("投递事件已过期".to_string()));
+        }
+        if self.ciphertext_length < BODY_OVERHEAD_LEN as u64
+            || self.ciphertext_length > MAX_CIPHERTEXT_BYTES as u64
+        {
+            return Err(ProtocolError::BudgetExceeded(
+                "密文长度超出允许范围".to_string(),
+            ));
+        }
+
+        let expected_device_id = zclip_crypto::identity::derive_device_id(source_signing_key);
+        if expected_device_id != self.source_device_id.0 {
+            return Err(ProtocolError::BindingMismatch(
+                "来源签名公钥与 source_device_id 不匹配".to_string(),
+            ));
+        }
+
+        verify_canonical(
+            source_signing_key,
+            "delivery",
+            "source",
+            &self.as_unsigned(),
+            &self.signature.0,
+        )?;
+        Ok(())
+    }
+
+    fn as_unsigned(&self) -> UnsignedDescriptor<'_> {
+        UnsignedDescriptor {
+            event_id: self.event_id,
+            origin_group_id: self.origin_group_id,
+            source_device_id: self.source_device_id,
+            source_membership_id: self.source_membership_id,
+            source_seq: self.source_seq,
+            targets: &self.targets,
+            created_at_ms: self.created_at_ms,
+            expires_at_ms: self.expires_at_ms,
+            ciphertext_digest: self.ciphertext_digest,
+            ciphertext_length: self.ciphertext_length,
+            wrapped_keys: &self.wrapped_keys,
+        }
+    }
+}
+
+/// 源端将明文剪贴板载荷加密封装为多目标共享的端到端密文信封。
+#[allow(clippy::too_many_arguments)]
+pub fn seal_clipboard_envelope(
+    event_id: EventId,
+    origin_group_id: GroupId,
+    source_membership_id: MembershipId,
+    source_keys: &DeviceKeyMaterial,
+    source_seq: u64,
+    targets: &[&MemberInfo],
+    payload: &ClipboardPayload,
+    created_at_ms: u64,
+    ttl_ms: u64,
+) -> ProtocolResult<EncryptedEnvelope> {
+    if targets.is_empty() || targets.len() > MAX_EVENT_TARGETS {
+        return Err(ProtocolError::BudgetExceeded(format!(
+            "目标数量 {} 超出范围 1..={MAX_EVENT_TARGETS}",
+            targets.len()
+        )));
+    }
+    if ttl_ms == 0 || ttl_ms > MAX_EVENT_TTL_MS {
+        return Err(ProtocolError::BudgetExceeded("事件 TTL 非法".to_string()));
+    }
+
+    // 序列化明文载荷（图片可能超过 CBOR 控制包 64KiB 限额，因此明文体使用标准 CBOR 直接加密，不走 64KiB 控制上限）。
+    let mut plaintext = Vec::new();
+    encode_payload_bytes(payload, &mut plaintext)?;
+    if plaintext.len() + BODY_OVERHEAD_LEN > MAX_CIPHERTEXT_BYTES {
+        return Err(ProtocolError::BudgetExceeded(
+            "剪贴板载荷体积超过 32 MiB 硬上限".to_string(),
+        ));
+    }
+
+    let source_device_id = DeviceId(source_keys.device_id());
+    let content_key = ContentKey::generate();
+    let content_aad = ContentAad {
+        event_id: event_id.0,
+        origin_group_id: origin_group_id.0,
+        source_device_id: source_device_id.0,
+        source_membership_id: source_membership_id.0,
+        source_seq,
+        created_at_ms,
+    };
+    let encrypted = encrypt_content_body(&content_key, &plaintext, &content_aad)?;
+
+    let mut target_ids = Vec::with_capacity(targets.len());
+    let mut wrapped_keys = Vec::with_capacity(targets.len());
+    for member in targets {
+        target_ids.push(member.membership_id);
+        let wrap_aad = WrapAad {
+            event_id: event_id.0,
+            origin_group_id: origin_group_id.0,
+            source_device_id: source_device_id.0,
+            source_membership_id: source_membership_id.0,
+            target_membership_id: member.membership_id.0,
+            ciphertext_digest: encrypted.ciphertext_digest,
+        };
+        let wrapped = wrap_content_key_for_target(
+            &content_key,
+            &member.identity.agreement_public_key,
+            &wrap_aad,
+        )?;
+        wrapped_keys.push(TargetWrappedKey {
+            target_membership_id: member.membership_id,
+            wrapped_key: WrappedKeyBytes(wrapped),
+        });
+    }
+
+    let expires_at_ms = created_at_ms.saturating_add(ttl_ms);
+    let ciphertext_digest = Digest32(encrypted.ciphertext_digest);
+    let ciphertext_length = encrypted.body.len() as u64;
+
+    let unsigned = UnsignedDescriptor {
+        event_id,
+        origin_group_id,
+        source_device_id,
+        source_membership_id,
+        source_seq,
+        targets: &target_ids,
+        created_at_ms,
+        expires_at_ms,
+        ciphertext_digest,
+        ciphertext_length,
+        wrapped_keys: &wrapped_keys,
+    };
+    let sig = sign_canonical(&source_keys.signing_key(), "delivery", "source", &unsigned)?;
+
+    Ok(EncryptedEnvelope {
+        descriptor: DeliveryDescriptor {
+            event_id,
+            origin_group_id,
+            source_device_id,
+            source_membership_id,
+            source_seq,
+            targets: target_ids,
+            created_at_ms,
+            expires_at_ms,
+            ciphertext_digest,
+            ciphertext_length,
+            wrapped_keys,
+            signature: Signature64(sig),
+        },
+        ciphertext_body: encrypted.body,
+    })
+}
+
+/// 接收端验证描述符、完整性与目标授权后解密剪贴板载荷。
+pub fn open_clipboard_envelope(
+    envelope: &EncryptedEnvelope,
+    source_signing_key: &[u8; 32],
+    target_membership_id: MembershipId,
+    target_keys: &DeviceKeyMaterial,
+    now_ms: u64,
+) -> ProtocolResult<ClipboardPayload> {
+    envelope
+        .descriptor
+        .verify_source_signature(source_signing_key, now_ms)?;
+
+    if envelope.ciphertext_body.len() as u64 != envelope.descriptor.ciphertext_length {
+        return Err(ProtocolError::BindingMismatch(
+            "密文实际长度与描述符不一致".to_string(),
+        ));
+    }
+    if sha256(&envelope.ciphertext_body) != envelope.descriptor.ciphertext_digest.0 {
+        return Err(ProtocolError::BindingMismatch(
+            "密文 SHA-256 摘要校验失败".to_string(),
+        ));
+    }
+
+    let target_wk = envelope
+        .descriptor
+        .wrapped_keys
+        .iter()
+        .find(|w| w.target_membership_id == target_membership_id)
+        .ok_or_else(|| {
+            ProtocolError::Unauthorized("本设备入组标识不在事件授权目标列表中".to_string())
+        })?;
+
+    let wrap_aad = envelope.descriptor.wrap_aad(target_membership_id);
+    let content_key = unwrap_content_key(
+        &target_keys.agreement_secret(),
+        &target_wk.wrapped_key.0,
+        &wrap_aad,
+    )?;
+
+    let content_aad = envelope.descriptor.content_aad();
+    let plaintext = decrypt_content_body(&content_key, &envelope.ciphertext_body, &content_aad)?;
+    decode_payload_bytes(&plaintext)
+}
+
+/// 目标接收确认阶段（区分“已可靠保存”与“已写入剪贴板”两个不同事实）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReceiptPhase {
+    /// 目标端已完成验签、解密并可靠落盘。
+    Saved,
+    /// 目标端已将内容写入系统剪贴板。
+    Written,
+}
+
+/// 目标端签发的可验证接收回执（服务端暂存确认绝不能替代本回执）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedReceipt {
+    /// 回执操作唯一标识（用于幂等处理）。
+    pub op_id: OperationId,
+    /// 原同步组标识。
+    pub origin_group_id: GroupId,
+    /// 来源设备标识。
+    pub source_device_id: DeviceId,
+    /// 来源入组标识。
+    pub source_membership_id: MembershipId,
+    /// 目标设备标识（必须等于 `SHA-256(target_signing_key)`）。
+    pub target_device_id: DeviceId,
+    /// 目标入组标识（防止新入组 ID `c2` 继承 `c1` 回执）。
+    pub target_membership_id: MembershipId,
+    /// 对应事件标识。
+    pub event_id: EventId,
+    /// 对应投递描述符摘要。
+    pub descriptor_digest: Digest32,
+    /// 对应密文体摘要。
+    pub ciphertext_digest: Digest32,
+    /// 确认阶段。
+    pub phase: ReceiptPhase,
+    /// 签发时间戳（Unix 毫秒）。
+    pub issued_at_ms: u64,
+    /// 回执有效期截止时间戳（Unix 毫秒）。
+    pub expires_at_ms: u64,
+    /// 目标设备 Ed25519 签名。
+    pub signature: Signature64,
+}
+
+#[derive(Serialize)]
+struct UnsignedReceipt {
+    op_id: OperationId,
+    origin_group_id: GroupId,
+    source_device_id: DeviceId,
+    source_membership_id: MembershipId,
+    target_device_id: DeviceId,
+    target_membership_id: MembershipId,
+    event_id: EventId,
+    descriptor_digest: Digest32,
+    ciphertext_digest: Digest32,
+    phase: ReceiptPhase,
+    issued_at_ms: u64,
+    expires_at_ms: u64,
+}
+
+impl SignedReceipt {
+    /// 目标端针对已验证的投递描述符签发接收确认回执。
+    pub fn sign_for_descriptor(
+        descriptor: &DeliveryDescriptor,
+        target_membership_id: MembershipId,
+        target_keys: &DeviceKeyMaterial,
+        phase: ReceiptPhase,
+        now_ms: u64,
+    ) -> ProtocolResult<Self> {
+        let op_id = OperationId::random();
+        let descriptor_digest = descriptor.unsigned_digest()?;
+        let target_device_id = DeviceId(target_keys.device_id());
+        let expires_at_ms = now_ms.saturating_add(MAX_CONTROL_TTL_MS);
+
+        let unsigned = UnsignedReceipt {
+            op_id,
+            origin_group_id: descriptor.origin_group_id,
+            source_device_id: descriptor.source_device_id,
+            source_membership_id: descriptor.source_membership_id,
+            target_device_id,
+            target_membership_id,
+            event_id: descriptor.event_id,
+            descriptor_digest,
+            ciphertext_digest: descriptor.ciphertext_digest,
+            phase,
+            issued_at_ms: now_ms,
+            expires_at_ms,
+        };
+        let sig = sign_canonical(&target_keys.signing_key(), "receipt", "target", &unsigned)?;
+
+        Ok(Self {
+            op_id,
+            origin_group_id: descriptor.origin_group_id,
+            source_device_id: descriptor.source_device_id,
+            source_membership_id: descriptor.source_membership_id,
+            target_device_id,
+            target_membership_id,
+            event_id: descriptor.event_id,
+            descriptor_digest,
+            ciphertext_digest: descriptor.ciphertext_digest,
+            phase,
+            issued_at_ms: now_ms,
+            expires_at_ms,
+            signature: Signature64(sig),
+        })
+    }
+
+    /// 来源端核验回执的签名、时效以及与原任务的全部字段强绑定。
+    pub fn verify_against(
+        &self,
+        expected_descriptor: &DeliveryDescriptor,
+        expected_target_membership_id: MembershipId,
+        target_signing_key: &[u8; 32],
+        now_ms: u64,
+    ) -> ProtocolResult<()> {
+        if self.expires_at_ms < self.issued_at_ms
+            || self.expires_at_ms - self.issued_at_ms > MAX_CONTROL_TTL_MS
+        {
+            return Err(ProtocolError::BudgetExceeded(
+                "回执有效期超出 300s 限制".to_string(),
+            ));
+        }
+        if now_ms > self.expires_at_ms {
+            return Err(ProtocolError::Expired("接收回执已过期".to_string()));
+        }
+
+        let expected_target_device_id =
+            DeviceId(zclip_crypto::identity::derive_device_id(target_signing_key));
+        let expected_desc_digest = expected_descriptor.unsigned_digest()?;
+        if self.origin_group_id != expected_descriptor.origin_group_id
+            || self.source_device_id != expected_descriptor.source_device_id
+            || self.source_membership_id != expected_descriptor.source_membership_id
+            || self.target_device_id != expected_target_device_id
+            || self.target_membership_id != expected_target_membership_id
+            || self.event_id != expected_descriptor.event_id
+            || self.descriptor_digest != expected_desc_digest
+            || self.ciphertext_digest != expected_descriptor.ciphertext_digest
+        {
+            return Err(ProtocolError::BindingMismatch(
+                "回执字段与原始投递任务不匹配".to_string(),
+            ));
+        }
+
+        let unsigned = UnsignedReceipt {
+            op_id: self.op_id,
+            origin_group_id: self.origin_group_id,
+            source_device_id: self.source_device_id,
+            source_membership_id: self.source_membership_id,
+            target_device_id: self.target_device_id,
+            target_membership_id: self.target_membership_id,
+            event_id: self.event_id,
+            descriptor_digest: self.descriptor_digest,
+            ciphertext_digest: self.ciphertext_digest,
+            phase: self.phase,
+            issued_at_ms: self.issued_at_ms,
+            expires_at_ms: self.expires_at_ms,
+        };
+        verify_canonical(
+            target_signing_key,
+            "receipt",
+            "target",
+            &unsigned,
+            &self.signature.0,
+        )?;
+        Ok(())
+    }
+}
+
+/// 取消投递任务的原因分支（决定签名角色绑定）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CancelReason {
+    /// 来源端主动取消（例如目标已被撤销）。
+    SourceCancel,
+    /// 目标端主动拒收自己的任务。
+    RecipientReject,
+}
+
+/// 针对单个精确目标任务的签名取消指令。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedCancel {
+    /// 取消操作唯一标识。
+    pub op_id: OperationId,
+    /// 原同步组标识。
+    pub origin_group_id: GroupId,
+    /// 事件标识。
+    pub event_id: EventId,
+    /// 描述符摘要。
+    pub descriptor_digest: Digest32,
+    /// 来源入组标识。
+    pub source_membership_id: MembershipId,
+    /// 目标入组标识。
+    pub target_membership_id: MembershipId,
+    /// 取消原因（决定签名角色：`source` 或 `target`）。
+    pub reason: CancelReason,
+    /// 签发时间。
+    pub issued_at_ms: u64,
+    /// 过期时间。
+    pub expires_at_ms: u64,
+    /// 发起方 Ed25519 签名。
+    pub signature: Signature64,
+}
+
+#[derive(Serialize)]
+struct UnsignedCancel {
+    op_id: OperationId,
+    origin_group_id: GroupId,
+    event_id: EventId,
+    descriptor_digest: Digest32,
+    source_membership_id: MembershipId,
+    target_membership_id: MembershipId,
+    reason: CancelReason,
+    issued_at_ms: u64,
+    expires_at_ms: u64,
+}
+
+impl SignedCancel {
+    /// 签发精确取消指令。
+    pub fn sign(
+        descriptor: &DeliveryDescriptor,
+        target_membership_id: MembershipId,
+        reason: CancelReason,
+        signer: &DeviceKeyMaterial,
+        now_ms: u64,
+    ) -> ProtocolResult<Self> {
+        let op_id = OperationId::random();
+        let descriptor_digest = descriptor.unsigned_digest()?;
+        let expires_at_ms = now_ms.saturating_add(MAX_CONTROL_TTL_MS);
+        let role = match reason {
+            CancelReason::SourceCancel => "source",
+            CancelReason::RecipientReject => "target",
+        };
+        let unsigned = UnsignedCancel {
+            op_id,
+            origin_group_id: descriptor.origin_group_id,
+            event_id: descriptor.event_id,
+            descriptor_digest,
+            source_membership_id: descriptor.source_membership_id,
+            target_membership_id,
+            reason,
+            issued_at_ms: now_ms,
+            expires_at_ms,
+        };
+        let sig = sign_canonical(&signer.signing_key(), "cancel", role, &unsigned)?;
+        Ok(Self {
+            op_id,
+            origin_group_id: descriptor.origin_group_id,
+            event_id: descriptor.event_id,
+            descriptor_digest,
+            source_membership_id: descriptor.source_membership_id,
+            target_membership_id,
+            reason,
+            issued_at_ms: now_ms,
+            expires_at_ms,
+            signature: Signature64(sig),
+        })
+    }
+
+    /// 校验取消指令签名与角色绑定。
+    pub fn verify(&self, expected_signer_key: &[u8; 32], now_ms: u64) -> ProtocolResult<()> {
+        if self.expires_at_ms < self.issued_at_ms
+            || self.expires_at_ms - self.issued_at_ms > MAX_CONTROL_TTL_MS
+        {
+            return Err(ProtocolError::BudgetExceeded(
+                "取消指令有效期超限".to_string(),
+            ));
+        }
+        if now_ms > self.expires_at_ms {
+            return Err(ProtocolError::Expired("取消指令已过期".to_string()));
+        }
+        let role = match self.reason {
+            CancelReason::SourceCancel => "source",
+            CancelReason::RecipientReject => "target",
+        };
+        let unsigned = UnsignedCancel {
+            op_id: self.op_id,
+            origin_group_id: self.origin_group_id,
+            event_id: self.event_id,
+            descriptor_digest: self.descriptor_digest,
+            source_membership_id: self.source_membership_id,
+            target_membership_id: self.target_membership_id,
+            reason: self.reason,
+            issued_at_ms: self.issued_at_ms,
+            expires_at_ms: self.expires_at_ms,
+        };
+        verify_canonical(
+            expected_signer_key,
+            "cancel",
+            role,
+            &unsigned,
+            &self.signature.0,
+        )?;
+        Ok(())
+    }
+}
+
+/// 将剪贴板明文载荷编码为内部二进制字节（加密后进入密文体，不直接暴露于网络）。
+pub fn encode_payload_bytes(payload: &ClipboardPayload, out: &mut Vec<u8>) -> ProtocolResult<()> {
+    // 文本/短载荷走规范 CBOR；超 64KiB 的图片载荷采用简单二进制帧：[kind:1B][realtime:1B][w:4B][h:4B][text_len:4B][text][img_len:4B][img]
+    // 避免大图片被规范 CBOR 64KiB 控制面预算拦截，同时零额外内存拷贝。
+    if payload
+        .image_png
+        .as_ref()
+        .is_some_and(|img| img.len() > 32 * 1024)
+    {
+        out.push(0x02); // 大载荷快速二进制标记
+        out.push(payload.kind.as_code() as u8);
+        out.push(u8::from(payload.realtime_eligible));
+        out.extend_from_slice(&payload.image_width.unwrap_or(0).to_be_bytes());
+        out.extend_from_slice(&payload.image_height.unwrap_or(0).to_be_bytes());
+        let text_bytes = payload.text.as_deref().unwrap_or_default().as_bytes();
+        out.extend_from_slice(&(text_bytes.len() as u32).to_be_bytes());
+        out.extend_from_slice(text_bytes);
+        let img = payload.image_png.as_deref().unwrap_or_default();
+        out.extend_from_slice(&(img.len() as u32).to_be_bytes());
+        out.extend_from_slice(img);
+        return Ok(());
+    }
+    out.push(0x01); // 规范 CBOR 标记
+    let cbor = to_canonical_cbor(payload)?;
+    out.extend_from_slice(&cbor);
+    Ok(())
+}
+
+/// 解码解密后的剪贴板明文载荷字节。
+pub fn decode_payload_bytes(bytes: &[u8]) -> ProtocolResult<ClipboardPayload> {
+    let (&tag, rest) = bytes
+        .split_first()
+        .ok_or_else(|| ProtocolError::BindingMismatch("明文载荷为空".to_string()))?;
+    match tag {
+        0x01 => Ok(from_canonical_cbor(rest)?),
+        0x02 => {
+            if rest.len() < 18 {
+                return Err(ProtocolError::BindingMismatch(
+                    "大载荷头长度不足".to_string(),
+                ));
+            }
+            let kind = ContentKind::from_code(rest[0] as i64)
+                .ok_or_else(|| ProtocolError::BindingMismatch("未知内容类型码".to_string()))?;
+            let realtime_eligible = rest[1] != 0;
+            let image_width = u32::from_be_bytes(rest[2..6].try_into().unwrap());
+            let image_height = u32::from_be_bytes(rest[6..10].try_into().unwrap());
+            let text_len = u32::from_be_bytes(rest[10..14].try_into().unwrap()) as usize;
+            let rest = &rest[14..];
+            if rest.len() < text_len + 4 {
+                return Err(ProtocolError::BindingMismatch(
+                    "大载荷文本长度越界".to_string(),
+                ));
+            }
+            let text_str = std::str::from_utf8(&rest[..text_len])
+                .map_err(|_| ProtocolError::BindingMismatch("大载荷文本非合法 UTF-8".to_string()))?
+                .to_string();
+            let rest = &rest[text_len..];
+            let img_len = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+            let img_bytes = &rest[4..];
+            if img_bytes.len() != img_len {
+                return Err(ProtocolError::BindingMismatch(
+                    "大载荷图片长度不匹配".to_string(),
+                ));
+            }
+            Ok(ClipboardPayload {
+                kind,
+                text: (!text_str.is_empty()).then_some(text_str),
+                image_png: Some(img_bytes.to_vec()),
+                image_width: (image_width > 0).then_some(image_width),
+                image_height: (image_height > 0).then_some(image_height),
+                realtime_eligible,
+            })
+        }
+        other => Err(ProtocolError::VersionIncompatible(format!(
+            "未知载荷编码标记: {other}"
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::membership::{evaluate_group_records, MembershipRecord};
+
+    #[test]
+    fn seal_open_receipt_and_forged_rejection() {
+        let alice = DeviceKeyMaterial::generate();
+        let bob = DeviceKeyMaterial::generate();
+        let charlie = DeviceKeyMaterial::generate();
+
+        let g_a = MembershipRecord::create_genesis(&alice, "Mac-A", 1_000).unwrap();
+        let gid = g_a.group_id();
+        let mid_a = match &g_a {
+            MembershipRecord::Genesis(g) => g.membership_id,
+            _ => unreachable!(),
+        };
+        let add_b = MembershipRecord::create_add(
+            gid,
+            mid_a,
+            &alice,
+            &bob,
+            "Win-B",
+            vec![g_a.unsigned_digest().unwrap()],
+            2_000,
+        )
+        .unwrap();
+        let mid_b = match &add_b {
+            MembershipRecord::Add(a) => a.membership_id,
+            _ => unreachable!(),
+        };
+        let state = evaluate_group_records(&[g_a, add_b]).unwrap();
+        let bob_info = state.active_members.get(&mid_b).unwrap();
+
+        let payload = ClipboardPayload::text("端到端加密测试正文", true);
+        let env = seal_clipboard_envelope(
+            EventId::random(),
+            gid,
+            mid_a,
+            &alice,
+            1,
+            &[bob_info],
+            &payload,
+            10_000,
+            60_000,
+        )
+        .unwrap();
+
+        // Bob 正常解封。
+        let opened = open_clipboard_envelope(
+            &env,
+            &alice.public_identity().signing_public_key,
+            mid_b,
+            &bob,
+            12_000,
+        )
+        .unwrap();
+        assert_eq!(opened, payload);
+
+        // 未授权设备 Charlie 无法解封。
+        assert!(open_clipboard_envelope(
+            &env,
+            &alice.public_identity().signing_public_key,
+            mid_b,
+            &charlie,
+            12_000,
+        )
+        .is_err());
+
+        // Bob 签发回执，Alice 核验通过。
+        let receipt = SignedReceipt::sign_for_descriptor(
+            &env.descriptor,
+            mid_b,
+            &bob,
+            ReceiptPhase::Saved,
+            12_500,
+        )
+        .unwrap();
+        receipt
+            .verify_against(
+                &env.descriptor,
+                mid_b,
+                &bob.public_identity().signing_public_key,
+                13_000,
+            )
+            .expect("合法目标回执应通过");
+
+        // 错绑 target_membership_id（例如 c1 回执拿去冒充 c2）必须失败。
+        assert!(receipt
+            .verify_against(
+                &env.descriptor,
+                MembershipId::random(),
+                &bob.public_identity().signing_public_key,
+                13_000,
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn large_png_payload_roundtrip() {
+        let big_img = vec![0x89u8; 128 * 1024];
+        let payload = ClipboardPayload::image_png(big_img.clone(), 1920, 1080, false);
+        let mut buf = Vec::new();
+        encode_payload_bytes(&payload, &mut buf).unwrap();
+        let decoded = decode_payload_bytes(&buf).unwrap();
+        assert_eq!(decoded.kind, ContentKind::ImagePng);
+        assert_eq!(decoded.image_png.unwrap().len(), big_img.len());
+        assert!(!decoded.realtime_eligible);
+    }
+}

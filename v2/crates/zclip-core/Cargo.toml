@@ -1,0 +1,15 @@
+[package]
+name = "zclip-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "ZClip v2 同步核心引擎：剪贴板去重采集、防回环、逐目标加密投递、有界串行复制队列与多设备状态管理"
+
+[dependencies]
+tokio.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+zclip-crypto.workspace = true
+zclip-protocol.workspace = true
+zclip-storage.workspace = true

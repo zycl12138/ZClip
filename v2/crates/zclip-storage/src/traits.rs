@@ -1,0 +1,370 @@
+//! 存储层契约、查询类型与数据结构定义。
+//!
+//! 设计要点：
+//! - 原子提交接口将关联状态合并在单次短事务内，严禁调用方在循环中反复查询或提交数据库；
+//! - 历史列表查询仅返回轻量 `HistorySummary`（不含图片大字节），真正复制或预览时才按需读取完整载荷；
+//! - 成员安全日志（`members`）与防重放进度（`replay_guard`）独立于剪贴板历史，清理历史绝不丢失安全状态。
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use zclip_crypto::CryptoError;
+use zclip_protocol::delivery::{ClipboardPayload, ContentKind, DeliveryDescriptor, SignedReceipt};
+use zclip_protocol::membership::MembershipRecord;
+use zclip_protocol::types::{DeviceId, Digest32, EventId, GroupId, MembershipId};
+
+/// 存储层统一错误类型。
+#[derive(Debug, Error)]
+pub enum StoreError {
+    /// 加解密或规范编码失败（安全失败，必须阻断，不可降级明文）。
+    #[error("存储加解密或序列化失败: {0}")]
+    Crypto(#[from] CryptoError),
+
+    /// 底层 SQLite 读写失败。
+    #[error("SQLite 操作失败: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+
+    /// 存储数据损坏、内容冲突或锁异常。
+    #[error("存储数据异常或冲突: {0}")]
+    Corrupted(String),
+
+    /// 超出存储配额或记录数量上限。
+    #[error("超出存储容量限制: {0}")]
+    BudgetExceeded(String),
+}
+
+/// 存储层统一结果类型。
+pub type StoreResult<T> = Result<T, StoreError>;
+
+/// 本机剪贴板去重检查点（以系统启动代次 + 剪贴板变化编号识别操作，不按正文去重）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardCheckpoint {
+    /// 当前操作系统启动代次标识。
+    pub boot_id: String,
+    /// 当前剪贴板单调变化编号。
+    pub change_count: u64,
+}
+
+/// 本机运行期元数据（随身份与同步状态持久化）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceRuntimeMeta {
+    /// 当前活跃同步组标识（单端同时只存在一个活跃同步组）。
+    pub current_group_id: GroupId,
+    /// 本机在当前组中的入组标识。
+    pub self_membership_id: MembershipId,
+    /// 本机展示名称。
+    pub display_name: String,
+    /// 本机同步暂停开关（暂停期间不采集/不收发正文，但仍保持成员安全状态同步）。
+    pub paused: bool,
+    /// 下一个分配给本机出站事件的单调序号。
+    pub next_source_seq: u64,
+    /// 本机最近一次有效操作的时间戳（Unix 毫秒，用于实时自动写入的新旧保护）。
+    pub last_local_op_ms: u64,
+    /// 最近一次已持久化的本机剪贴板检查点。
+    pub checkpoint: Option<ClipboardCheckpoint>,
+}
+
+/// 本地剪贴板历史完整记录（包含正文或图片，存储时整体加密落盘）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    /// 事件唯一标识。
+    pub event_id: EventId,
+    /// 事件产生时的同步组标识。
+    pub origin_group_id: GroupId,
+    /// 来源设备标识。
+    pub source_device_id: DeviceId,
+    /// 来源入组标识。
+    pub source_membership_id: MembershipId,
+    /// 来源单调事件序号。
+    pub source_seq: u64,
+    /// 事件创建时间戳（Unix 毫秒）。
+    pub created_at_ms: u64,
+    /// 事件有效期截止时间（Unix 毫秒）。
+    pub expires_at_ms: u64,
+    /// 内容类型枚举。
+    pub kind: ContentKind,
+    /// 完整剪贴板载荷（仅在内存中解密后可见）。
+    pub payload: ClipboardPayload,
+    /// 是否由本机产生。
+    pub is_local: bool,
+    /// 是否为应用启动时采集的内容（永久不具备实时自动写入资格）。
+    pub is_startup: bool,
+    /// 是否为离线补收内容（永久不具备实时自动写入资格）。
+    pub is_backfill: bool,
+}
+
+impl HistoryEntry {
+    /// 提取用于历史列表展示的轻量摘要（不含图片大载荷，控制内存占用）。
+    pub fn to_summary(&self) -> HistorySummary {
+        HistorySummary {
+            event_id: self.event_id,
+            created_at_ms: self.created_at_ms,
+            kind: self.kind,
+            preview_summary: self.payload.preview_summary(160),
+            source_device_id: self.source_device_id,
+            source_membership_id: self.source_membership_id,
+            is_local: self.is_local,
+            is_startup: self.is_startup,
+            is_backfill: self.is_backfill,
+            image_width: self.payload.image_width,
+            image_height: self.payload.image_height,
+        }
+    }
+}
+
+/// 历史列表轻量摘要视图（不包含图片原始字节与超长全文）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistorySummary {
+    /// 事件标识。
+    pub event_id: EventId,
+    /// 创建时间戳（Unix 毫秒）。
+    pub created_at_ms: u64,
+    /// 内容类型。
+    pub kind: ContentKind,
+    /// 截断后的展示摘要。
+    pub preview_summary: String,
+    /// 来源设备标识。
+    pub source_device_id: DeviceId,
+    /// 来源入组标识。
+    pub source_membership_id: MembershipId,
+    /// 是否本机采集。
+    pub is_local: bool,
+    /// 是否启动采集。
+    pub is_startup: bool,
+    /// 是否离线补收。
+    pub is_backfill: bool,
+    /// 图片宽度（若为图片）。
+    pub image_width: Option<u32>,
+    /// 图片高度（若为图片）。
+    pub image_height: Option<u32>,
+}
+
+/// 历史游标分页定位点（按 `(created_at_ms DESC, event_id DESC)` 严格全序翻页）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryCursor {
+    /// 上页最后一条记录的创建时间戳。
+    pub created_at_ms: u64,
+    /// 上页最后一条记录的事件标识（用于同毫秒内稳定打破平局）。
+    pub event_id: EventId,
+}
+
+/// 加密历史下推搜索与分页条件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryQuery {
+    /// 按内容类型精确筛选（`None` 表示全部类型）。
+    pub kind: Option<ContentKind>,
+    /// 按关键字不区分大小写匹配正文或摘要（`None` 或空串表示不限）。
+    pub keyword: Option<String>,
+    /// 分页续扫游标（`None` 表示从最新一条开始）。
+    pub cursor: Option<HistoryCursor>,
+    /// 单页有界最大条数。
+    pub limit: usize,
+}
+
+impl Default for HistoryQuery {
+    fn default() -> Self {
+        Self {
+            kind: None,
+            keyword: None,
+            cursor: None,
+            limit: 50,
+        }
+    }
+}
+
+/// 历史分页查询返回结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryPage {
+    /// 本页轻量摘要列表。
+    pub items: Vec<HistorySummary>,
+    /// 若存在更多匹配记录则返回下一页游标，否则为 `None`。
+    pub next_cursor: Option<HistoryCursor>,
+}
+
+/// 逐目标出站投递任务状态（严格区分服务端暂存与目标端已保存）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutboxStatus {
+    /// 等待投递或重试。
+    Pending,
+    /// 服务端已接受短期密文暂存（不等同于目标已收到）。
+    StagedOnServer,
+    /// 已验证目标端签名的 `Saved` 回执，投递成功。
+    Delivered,
+    /// 已验证目标端签名的 `Written` 回执，目标已写入剪贴板。
+    WrittenOnTarget,
+    /// 目标授权被撤销或主动退出，任务已终止。
+    Revoked,
+    /// 超出事件有效期，任务已过期终结。
+    Expired,
+    /// 发生身份、授权或加解密安全校验失败，任务已安全阻断。
+    BlockedSecurity,
+}
+
+impl OutboxStatus {
+    /// 判断该任务是否处于尚未终结的活动状态。
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Pending | Self::StagedOnServer)
+    }
+
+    /// 转换为 SQLite 整型状态码。
+    pub fn as_code(self) -> i64 {
+        match self {
+            Self::Pending => 1,
+            Self::StagedOnServer => 2,
+            Self::Delivered => 3,
+            Self::WrittenOnTarget => 4,
+            Self::Revoked => 5,
+            Self::Expired => 6,
+            Self::BlockedSecurity => 7,
+        }
+    }
+
+    /// 由 SQLite 整型状态码恢复。
+    pub fn from_code(code: i64) -> Option<Self> {
+        match code {
+            1 => Some(Self::Pending),
+            2 => Some(Self::StagedOnServer),
+            3 => Some(Self::Delivered),
+            4 => Some(Self::WrittenOnTarget),
+            5 => Some(Self::Revoked),
+            6 => Some(Self::Expired),
+            7 => Some(Self::BlockedSecurity),
+            _ => None,
+        }
+    }
+}
+
+/// 针对单个精确 `target_membership_id` 的出站投递任务。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutboxTask {
+    /// 对应事件标识。
+    pub event_id: EventId,
+    /// 精确目标入组标识（绝不因重新配对迁移给新 ID）。
+    pub target_membership_id: MembershipId,
+    /// 事件创建时的所属组标识。
+    pub origin_group_id: GroupId,
+    /// 当前投递状态。
+    pub status: OutboxStatus,
+    /// 创建时间戳（Unix 毫秒）。
+    pub created_at_ms: u64,
+    /// 过期时间戳（Unix 毫秒）。
+    pub expires_at_ms: u64,
+    /// 最近状态更新时间戳（Unix 毫秒）。
+    pub updated_at_ms: u64,
+    /// 已尝试重试次数。
+    pub retry_count: u32,
+    /// 脱敏后的最近失败原因（不含正文或密钥）。
+    pub last_error: Option<String>,
+}
+
+/// 多目标共享的已加密出站事件载荷包（避免按目标数量重复保存大密文）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventBlobRecord {
+    /// 事件标识。
+    pub event_id: EventId,
+    /// 源端签名投递描述符。
+    pub descriptor: DeliveryDescriptor,
+    /// 端到端加密后的密文体。
+    #[serde(with = "serde_bytes")]
+    pub ciphertext_body: Vec<u8>,
+}
+
+/// 接收端防重放与幂等回执持久化记录。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayEntry {
+    /// 来源入组标识。
+    pub source_membership_id: MembershipId,
+    /// 事件标识。
+    pub event_id: EventId,
+    /// 初次接收并验证通过的密文 SHA-256 摘要（用于检测同 ID 篡改攻击）。
+    pub ciphertext_digest: Digest32,
+    /// 接收时间戳（Unix 毫秒）。
+    pub received_at_ms: u64,
+    /// 本机已签发的保存回执（合法重传时直接幂等重发，不重复生成历史）。
+    pub receipt: SignedReceipt,
+}
+
+/// ZClip 统一本地持久化契约。
+///
+/// 实现必须保证线程安全（`Send + Sync`），所有写操作均为短事务，
+/// 且在持久化介质上严禁留存剪贴板正文、图片明文或派生明文索引。
+pub trait Store: Send + Sync {
+    /// 读取本机运行期元数据（首次启动尚未初始化时返回 `None`）。
+    fn load_meta(&self) -> StoreResult<Option<DeviceRuntimeMeta>>;
+
+    /// 保存本机运行期元数据。
+    fn save_meta(&self, meta: &DeviceRuntimeMeta) -> StoreResult<()>;
+
+    /// 读取指定同步组的全部不可变签名成员记录。
+    fn list_membership_records(&self, group_id: &GroupId) -> StoreResult<Vec<MembershipRecord>>;
+
+    /// 批量幂等追加签名成员记录，返回本次实际新增条数。
+    ///
+    /// 若同一 `op_id` 出现不同字节内容，必须返回 `StoreError::Corrupted` 阻断污染。
+    fn append_membership_records(&self, records: &[MembershipRecord]) -> StoreResult<usize>;
+
+    /// 原子提交一次本机出站事件：更新元数据检查点/序号、保存历史、可选保存共享密文包及逐目标待发任务。
+    fn save_outbound_event_atomic(
+        &self,
+        meta: &DeviceRuntimeMeta,
+        entry: &HistoryEntry,
+        blob: Option<&EventBlobRecord>,
+        tasks: &[OutboxTask],
+    ) -> StoreResult<()>;
+
+    /// 原子提交一次已验证的入站事件：保存历史记录与防重放回执记录。
+    fn save_inbound_event_atomic(
+        &self,
+        entry: &HistoryEntry,
+        replay: &ReplayEntry,
+    ) -> StoreResult<()>;
+
+    /// 分页检索本地历史摘要（支持类型筛选、大小写无关关键字过滤与游标续扫）。
+    fn query_history(&self, query: &HistoryQuery) -> StoreResult<HistoryPage>;
+
+    /// 按需读取并解密单条完整历史载荷（供点击复制和详情预览使用）。
+    fn get_history_entry(&self, event_id: &EventId) -> StoreResult<Option<HistoryEntry>>;
+
+    /// 删除单条本地历史记录（不影响成员安全日志、防重放记录或未完成投递任务）。
+    fn delete_history(&self, event_id: &EventId) -> StoreResult<bool>;
+
+    /// 清空全部本地历史记录，返回清理条数（绝不清理成员安全记录与防重放进度）。
+    fn clear_history(&self) -> StoreResult<usize>;
+
+    /// 读取指定事件的共享加密载荷包。
+    fn get_event_blob(&self, event_id: &EventId) -> StoreResult<Option<EventBlobRecord>>;
+
+    /// 批量查询处于活跃待发状态且未过期的出站任务（受 `limit` 有界约束）。
+    fn list_pending_outbox(&self, now_ms: u64, limit: usize) -> StoreResult<Vec<OutboxTask>>;
+
+    /// 查询某条事件关联的全部逐目标投递任务。
+    fn list_outbox_for_event(&self, event_id: &EventId) -> StoreResult<Vec<OutboxTask>>;
+
+    /// 更新单个目标投递任务的状态（推进重试计数并记录脱敏失败原因）。
+    fn update_outbox_status(
+        &self,
+        event_id: &EventId,
+        target_membership_id: &MembershipId,
+        status: OutboxStatus,
+        updated_at_ms: u64,
+        last_error: Option<String>,
+    ) -> StoreResult<bool>;
+
+    /// 批量终止针对指定被撤销 `target_membership_id` 的全部活跃出站任务，返回终止条数。
+    fn revoke_outbox_for_target(
+        &self,
+        target_membership_id: &MembershipId,
+        updated_at_ms: u64,
+    ) -> StoreResult<usize>;
+
+    /// 批量终止属于指定旧组的全部活跃出站任务（用于主动退组或本机被移除），返回终止条数。
+    fn revoke_outbox_for_group(&self, group_id: &GroupId, updated_at_ms: u64)
+        -> StoreResult<usize>;
+
+    /// 查询指定 `(source_membership_id, event_id)` 的防重放记录。
+    fn get_replay_entry(
+        &self,
+        source_membership_id: &MembershipId,
+        event_id: &EventId,
+    ) -> StoreResult<Option<ReplayEntry>>;
+}
