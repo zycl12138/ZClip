@@ -727,6 +727,7 @@ async fn relay_client_auth_stage_backfill_and_ws_transport_flow() {
                 }),
                 on_membership: None,
                 on_cancel: None,
+                on_p2p_signal: None,
             },
         )
         .await

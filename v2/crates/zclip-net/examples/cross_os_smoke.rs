@@ -141,6 +141,7 @@ async fn main() {
                     }),
                     on_membership: None,
                     on_cancel: None,
+                    on_file_chunk_request: None,
                 },
             )
             .await
@@ -233,6 +234,7 @@ async fn main() {
                     }),
                     on_membership: None,
                     on_cancel: None,
+                    on_p2p_signal: None,
                 },
             )
             .await
@@ -445,6 +447,7 @@ async fn main() {
                     }),
                     on_membership: None,
                     on_cancel: None,
+                    on_file_chunk_request: None,
                 },
             )
             .await
@@ -521,6 +524,7 @@ async fn main() {
                     }),
                     on_membership: None,
                     on_cancel: None,
+                    on_p2p_signal: None,
                 },
             )
             .await

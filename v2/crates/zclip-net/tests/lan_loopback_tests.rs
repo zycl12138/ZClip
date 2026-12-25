@@ -168,6 +168,7 @@ async fn lan_loopback_tls13_mutual_auth_e2ee_text_png_and_unauthorized_block() {
         }),
         on_membership: None,
         on_cancel: None,
+        on_file_chunk_request: None,
     };
 
     // 为节点 B 配置解密、成员同步与取消指令回调。
@@ -202,6 +203,7 @@ async fn lan_loopback_tls13_mutual_auth_e2ee_text_png_and_unauthorized_block() {
             b_can_calls.fetch_add(1, Ordering::AcqRel);
             true
         })),
+        on_file_chunk_request: None,
     };
 
     let loopback_zero = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
@@ -333,6 +335,7 @@ async fn lan_loopback_tls13_mutual_auth_e2ee_text_png_and_unauthorized_block() {
         on_envelope: Arc::new(|_, _| Err(PeerDispatchError::SecurityBlocked("unused".to_string()))),
         on_membership: None,
         on_cancel: None,
+        on_file_chunk_request: None,
     };
     let node_c = LanNode::bind(loopback_zero, Arc::clone(&keys_c), mid_c, handlers_c)
         .await
@@ -444,6 +447,7 @@ async fn lan_tls_pairing_invite_join_rejects_bad_code_and_enables_sync() {
                 }),
                 on_membership: None,
                 on_cancel: None,
+                on_file_chunk_request: None,
             },
         )
         .await
@@ -481,6 +485,7 @@ async fn lan_tls_pairing_invite_join_rejects_bad_code_and_enables_sync() {
                 }),
                 on_membership: None,
                 on_cancel: None,
+                on_file_chunk_request: None,
             },
         )
         .await
