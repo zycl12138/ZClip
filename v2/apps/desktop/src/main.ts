@@ -34,12 +34,18 @@ async function bootstrap(): Promise<void> {
     applyAppearance('system', true);
   }
 
-  const hash = window.location.hash.toLowerCase();
-  if (hash.startsWith('#/quick')) {
-    mountQuickView(container, applyAppearance);
-  } else {
-    mountMainView(container, applyAppearance);
-  }
+  const mountByHash = (): void => {
+    container.replaceChildren();
+    const hash = window.location.hash.toLowerCase();
+    if (hash.startsWith('#/quick')) {
+      mountQuickView(container, applyAppearance);
+    } else {
+      mountMainView(container, applyAppearance);
+    }
+  };
+
+  mountByHash();
+  window.addEventListener('hashchange', mountByHash);
 }
 
 void bootstrap();

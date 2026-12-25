@@ -321,6 +321,8 @@ html[data-glass='true'] .sidebar {
   justify-content: center;
   gap: 6px;
   padding: 6px 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
@@ -681,6 +683,19 @@ html[data-glass='true'] .panel-card {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.form-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.panel-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
 }
 
 .setting-row {
