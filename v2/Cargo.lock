@@ -5543,8 +5543,10 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "zclip-clipboard",
  "zclip-core",
  "zclip-crypto",
+ "zclip-net",
  "zclip-protocol",
  "zclip-storage",
 ]
@@ -5617,8 +5619,11 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "zclip-core",
  "zclip-crypto",
+ "zclip-net",
  "zclip-protocol",
+ "zclip-storage",
 ]
 
 [[package]]

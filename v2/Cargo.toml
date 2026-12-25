@@ -77,3 +77,10 @@ zclip-core = { path = "crates/zclip-core" }
 zclip-clipboard = { path = "crates/zclip-clipboard" }
 zclip-net = { path = "crates/zclip-net" }
 zclip-ffi = { path = "crates/zclip-ffi" }
+
+# 生产构建瘦身配置（开启薄 LTO 与符号剥离，显著缩小桌面端与服务端二进制体积）
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = "s"

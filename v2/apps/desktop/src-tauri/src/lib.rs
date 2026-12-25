@@ -6,6 +6,7 @@
 //! - 快捷浮窗由 [`sleep::WindowLifecycleState`] 驱动可取消休眠倒计时，
 //!   闲置超时后彻底 `destroy()` 释放 WebView，回归纯 Rust 后台态。
 
+pub mod bridge;
 pub mod commands;
 pub mod runtime;
 pub mod settings;
@@ -26,6 +27,7 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tracing::{error, info, warn};
 
+use crate::bridge::DesktopBridge;
 use crate::commands::SharedDesktopRuntime;
 use crate::runtime::{DesktopRuntime, ExternalHooks};
 use crate::settings::{DesktopSettingsView, UpdateSettingsRequest};
@@ -101,6 +103,10 @@ pub fn run() {
             setup_tray(app_handle, rt.inner())?;
             register_initial_shortcut(app_handle, rt.inner());
 
+            // 挂载后台原生剪贴板自适应监听器与局域网/远程混合网络传输桥接。
+            let bridge = DesktopBridge::start(app_handle.clone(), Arc::clone(rt.inner()));
+            app.manage(bridge);
+
             // 首次或手动启动时打开一次主窗口方便立即可见；关闭主窗口即销毁 WebView 回归后台托盘。
             if let Err(err) = open_or_focus_main_window(app_handle, rt.inner()) {
                 warn!(error = %err, "启动时打开主窗口失败，已降级为后台托盘常驻");
@@ -137,8 +143,13 @@ pub fn run() {
             // 未触发显式退出时阻止进程结束，确保所有 WebView 销毁后保留纯 Rust 托盘后台态。
             if !EXPLICIT_EXIT.load(Ordering::SeqCst) {
                 api.prevent_exit();
-            } else if let Some(rt) = app_handle.try_state::<SharedDesktopRuntime>() {
-                tauri::async_runtime::block_on(rt.shutdown());
+            } else {
+                if let Some(bridge) = app_handle.try_state::<Arc<DesktopBridge>>() {
+                    tauri::async_runtime::block_on(bridge.inner().shutdown());
+                }
+                if let Some(rt) = app_handle.try_state::<SharedDesktopRuntime>() {
+                    tauri::async_runtime::block_on(rt.shutdown());
+                }
             }
         }
     });
