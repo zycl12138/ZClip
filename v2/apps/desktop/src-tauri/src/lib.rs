@@ -75,9 +75,12 @@ struct QuickShownPayload {
 pub fn run() {
     init_tracing();
 
+    // 在 Tauri 内置 Tokio 运行时上下文中初始化核心运行时，确保内部 SerialCopyQueue 正常挂载异步工作协程。
     let runtime = Arc::new(
-        DesktopRuntime::open_default(ExternalHooks::default())
-            .expect("初始化 ZClip 桌面核心运行时失败"),
+        tauri::async_runtime::block_on(async {
+            DesktopRuntime::open_default(ExternalHooks::default())
+        })
+        .expect("初始化 ZClip 桌面核心运行时失败"),
     );
 
     let builder = tauri::Builder::default()
@@ -107,9 +110,16 @@ pub fn run() {
             let bridge = DesktopBridge::start(app_handle.clone(), Arc::clone(rt.inner()));
             app.manage(bridge);
 
-            // 首次或手动启动时打开一次主窗口方便立即可见；关闭主窗口即销毁 WebView 回归后台托盘。
-            if let Err(err) = open_or_focus_main_window(app_handle, rt.inner()) {
-                warn!(error = %err, "启动时打开主窗口失败，已降级为后台托盘常驻");
+            // 默认首次启动打开一次主窗口方便立即可见；若设置了 ZCLIP_START_HIDDEN=1（如开机静默自启）则纯后台托盘常驻零 WebView。
+            let start_hidden = std::env::var("ZCLIP_START_HIDDEN")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            if !start_hidden {
+                if let Err(err) = open_or_focus_main_window(app_handle, rt.inner()) {
+                    warn!(error = %err, "启动时打开主窗口失败，已降级为后台托盘常驻");
+                }
+            } else {
+                info!("已按静默后台模式启动（纯 Rust 托盘常驻，零闲置 WebView）");
             }
             Ok(())
         })
@@ -132,6 +142,12 @@ pub fn run() {
             commands::set_quick_pinned,
             commands::hide_quick_window_cmd,
             commands::hide_quick_after_copy,
+            commands::list_nearby_devices,
+            commands::create_lan_pairing_invite,
+            commands::cancel_lan_pairing_invite,
+            commands::join_by_pairing_code,
+            commands::trigger_sync_now,
+            commands::test_relay_connection,
         ]);
 
     let app = builder
@@ -406,6 +422,7 @@ fn show_or_create_quick_window(
         return Ok(());
     }
 
+    #[allow(unused_mut)]
     let mut builder = WebviewWindowBuilder::new(
         app,
         QUICK_WINDOW_LABEL,

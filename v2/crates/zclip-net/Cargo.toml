@@ -7,6 +7,7 @@ license.workspace = true
 description = "ZClip v2 统一传输层：局域网 mDNS/TLS 1.3 直连、配对协商、远程密文中转客户端与逐目标自动择路"
 
 [dependencies]
+base64.workspace = true
 ciborium.workspace = true
 futures-util.workspace = true
 hex.workspace = true

@@ -4,6 +4,9 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, State};
 
+use crate::bridge::{
+    DesktopBridge, LanPairingInviteDto, NearbyDeviceDto, RelayTestResultDto, SyncNowResultDto,
+};
 use crate::runtime::{
     CopyItemResultDto, DemoClipboardRequest, DesktopRuntime, DeviceGroupInfoDto, HistoryDetailDto,
     HistoryPageDto, HistoryQueryRequest, RuntimeSummaryDto,
@@ -244,4 +247,49 @@ pub fn hide_quick_after_copy(
         },
     );
     Ok(())
+}
+
+/// 列出 mDNS 发现到的附近局域网未配对候选设备。
+#[tauri::command]
+pub fn list_nearby_devices(bridge: State<'_, Arc<DesktopBridge>>) -> Vec<NearbyDeviceDto> {
+    bridge.list_nearby_devices()
+}
+
+/// 开启限时局域网配对邀请窗口并返回紧凑邀请码与 6 位核对码。
+#[tauri::command]
+pub fn create_lan_pairing_invite(
+    bridge: State<'_, Arc<DesktopBridge>>,
+) -> Result<LanPairingInviteDto, String> {
+    bridge.create_lan_pairing_invite()
+}
+
+/// 取消当前待使用的局域网配对邀请窗口。
+#[tauri::command]
+pub fn cancel_lan_pairing_invite(bridge: State<'_, Arc<DesktopBridge>>) {
+    bridge.cancel_lan_pairing_invite();
+}
+
+/// 使用对方分享的 `zclip-lan://...` 邀请码完成局域网 TLS 1.3 双签配对并切入设备组。
+#[tauri::command]
+pub async fn join_by_pairing_code(
+    bridge: State<'_, Arc<DesktopBridge>>,
+    invite_code: String,
+) -> Result<DeviceGroupInfoDto, String> {
+    bridge.join_by_pairing_code(&invite_code).await
+}
+
+/// 立即手动刷新待发队列与远程离线补收。
+#[tauri::command]
+pub async fn trigger_sync_now(
+    bridge: State<'_, Arc<DesktopBridge>>,
+) -> Result<SyncNowResultDto, String> {
+    bridge.trigger_sync_now().await
+}
+
+/// 测试当前已配置的远程中转服务器地址与实例连接密码是否可用。
+#[tauri::command]
+pub async fn test_relay_connection(
+    bridge: State<'_, Arc<DesktopBridge>>,
+) -> Result<RelayTestResultDto, String> {
+    Ok(bridge.test_relay_connection().await)
 }

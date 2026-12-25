@@ -393,3 +393,188 @@ async fn oversized_frame_header_rejected_before_allocation() {
         "超 34 MiB 帧头必须返回 FrameTooLarge，实际: {err:?}"
     );
 }
+
+fn current_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+#[tokio::test]
+async fn lan_tls_pairing_invite_join_rejects_bad_code_and_enables_sync() {
+    use std::sync::Mutex;
+    use zclip_net::{LanInviteCode, DEFAULT_PAIRING_INVITE_TTL_MS};
+    use zclip_protocol::membership::{evaluate_group_records, MembershipRecord};
+
+    let now_ms = current_unix_ms();
+    let keys_a = Arc::new(DeviceKeyMaterial::generate());
+    let keys_b = Arc::new(DeviceKeyMaterial::generate());
+
+    // A 先创建单机创世组，B 拥有独立单机身份。
+    let g_a = MembershipRecord::create_genesis(&keys_a, "Mac-A", now_ms).unwrap();
+    let gid = g_a.group_id();
+    let mid_a = match &g_a {
+        MembershipRecord::Genesis(g) => g.membership_id,
+        _ => unreachable!(),
+    };
+    let a_records = Arc::new(Mutex::new(vec![g_a]));
+
+    let g_b = MembershipRecord::create_genesis(&keys_b, "Win-B", now_ms).unwrap();
+    let mid_b_old = match &g_b {
+        MembershipRecord::Genesis(g) => g.membership_id,
+        _ => unreachable!(),
+    };
+
+    let b_received = Arc::new(Mutex::new(Vec::<String>::new()));
+    let b_received_clone = Arc::clone(&b_received);
+    let keys_b_for_rx = Arc::clone(&keys_b);
+    let mid_b_slot = Arc::new(Mutex::new(mid_b_old));
+    let mid_b_for_rx = Arc::clone(&mid_b_slot);
+    let keys_a_pub = keys_a.public_identity().signing_public_key;
+
+    let node_a = Arc::new(
+        LanNode::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            Arc::clone(&keys_a),
+            mid_a,
+            LanHandlers {
+                on_envelope: Arc::new(|_, _| {
+                    Err(PeerDispatchError::Retryable("A 不处理入站".into()))
+                }),
+                on_membership: None,
+                on_cancel: None,
+            },
+        )
+        .await
+        .unwrap(),
+    );
+
+    let node_b = Arc::new(
+        LanNode::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            Arc::clone(&keys_b),
+            mid_b_old,
+            LanHandlers {
+                on_envelope: Arc::new(move |env, _| {
+                    let current_mid_b = *mid_b_for_rx.lock().unwrap();
+                    let payload = open_clipboard_envelope(
+                        env,
+                        &keys_a_pub,
+                        current_mid_b,
+                        &keys_b_for_rx,
+                        current_unix_ms(),
+                    )
+                    .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))?;
+                    if let Some(t) = payload.text {
+                        b_received_clone.lock().unwrap().push(t);
+                    }
+                    let receipt = SignedReceipt::sign_for_descriptor(
+                        &env.descriptor,
+                        current_mid_b,
+                        &keys_b_for_rx,
+                        ReceiptPhase::Saved,
+                        current_unix_ms(),
+                    )
+                    .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))?;
+                    Ok(receipt)
+                }),
+                on_membership: None,
+                on_cancel: None,
+            },
+        )
+        .await
+        .unwrap(),
+    );
+
+    // 1. A 开放限时一次性局域网配对邀请窗口并生成紧凑邀请串。
+    let a_records_cb = Arc::clone(&a_records);
+    let state_a_init = evaluate_group_records(&a_records.lock().unwrap()).unwrap();
+    let invite = node_a
+        .open_pairing_invite(
+            gid,
+            "Mac-A",
+            state_a_init.next_deps(),
+            Some(vec![node_a.local_addr()]),
+            DEFAULT_PAIRING_INVITE_TTL_MS,
+            Arc::new(move |add_rec, _member_info, _addr| {
+                let mut guard = a_records_cb.lock().unwrap();
+                guard.push(add_rec);
+                Ok(guard.clone())
+            }),
+        )
+        .unwrap();
+    let encoded_str = invite.encode_string().unwrap();
+    let decoded_invite = LanInviteCode::decode_string(&encoded_str).unwrap();
+    assert_eq!(decoded_invite.short_code, invite.short_code);
+
+    // 2. 错误 6 位核对码必须被安全阻断且不消耗合法邀请。
+    let mut bad_invite = decoded_invite.clone();
+    bad_invite.short_code = if bad_invite.short_code == "000000" {
+        "999999".to_string()
+    } else {
+        "000000".to_string()
+    };
+    let bad_err = node_b
+        .pair_with_lan_invite(&bad_invite, "Win-B")
+        .await
+        .unwrap_err();
+    assert!(bad_err.is_security_blocked());
+
+    // 3. 正确邀请码完成真实 TLS 1.3 双签配对，返回新入组 ID 与全量成员记录。
+    let paired = node_b
+        .pair_with_lan_invite(&decoded_invite, "Win-B")
+        .await
+        .expect("正确局域网邀请码应配对成功");
+    let group_state = evaluate_group_records(&paired.group_records).unwrap();
+    assert!(group_state.is_active(&mid_a));
+    assert!(group_state.is_active(&paired.assigned_membership_id));
+
+    // 4. 一次性邀请消耗完毕后，再次使用同一邀请码必须被拒绝（防重放）。
+    let replay_err = node_b
+        .pair_with_lan_invite(&decoded_invite, "Win-B")
+        .await
+        .unwrap_err();
+    assert!(replay_err.is_security_blocked());
+
+    // 5. 配对完成后，B 更新本机入组 ID 和 A 白名单，A 直接经 TLS 1.3 给 B 加密发剪贴板立即送达！
+    *mid_b_slot.lock().unwrap() = paired.assigned_membership_id;
+    node_b.set_self_membership_id(paired.assigned_membership_id);
+    let member_a = group_state.active_members.get(&mid_a).unwrap().clone();
+    let member_b = group_state
+        .active_members
+        .get(&paired.assigned_membership_id)
+        .unwrap()
+        .clone();
+    node_b.upsert_authorized_peer(member_a, Some(paired.inviter_addr));
+
+    let env = seal_clipboard_envelope(
+        EventId::random(),
+        gid,
+        mid_a,
+        &keys_a,
+        1,
+        &[&member_b],
+        &ClipboardPayload::text("配对后首条局域网加密同步", true),
+        current_unix_ms(),
+        60_000,
+    )
+    .unwrap();
+    let outcome = node_a
+        .send_envelope(paired.assigned_membership_id, &env)
+        .await;
+    assert!(matches!(
+        outcome,
+        SendOutcome::AcceptedByPeer {
+            route: DeliveryRoute::LanDirect,
+            ..
+        }
+    ));
+    assert_eq!(
+        b_received.lock().unwrap().as_slice(),
+        &["配对后首条局域网加密同步".to_string()]
+    );
+
+    node_a.shutdown().await;
+    node_b.shutdown().await;
+}

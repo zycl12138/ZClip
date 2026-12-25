@@ -275,6 +275,64 @@ export async function hideQuickAfterCopy(windowGeneration: number): Promise<void
   return callTauri<void>('hide_quick_after_copy', { windowGeneration });
 }
 
+/** 局域网配对邀请码响应 DTO。 */
+export interface LanPairingInviteDto {
+  inviteCode: string;
+  shortCode: string;
+  addrs: string[];
+  expiresAtMs: number;
+}
+
+/** mDNS 发现到的附近局域网未配对候选设备 DTO。 */
+export interface NearbyDeviceDto {
+  serviceName: string;
+  deviceFingerprint: string;
+  addresses: string[];
+}
+
+/** 远程中转服务器连通性检测结果 DTO。 */
+export interface RelayTestResultDto {
+  ok: boolean;
+  message: string;
+}
+
+/** 手工触发立即同步的汇总结果 DTO。 */
+export interface SyncNowResultDto {
+  delivered: number;
+  stagedOnServer: number;
+  backfilled: number;
+}
+
+/** 列出 mDNS 发现到的附近未配对候选设备。 */
+export async function listNearbyDevices(): Promise<NearbyDeviceDto[]> {
+  return callTauri<NearbyDeviceDto[]>('list_nearby_devices');
+}
+
+/** 开启限时 5 分钟局域网配对邀请窗口并生成邀请码。 */
+export async function createLanPairingInvite(): Promise<LanPairingInviteDto> {
+  return callTauri<LanPairingInviteDto>('create_lan_pairing_invite');
+}
+
+/** 取消当前待使用的局域网配对邀请。 */
+export async function cancelLanPairingInvite(): Promise<void> {
+  return callTauri<void>('cancel_lan_pairing_invite');
+}
+
+/** 粘贴对方局域网邀请码并完成 TLS 1.3 双签入组。 */
+export async function joinByPairingCode(inviteCode: string): Promise<DeviceGroupInfoDto> {
+  return callTauri<DeviceGroupInfoDto>('join_by_pairing_code', { inviteCode });
+}
+
+/** 手动立即触发出站投递与远程离线补收。 */
+export async function triggerSyncNow(): Promise<SyncNowResultDto> {
+  return callTauri<SyncNowResultDto>('trigger_sync_now');
+}
+
+/** 测试当前保存的远程中转服务器地址与连接密码。 */
+export async function testRelayConnection(): Promise<RelayTestResultDto> {
+  return callTauri<RelayTestResultDto>('test_relay_connection');
+}
+
 /** 订阅后端推送的轻量状态变更事件（纯浏览器模式下返回空解绑函数）。 */
 export async function subscribeStateChanged(handler: () => void): Promise<UnlistenFn> {
   if (!isTauriRuntime()) {

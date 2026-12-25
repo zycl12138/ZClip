@@ -15,8 +15,10 @@ pub mod router;
 
 pub use error::{NetError, NetResult};
 pub use lan::{
-    read_cbor_frame, write_cbor_frame, DiscoveredPeer, LanDiscovery, LanHandlers, LanNode,
-    LanTlsConfig, LanTransport, DEFAULT_LAN_IO_TIMEOUT, MAX_LAN_FRAME_BYTES, MDNS_SERVICE_TYPE,
+    detect_local_lan_ipv4_addrs, read_cbor_frame, write_cbor_frame, DiscoveredPeer, LanDiscovery,
+    LanHandlers, LanInviteCode, LanNode, LanPairingAcceptCallback, LanPairingCompleted,
+    LanTlsConfig, LanTransport, DEFAULT_LAN_IO_TIMEOUT, DEFAULT_PAIRING_INVITE_TTL_MS,
+    LAN_INVITE_PREFIX, MAX_LAN_FRAME_BYTES, MDNS_SERVICE_TYPE,
 };
 pub use pairing::{
     compute_verification_code, create_pairing_hello, derive_session_nonce, invitee_prepare_confirm,

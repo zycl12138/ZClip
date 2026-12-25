@@ -8,8 +8,10 @@
  */
 import {
   addDemoItem,
+  cancelLanPairingInvite,
   clearHistory,
   copyHistoryItem,
+  createLanPairingInvite,
   deleteHistoryItem,
   exitDeviceGroup,
   formatChannelLabel,
@@ -20,12 +22,16 @@ import {
   getHistoryDetail,
   getRuntimeSummary,
   isTauriRuntime,
+  joinByPairingCode,
+  listNearbyDevices,
   queryHistory,
   removeGroupMember,
   setSyncPaused,
   subscribeStateChanged,
+  testRelayConnection,
   toErrorMessage,
   toggleQuickWindow,
+  triggerSyncNow,
   updateDesktopSettings,
   type ContentKind,
   type DesktopSettingsView,
@@ -33,6 +39,8 @@ import {
   type HistoryCursorDto,
   type HistoryDetailDto,
   type HistorySummaryDto,
+  type LanPairingInviteDto,
+  type NearbyDeviceDto,
   type QuickWindowSleepMode,
   type RuntimeSummaryDto,
   type ThemeMode,
@@ -75,6 +83,11 @@ export function mountMainView(
     confirmLabel: string;
     onConfirm: () => Promise<void>;
   } | null = null;
+
+  // 设备页配对状态
+  let activeInvite: LanPairingInviteDto | null = null;
+  let nearbyDevices: NearbyDeviceDto[] = [];
+  let pairingBusy = false;
 
   // 顶部反馈提示条
   let notice: NoticeBanner | null = null;
@@ -604,6 +617,189 @@ export function mountMainView(
     localCard.append(localHeader, localDesc, infoGrid);
     stack.append(localCard);
 
+    // 卡片 1.5：无账号局域网配对（生成邀请码 / 粘贴加入 / 附近设备扫描）
+    const pairCard = document.createElement('section');
+    pairCard.className = 'panel-card';
+    const pairHeader = document.createElement('div');
+    pairHeader.className = 'panel-header-row';
+    const pairTitle = document.createElement('h3');
+    pairTitle.className = 'panel-title';
+    pairTitle.style.marginBottom = '0';
+    pairTitle.textContent = '添加设备（局域网 TLS 1.3 双签配对）';
+
+    const syncNowBtn = document.createElement('button');
+    syncNowBtn.type = 'button';
+    syncNowBtn.className = 'btn btn-sm';
+    syncNowBtn.textContent = '立即同步';
+    syncNowBtn.disabled = !isTauriRuntime() || pairingBusy;
+    syncNowBtn.addEventListener('click', () => {
+      void triggerSyncNow()
+        .then(async (res) => {
+          await loadCoreMeta();
+          await loadHistory(false);
+          showNotice(
+            'success',
+            `同步完成：已送达 ${res.delivered}，服务端暂存 ${res.stagedOnServer}，补收 ${res.backfilled}`,
+          );
+        })
+        .catch((err) => showNotice('error', toErrorMessage(err)));
+    });
+    pairHeader.append(pairTitle, syncNowBtn);
+
+    const pairDesc = document.createElement('p');
+    pairDesc.className = 'panel-desc';
+    pairDesc.textContent =
+      '任一设备点击“生成局域网邀请码”，另一台设备粘贴邀请码即可经端到端加密双签加入同一设备组（邀请码 5 分钟内单次有效）。';
+
+    const inviteRow = document.createElement('div');
+    inviteRow.className = 'form-row';
+    inviteRow.style.marginBottom = '12px';
+
+    const genInviteBtn = document.createElement('button');
+    genInviteBtn.type = 'button';
+    genInviteBtn.className = 'btn btn-primary btn-sm';
+    genInviteBtn.textContent = activeInvite ? '重新生成邀请码' : '生成局域网邀请码';
+    genInviteBtn.disabled = !isTauriRuntime() || pairingBusy;
+    genInviteBtn.addEventListener('click', () => {
+      void createLanPairingInvite()
+        .then((inv) => {
+          activeInvite = inv;
+          showNotice('success', `已开启配对窗口，6 位核对码：${inv.shortCode}`);
+        })
+        .catch((err) => showNotice('error', toErrorMessage(err)));
+    });
+    inviteRow.append(genInviteBtn);
+
+    if (activeInvite) {
+      const copyInvBtn = document.createElement('button');
+      copyInvBtn.type = 'button';
+      copyInvBtn.className = 'btn btn-sm';
+      copyInvBtn.textContent = '复制完整邀请码';
+      copyInvBtn.addEventListener('click', () => {
+        if (!activeInvite) {
+          return;
+        }
+        void navigator.clipboard
+          ?.writeText(activeInvite.inviteCode)
+          .then(() => showNotice('success', '邀请码已复制，请粘贴到另一台设备的加入框'))
+          .catch(() => showNotice('info', '请手动全选下方邀请码复制'));
+      });
+
+      const cancelInvBtn = document.createElement('button');
+      cancelInvBtn.type = 'button';
+      cancelInvBtn.className = 'btn btn-ghost btn-sm';
+      cancelInvBtn.textContent = '取消邀请';
+      cancelInvBtn.addEventListener('click', () => {
+        void cancelLanPairingInvite().then(() => {
+          activeInvite = null;
+          showNotice('info', '已关闭当前局域网配对窗口');
+        });
+      });
+      inviteRow.append(copyInvBtn, cancelInvBtn);
+    }
+
+    const scanBtn = document.createElement('button');
+    scanBtn.type = 'button';
+    scanBtn.className = 'btn btn-sm';
+    scanBtn.textContent = '刷新附近设备';
+    scanBtn.disabled = !isTauriRuntime();
+    scanBtn.addEventListener('click', () => {
+      void listNearbyDevices()
+        .then((list) => {
+          nearbyDevices = list;
+          showNotice(
+            'info',
+            list.length > 0 ? `发现 ${list.length} 台附近未配对 ZClip 设备` : '暂未发现其他未配对局域网设备',
+          );
+        })
+        .catch((err) => showNotice('error', toErrorMessage(err)));
+    });
+    inviteRow.append(scanBtn);
+    pairCard.append(pairHeader, pairDesc, inviteRow);
+
+    if (activeInvite) {
+      const inviteBox = document.createElement('div');
+      inviteBox.className = 'form-group';
+      inviteBox.style.padding = '10px 12px';
+      inviteBox.style.borderRadius = '8px';
+      inviteBox.style.border = '1px solid var(--border-subtle)';
+      inviteBox.style.background = 'var(--surface-elevated)';
+
+      const codeMeta = document.createElement('div');
+      codeMeta.className = 'form-label';
+      codeMeta.textContent = `6 位核对码：${activeInvite.shortCode}  ·  监听地址：${activeInvite.addrs.join(', ')}`;
+
+      const codeInput = document.createElement('input');
+      codeInput.type = 'text';
+      codeInput.className = 'input';
+      codeInput.readOnly = true;
+      codeInput.value = activeInvite.inviteCode;
+      codeInput.addEventListener('focus', () => codeInput.select());
+
+      inviteBox.append(codeMeta, codeInput);
+      pairCard.append(inviteBox);
+    }
+
+    if (nearbyDevices.length > 0) {
+      const nearBox = document.createElement('div');
+      nearBox.className = 'form-group';
+      const nearLbl = document.createElement('div');
+      nearLbl.className = 'form-label';
+      nearLbl.textContent = `附近局域网候选设备（${nearbyDevices.length}）`;
+      nearBox.append(nearLbl);
+      for (const dev of nearbyDevices) {
+        const row = document.createElement('div');
+        row.className = 'member-row';
+        row.textContent = `设备指纹 ${dev.deviceFingerprint}  ·  ${dev.addresses.join(', ')}`;
+        nearBox.append(row);
+      }
+      pairCard.append(nearBox);
+    }
+
+    const joinForm = document.createElement('form');
+    joinForm.className = 'form-group';
+    const joinLabel = document.createElement('label');
+    joinLabel.className = 'form-label';
+    joinLabel.textContent = '加入已有设备组（粘贴对方生成的 zclip-lan://... 邀请码）';
+    const joinRow = document.createElement('div');
+    joinRow.className = 'form-row';
+    const joinInput = document.createElement('input');
+    joinInput.type = 'text';
+    joinInput.className = 'input';
+    joinInput.placeholder = '粘贴 zclip-lan://... 邀请码';
+    const joinBtn = document.createElement('button');
+    joinBtn.type = 'submit';
+    joinBtn.className = 'btn btn-primary btn-sm';
+    joinBtn.textContent = pairingBusy ? '配对中…' : '验证并加入';
+    joinBtn.disabled = !isTauriRuntime() || pairingBusy;
+    joinRow.append(joinInput, joinBtn);
+    joinForm.append(joinLabel, joinRow);
+    joinForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const raw = joinInput.value.trim();
+      if (!raw) {
+        showNotice('error', '请先粘贴对方生成的局域网邀请码');
+        return;
+      }
+      pairingBusy = true;
+      render();
+      void joinByPairingCode(raw)
+        .then(async (updatedGroup) => {
+          deviceGroup = updatedGroup;
+          activeInvite = null;
+          joinInput.value = '';
+          await loadCoreMeta();
+          showNotice('success', '局域网双签配对成功，已加入同步组');
+        })
+        .catch((err) => showNotice('error', toErrorMessage(err)))
+        .finally(() => {
+          pairingBusy = false;
+          render();
+        });
+    });
+    pairCard.append(joinForm);
+    stack.append(pairCard);
+
     // 卡片 2：平等设备组成员列表
     const membersCard = document.createElement('section');
     membersCard.className = 'panel-card';
@@ -729,9 +925,23 @@ export function mountMainView(
     const saveRelayBtn = document.createElement('button');
     saveRelayBtn.type = 'submit';
     saveRelayBtn.className = 'btn btn-primary btn-sm';
-    saveRelayBtn.textContent = '保存中转配置';
+    saveRelayBtn.textContent = '保存并热重连';
     saveRelayBtn.disabled = !isTauriRuntime();
     actionRow.append(saveRelayBtn);
+
+    const testRelayBtn = document.createElement('button');
+    testRelayBtn.type = 'button';
+    testRelayBtn.className = 'btn btn-sm';
+    testRelayBtn.textContent = '测试中转连通性';
+    testRelayBtn.disabled = !isTauriRuntime();
+    testRelayBtn.addEventListener('click', () => {
+      void testRelayConnection()
+        .then((res) => {
+          showNotice(res.ok ? 'success' : 'error', res.message);
+        })
+        .catch((err) => showNotice('error', toErrorMessage(err)));
+    });
+    actionRow.append(testRelayBtn);
 
     if (deviceGroup?.hasRelayPassword) {
       const clearPwBtn = document.createElement('button');
