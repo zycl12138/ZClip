@@ -1,0 +1,518 @@
+//! 桌面端偏好设置的加密私有持久化模块。
+//!
+//! 安全约束：
+//! - 使用设备主密钥派生专用 `LocalStorageCipher` 加密规范 CBOR 后原子落盘，
+//!   磁盘中绝不出现中转连接密码或配置明文；
+//! - Unix 平台强制目录 `0700`、文件 `0600`，加载前校验权限与 AEAD 完整性；
+//! - 自定义 `Debug` 实现始终脱敏 `relay_password`，杜绝凭据进入任何日志。
+
+use std::fmt;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use zclip_crypto::canonical::{from_canonical_cbor, to_canonical_cbor};
+use zclip_crypto::e2ee::LocalStorageCipher;
+use zclip_crypto::{random_bytes, CryptoError};
+
+use crate::sleep::{QuickWindowSleepMode, DEFAULT_QUICK_SLEEP_SECS};
+
+/// 偏好文件 AAD 上下文绑定，防止与其它加密文件混用替换。
+const SETTINGS_AAD: &[u8] = b"zclip:desktop:settings:v1";
+
+/// 偏好文件当前格式版本号。
+const SETTINGS_VERSION: u64 = 1;
+
+/// 默认全局唤出快捷键（macOS 为 `Cmd+Shift+V`，Windows/Linux 为 `Ctrl+Shift+V`）。
+pub const DEFAULT_QUICK_SHORTCUT: &str = "CommandOrControl+Shift+V";
+
+/// 桌面端主题模式。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    /// 跟随操作系统外观设置。
+    #[default]
+    System,
+    /// 浅色主题。
+    Light,
+    /// 深色主题。
+    Dark,
+}
+
+/// 桌面端完整持久化设置结构。
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesktopSettings {
+    /// 配置格式版本号。
+    pub version: u64,
+    /// 本机在设备组中展示的名称。
+    pub device_name: String,
+    /// 外观主题模式（浅色 / 深色 / 跟随系统）。
+    pub theme: ThemeMode,
+    /// 毛玻璃背景总开关（第一版遵循减法原则，不提供逐窗通透度滑杆）。
+    pub glass_enabled: bool,
+    /// 唤出或收起快捷浮窗的全局快捷键。
+    pub quick_shortcut: String,
+    /// 快捷浮窗是否默认保持固定态。
+    pub quick_pinned: bool,
+    /// 快捷浮窗隐藏后自动销毁 WebView 的等待秒数（默认 300 秒；为 0 表示立即释放）。
+    pub quick_sleep_secs: u64,
+    /// 是否启用常驻秒开模式（为 `true` 时对应 `QuickWindowSleepMode::KeepWarm`）。
+    pub quick_keep_warm: bool,
+    /// 可选的远程自建密文中转服务器地址。
+    pub relay_server_url: Option<String>,
+    /// 可选的远程中转服务访问密码（严禁明文落盘或写入日志）。
+    pub relay_password: Option<String>,
+}
+
+impl fmt::Debug for DesktopSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DesktopSettings")
+            .field("version", &self.version)
+            .field("device_name", &self.device_name)
+            .field("theme", &self.theme)
+            .field("glass_enabled", &self.glass_enabled)
+            .field("quick_shortcut", &self.quick_shortcut)
+            .field("quick_pinned", &self.quick_pinned)
+            .field("quick_sleep_secs", &self.quick_sleep_secs)
+            .field("quick_keep_warm", &self.quick_keep_warm)
+            .field("relay_server_url", &self.relay_server_url)
+            .field(
+                "relay_password",
+                &self.relay_password.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
+}
+
+impl Default for DesktopSettings {
+    fn default() -> Self {
+        Self {
+            version: SETTINGS_VERSION,
+            device_name: default_device_name(),
+            theme: ThemeMode::System,
+            glass_enabled: true,
+            quick_shortcut: DEFAULT_QUICK_SHORTCUT.to_string(),
+            quick_pinned: false,
+            quick_sleep_secs: DEFAULT_QUICK_SLEEP_SECS,
+            quick_keep_warm: false,
+            relay_server_url: None,
+            relay_password: None,
+        }
+    }
+}
+
+impl DesktopSettings {
+    /// 将持久化配置转换为快捷浮窗休眠策略枚举。
+    pub fn sleep_mode(&self) -> QuickWindowSleepMode {
+        if self.quick_keep_warm {
+            QuickWindowSleepMode::KeepWarm
+        } else if self.quick_sleep_secs == 0 {
+            QuickWindowSleepMode::Immediate
+        } else {
+            QuickWindowSleepMode::AfterIdleSecs(self.quick_sleep_secs)
+        }
+    }
+
+    /// 根据休眠策略枚举同步更新持久化字段。
+    pub fn apply_sleep_mode(&mut self, mode: QuickWindowSleepMode) {
+        match mode {
+            QuickWindowSleepMode::Immediate => {
+                self.quick_keep_warm = false;
+                self.quick_sleep_secs = 0;
+            }
+            QuickWindowSleepMode::AfterIdleSecs(secs) => {
+                self.quick_keep_warm = false;
+                self.quick_sleep_secs = secs.max(1);
+            }
+            QuickWindowSleepMode::KeepWarm => {
+                self.quick_keep_warm = true;
+            }
+        }
+    }
+
+    /// 校验并规范化设置字段，阻止非法地址或空快捷键落盘。
+    pub fn normalize_and_validate(&mut self) -> Result<(), SettingsError> {
+        self.version = SETTINGS_VERSION;
+
+        let trimmed_name = self.device_name.trim();
+        if trimmed_name.is_empty() {
+            return Err(SettingsError::InvalidInput("设备名称不能为空".to_string()));
+        }
+        self.device_name = trimmed_name.chars().take(64).collect();
+
+        let trimmed_shortcut = self.quick_shortcut.trim();
+        if trimmed_shortcut.is_empty() || trimmed_shortcut.len() > 64 {
+            return Err(SettingsError::InvalidInput(
+                "全局快捷键不能为空且长度不能超过 64 字符".to_string(),
+            ));
+        }
+        self.quick_shortcut = trimmed_shortcut.to_string();
+
+        if let Some(url) = self.relay_server_url.take() {
+            let trimmed = url.trim();
+            if !trimmed.is_empty() {
+                let valid_scheme = trimmed.starts_with("https://")
+                    || trimmed.starts_with("http://")
+                    || trimmed.starts_with("wss://")
+                    || trimmed.starts_with("ws://");
+                if !valid_scheme {
+                    return Err(SettingsError::InvalidInput(
+                        "中转服务器地址必须以 http://、https://、ws:// 或 wss:// 开头".to_string(),
+                    ));
+                }
+                self.relay_server_url = Some(trimmed.to_string());
+            }
+        }
+
+        if let Some(pw) = self.relay_password.take() {
+            let trimmed = pw.trim();
+            if !trimmed.is_empty() {
+                self.relay_password = Some(trimmed.to_string());
+            }
+        }
+
+        Ok(())
+    }
+
+    /// 生成面向前端界面的脱敏配置视图（不向界面回传明文密码）。
+    pub fn to_sanitized_view(&self) -> DesktopSettingsView {
+        DesktopSettingsView {
+            device_name: self.device_name.clone(),
+            theme: self.theme,
+            glass_enabled: self.glass_enabled,
+            quick_shortcut: self.quick_shortcut.clone(),
+            quick_pinned: self.quick_pinned,
+            quick_sleep_secs: self.quick_sleep_secs,
+            sleep_mode: self.sleep_mode(),
+            relay_server_url: self.relay_server_url.clone(),
+            has_relay_password: self.relay_password.is_some(),
+        }
+    }
+}
+
+/// 面向前端的安全设置视图（绝不回传中转连接密码明文）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopSettingsView {
+    /// 本机展示名称。
+    pub device_name: String,
+    /// 外观主题。
+    pub theme: ThemeMode,
+    /// 是否开启毛玻璃背景。
+    pub glass_enabled: bool,
+    /// 快捷浮窗全局快捷键。
+    pub quick_shortcut: String,
+    /// 快捷浮窗是否固定。
+    pub quick_pinned: bool,
+    /// 休眠秒数（当策略为闲置释放时生效）。
+    pub quick_sleep_secs: u64,
+    /// 当前快捷浮窗休眠策略。
+    pub sleep_mode: QuickWindowSleepMode,
+    /// 远程中转服务器地址。
+    pub relay_server_url: Option<String>,
+    /// 是否已配置远程中转连接密码。
+    pub has_relay_password: bool,
+}
+
+/// 前端提交的部分设置更新请求。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSettingsRequest {
+    /// 可选的新设备名称。
+    pub device_name: Option<String>,
+    /// 可选的新主题模式。
+    pub theme: Option<ThemeMode>,
+    /// 可选的新毛玻璃总开关。
+    pub glass_enabled: Option<bool>,
+    /// 可选的新全局快捷键。
+    pub quick_shortcut: Option<String>,
+    /// 可选的快捷浮窗固定状态。
+    pub quick_pinned: Option<bool>,
+    /// 可选的快捷浮窗休眠策略。
+    pub sleep_mode: Option<QuickWindowSleepMode>,
+    /// 可选的远程中转服务器地址（传入空串表示清空）。
+    pub relay_server_url: Option<String>,
+    /// 可选的新远程中转连接密码（仅非空时覆盖，空串不改动既有密码）。
+    pub relay_password: Option<String>,
+    /// 是否显式清空已保存的远程中转连接密码。
+    #[serde(default)]
+    pub clear_relay_password: bool,
+}
+
+/// 偏好设置读写错误集合。
+#[derive(Debug, Error)]
+pub enum SettingsError {
+    /// 配置字段校验不通过。
+    #[error("配置参数无效: {0}")]
+    InvalidInput(String),
+
+    /// 加解密或规范 CBOR 校验失败。
+    #[error("配置加解密或完整性校验失败: {0}")]
+    Crypto(#[from] CryptoError),
+
+    /// 本地文件系统读写失败。
+    #[error("配置文件读写失败: {0}")]
+    Io(String),
+}
+
+/// 加密私有偏好存储器。
+pub struct SettingsStore {
+    path: PathBuf,
+    cipher: LocalStorageCipher,
+}
+
+impl SettingsStore {
+    /// 使用设备本地存储主密钥派生专用加密器并绑定私有配置文件路径。
+    pub fn new(path: PathBuf, storage_master_key: &[u8; 32]) -> Result<Self, SettingsError> {
+        let cipher = LocalStorageCipher::derive(storage_master_key, "desktop_settings")?;
+        Ok(Self { path, cipher })
+    }
+
+    /// 返回加密配置文件绝对路径。
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// 读取并解密本地配置；若文件尚不存在则返回默认配置。
+    pub fn load_or_default(&self) -> Result<DesktopSettings, SettingsError> {
+        if !self.path.exists() {
+            return Ok(DesktopSettings::default());
+        }
+        self.load()
+    }
+
+    /// 严格校验权限并解密加载本地配置。
+    pub fn load(&self) -> Result<DesktopSettings, SettingsError> {
+        verify_private_file_permissions(&self.path)?;
+        let blob = fs::read(&self.path)
+            .map_err(|e| SettingsError::Io(format!("读取配置文件失败: {e}")))?;
+        let plain = self.cipher.decrypt(&blob, SETTINGS_AAD)?;
+        let mut settings: DesktopSettings = from_canonical_cbor(&plain)?;
+        if settings.version != SETTINGS_VERSION {
+            return Err(SettingsError::InvalidInput(format!(
+                "不支持的配置文件版本: {}",
+                settings.version
+            )));
+        }
+        settings.normalize_and_validate()?;
+        Ok(settings)
+    }
+
+    /// 校验、加密并原子写入私有配置文件（Unix 强制目录 `0700`、文件 `0600`）。
+    pub fn save(&self, settings: &DesktopSettings) -> Result<(), SettingsError> {
+        let mut normalized = settings.clone();
+        normalized.normalize_and_validate()?;
+
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| SettingsError::Io("配置文件路径缺少父目录".to_string()))?;
+        ensure_private_dir(parent)?;
+
+        let plain = to_canonical_cbor(&normalized)?;
+        let encrypted = self.cipher.encrypt(&plain, SETTINGS_AAD)?;
+
+        let tmp_name = format!(
+            ".{}.tmp.{}",
+            self.path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("settings"),
+            hex::encode(random_bytes::<6>())
+        );
+        let tmp_path = parent.join(tmp_name);
+
+        write_private_file_bytes(&tmp_path, &encrypted)?;
+        fs::rename(&tmp_path, &self.path).map_err(|e| {
+            let _ = fs::remove_file(&tmp_path);
+            SettingsError::Io(format!("原子替换配置文件失败: {e}"))
+        })?;
+        Ok(())
+    }
+}
+
+/// 生成友好的默认本机设备名称。
+fn default_device_name() -> String {
+    let env_host = std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if let Some(host) = env_host {
+        return host.chars().take(48).collect();
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        "ZClip Mac".to_string()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "ZClip Windows".to_string()
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        "ZClip Desktop".to_string()
+    }
+}
+
+/// 确保父目录存在且在 Unix 下为 `0700` 私有权限。
+fn ensure_private_dir(dir: &Path) -> Result<(), SettingsError> {
+    if !dir.exists() {
+        fs::create_dir_all(dir).map_err(|e| SettingsError::Io(format!("创建配置目录失败: {e}")))?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+            .map_err(|e| SettingsError::Io(format!("设置配置目录 0700 权限失败: {e}")))?;
+    }
+    Ok(())
+}
+
+/// 以仅当前用户可读写模式创建临时文件并刷盘。
+fn write_private_file_bytes(path: &Path, data: &[u8]) -> Result<(), SettingsError> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+
+    let mut file = opts
+        .open(path)
+        .map_err(|e| SettingsError::Io(format!("创建临时配置文件失败: {e}")))?;
+    file.write_all(data)
+        .map_err(|e| SettingsError::Io(format!("写入临时配置文件失败: {e}")))?;
+    file.sync_all()
+        .map_err(|e| SettingsError::Io(format!("同步刷盘配置文件失败: {e}")))?;
+    Ok(())
+}
+
+/// 校验现有配置文件未对同组或其他用户开放权限。
+fn verify_private_file_permissions(path: &Path) -> Result<(), SettingsError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = fs::metadata(path)
+            .map_err(|e| SettingsError::Io(format!("读取配置文件元数据失败: {e}")))?;
+        let mode = meta.permissions().mode() & 0o777;
+        if (mode & 0o077) != 0 {
+            return Err(SettingsError::Io(format!(
+                "配置文件权限过宽（当前 {:03o}，要求 0600），拒绝加载",
+                mode
+            )));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if !path.is_file() {
+            return Err(SettingsError::Io("配置路径不是有效文件".to_string()));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zclip_crypto::identity::DeviceKeyMaterial;
+
+    #[test]
+    fn default_settings_values_and_redacted_debug() {
+        let mut settings = DesktopSettings::default();
+        assert_eq!(settings.theme, ThemeMode::System);
+        assert!(settings.glass_enabled);
+        assert_eq!(settings.quick_shortcut, DEFAULT_QUICK_SHORTCUT);
+        assert!(!settings.quick_pinned);
+        assert_eq!(settings.quick_sleep_secs, 300);
+        assert_eq!(
+            settings.sleep_mode(),
+            QuickWindowSleepMode::AfterIdleSecs(300)
+        );
+
+        settings.relay_password = Some("UltraSecretPass!2026".to_string());
+        let debug_text = format!("{settings:?}");
+        assert!(debug_text.contains("[REDACTED]"));
+        assert!(!debug_text.contains("UltraSecretPass!2026"));
+
+        let view = settings.to_sanitized_view();
+        assert!(view.has_relay_password);
+    }
+
+    #[test]
+    fn encrypted_settings_roundtrip_and_no_plaintext_password_on_disk() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "zclip_desktop_settings_test_{}",
+            hex::encode(random_bytes::<6>())
+        ));
+        let settings_path = tmp_dir.join("settings.cbor");
+        let keys = DeviceKeyMaterial::generate();
+        let store = SettingsStore::new(settings_path.clone(), keys.storage_master_key())
+            .expect("创建配置存储应成功");
+
+        // 首次尚无文件时返回默认配置。
+        let initial = store.load_or_default().expect("无文件时应返回默认配置");
+        assert_eq!(initial.quick_sleep_secs, 300);
+
+        let secret_password = "ZClip-Relay-Secret-Password-98765";
+        let mut updated = initial;
+        updated.device_name = "我的办公 Mac".to_string();
+        updated.theme = ThemeMode::Dark;
+        updated.glass_enabled = false;
+        updated.quick_shortcut = "CommandOrControl+Alt+V".to_string();
+        updated.quick_pinned = true;
+        updated.apply_sleep_mode(QuickWindowSleepMode::KeepWarm);
+        updated.relay_server_url = Some("https://relay.example.com".to_string());
+        updated.relay_password = Some(secret_password.to_string());
+
+        store.save(&updated).expect("保存加密配置应成功");
+
+        // 验证磁盘密文中不包含明文密码、中转地址或设备名。
+        let raw_bytes = fs::read(&settings_path).expect("读取磁盘密文文件应成功");
+        assert!(
+            !raw_bytes
+                .windows(secret_password.len())
+                .any(|w| w == secret_password.as_bytes()),
+            "磁盘配置文件严禁包含中转密码明文"
+        );
+        assert!(
+            !raw_bytes
+                .windows("relay.example.com".len())
+                .any(|w| w == b"relay.example.com"),
+            "磁盘配置文件严禁包含明文服务器地址"
+        );
+
+        // 模拟重启后重新打开配置存储并恢复全部字段。
+        let reopened = SettingsStore::new(settings_path.clone(), keys.storage_master_key())
+            .expect("重新打开配置存储应成功");
+        let loaded = reopened.load().expect("重启后应无损恢复配置");
+        assert_eq!(loaded, updated);
+        assert_eq!(loaded.sleep_mode(), QuickWindowSleepMode::KeepWarm);
+
+        // 用另一台设备主密钥尝试读取必须解密失败。
+        let other_keys = DeviceKeyMaterial::generate();
+        let wrong_store =
+            SettingsStore::new(settings_path.clone(), other_keys.storage_master_key())
+                .expect("构造异密钥存储");
+        assert!(wrong_store.load().is_err());
+
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn settings_reject_invalid_relay_scheme() {
+        let mut settings = DesktopSettings {
+            relay_server_url: Some("ftp://invalid.example.com".to_string()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            settings.normalize_and_validate(),
+            Err(SettingsError::InvalidInput(_))
+        ));
+    }
+}
