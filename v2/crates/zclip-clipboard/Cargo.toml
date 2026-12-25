@@ -16,3 +16,11 @@ url.workspace = true
 zclip-crypto.workspace = true
 zclip-protocol.workspace = true
 zclip-storage.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys.workspace = true

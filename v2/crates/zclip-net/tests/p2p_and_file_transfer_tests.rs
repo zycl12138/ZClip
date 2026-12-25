@@ -1,0 +1,1352 @@
+//! STUN/NAT 探测、QUIC P2P 单端口复用双向打洞、LAN/P2P 流式文件分块传输、
+//! 跨网端到端加密双签配对与三层自动择路集成测试。
+
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, UdpSocket};
+use tokio::runtime::Handle;
+use tokio_tungstenite::accept_async;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use zclip_core::{DeliveryRoute, FakeClock, PeerDispatchError, SendOutcome, Transport};
+use zclip_crypto::identity::DeviceKeyMaterial;
+use zclip_crypto::signing::verify_canonical;
+use zclip_crypto::{random_bytes, sha256};
+use zclip_protocol::delivery::{
+    open_clipboard_envelope, seal_clipboard_envelope, ClipboardPayload, EncryptedEnvelope,
+    ReceiptPhase, SignedCancel, SignedReceipt,
+};
+use zclip_protocol::membership::{evaluate_group_records, GroupState, MembershipRecord};
+use zclip_protocol::relay::{
+    AuthBeginRequest, AuthBeginResponse, AuthChallengeTranscript, AuthFinishRequest,
+    AuthFinishResponse, NatKind, P2pCandidate, P2pCandidateKind, P2pSignalKind, P2pSignalPayload,
+    PairingCreateRequest, PairingCreateResponse, PairingExchangeRequest, PairingExchangeResponse,
+    PairingRelayItem, RelayWsFrame, StageFileChunkSpec, StageFileRequest, StageFileResponse,
+    StageFileUploadTicket, PATH_AUTH_BEGIN, PATH_AUTH_FINISH, PATH_BLOBS_PREFIX, PATH_FILES_STAGE,
+    PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE, PATH_WS,
+};
+use zclip_protocol::types::{DeviceId, Digest32, EventId, GroupId, MembershipId, PROTOCOL_VERSION};
+use zclip_storage::EncryptedFileVault;
+
+use zclip_net::{
+    decode_stun_binding_response, encode_stun_binding_request, encode_stun_binding_response,
+    encode_zcp1_reflect_response, file_chunk_handler_from_vault, invitee_run_relay_pairing,
+    inviter_run_relay_pairing, is_stun_packet, is_zcp1_packet, open_relay_pairing_invite,
+    probe_nat_on_socket, HybridRouterConfig, HybridTransport, LanHandlers, LanNode, P2pHandlers,
+    P2pNode, P2pTransport, RelayClient, RelayClientConfig, RelayInboundHandlers, RelayInviteCode,
+    RelayTransport, DEFAULT_RELAY_PAIRING_TTL_MS, ZCP1_TYPE_REFLECT_REQ,
+};
+
+/// 构造已通过双签建立同步组的 A/B 双设备测试夹具。
+struct TwoPeerFixture {
+    group_id: GroupId,
+    keys_a: Arc<DeviceKeyMaterial>,
+    mid_a: MembershipId,
+    keys_b: Arc<DeviceKeyMaterial>,
+    mid_b: MembershipId,
+    state: GroupState,
+}
+
+fn build_two_peer_fixture(now_ms: u64) -> TwoPeerFixture {
+    let keys_a = Arc::new(DeviceKeyMaterial::generate());
+    let keys_b = Arc::new(DeviceKeyMaterial::generate());
+
+    let g = MembershipRecord::create_genesis(&keys_a, "Peer-A", now_ms).unwrap();
+    let s0 = evaluate_group_records(std::slice::from_ref(&g)).unwrap();
+    let group_id = s0.group_id;
+    let mid_a = *s0.active_members.keys().next().unwrap();
+
+    let add_b = MembershipRecord::create_add(
+        group_id,
+        mid_a,
+        &keys_a,
+        &keys_b,
+        "Peer-B",
+        s0.next_deps(),
+        now_ms + 10,
+    )
+    .unwrap();
+    let state = evaluate_group_records(&[g, add_b]).unwrap();
+    let mid_b = state
+        .active_members
+        .keys()
+        .copied()
+        .find(|m| *m != mid_a)
+        .unwrap();
+
+    TwoPeerFixture {
+        group_id,
+        keys_a,
+        mid_a,
+        keys_b,
+        mid_b,
+        state,
+    }
+}
+
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+/// 1. 测试真实 UDP 回环 STUN（RFC 5389 IPv4/IPv6）与 ZCP1 地址反射及 NAT 分类（Open/FullCone/Symmetric）。
+#[tokio::test]
+async fn stun_and_zcp1_loopback_probe_nat_classification() {
+    let tx_id = random_bytes::<12>();
+    let req = encode_stun_binding_request(&tx_id);
+    let v6_target: SocketAddr = "[2001:db8:abcd::1]:61234".parse().unwrap();
+    let resp_v6 = encode_stun_binding_response(&tx_id, v6_target);
+    assert!(is_stun_packet(&req));
+    assert_eq!(
+        decode_stun_binding_response(&resp_v6, &tx_id).unwrap(),
+        v6_target
+    );
+
+    // 启动两个模拟 STUN 端点：返回相同映射外网地址 -> FullCone；返回不同端口 -> Symmetric。
+    let stun1 = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let stun1_addr = stun1.local_addr().unwrap();
+    let stun2 = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let stun2_addr = stun2.local_addr().unwrap();
+    let zcp_reflect = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let zcp_reflect_addr = zcp_reflect.local_addr().unwrap();
+
+    let mapped_cone: SocketAddr = "203.0.113.10:52000".parse().unwrap();
+    let mapped_sym: SocketAddr = "203.0.113.10:52999".parse().unwrap();
+
+    let t1 = tokio::spawn(async move {
+        let mut buf = [0u8; 512];
+        while let Ok((n, src)) = stun1.recv_from(&mut buf).await {
+            if is_stun_packet(&buf[..n]) {
+                let mut tid = [0u8; 12];
+                tid.copy_from_slice(&buf[8..20]);
+                let resp = encode_stun_binding_response(&tid, mapped_cone);
+                let _ = stun1.send_to(&resp, src).await;
+            }
+        }
+    });
+    let t2 = tokio::spawn(async move {
+        let mut buf = [0u8; 512];
+        while let Ok((n, src)) = stun2.recv_from(&mut buf).await {
+            if is_stun_packet(&buf[..n]) {
+                let mut tid = [0u8; 12];
+                tid.copy_from_slice(&buf[8..20]);
+                let resp = encode_stun_binding_response(&tid, mapped_sym);
+                let _ = stun2.send_to(&resp, src).await;
+            }
+        }
+    });
+    let t3 = tokio::spawn(async move {
+        let mut buf = [0u8; 512];
+        while let Ok((n, src)) = zcp_reflect.recv_from(&mut buf).await {
+            // 仅响应 ZCP1\x03 反射探针（忽略普通 STUN 包以验证自动回退）。
+            if is_zcp1_packet(&buf[..n]) && buf[4] == ZCP1_TYPE_REFLECT_REQ && n >= 21 {
+                let mut nonce = [0u8; 16];
+                nonce.copy_from_slice(&buf[5..21]);
+                let resp = encode_zcp1_reflect_response(&nonce, mapped_cone);
+                let _ = zcp_reflect.send_to(&resp, src).await;
+            }
+        }
+    });
+
+    // 1) STUN1 + ZCP1 反射返回完全相同的外网映射端口 -> FullCone。
+    let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let res_cone = probe_nat_on_socket(
+        &sock,
+        &[stun1_addr, zcp_reflect_addr],
+        Duration::from_millis(600),
+    )
+    .await;
+    assert_eq!(res_cone.probes_succeeded, 2);
+    assert_eq!(res_cone.external_addr, Some(mapped_cone));
+    assert_eq!(res_cone.nat_kind, NatKind::FullCone);
+
+    // 2) STUN1 与 STUN2 返回不同端口 -> Symmetric。
+    let res_sym =
+        probe_nat_on_socket(&sock, &[stun1_addr, stun2_addr], Duration::from_millis(600)).await;
+    assert_eq!(res_sym.probes_succeeded, 2);
+    assert_eq!(res_sym.nat_kind, NatKind::Symmetric);
+
+    t1.abort();
+    t2.abort();
+    t3.abort();
+}
+
+/// 2. 真实本机 UDP 双节点同时打洞 + QUIC TLS 1.3 + 双向 Ed25519 鉴权 + P2pDirect 投递 + 未授权 SecurityBlocked。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn p2p_quic_simultaneous_hole_punch_mutual_auth_delivery_and_security_block() {
+    let now_ms = now_unix_ms();
+    let f = build_two_peer_fixture(now_ms);
+    let member_a = f.state.active_members[&f.mid_a].clone();
+    let member_b = f.state.active_members[&f.mid_b].clone();
+
+    let received_by_b: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let received_by_a: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let b_calls = Arc::new(AtomicUsize::new(0));
+
+    let a_recv = Arc::clone(&received_by_a);
+    let a_keys_cb = Arc::clone(&f.keys_a);
+    let a_mid = f.mid_a;
+    let b_pub_key = member_b.identity.signing_public_key;
+
+    let node_a = Arc::new(
+        P2pNode::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            Arc::clone(&f.keys_a),
+            f.mid_a,
+            P2pHandlers {
+                on_envelope: Arc::new(move |env, _| {
+                    let payload =
+                        open_clipboard_envelope(env, &b_pub_key, a_mid, &a_keys_cb, now_unix_ms())
+                            .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))?;
+                    if let Some(t) = payload.text {
+                        a_recv.lock().unwrap().push(t);
+                    }
+                    SignedReceipt::sign_for_descriptor(
+                        &env.descriptor,
+                        a_mid,
+                        &a_keys_cb,
+                        ReceiptPhase::Saved,
+                        now_unix_ms(),
+                    )
+                    .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("P2pNode A 启动应成功"),
+    );
+
+    let b_recv = Arc::clone(&received_by_b);
+    let b_keys_cb = Arc::clone(&f.keys_b);
+    let b_mid = f.mid_b;
+    let a_pub_key = member_a.identity.signing_public_key;
+    let b_calls_cb = Arc::clone(&b_calls);
+
+    let node_b = Arc::new(
+        P2pNode::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            Arc::clone(&f.keys_b),
+            f.mid_b,
+            P2pHandlers {
+                on_envelope: Arc::new(move |env, _| {
+                    b_calls_cb.fetch_add(1, Ordering::AcqRel);
+                    let payload =
+                        open_clipboard_envelope(env, &a_pub_key, b_mid, &b_keys_cb, now_unix_ms())
+                            .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))?;
+                    if let Some(t) = payload.text {
+                        b_recv.lock().unwrap().push(t);
+                    }
+                    SignedReceipt::sign_for_descriptor(
+                        &env.descriptor,
+                        b_mid,
+                        &b_keys_cb,
+                        ReceiptPhase::Saved,
+                        now_unix_ms(),
+                    )
+                    .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("P2pNode B 启动应成功"),
+    );
+
+    // 双方仅注册授权身份（不预先填写对端 UDP 地址，完全通过签名信令与 ZCP1 双向打洞发现并打通）。
+    node_a.set_authorized_peers(vec![member_b.clone()]);
+    node_b.set_authorized_peers(vec![member_a.clone()]);
+
+    // 内存信令转发桥模拟中转 WS 转发 P2pSignal（不触碰任何数据流）。
+    let handle = Handle::current();
+    let node_b_sig = Arc::clone(&node_b);
+    let handle_a = handle.clone();
+    node_a.set_signal_sender(Some(Arc::new(move |_target, from, sig| {
+        let nb = Arc::clone(&node_b_sig);
+        handle_a.spawn(async move {
+            let _ = nb.handle_incoming_signal(from, sig).await;
+        });
+        true
+    })));
+
+    let node_a_sig = Arc::clone(&node_a);
+    let handle_b = handle.clone();
+    node_b.set_signal_sender(Some(Arc::new(move |_target, from, sig| {
+        let na = Arc::clone(&node_a_sig);
+        handle_b.spawn(async move {
+            let _ = na.handle_incoming_signal(from, sig).await;
+        });
+        true
+    })));
+
+    // 1. 校验篡改候选地址的 P2pSignal 必须被验签拦截并返回 SecurityBlocked。
+    let mut tampered_sig = P2pSignalPayload::sign(
+        [0x77; 16],
+        P2pSignalKind::Offer,
+        &f.keys_a,
+        f.mid_a,
+        f.mid_b,
+        NatKind::FullCone,
+        vec![P2pCandidate {
+            addr: node_a.local_addr().to_string(),
+            kind: P2pCandidateKind::Host,
+            priority: 100,
+        }],
+        [0x88; 16],
+        now_unix_ms(),
+    )
+    .unwrap();
+    tampered_sig.candidates[0].addr = "198.51.100.66:12345".to_string();
+    let tamper_err = node_b
+        .handle_incoming_signal(f.mid_a, tampered_sig)
+        .await
+        .unwrap_err();
+    assert!(
+        tamper_err.is_security_blocked(),
+        "篡改候选地址的 P2P 信令必须被安全阻断"
+    );
+
+    // 2. 发起真实双节点同时打洞 + 同一单端口建立 QUIC TLS 1.3 + 双向 Ed25519 鉴权。
+    let punched_addr = node_a
+        .initiate_hole_punch(f.mid_b, Duration::from_secs(5))
+        .await
+        .expect("真实本机 UDP 双节点打洞与 QUIC 建链应成功");
+    assert_eq!(punched_addr, node_b.local_addr());
+
+    let diag_a = node_a.diagnostics();
+    assert_eq!(diag_a.local_udp_addr, node_a.local_addr());
+    assert!(diag_a.connected_peers.contains(&f.mid_b));
+    assert!(diag_a.punch_attempts >= 1);
+    assert_eq!(diag_a.punch_successes, 1);
+
+    // 3. 通过 P2pTransport 端到端发送剪贴板密文（A -> B），验证 DeliveryRoute::P2pDirect 与签名回执！
+    let p2p_transport_a = P2pTransport::new(Arc::clone(&node_a), handle.clone());
+    let env_a_to_b = seal_clipboard_envelope(
+        EventId::random(),
+        f.group_id,
+        f.mid_a,
+        &f.keys_a,
+        1,
+        &[&member_b],
+        &ClipboardPayload::text("QUIC P2P 穿透直连加密消息", true),
+        now_unix_ms(),
+        60_000,
+    )
+    .unwrap();
+
+    let outcome = p2p_transport_a.send_envelope(f.mid_b, &env_a_to_b);
+    let receipt = match outcome {
+        SendOutcome::AcceptedByPeer { route, receipt } => {
+            assert_eq!(route, DeliveryRoute::P2pDirect);
+            receipt
+        }
+        other => panic!("期望 P2pDirect 投递成功，实际: {other:?}"),
+    };
+    receipt
+        .verify_against(
+            &env_a_to_b.descriptor,
+            f.mid_b,
+            &member_b.identity.signing_public_key,
+            now_unix_ms() + 100,
+        )
+        .expect("P2P 目标端回执验签必须通过");
+    assert_eq!(
+        received_by_b.lock().unwrap().as_slice(),
+        &["QUIC P2P 穿透直连加密消息".to_string()]
+    );
+
+    // 4. 反向 B -> A 直接复用同一条已鉴权 QUIC 连接发回消息！
+    let env_b_to_a = seal_clipboard_envelope(
+        EventId::random(),
+        f.group_id,
+        f.mid_b,
+        &f.keys_b,
+        1,
+        &[&member_a],
+        &ClipboardPayload::text("B 复用同一 QUIC 连接反向回传", true),
+        now_unix_ms(),
+        60_000,
+    )
+    .unwrap();
+    let rev_outcome = node_b.send_envelope(f.mid_a, &env_b_to_a).await;
+    assert!(matches!(
+        rev_outcome,
+        SendOutcome::AcceptedByPeer {
+            route: DeliveryRoute::P2pDirect,
+            ..
+        }
+    ));
+    assert_eq!(
+        received_by_a.lock().unwrap().as_slice(),
+        &["B 复用同一 QUIC 连接反向回传".to_string()]
+    );
+
+    // 5. 安全红线测试：未授权第三方节点 C 尝试直接 QUIC 连接 B，以及冒充合法 A 的 membership_id -> 均必须返回 SecurityBlocked！
+    let b_calls_before = b_calls.load(Ordering::Acquire);
+    let keys_c = Arc::new(DeviceKeyMaterial::generate());
+    let mid_c = MembershipId::random();
+    let node_c = P2pNode::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        Arc::clone(&keys_c),
+        mid_c,
+        P2pHandlers::default(),
+    )
+    .await
+    .unwrap();
+    node_c.upsert_authorized_peer(member_b.clone(), Some(node_b.local_addr()));
+
+    let attack_env = seal_clipboard_envelope(
+        EventId::random(),
+        f.group_id,
+        mid_c,
+        &keys_c,
+        1,
+        &[&member_b],
+        &ClipboardPayload::text("未授权 QUIC 攻击载荷", true),
+        now_unix_ms(),
+        60_000,
+    )
+    .unwrap();
+
+    let out_unauth = node_c.send_envelope(f.mid_b, &attack_env).await;
+    assert!(
+        matches!(out_unauth, SendOutcome::SecurityBlocked(_)),
+        "未授权 QUIC 节点必须返回 SecurityBlocked，实际: {out_unauth:?}"
+    );
+
+    // 冒充合法成员 A 的 membership_id 但持有错误私钥。
+    node_c.set_self_membership_id(f.mid_a);
+    let out_impersonate = node_c.send_envelope(f.mid_b, &attack_env).await;
+    assert!(
+        matches!(out_impersonate, SendOutcome::SecurityBlocked(_)),
+        "冒充合法成员 ID 的 QUIC 节点必须返回 SecurityBlocked，实际: {out_impersonate:?}"
+    );
+    assert_eq!(
+        b_calls.load(Ordering::Acquire),
+        b_calls_before,
+        "未授权连接绝不能触发目标业务回调"
+    );
+
+    node_a.shutdown().await;
+    node_b.shutdown().await;
+    node_c.shutdown().await;
+}
+
+/// 3. LAN TLS 1.3 与 QUIC P2P 流式文件分块拉取（真实 EncryptedFileVault）与密文篡改阻断测试。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lan_and_p2p_file_chunk_streaming_and_tamper_blocking() {
+    let now_ms = now_unix_ms();
+    let f = build_two_peer_fixture(now_ms);
+    let member_a = f.state.active_members[&f.mid_a].clone();
+    let member_b = f.state.active_members[&f.mid_b].clone();
+
+    let tmp_root = std::env::temp_dir().join(format!(
+        "zclip_net_chunk_test_{}",
+        hex::encode(random_bytes::<6>())
+    ));
+    let src_dir = tmp_root.join("src");
+    let vault_a_dir = tmp_root.join("vault_a");
+    let vault_b_dir = tmp_root.join("vault_b");
+    let out_dir = tmp_root.join("out");
+    std::fs::create_dir_all(&src_dir).unwrap();
+
+    // 生成一个跨多个 256 KiB 分块的测试文件（600 KiB -> 3 个分块）。
+    let src_file = src_dir.join("report.bin");
+    let original_bytes: Vec<u8> = (0..(600 * 1024)).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&src_file, &original_bytes).unwrap();
+
+    let vault_a = Arc::new(EncryptedFileVault::open(&vault_a_dir).unwrap());
+    let vault_b = Arc::new(EncryptedFileVault::open(&vault_b_dir).unwrap());
+    let transfer_id = EventId::random();
+    let sealed = vault_a
+        .seal_files(transfer_id, &[src_file], 10 * 1024 * 1024)
+        .unwrap();
+    assert_eq!(sealed.manifest.files[0].chunks.len(), 3);
+
+    // 1) LAN TLS 1.3 正常流式拉取前 2 块 + P2P QUIC 拉取第 3 块并完整还原校验明文一致。
+    let lan_a = LanNode::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        Arc::clone(&f.keys_a),
+        f.mid_a,
+        LanHandlers {
+            on_file_chunk_request: Some(file_chunk_handler_from_vault(Arc::clone(&vault_a))),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let lan_b = LanNode::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        Arc::clone(&f.keys_b),
+        f.mid_b,
+        LanHandlers::default(),
+    )
+    .await
+    .unwrap();
+    lan_a.upsert_authorized_peer(member_b.clone(), Some(lan_b.local_addr()));
+    lan_b.upsert_authorized_peer(member_a.clone(), Some(lan_a.local_addr()));
+
+    for chunk in &sealed.manifest.files[0].chunks[..2] {
+        let ct = lan_b
+            .fetch_file_chunk(
+                f.mid_a,
+                transfer_id,
+                0,
+                chunk.index,
+                chunk.ciphertext_digest,
+            )
+            .await
+            .expect("LAN 拉取加密分块应成功");
+        vault_b.write_chunk(&chunk.ciphertext_digest, &ct).unwrap();
+    }
+
+    let p2p_a = P2pNode::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        Arc::clone(&f.keys_a),
+        f.mid_a,
+        P2pHandlers {
+            on_file_chunk_request: Some(file_chunk_handler_from_vault(Arc::clone(&vault_a))),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let p2p_b = P2pNode::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        Arc::clone(&f.keys_b),
+        f.mid_b,
+        P2pHandlers::default(),
+    )
+    .await
+    .unwrap();
+    p2p_a.upsert_authorized_peer(member_b.clone(), Some(p2p_b.local_addr()));
+    p2p_b.upsert_authorized_peer(member_a.clone(), Some(p2p_a.local_addr()));
+
+    let chunk2 = &sealed.manifest.files[0].chunks[2];
+    let ct2 = p2p_b
+        .fetch_file_chunk(
+            f.mid_a,
+            transfer_id,
+            0,
+            chunk2.index,
+            chunk2.ciphertext_digest,
+        )
+        .await
+        .expect("P2P QUIC 拉取加密分块应成功");
+    vault_b
+        .write_chunk(&chunk2.ciphertext_digest, &ct2)
+        .unwrap();
+
+    assert!(vault_b.has_all_chunks(&sealed.manifest));
+    let restored_paths = vault_b
+        .materialize_files(&sealed.manifest, &out_dir)
+        .expect("从密文仓流式还原文件应成功");
+    assert_eq!(std::fs::read(&restored_paths[0]).unwrap(), original_bytes);
+
+    // 2) 篡改密文阻断测试：模拟恶意节点返回被篡改的密文字节 -> LAN 与 P2P 均必须触发 SecurityBlocked！
+    let evil_lan_a = LanNode::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        Arc::clone(&f.keys_a),
+        f.mid_a,
+        LanHandlers {
+            on_file_chunk_request: Some(Arc::new(|_, _, _, _| Ok(b"tampered-ciphertext".to_vec()))),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    evil_lan_a.upsert_authorized_peer(member_b.clone(), Some(lan_b.local_addr()));
+    lan_b.update_peer_addr(f.mid_a, evil_lan_a.local_addr());
+
+    let lan_tamper_err = lan_b
+        .fetch_file_chunk(
+            f.mid_a,
+            transfer_id,
+            0,
+            chunk2.index,
+            chunk2.ciphertext_digest,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        lan_tamper_err.is_security_blocked(),
+        "LAN 收到摘要不匹配的篡改分块必须触发 SecurityBlocked，实际: {lan_tamper_err:?}"
+    );
+
+    let evil_p2p_a = P2pNode::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        Arc::clone(&f.keys_a),
+        f.mid_a,
+        P2pHandlers {
+            on_file_chunk_request: Some(Arc::new(|_, _, _, _| Ok(b"tampered-p2p-chunk".to_vec()))),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    evil_p2p_a.upsert_authorized_peer(member_b.clone(), Some(p2p_b.local_addr()));
+    let p2p_b_fresh = P2pNode::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        Arc::clone(&f.keys_b),
+        f.mid_b,
+        P2pHandlers::default(),
+    )
+    .await
+    .unwrap();
+    p2p_b_fresh.upsert_authorized_peer(member_a.clone(), Some(evil_p2p_a.local_addr()));
+
+    let p2p_tamper_err = p2p_b_fresh
+        .fetch_file_chunk(
+            f.mid_a,
+            transfer_id,
+            0,
+            chunk2.index,
+            chunk2.ciphertext_digest,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        p2p_tamper_err.is_security_blocked(),
+        "P2P 收到摘要不匹配的篡改分块必须触发 SecurityBlocked，实际: {p2p_tamper_err:?}"
+    );
+
+    lan_a.shutdown().await;
+    evil_lan_a.shutdown().await;
+    lan_b.shutdown().await;
+    p2p_a.shutdown().await;
+    evil_p2p_a.shutdown().await;
+    p2p_b.shutdown().await;
+    p2p_b_fresh.shutdown().await;
+    let _ = std::fs::remove_dir_all(&tmp_root);
+}
+
+/// 模拟服务端认证挑战缓存项。
+struct MockChallengeRecord {
+    begin: AuthBeginResponse,
+    device_id: DeviceId,
+    signing_public_key: [u8; 32],
+    client_nonce: [u8; 16],
+}
+
+/// 模拟支持跨网配对、分块文件暂存与 WS P2P 信令转发的轻量内存服务端状态。
+#[derive(Default)]
+struct ExtendedMockRelayState {
+    password: String,
+    challenges: HashMap<[u8; 16], MockChallengeRecord>,
+    sessions: HashMap<String, DeviceId>,
+    pairing_secrets: HashMap<[u8; 16], [u8; 16]>,
+    pairing_items: HashMap<[u8; 16], Vec<PairingRelayItem>>,
+    blobs: HashMap<String, Vec<u8>>,
+    ws_p2p_signals_received: Vec<(MembershipId, MembershipId, P2pSignalKind)>,
+}
+
+async fn start_extended_mock_relay(
+    state: Arc<Mutex<ExtendedMockRelayState>>,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let handle = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let st = Arc::clone(&state);
+            tokio::spawn(async move {
+                let mut peek = [0u8; 1024];
+                let Ok(n) = stream.peek(&mut peek).await else {
+                    return;
+                };
+                let head = String::from_utf8_lossy(&peek[..n]);
+                if head.starts_with(&format!("GET {PATH_WS}"))
+                    && head.to_ascii_lowercase().contains("upgrade: websocket")
+                {
+                    let Ok(mut ws) = accept_async(stream).await else {
+                        return;
+                    };
+                    while let Some(Ok(WsMessage::Binary(bytes))) = ws.next().await {
+                        let Ok(frame) = ciborium::from_reader::<RelayWsFrame, _>(bytes.as_slice())
+                        else {
+                            break;
+                        };
+                        match frame {
+                            RelayWsFrame::BindRoute { membership_id, .. } => {
+                                let mut out = Vec::new();
+                                ciborium::into_writer(
+                                    &RelayWsFrame::RouteBound { membership_id },
+                                    &mut out,
+                                )
+                                .unwrap();
+                                let _ = ws.send(WsMessage::Binary(out)).await;
+                            }
+                            RelayWsFrame::P2pSignal {
+                                target_membership_id,
+                                from_membership_id,
+                                signal,
+                            } => {
+                                st.lock().unwrap().ws_p2p_signals_received.push((
+                                    target_membership_id,
+                                    from_membership_id,
+                                    signal.kind,
+                                ));
+                                // 原样回显给同一 WS 便于单测验证入站 on_p2p_signal 派发。
+                                let mut out = Vec::new();
+                                ciborium::into_writer(
+                                    &RelayWsFrame::P2pSignal {
+                                        target_membership_id,
+                                        from_membership_id,
+                                        signal,
+                                    },
+                                    &mut out,
+                                )
+                                .unwrap();
+                                let _ = ws.send(WsMessage::Binary(out)).await;
+                            }
+                            _ => {}
+                        }
+                    }
+                    return;
+                }
+
+                if let Some((method, path, headers, body)) = read_http(&mut stream).await {
+                    let (status, resp_body) =
+                        handle_extended_http(&st, &method, &path, &headers, &body);
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        resp_body.len()
+                    );
+                    if stream.write_all(resp.as_bytes()).await.is_ok()
+                        && stream.write_all(&resp_body).await.is_ok()
+                    {
+                        let _ = stream.flush().await;
+                    }
+                }
+            });
+        }
+    });
+
+    (addr, handle)
+}
+
+async fn read_http(
+    stream: &mut tokio::net::TcpStream,
+) -> Option<(String, String, HashMap<String, String>, Vec<u8>)> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let header_end;
+    loop {
+        let n = stream.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            header_end = pos + 4;
+            break;
+        }
+    }
+    let header_text = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    let mut lines = header_text.lines();
+    let first = lines.next()?;
+    let mut parts = first.split_whitespace();
+    let method = parts.next()?.to_string();
+    let path = parts.next()?.to_string();
+    let mut headers = HashMap::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+    let content_len: usize = headers
+        .get("content-length")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let mut body = buf[header_end..].to_vec();
+    while body.len() < content_len {
+        let n = stream.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    body.truncate(content_len);
+    Some((method, path, headers, body))
+}
+
+fn handle_extended_http(
+    state: &Arc<Mutex<ExtendedMockRelayState>>,
+    method: &str,
+    path: &str,
+    headers: &HashMap<String, String>,
+    body: &[u8],
+) -> (&'static str, Vec<u8>) {
+    let mut guard = state.lock().unwrap();
+    let mut out = Vec::new();
+
+    if method == "POST" && path == PATH_AUTH_BEGIN {
+        let req: AuthBeginRequest = ciborium::from_reader(body).unwrap();
+        if req.instance_password != guard.password {
+            return ("401 Unauthorized", Vec::new());
+        }
+        let resp = AuthBeginResponse {
+            challenge_id: random_bytes::<16>(),
+            server_nonce: random_bytes::<32>(),
+            issued_at_ms: now_unix_ms(),
+            expires_at_ms: now_unix_ms() + 60_000,
+        };
+        guard.challenges.insert(
+            resp.challenge_id,
+            MockChallengeRecord {
+                begin: resp.clone(),
+                device_id: DeviceId(req.identity.device_id),
+                signing_public_key: req.identity.signing_public_key,
+                client_nonce: req.client_nonce,
+            },
+        );
+        ciborium::into_writer(&resp, &mut out).unwrap();
+        return ("200 OK", out);
+    }
+
+    if method == "POST" && path == PATH_AUTH_FINISH {
+        let req: AuthFinishRequest = ciborium::from_reader(body).unwrap();
+        let Some(MockChallengeRecord {
+            begin,
+            device_id: dev_id,
+            signing_public_key: pub_key,
+            client_nonce,
+        }) = guard.challenges.remove(&req.challenge_id)
+        else {
+            return ("401 Unauthorized", Vec::new());
+        };
+        let transcript = AuthChallengeTranscript {
+            protocol: PROTOCOL_VERSION.to_string(),
+            challenge_id: begin.challenge_id,
+            server_nonce: begin.server_nonce,
+            client_nonce,
+            device_id: dev_id,
+            issued_at_ms: begin.issued_at_ms,
+            expires_at_ms: begin.expires_at_ms,
+        };
+        if verify_canonical(
+            &pub_key,
+            "auth-challenge",
+            "device",
+            &transcript,
+            &req.signature.0,
+        )
+        .is_err()
+        {
+            return ("401 Unauthorized", Vec::new());
+        }
+        let token = random_bytes::<16>();
+        guard.sessions.insert(hex::encode(token), dev_id);
+        ciborium::into_writer(
+            &AuthFinishResponse {
+                session_token: token,
+                expires_at_ms: now_unix_ms() + 3_600_000,
+            },
+            &mut out,
+        )
+        .unwrap();
+        return ("200 OK", out);
+    }
+
+    let sender_device_id = headers
+        .get("x-zclip-session")
+        .and_then(|tok| guard.sessions.get(tok).copied());
+    let Some(sender_device_id) = sender_device_id else {
+        return ("401 Unauthorized", Vec::new());
+    };
+
+    if method == "POST" && path == PATH_PAIRING_CREATE {
+        let req: PairingCreateRequest = ciborium::from_reader(body).unwrap();
+        let pairing_id = random_bytes::<16>();
+        let pairing_secret = random_bytes::<16>();
+        guard.pairing_secrets.insert(pairing_id, pairing_secret);
+        guard.pairing_items.insert(pairing_id, Vec::new());
+        let resp = PairingCreateResponse {
+            pairing_id,
+            pairing_secret,
+            short_code: "654321".to_string(),
+            expires_at_ms: now_unix_ms() + req.ttl_ms,
+        };
+        ciborium::into_writer(&resp, &mut out).unwrap();
+        return ("200 OK", out);
+    }
+
+    if method == "POST" && path == PATH_PAIRING_EXCHANGE {
+        let req: PairingExchangeRequest = ciborium::from_reader(body).unwrap();
+        if guard.pairing_secrets.get(&req.pairing_id) != Some(&req.pairing_secret) {
+            return ("403 Forbidden", Vec::new());
+        }
+        let list = guard.pairing_items.entry(req.pairing_id).or_default();
+        if let Some(payload) = req.outbound_payload {
+            let seq = (list.len() + 1) as u64;
+            list.push(PairingRelayItem {
+                seq,
+                sender_device_id,
+                payload,
+            });
+        }
+        let items: Vec<PairingRelayItem> = list
+            .iter()
+            .filter(|i| i.seq > req.after_seq)
+            .cloned()
+            .collect();
+        ciborium::into_writer(&PairingExchangeResponse { items }, &mut out).unwrap();
+        return ("200 OK", out);
+    }
+
+    if method == "POST" && path == PATH_FILES_STAGE {
+        let req: StageFileRequest = ciborium::from_reader(body).unwrap();
+        let tickets = req
+            .chunks
+            .iter()
+            .map(|c| {
+                let present = guard.blobs.contains_key(&c.digest.to_hex());
+                StageFileUploadTicket {
+                    digest: c.digest,
+                    upload_token: if present {
+                        String::new()
+                    } else {
+                        "file-chunk-token".to_string()
+                    },
+                    already_present: present,
+                }
+            })
+            .collect();
+        ciborium::into_writer(
+            &StageFileResponse {
+                tickets,
+                staging_expires_at_ms: req.expires_at_ms,
+            },
+            &mut out,
+        )
+        .unwrap();
+        return ("200 OK", out);
+    }
+
+    if let Some(digest_hex) = path.strip_prefix(&format!("{PATH_BLOBS_PREFIX}/")) {
+        if method == "PUT" {
+            guard.blobs.insert(digest_hex.to_string(), body.to_vec());
+            return ("204 No Content", Vec::new());
+        }
+        if method == "GET" {
+            if let Some(blob) = guard.blobs.get(digest_hex) {
+                return ("200 OK", blob.clone());
+            }
+            return ("404 Not Found", Vec::new());
+        }
+    }
+
+    ("404 Not Found", Vec::new())
+}
+
+/// 4. `RelayInviteCode` 编解码脱敏、端到端加密跨网双签配对往返、分块文件暂存下载与 WS P2P 信令测试。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relay_invite_code_e2ee_pairing_file_staging_and_ws_p2p_signal() {
+    let state = Arc::new(Mutex::new(ExtendedMockRelayState {
+        password: "relay-test-password".to_string(),
+        ..Default::default()
+    }));
+    let (addr, server_task) = start_extended_mock_relay(Arc::clone(&state)).await;
+
+    let keys_a = Arc::new(DeviceKeyMaterial::generate());
+    let keys_b = Arc::new(DeviceKeyMaterial::generate());
+    let now_ms = now_unix_ms();
+
+    let g_a = MembershipRecord::create_genesis(&keys_a, "Inviter-Mac", now_ms).unwrap();
+    let s0 = evaluate_group_records(std::slice::from_ref(&g_a)).unwrap();
+    let gid = s0.group_id;
+    let mid_a = *s0.active_members.keys().next().unwrap();
+    let a_records = Arc::new(Mutex::new(vec![g_a]));
+
+    let cfg = RelayClientConfig {
+        base_url: format!("http://{addr}"),
+        instance_password: "relay-test-password".to_string(),
+        request_timeout_ms: 5_000,
+    };
+    let client_a = Arc::new(RelayClient::new(cfg.clone(), Arc::clone(&keys_a)).unwrap());
+    let client_b = Arc::new(RelayClient::new(cfg, Arc::clone(&keys_b)).unwrap());
+
+    // 1) 生成跨网配对邀请码并验证编解码往返及 Debug 严格脱敏。
+    let invite =
+        open_relay_pairing_invite(&client_a, gid, mid_a, &keys_a, DEFAULT_RELAY_PAIRING_TTL_MS)
+            .await
+            .expect("申请跨网配对引导会话应成功");
+    let debug_str = format!("{invite:?}");
+    assert!(debug_str.contains("[REDACTED]"));
+    assert!(!debug_str.contains(&hex::encode(invite.pairing_secret)));
+
+    let encoded = invite.encode_string().unwrap();
+    assert!(encoded.starts_with("zclip-relay://"));
+    let decoded_invite = RelayInviteCode::decode_string(&encoded).unwrap();
+    assert_eq!(decoded_invite, invite);
+
+    // 2) 并发执行邀请方与被邀请方端到端加密跨网双签配对。
+    let a_records_cb = Arc::clone(&a_records);
+    let inviter_fut = inviter_run_relay_pairing(
+        &client_a,
+        &invite,
+        gid,
+        mid_a,
+        &keys_a,
+        "Inviter-Mac",
+        s0.next_deps(),
+        Arc::new(move |add_rec, _member| {
+            let mut guard = a_records_cb.lock().unwrap();
+            guard.push(add_rec);
+            Ok(guard.clone())
+        }),
+        Duration::from_millis(30),
+        Duration::from_secs(5),
+    );
+    let invitee_fut = invitee_run_relay_pairing(
+        &client_b,
+        &decoded_invite,
+        &keys_b,
+        "Invitee-Win",
+        Duration::from_millis(30),
+        Duration::from_secs(5),
+    );
+
+    let (inviter_out, invitee_out) =
+        tokio::try_join!(inviter_fut, invitee_fut).expect("跨网端到端加密双签配对往返应成功");
+    assert_eq!(inviter_out.verification_code, invitee_out.verification_code);
+    assert_eq!(
+        inviter_out.added_member.membership_id,
+        invitee_out.assigned_membership_id
+    );
+    let final_state = evaluate_group_records(&invitee_out.group_records).unwrap();
+    assert!(final_state.is_active(&mid_a));
+    assert!(final_state.is_active(&invitee_out.assigned_membership_id));
+
+    // 校验服务端引导信箱中绝无任何明文设备名称泄露（全部为端到端密文）。
+    {
+        let guard = state.lock().unwrap();
+        let relayed = guard.pairing_items.get(&invite.pairing_id).unwrap();
+        assert_eq!(
+            relayed.len(),
+            3,
+            "应包含 Hello / Confirm / Accepted 三条密文帧"
+        );
+        for item in relayed {
+            assert!(!item.payload.windows(11).any(|w| w == b"Inviter-Mac"));
+            assert!(!item.payload.windows(11).any(|w| w == b"Invitee-Win"));
+        }
+    }
+
+    // 3) 测试分块文件暂存、去重跳过上传与下载摘要校验（含篡改阻断）。
+    let chunk_data = b"encrypted-file-chunk-payload-bytes".to_vec();
+    let chunk_digest = Digest32(sha256(&chunk_data));
+    let event_id = EventId::random();
+    let stage_req = StageFileRequest {
+        event_id,
+        origin_group_id: gid,
+        source_device_id: DeviceId(keys_a.device_id()),
+        targets: vec![invitee_out.assigned_membership_id],
+        expires_at_ms: now_unix_ms() + 60_000,
+        chunks: vec![StageFileChunkSpec {
+            digest: chunk_digest,
+            length: chunk_data.len() as u32,
+        }],
+    };
+    let stage_resp1 = client_a.stage_file_chunks(&stage_req).await.unwrap();
+    assert!(!stage_resp1.tickets[0].already_present);
+    assert!(client_a
+        .upload_file_chunk_if_needed(&stage_resp1.tickets[0], &chunk_data)
+        .await
+        .unwrap());
+
+    // 再次登记同摘要分块应命中去重，跳过重复上传。
+    let stage_resp2 = client_a.stage_file_chunks(&stage_req).await.unwrap();
+    assert!(stage_resp2.tickets[0].already_present);
+    assert!(!client_a
+        .upload_file_chunk_if_needed(&stage_resp2.tickets[0], &chunk_data)
+        .await
+        .unwrap());
+
+    let downloaded = client_b
+        .download_file_chunk(invitee_out.assigned_membership_id, event_id, chunk_digest)
+        .await
+        .unwrap();
+    assert_eq!(downloaded, chunk_data);
+
+    // 服务端篡改 Blob 内容 -> 客户端必须阻断返回 SecurityBlocked。
+    state
+        .lock()
+        .unwrap()
+        .blobs
+        .insert(chunk_digest.to_hex(), b"corrupted-by-relay".to_vec());
+    let tamper_err = client_b
+        .download_file_chunk(invitee_out.assigned_membership_id, event_id, chunk_digest)
+        .await
+        .unwrap_err();
+    assert!(tamper_err.is_security_blocked());
+
+    // 4) 验证 RelayTransport::is_ws_connected、send_p2p_signal 与 on_p2p_signal 入站派发。
+    let transport_a = RelayTransport::new(Arc::clone(&client_a), Handle::current());
+    assert!(!transport_a.is_ws_connected());
+
+    let (sig_tx, sig_rx) = tokio::sync::oneshot::channel();
+    let sig_tx_slot = Arc::new(Mutex::new(Some(sig_tx)));
+    transport_a
+        .connect_ws(
+            gid,
+            mid_a,
+            RelayInboundHandlers {
+                on_p2p_signal: Some(Arc::new(move |from, sig| {
+                    if let Some(tx) = sig_tx_slot.lock().unwrap().take() {
+                        let _ = tx.send((from, sig));
+                    }
+                })),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(transport_a.is_ws_connected());
+
+    let sig = P2pSignalPayload::sign(
+        [0x33; 16],
+        P2pSignalKind::Offer,
+        &keys_a,
+        mid_a,
+        invitee_out.assigned_membership_id,
+        NatKind::FullCone,
+        vec![],
+        [0x44; 16],
+        now_unix_ms(),
+    )
+    .unwrap();
+    assert!(transport_a.send_p2p_signal(invitee_out.assigned_membership_id, mid_a, sig.clone()));
+
+    let (got_from, got_sig) = tokio::time::timeout(Duration::from_secs(2), sig_rx)
+        .await
+        .expect("等待 WS P2P 信令回显超时")
+        .unwrap();
+    assert_eq!(got_from, mid_a);
+    assert_eq!(got_sig, sig);
+
+    transport_a.disconnect_ws();
+    assert!(!transport_a.is_ws_connected());
+    server_task.abort();
+}
+
+/// 测试用可控模拟传输实现。
+struct MockTierTransport {
+    outcome: Mutex<SendOutcome>,
+    calls: AtomicUsize,
+}
+
+impl MockTierTransport {
+    fn new(outcome: SendOutcome) -> Self {
+        Self {
+            outcome: Mutex::new(outcome),
+            calls: AtomicUsize::new(0),
+        }
+    }
+
+    fn set(&self, outcome: SendOutcome) {
+        *self.outcome.lock().unwrap() = outcome;
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::Acquire)
+    }
+}
+
+impl Transport for MockTierTransport {
+    fn send_envelope(
+        &self,
+        _target_membership_id: MembershipId,
+        _envelope: &EncryptedEnvelope,
+    ) -> SendOutcome {
+        self.calls.fetch_add(1, Ordering::AcqRel);
+        self.outcome.lock().unwrap().clone()
+    }
+
+    fn broadcast_membership(
+        &self,
+        _group_id: GroupId,
+        targets: &[MembershipId],
+        _records: &[MembershipRecord],
+    ) -> usize {
+        targets.len()
+    }
+
+    fn send_cancel(&self, _target_membership_id: MembershipId, _cancel: &SignedCancel) -> bool {
+        true
+    }
+}
+
+/// 5. 三层 `HybridTransport`（`LanDirect` -> `P2pDirect` -> `RelayServer` 独立退避、自动恢复、安全阻断绝不回退与 `all_route_states`）。
+#[test]
+fn hybrid_transport_three_tier_fallback_independent_p2p_backoff_recovery_and_security_redline() {
+    let clock = Arc::new(FakeClock::new(10_000));
+    let f = build_two_peer_fixture(10_000);
+    let member_b = f.state.active_members[&f.mid_b].clone();
+    let env = seal_clipboard_envelope(
+        EventId::random(),
+        f.group_id,
+        f.mid_a,
+        &f.keys_a,
+        1,
+        &[&member_b],
+        &ClipboardPayload::text("三层路由测试", true),
+        10_000,
+        60_000,
+    )
+    .unwrap();
+    let receipt = SignedReceipt::sign_for_descriptor(
+        &env.descriptor,
+        f.mid_b,
+        &f.keys_b,
+        ReceiptPhase::Saved,
+        10_010,
+    )
+    .unwrap();
+
+    let lan = Arc::new(MockTierTransport::new(SendOutcome::NetworkRetryable(
+        "lan_unreachable".to_string(),
+    )));
+    let p2p = Arc::new(MockTierTransport::new(SendOutcome::AcceptedByPeer {
+        route: DeliveryRoute::P2pDirect,
+        receipt: receipt.clone(),
+    }));
+    let relay = Arc::new(MockTierTransport::new(SendOutcome::AcceptedByPeer {
+        route: DeliveryRoute::RelayServer,
+        receipt: receipt.clone(),
+    }));
+
+    let router = HybridTransport::with_clock_and_config(
+        Some(lan.clone()),
+        Some(p2p.clone()),
+        Some(relay.clone()),
+        clock.clone(),
+        HybridRouterConfig {
+            initial_lan_probe_backoff_ms: 10_000,
+            max_lan_probe_backoff_ms: 40_000,
+        },
+    )
+    .with_p2p_probe_backoff(3_000, 12_000);
+
+    // 1. LAN 失败 -> 自动降级 P2pDirect，不触碰 Relay。
+    let o1 = router.send_envelope(f.mid_b, &env);
+    assert!(matches!(
+        o1,
+        SendOutcome::AcceptedByPeer {
+            route: DeliveryRoute::P2pDirect,
+            ..
+        }
+    ));
+    assert_eq!(
+        router.route_state_for(&f.mid_b),
+        Some(DeliveryRoute::P2pDirect)
+    );
+    assert_eq!(lan.calls(), 1);
+    assert_eq!(p2p.calls(), 1);
+    assert_eq!(relay.calls(), 0);
+
+    // 2. P2P 也出现网络故障 -> 降级 RelayServer 并记录独立 P2P 退避（3s）。
+    p2p.set(SendOutcome::NetworkRetryable("p2p_timeout".to_string()));
+    clock.advance_ms(1_000); // t = 11_000（LAN 仍在 20_000 退避内）
+    let o2 = router.send_envelope(f.mid_b, &env);
+    assert!(matches!(
+        o2,
+        SendOutcome::AcceptedByPeer {
+            route: DeliveryRoute::RelayServer,
+            ..
+        }
+    ));
+    assert_eq!(lan.calls(), 1, "LAN 仍在退避期不应被探测");
+    assert_eq!(p2p.calls(), 2);
+    assert_eq!(relay.calls(), 1);
+    assert_eq!(
+        router.route_state_for(&f.mid_b),
+        Some(DeliveryRoute::RelayServer)
+    );
+
+    // 3. 在 P2P 3s 退避窗口内（t = 12_500 < 14_000）直接走 Relay，不探测 LAN 也不探测 P2P。
+    clock.advance_ms(1_500);
+    let _ = router.send_envelope(f.mid_b, &env);
+    assert_eq!(lan.calls(), 1);
+    assert_eq!(p2p.calls(), 2);
+    assert_eq!(relay.calls(), 2);
+
+    // 4. P2P 独立退避到期（t = 14_000）而 LAN 仍在退避期（20_000）-> 探测 P2P 成功自动回切 P2pDirect！
+    p2p.set(SendOutcome::AcceptedByPeer {
+        route: DeliveryRoute::P2pDirect,
+        receipt: receipt.clone(),
+    });
+    clock.advance_ms(1_500); // t = 14_000
+    let o4 = router.send_envelope(f.mid_b, &env);
+    assert!(matches!(
+        o4,
+        SendOutcome::AcceptedByPeer {
+            route: DeliveryRoute::P2pDirect,
+            ..
+        }
+    ));
+    assert_eq!(lan.calls(), 1, "LAN 退避尚未到期");
+    assert_eq!(p2p.calls(), 3);
+    assert_eq!(relay.calls(), 2, "P2P 恢复后不应再走 Relay");
+
+    let all_states = router.all_route_states();
+    assert_eq!(all_states.len(), 1);
+    assert_eq!(all_states[&f.mid_b].route, DeliveryRoute::P2pDirect);
+    assert_eq!(all_states[&f.mid_b].consecutive_p2p_failures, 0);
+    assert_eq!(all_states[&f.mid_b].consecutive_lan_failures, 1);
+
+    // 5. LAN 退避到期（t = 20_000）且 LAN 恢复 -> 自动回切最高优先级 LanDirect！
+    lan.set(SendOutcome::AcceptedByPeer {
+        route: DeliveryRoute::LanDirect,
+        receipt: receipt.clone(),
+    });
+    clock.advance_ms(6_000); // t = 20_000
+    let o5 = router.send_envelope(f.mid_b, &env);
+    assert!(matches!(
+        o5,
+        SendOutcome::AcceptedByPeer {
+            route: DeliveryRoute::LanDirect,
+            ..
+        }
+    ));
+    assert_eq!(
+        router.route_state_for(&f.mid_b),
+        Some(DeliveryRoute::LanDirect)
+    );
+    assert_eq!(
+        router.all_route_states()[&f.mid_b].consecutive_lan_failures,
+        0
+    );
+
+    // 6. 安全红线：LAN 返回 SecurityBlocked 时绝不回退 P2P 或 Relay；P2P 返回 SecurityBlocked 时绝不回退 Relay。
+    let p2p_before = p2p.calls();
+    let relay_before = relay.calls();
+    lan.set(SendOutcome::SecurityBlocked(
+        "lan_auth_tampered".to_string(),
+    ));
+    assert_eq!(
+        router.send_envelope(f.mid_b, &env),
+        SendOutcome::SecurityBlocked("lan_auth_tampered".to_string())
+    );
+    assert_eq!(p2p.calls(), p2p_before, "LAN 安全阻断绝不能回退 P2P");
+    assert_eq!(relay.calls(), relay_before, "LAN 安全阻断绝不能回退 Relay");
+
+    lan.set(SendOutcome::NetworkRetryable("lan_down".to_string()));
+    p2p.set(SendOutcome::SecurityBlocked(
+        "p2p_auth_tampered".to_string(),
+    ));
+    assert_eq!(
+        router.send_envelope(f.mid_b, &env),
+        SendOutcome::SecurityBlocked("p2p_auth_tampered".to_string())
+    );
+    assert_eq!(relay.calls(), relay_before, "P2P 安全阻断绝不能回退 Relay");
+}

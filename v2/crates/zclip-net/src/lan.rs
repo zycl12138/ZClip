@@ -39,9 +39,10 @@ use zclip_crypto::{random_bytes, sha256};
 use zclip_protocol::delivery::{EncryptedEnvelope, SignedCancel};
 use zclip_protocol::membership::{MemberInfo, MembershipRecord};
 use zclip_protocol::types::{
-    DeviceId, Digest32, GroupId, MembershipId, Signature64, PROTOCOL_VERSION,
+    DeviceId, Digest32, EventId, GroupId, MembershipId, Signature64, PROTOCOL_VERSION,
 };
 use zclip_protocol::wire::WireMessage;
+use zclip_storage::EncryptedFileVault;
 
 use crate::error::{NetError, NetResult};
 use crate::pairing::{
@@ -339,8 +340,15 @@ impl Drop for LanDiscovery {
 
 /// 一次性自签证书的 TLS 1.3 验证器（验证 TLS 1.3 握手签名本身，身份信任严格交由应用层 Ed25519 互认）。
 #[derive(Debug)]
-struct EphemeralSelfSignedVerifier {
+pub(crate) struct EphemeralSelfSignedVerifier {
     provider: Arc<CryptoProvider>,
+}
+
+impl EphemeralSelfSignedVerifier {
+    /// 使用指定的 `rustls` 密码学后端构造一次性自签证书验证器。
+    pub(crate) fn new(provider: Arc<CryptoProvider>) -> Self {
+        Self { provider }
+    }
 }
 
 impl ServerCertVerifier for EphemeralSelfSignedVerifier {
@@ -567,6 +575,30 @@ where
     Ok(decoded)
 }
 
+/// 流式文件分块拉取处理回调：给定 `(event_id, file_index, chunk_index, expected_digest)` 返回加密分块密文。
+pub type FileChunkRequestHandler =
+    Arc<dyn Fn(EventId, u32, u32, Digest32) -> Result<Vec<u8>, (String, String)> + Send + Sync>;
+
+/// 将本地 [`EncryptedFileVault`] 封装为可直接挂载到局域网 / P2P 节点的 [`FileChunkRequestHandler`]。
+pub fn file_chunk_handler_from_vault(vault: Arc<EncryptedFileVault>) -> FileChunkRequestHandler {
+    Arc::new(
+        move |_event_id, _file_index, _chunk_index, expected_digest| {
+            if !vault.has_chunk(&expected_digest) {
+                return Err((
+                    "chunk_not_found".to_string(),
+                    "本地密文仓未找到请求的文件分块".to_string(),
+                ));
+            }
+            vault.read_chunk(&expected_digest).map_err(|_| {
+                (
+                    "chunk_corrupted".to_string(),
+                    "本地密文分块完整性校验失败".to_string(),
+                )
+            })
+        },
+    )
+}
+
 /// 局域网入站业务消息回调集合。
 #[derive(Clone)]
 pub struct LanHandlers {
@@ -576,6 +608,23 @@ pub struct LanHandlers {
     pub on_membership: Option<MembershipHandler>,
     /// 处理精确取消指令（可选）。
     pub on_cancel: Option<CancelHandler>,
+    /// 处理入站流式文件分块拉取请求（可选）。
+    pub on_file_chunk_request: Option<FileChunkRequestHandler>,
+}
+
+impl Default for LanHandlers {
+    fn default() -> Self {
+        Self {
+            on_envelope: Arc::new(|_, _| {
+                Err(PeerDispatchError::Retryable(
+                    "unhandled_envelope".to_string(),
+                ))
+            }),
+            on_membership: None,
+            on_cancel: None,
+            on_file_chunk_request: None,
+        }
+    }
 }
 
 /// 本地已授权组成员的局域网路由记录。
@@ -815,6 +864,73 @@ impl LanNode {
         .and_then(|r| r);
 
         matches!(res, Ok(LanWirePacket::ControlAck { ok: true }))
+    }
+
+    /// 通过局域网 TLS 1.3 + 双向 Ed25519 通道流式拉取单个加密文件分块，强制校验密文 SHA-256 摘要。
+    pub async fn fetch_file_chunk(
+        &self,
+        target_membership_id: MembershipId,
+        event_id: EventId,
+        file_index: u32,
+        chunk_index: u32,
+        expected_digest: Digest32,
+    ) -> NetResult<Vec<u8>> {
+        let mut stream = self.connect_and_authenticate(target_membership_id).await?;
+        let req = LanWirePacket::Message(WireMessage::FileChunkRequest {
+            event_id,
+            file_index,
+            chunk_index,
+            ciphertext_digest: expected_digest,
+        });
+
+        let reply: LanWirePacket = tokio::time::timeout(self.inner.io_timeout, async {
+            write_cbor_frame(&mut stream, &req).await?;
+            read_cbor_frame(&mut stream).await
+        })
+        .await
+        .map_err(|_| NetError::NetworkRetryable("lan_file_chunk_timeout".to_string()))??;
+
+        match reply {
+            LanWirePacket::Message(WireMessage::FileChunkResponse {
+                event_id: resp_event_id,
+                file_index: resp_file_index,
+                chunk_index: resp_chunk_index,
+                ciphertext_digest,
+                ciphertext_body,
+            }) => {
+                if resp_event_id != event_id
+                    || resp_file_index != file_index
+                    || resp_chunk_index != chunk_index
+                    || ciphertext_digest != expected_digest
+                {
+                    return Err(NetError::SecurityBlocked(
+                        "lan_file_chunk_metadata_mismatch".to_string(),
+                    ));
+                }
+                // 安全红线：强制校验拉取回来的加密分块 SHA-256 摘要，防中间人或损坏数据写入密文仓。
+                if sha256(&ciphertext_body) != expected_digest.0 {
+                    return Err(NetError::SecurityBlocked(
+                        "lan_file_chunk_digest_mismatch".to_string(),
+                    ));
+                }
+                Ok(ciphertext_body)
+            }
+            LanWirePacket::Message(WireMessage::FileChunkError { code, message, .. }) => {
+                if code == "access_denied" {
+                    Err(NetError::SecurityBlocked(format!(
+                        "lan_file_chunk_denied:{message}"
+                    )))
+                } else {
+                    Err(NetError::NetworkRetryable(format!(
+                        "lan_file_chunk_error:{code}"
+                    )))
+                }
+            }
+            LanWirePacket::AuthReject { code } => Err(NetError::SecurityBlocked(code)),
+            _ => Err(NetError::SecurityBlocked(
+                "unexpected_lan_file_chunk_response".to_string(),
+            )),
+        }
     }
 
     /// 开启限时一次性局域网配对邀请窗口，返回可分享给新设备的 [`LanInviteCode`]。
@@ -1489,16 +1605,34 @@ async fn handle_inbound_connection(
                 .is_some_and(|cb| cb(&cancel));
             write_cbor_frame(&mut tls_stream, &LanWirePacket::ControlAck { ok }).await?;
         }
-        WireMessage::FileChunkRequest { event_id, .. } => {
-            write_cbor_frame(
-                &mut tls_stream,
-                &LanWirePacket::Message(WireMessage::FileChunkError {
+        WireMessage::FileChunkRequest {
+            event_id,
+            file_index,
+            chunk_index,
+            ciphertext_digest,
+        } => {
+            let reply = match inner.handlers.on_file_chunk_request.as_ref() {
+                Some(cb) => match cb(event_id, file_index, chunk_index, ciphertext_digest) {
+                    Ok(ciphertext_body) => LanWirePacket::Message(WireMessage::FileChunkResponse {
+                        event_id,
+                        file_index,
+                        chunk_index,
+                        ciphertext_digest,
+                        ciphertext_body,
+                    }),
+                    Err((code, message)) => LanWirePacket::Message(WireMessage::FileChunkError {
+                        event_id,
+                        code,
+                        message,
+                    }),
+                },
+                None => LanWirePacket::Message(WireMessage::FileChunkError {
                     event_id,
-                    code: "not_implemented".to_string(),
+                    code: "chunk_handler_unavailable".to_string(),
                     message: "文件分块处理器尚未挂载".to_string(),
                 }),
-            )
-            .await?;
+            };
+            write_cbor_frame(&mut tls_stream, &reply).await?;
         }
         WireMessage::FileChunkResponse { .. }
         | WireMessage::FileChunkError { .. }
@@ -1749,7 +1883,7 @@ async fn handle_inbound_pairing(
 }
 
 /// 恒定时间字节比较，防范配对短码/口令时序侧信道。
-fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -1761,7 +1895,7 @@ fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// 读取当前 Unix 毫秒时间戳。
-fn current_unix_ms() -> u64 {
+pub(crate) fn current_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)

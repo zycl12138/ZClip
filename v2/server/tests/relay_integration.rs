@@ -14,13 +14,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 use zclip_crypto::canonical::to_canonical_cbor;
 use zclip_crypto::identity::DeviceKeyMaterial;
-use zclip_crypto::random_bytes;
 use zclip_crypto::signing::sign_canonical;
+use zclip_crypto::{random_bytes, sha256};
 use zclip_protocol::delivery::{
     open_clipboard_envelope, seal_clipboard_envelope, CancelReason, ClipboardPayload,
     EncryptedEnvelope, ReceiptPhase, SignedCancel, SignedReceipt,
@@ -28,33 +28,55 @@ use zclip_protocol::delivery::{
 use zclip_protocol::membership::MemberInfo;
 use zclip_protocol::relay::{
     blob_path, AuthBeginRequest, AuthBeginResponse, AuthChallengeTranscript, AuthFinishRequest,
-    AuthFinishResponse, BackfillQueryRequest, BackfillQueryResponse, CancelAckResponse,
-    PairingCreateRequest, PairingCreateResponse, PairingExchangeRequest, PairingExchangeResponse,
-    ReceiptAckResponse, RelayErrorEnvelope, RelayWsFrame, StageEventRequest, StageEventResponse,
-    CONTENT_TYPE_CBOR, HEADER_EVENT_ID, HEADER_SESSION_TOKEN, HEADER_TARGET_MEMBERSHIP,
-    HEADER_UPLOAD_TOKEN, PATH_AUTH_BEGIN, PATH_AUTH_FINISH, PATH_BACKFILL_LIST, PATH_CANCEL,
-    PATH_EVENTS_STAGE, PATH_HEALTHZ, PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE, PATH_RECEIPTS,
-    PATH_WS,
+    AuthFinishResponse, BackfillQueryRequest, BackfillQueryResponse, CancelAckResponse, NatKind,
+    P2pCandidate, P2pCandidateKind, P2pSignalKind, P2pSignalPayload, PairingCreateRequest,
+    PairingCreateResponse, PairingExchangeRequest, PairingExchangeResponse, ReceiptAckResponse,
+    RelayErrorEnvelope, RelayWsFrame, StageEventRequest, StageEventResponse, StageFileChunkSpec,
+    StageFileRequest, StageFileResponse, CONTENT_TYPE_CBOR, HEADER_EVENT_ID, HEADER_SESSION_TOKEN,
+    HEADER_TARGET_MEMBERSHIP, HEADER_UPLOAD_TOKEN, PATH_AUTH_BEGIN, PATH_AUTH_FINISH,
+    PATH_BACKFILL_LIST, PATH_CANCEL, PATH_EVENTS_STAGE, PATH_FILES_STAGE, PATH_HEALTHZ,
+    PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE, PATH_RECEIPTS, PATH_WS,
 };
 use zclip_protocol::types::{
-    DeviceId, Digest32, EventId, GroupId, MembershipId, Signature64, PROTOCOL_VERSION,
+    DeviceId, Digest32, EventId, GroupId, MembershipId, Signature64, DEFAULT_RELAY_MAX_FILE_BYTES,
+    PROTOCOL_VERSION,
 };
-use zclip_server::{build_router, run_cleanup_once, HealthResponse, ServerConfig, ServerState};
+use zclip_server::stun::{STUN_MAGIC_COOKIE, ZCP1_REFLECT_REQ_PREFIX, ZCP1_REFLECT_RESP_PREFIX};
+use zclip_server::{
+    build_router, run_cleanup_once, HealthResponse, ServerConfig, ServerState, UdpStunHandle,
+};
 
 /// 测试用服务端密码。
 const TEST_INSTANCE_PASSWORD: &str = "zclip-integration-secret-pass";
 
-/// 测试服务端实例句柄，释放时自动触发优雅停机。
+/// 测试服务端实例句柄，释放时自动触发 HTTP 与内置 UDP STUN 优雅停机。
 struct TestServer {
     addr: SocketAddr,
+    stun_addr: Option<SocketAddr>,
     state: Arc<ServerState>,
     shutdown_tx: Option<oneshot::Sender<()>>,
+    _stun_handle: Option<UdpStunHandle>,
 }
 
 impl TestServer {
-    /// 启动绑定在 `127.0.0.1:0` 的测试服务端。
+    /// 启动绑定在 `127.0.0.1:0` 的测试服务端，并按配置同步启动内置 UDP STUN 服务。
     async fn spawn(config: ServerConfig) -> Self {
         let state = Arc::new(ServerState::new(config).expect("初始化服务端状态失败"));
+        let stun_handle = match state.config.udp_stun_bind_addr.clone() {
+            Some(udp_bind) => {
+                let handle = UdpStunHandle::spawn(&udp_bind)
+                    .await
+                    .expect("启动测试内置 UDP STUN 失败");
+                state.set_udp_stun_addr(Some(handle.local_addr.to_string()));
+                Some(handle)
+            }
+            None => {
+                state.set_udp_stun_addr(None);
+                None
+            }
+        };
+        let stun_addr = stun_handle.as_ref().map(|h| h.local_addr);
+
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("绑定随机端口失败");
@@ -72,8 +94,10 @@ impl TestServer {
 
         Self {
             addr,
+            stun_addr,
             state,
             shutdown_tx: Some(shutdown_tx),
+            _stun_handle: stun_handle,
         }
     }
 }
@@ -448,7 +472,7 @@ fn make_envelope(
     .expect("封装端到端密文信封失败")
 }
 
-/// 测试 1：`/healthz` 健康检查返回轻量 JSON 与协议版本。
+/// 测试 1：`/healthz` 健康检查返回轻量 JSON、协议版本、UDP STUN 状态与文件上限。
 #[tokio::test]
 async fn test_01_healthz_endpoint() {
     let server = TestServer::spawn(ServerConfig::for_test(TEST_INSTANCE_PASSWORD)).await;
@@ -461,6 +485,25 @@ async fn test_01_healthz_endpoint() {
     assert_eq!(health.protocol, PROTOCOL_VERSION);
     assert_eq!(health.online_routes, 0);
     assert_eq!(health.staged_tasks, 0);
+    assert!(health.udp_stun_enabled);
+    assert_eq!(
+        health.udp_stun_addr,
+        server.stun_addr.map(|a| a.to_string())
+    );
+    assert_eq!(health.max_relay_file_bytes, DEFAULT_RELAY_MAX_FILE_BYTES);
+
+    // 关闭内置 UDP STUN 时 /healthz 应如实反映状态。
+    let mut cfg_off = ServerConfig::for_test(TEST_INSTANCE_PASSWORD);
+    cfg_off.udp_stun_bind_addr = None;
+    cfg_off.max_relay_file_bytes = 8 * 1024 * 1024;
+    let server_off = TestServer::spawn(cfg_off).await;
+    let resp_off = send_http(server_off.addr, "GET", PATH_HEALTHZ, &[], &[]).await;
+    assert_eq!(resp_off.status, 200);
+    let health_off: HealthResponse =
+        serde_json::from_slice(&resp_off.body).expect("解析关闭 STUN 后的 healthz 失败");
+    assert!(!health_off.udp_stun_enabled);
+    assert_eq!(health_off.udp_stun_addr, None);
+    assert_eq!(health_off.max_relay_file_bytes, 8 * 1024 * 1024);
 }
 
 /// 测试 2：认证挑战全流程（正常取会话、错密码 401、伪造签名 401、旧协议版本 426）。
@@ -1354,6 +1397,494 @@ async fn test_09_disk_persistence_contains_zero_plaintext_or_password() {
     ];
     let scanned_files = scan_dir_for_forbidden_bytes(&temp.path, forbidden_needles);
     assert!(scanned_files >= 2, "至少应扫描到数据库与密文文件");
+}
+
+/// 测试 10：内置 UDP STUN 服务器真实 UDP 收发 RFC 5389 Binding Request、`ZCP1` 反射与畸形包抗压。
+#[tokio::test]
+async fn test_10_builtin_udp_stun_and_zcp1_reflection() {
+    let server = TestServer::spawn(ServerConfig::for_test(TEST_INSTANCE_PASSWORD)).await;
+    let stun_addr = server.stun_addr.expect("测试服务端应启用内置 UDP STUN");
+
+    let client = UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("绑定客户端 UDP 套接字失败");
+    let client_local = client.local_addr().expect("读取客户端 UDP 地址失败");
+
+    // 10.1 发送畸形短包与超长垃圾包，确认服务端忽略且不崩溃。
+    client.send_to(b"garbage", stun_addr).await.unwrap();
+    client
+        .send_to(&vec![0xAAu8; 1400], stun_addr)
+        .await
+        .unwrap();
+
+    // 10.2 发送标准 RFC 5389 STUN Binding Request 并校验 XOR-MAPPED-ADDRESS 精确解码。
+    let tx_id = random_bytes::<12>();
+    let mut stun_req = Vec::with_capacity(20);
+    stun_req.extend_from_slice(&[0x00, 0x01]); // Binding Request
+    stun_req.extend_from_slice(&0u16.to_be_bytes());
+    stun_req.extend_from_slice(&STUN_MAGIC_COOKIE.to_be_bytes());
+    stun_req.extend_from_slice(&tx_id);
+
+    client.send_to(&stun_req, stun_addr).await.unwrap();
+    let mut buf = [0u8; 256];
+    let (n, from) = timeout(Duration::from_secs(3), client.recv_from(&mut buf))
+        .await
+        .expect("等待 STUN 响应超时")
+        .expect("接收 STUN 响应失败");
+    assert_eq!(from, stun_addr);
+    assert_eq!(n, 32);
+    assert_eq!(&buf[0..2], &[0x01, 0x01]); // Binding Success Response
+    assert_eq!(u16::from_be_bytes([buf[2], buf[3]]), 12);
+    assert_eq!(&buf[4..8], &STUN_MAGIC_COOKIE.to_be_bytes());
+    assert_eq!(&buf[8..20], &tx_id);
+    assert_eq!(&buf[20..22], &[0x00, 0x20]); // XOR-MAPPED-ADDRESS
+    assert_eq!(u16::from_be_bytes([buf[22], buf[23]]), 8);
+    assert_eq!(buf[25], 0x01); // IPv4
+
+    let x_port = u16::from_be_bytes([buf[26], buf[27]]) ^ ((STUN_MAGIC_COOKIE >> 16) as u16);
+    let magic = STUN_MAGIC_COOKIE.to_be_bytes();
+    let mapped_ip = std::net::Ipv4Addr::new(
+        buf[28] ^ magic[0],
+        buf[29] ^ magic[1],
+        buf[30] ^ magic[2],
+        buf[31] ^ magic[3],
+    );
+    let decoded_addr = SocketAddr::new(std::net::IpAddr::V4(mapped_ip), x_port);
+    assert_eq!(decoded_addr, client_local);
+
+    // 10.3 发送 ZClip 轻量反射探针 ZCP1\x03 || nonce16 并校验响应。
+    let nonce = random_bytes::<16>();
+    let mut zcp_req = Vec::with_capacity(21);
+    zcp_req.extend_from_slice(ZCP1_REFLECT_REQ_PREFIX);
+    zcp_req.extend_from_slice(&nonce);
+
+    client.send_to(&zcp_req, stun_addr).await.unwrap();
+    let (n2, from2) = timeout(Duration::from_secs(3), client.recv_from(&mut buf))
+        .await
+        .expect("等待 ZCP1 反射响应超时")
+        .expect("接收 ZCP1 反射响应失败");
+    assert_eq!(from2, stun_addr);
+    assert_eq!(&buf[..5], ZCP1_REFLECT_RESP_PREFIX);
+    assert_eq!(&buf[5..21], &nonce);
+    let reflected_text = std::str::from_utf8(&buf[21..n2]).expect("反射地址应为合法 UTF-8");
+    assert_eq!(reflected_text, client_local.to_string());
+}
+
+/// 测试 11：WebSocket `P2pSignal` 合法签名转发、未绑定冒充拦截与篡改验签拒绝。
+#[tokio::test]
+async fn test_11_ws_p2p_signal_verified_forwarding_and_forgery_rejection() {
+    let server = TestServer::spawn(ServerConfig::for_test(TEST_INSTANCE_PASSWORD)).await;
+    let alice = DeviceKeyMaterial::generate();
+    let bob = DeviceKeyMaterial::generate();
+    let mallory = DeviceKeyMaterial::generate();
+
+    let alice_tok = authenticate_device(server.addr, &alice).await;
+    let bob_tok = authenticate_device(server.addr, &bob).await;
+    let mallory_tok = authenticate_device(server.addr, &mallory).await;
+
+    let group_id = GroupId::random();
+    let alice_m = MembershipId::random();
+    let bob_m = MembershipId::random();
+    let mallory_m = MembershipId::random();
+
+    let mut ws_alice =
+        TestWsClient::connect(server.addr, PATH_WS, &[(HEADER_SESSION_TOKEN, &alice_tok)])
+            .await
+            .expect("Alice 连接 WS 失败");
+    let mut ws_bob =
+        TestWsClient::connect(server.addr, PATH_WS, &[(HEADER_SESSION_TOKEN, &bob_tok)])
+            .await
+            .expect("Bob 连接 WS 失败");
+    let mut ws_mallory = TestWsClient::connect(
+        server.addr,
+        PATH_WS,
+        &[(HEADER_SESSION_TOKEN, &mallory_tok)],
+    )
+    .await
+    .expect("Mallory 连接 WS 失败");
+
+    ws_alice
+        .send_frame(&RelayWsFrame::BindRoute {
+            group_id,
+            membership_id: alice_m,
+        })
+        .await;
+    assert_eq!(
+        ws_alice.recv_frame().await,
+        RelayWsFrame::RouteBound {
+            membership_id: alice_m
+        }
+    );
+
+    ws_bob
+        .send_frame(&RelayWsFrame::BindRoute {
+            group_id,
+            membership_id: bob_m,
+        })
+        .await;
+    assert_eq!(
+        ws_bob.recv_frame().await,
+        RelayWsFrame::RouteBound {
+            membership_id: bob_m
+        }
+    );
+
+    ws_mallory
+        .send_frame(&RelayWsFrame::BindRoute {
+            group_id,
+            membership_id: mallory_m,
+        })
+        .await;
+    assert_eq!(
+        ws_mallory.recv_frame().await,
+        RelayWsFrame::RouteBound {
+            membership_id: mallory_m
+        }
+    );
+
+    let now = now_ms();
+    let sample_candidates = vec![P2pCandidate {
+        addr: "203.0.113.10:52000".to_string(),
+        kind: P2pCandidateKind::ServerReflexive,
+        priority: 100,
+    }];
+
+    // 11.1 Mallory 冒充未绑定在自己连接上的 alice_m 发信令 -> 必须返回 access_denied。
+    let forged_by_mallory = P2pSignalPayload::sign(
+        random_bytes::<16>(),
+        P2pSignalKind::Offer,
+        &mallory,
+        alice_m,
+        bob_m,
+        NatKind::FullCone,
+        sample_candidates.clone(),
+        random_bytes::<16>(),
+        now,
+    )
+    .unwrap();
+    ws_mallory
+        .send_frame(&RelayWsFrame::P2pSignal {
+            target_membership_id: bob_m,
+            from_membership_id: alice_m,
+            signal: forged_by_mallory,
+        })
+        .await;
+    match ws_mallory.recv_frame().await {
+        RelayWsFrame::Error(err) => assert_eq!(err.code, "access_denied"),
+        other => panic!("预期 access_denied，实际收到: {other:?}"),
+    }
+
+    // 11.2 Alice 发送被篡改候选地址（破坏 Ed25519 签名）的信令 -> 必须返回 invalid_p2p_signal。
+    let mut tampered = P2pSignalPayload::sign(
+        random_bytes::<16>(),
+        P2pSignalKind::Offer,
+        &alice,
+        alice_m,
+        bob_m,
+        NatKind::RestrictedCone,
+        sample_candidates.clone(),
+        random_bytes::<16>(),
+        now,
+    )
+    .unwrap();
+    tampered.candidates[0].addr = "198.51.100.77:9999".to_string();
+    ws_alice
+        .send_frame(&RelayWsFrame::P2pSignal {
+            target_membership_id: bob_m,
+            from_membership_id: alice_m,
+            signal: tampered,
+        })
+        .await;
+    match ws_alice.recv_frame().await {
+        RelayWsFrame::Error(err) => assert_eq!(err.code, "invalid_p2p_signal"),
+        other => panic!("预期 invalid_p2p_signal，实际收到: {other:?}"),
+    }
+
+    // 11.3 Alice 发送合法签名的 P2pSignal，Bob 应精确收到并能用 Alice 公钥验签通过。
+    let valid_signal = P2pSignalPayload::sign(
+        random_bytes::<16>(),
+        P2pSignalKind::Offer,
+        &alice,
+        alice_m,
+        bob_m,
+        NatKind::FullCone,
+        sample_candidates,
+        random_bytes::<16>(),
+        now,
+    )
+    .unwrap();
+    ws_alice
+        .send_frame(&RelayWsFrame::P2pSignal {
+            target_membership_id: bob_m,
+            from_membership_id: alice_m,
+            signal: valid_signal.clone(),
+        })
+        .await;
+    match ws_bob.recv_frame().await {
+        RelayWsFrame::P2pSignal {
+            target_membership_id,
+            from_membership_id,
+            signal,
+        } => {
+            assert_eq!(target_membership_id, bob_m);
+            assert_eq!(from_membership_id, alice_m);
+            assert_eq!(signal, valid_signal);
+            signal
+                .verify(&alice.public_identity().signing_public_key, now + 1_000)
+                .expect("Bob 收到的 P2pSignal 应能通过 Alice 公钥验签");
+        }
+        other => panic!("Bob 预期收到合法 P2pSignal，实际收到: {other:?}"),
+    }
+
+    // 11.4 发送给离线目标不阻断连接，后续 Ping 仍正常返回 Pong。
+    let offline_m = MembershipId::random();
+    let offline_sig = P2pSignalPayload::sign(
+        random_bytes::<16>(),
+        P2pSignalKind::PunchReady,
+        &alice,
+        alice_m,
+        offline_m,
+        NatKind::Open,
+        vec![],
+        random_bytes::<16>(),
+        now,
+    )
+    .unwrap();
+    ws_alice
+        .send_frame(&RelayWsFrame::P2pSignal {
+            target_membership_id: offline_m,
+            from_membership_id: alice_m,
+            signal: offline_sig,
+        })
+        .await;
+    ws_alice.send_frame(&RelayWsFrame::Ping { ts_ms: 42 }).await;
+    assert_eq!(
+        ws_alice.recv_frame().await,
+        RelayWsFrame::Pong { ts_ms: 42 }
+    );
+
+    ws_alice.close().await;
+    ws_bob.close().await;
+    ws_mallory.close().await;
+}
+
+/// 测试 12：跨网文件分块暂存全流程（上传、授权下载、越权 403、超上限 413、落盘零明文与过期 GC）。
+#[tokio::test]
+async fn test_12_file_chunk_staging_access_control_limit_zero_plaintext_and_gc() {
+    let temp = TempDirGuard::create("zclip-server-file-stage");
+    let mut cfg = ServerConfig::for_test(TEST_INSTANCE_PASSWORD);
+    cfg.data_dir = Some(temp.path.clone());
+    // 刻意设置较小的单文件上限（4 KiB）以便快速验证 413 拒绝。
+    cfg.max_relay_file_bytes = 4 * 1024;
+    let server = TestServer::spawn(cfg).await;
+
+    let alice = DeviceKeyMaterial::generate();
+    let bob = DeviceKeyMaterial::generate();
+    let eve = DeviceKeyMaterial::generate();
+    let alice_tok = authenticate_device(server.addr, &alice).await;
+    let bob_tok = authenticate_device(server.addr, &bob).await;
+    let eve_tok = authenticate_device(server.addr, &eve).await;
+
+    let group_id = GroupId::random();
+    let bob_m = MembershipId::random();
+    let eve_m = MembershipId::random();
+    let event_id = EventId::random();
+    let now = now_ms();
+
+    // 使用真实端到端加密（XChaCha20-Poly1305）生成两个文件加密分块，确认落盘无任何明文。
+    let secret_file_plain_1 = b"CONFIDENTIAL_PDF_PART_1_SECRET_MARKER_ALPHA";
+    let secret_file_plain_2 = b"CONFIDENTIAL_PDF_PART_2_SECRET_MARKER_OMEGA";
+    let chunk_cipher =
+        zclip_crypto::e2ee::LocalStorageCipher::derive(&random_bytes::<32>(), "file-chunk")
+            .expect("派生文件分块测试密钥失败");
+    let enc_chunk_1 = chunk_cipher
+        .encrypt(secret_file_plain_1, b"zclip/v2/file-chunk/0")
+        .unwrap();
+    let enc_chunk_2 = chunk_cipher
+        .encrypt(secret_file_plain_2, b"zclip/v2/file-chunk/1")
+        .unwrap();
+    let digest_1 = Digest32(sha256(&enc_chunk_1));
+    let digest_2 = Digest32(sha256(&enc_chunk_2));
+
+    // 12.1 超出 max_relay_file_bytes（4 KiB）必须返回 413 Payload Too Large（file_too_large）。
+    let oversized_resp = post_cbor(
+        server.addr,
+        PATH_FILES_STAGE,
+        Some(&alice_tok),
+        &StageFileRequest {
+            event_id: EventId::random(),
+            origin_group_id: group_id,
+            source_device_id: DeviceId(alice.device_id()),
+            targets: vec![bob_m],
+            expires_at_ms: now + 60_000,
+            chunks: vec![
+                StageFileChunkSpec {
+                    digest: Digest32::random(),
+                    length: 3000,
+                },
+                StageFileChunkSpec {
+                    digest: Digest32::random(),
+                    length: 2000,
+                },
+            ],
+        },
+    )
+    .await;
+    assert_eq!(oversized_resp.status, 413);
+    let oversized_err: RelayErrorEnvelope = decode_test_cbor(&oversized_resp.body);
+    assert_eq!(oversized_err.code, "file_too_large");
+
+    // 12.2 正常登记两个加密文件分块。
+    let stage_req = StageFileRequest {
+        event_id,
+        origin_group_id: group_id,
+        source_device_id: DeviceId(alice.device_id()),
+        targets: vec![bob_m],
+        expires_at_ms: now + 60_000,
+        chunks: vec![
+            StageFileChunkSpec {
+                digest: digest_1,
+                length: enc_chunk_1.len() as u32,
+            },
+            StageFileChunkSpec {
+                digest: digest_2,
+                length: enc_chunk_2.len() as u32,
+            },
+        ],
+    };
+    let stage_resp = post_cbor(server.addr, PATH_FILES_STAGE, Some(&alice_tok), &stage_req).await;
+    assert_eq!(stage_resp.status, 200);
+    let staged: StageFileResponse = decode_test_cbor(&stage_resp.body);
+    assert_eq!(staged.tickets.len(), 2);
+    assert!(!staged.tickets[0].already_present);
+    assert!(!staged.tickets[1].already_present);
+    assert!(!staged.tickets[0].upload_token.is_empty());
+    assert!(!staged.tickets[1].upload_token.is_empty());
+
+    // 12.3 逐块通过一次性 upload_token 上传密文。
+    let put1 = send_http(
+        server.addr,
+        "PUT",
+        &blob_path(&digest_1),
+        &[(HEADER_UPLOAD_TOKEN, &staged.tickets[0].upload_token)],
+        &enc_chunk_1,
+    )
+    .await;
+    assert_eq!(put1.status, 204);
+
+    let put2 = send_http(
+        server.addr,
+        "PUT",
+        &blob_path(&digest_2),
+        &[(HEADER_UPLOAD_TOKEN, &staged.tickets[1].upload_token)],
+        &enc_chunk_2,
+    )
+    .await;
+    assert_eq!(put2.status, 204);
+
+    // 12.4 重复登记同一批分块应返回 already_present = true 且免签发上传令牌。
+    let restage_resp = post_cbor(server.addr, PATH_FILES_STAGE, Some(&alice_tok), &stage_req).await;
+    assert_eq!(restage_resp.status, 200);
+    let restaged: StageFileResponse = decode_test_cbor(&restage_resp.body);
+    assert!(restaged.tickets[0].already_present);
+    assert!(restaged.tickets[1].already_present);
+    assert!(restaged.tickets[0].upload_token.is_empty());
+    assert!(restaged.tickets[1].upload_token.is_empty());
+
+    // 12.5 授权目标 Bob 可以成功下载两个密文分块，且内容字节完全一致。
+    let event_hex = event_id.to_hex();
+    let bob_hex = bob_m.to_hex();
+    let eve_hex = eve_m.to_hex();
+
+    let dl1 = send_http(
+        server.addr,
+        "GET",
+        &blob_path(&digest_1),
+        &[
+            (HEADER_SESSION_TOKEN, &bob_tok),
+            (HEADER_TARGET_MEMBERSHIP, &bob_hex),
+            (HEADER_EVENT_ID, &event_hex),
+        ],
+        &[],
+    )
+    .await;
+    assert_eq!(dl1.status, 200);
+    assert_eq!(dl1.body, enc_chunk_1);
+    assert_eq!(
+        chunk_cipher
+            .decrypt(&dl1.body, b"zclip/v2/file-chunk/0")
+            .unwrap(),
+        secret_file_plain_1
+    );
+
+    let dl2 = send_http(
+        server.addr,
+        "GET",
+        &blob_path(&digest_2),
+        &[
+            (HEADER_SESSION_TOKEN, &bob_tok),
+            (HEADER_TARGET_MEMBERSHIP, &bob_hex),
+            (HEADER_EVENT_ID, &event_hex),
+        ],
+        &[],
+    )
+    .await;
+    assert_eq!(dl2.status, 200);
+    assert_eq!(dl2.body, enc_chunk_2);
+    assert_eq!(
+        chunk_cipher
+            .decrypt(&dl2.body, b"zclip/v2/file-chunk/1")
+            .unwrap(),
+        secret_file_plain_2
+    );
+
+    // 12.6 未授权目标 Eve 尝试下载同一分块必须返回 403 Forbidden（access_denied）。
+    let forbidden_dl = send_http(
+        server.addr,
+        "GET",
+        &blob_path(&digest_1),
+        &[
+            (HEADER_SESSION_TOKEN, &eve_tok),
+            (HEADER_TARGET_MEMBERSHIP, &eve_hex),
+            (HEADER_EVENT_ID, &event_hex),
+        ],
+        &[],
+    )
+    .await;
+    assert_eq!(forbidden_dl.status, 403);
+    let forbidden_err: RelayErrorEnvelope = decode_test_cbor(&forbidden_dl.body);
+    assert_eq!(forbidden_err.code, "access_denied");
+
+    // 12.7 扫描落盘 SQLite 与密文分块文件，确认零明文、零密码泄露。
+    let blob1_file = temp
+        .path
+        .join("blobs")
+        .join(format!("{}.bin", digest_1.to_hex()));
+    let blob2_file = temp
+        .path
+        .join("blobs")
+        .join(format!("{}.bin", digest_2.to_hex()));
+    assert!(blob1_file.is_file());
+    assert!(blob2_file.is_file());
+    let scanned = scan_dir_for_forbidden_bytes(
+        &temp.path,
+        &[
+            secret_file_plain_1,
+            secret_file_plain_2,
+            b"SECRET_MARKER_ALPHA",
+            b"SECRET_MARKER_OMEGA",
+            TEST_INSTANCE_PASSWORD.as_bytes(),
+        ],
+    );
+    assert!(scanned >= 3);
+
+    // 12.8 过期后执行清理，确认 staged_file_chunks 与磁盘孤儿密文分块文件均被自动 GC 删除。
+    let report = run_cleanup_once(&server.state, staged.staging_expires_at_ms + 1_000);
+    assert_eq!(report.storage.removed_staged_file_chunks, 2);
+    assert_eq!(report.storage.removed_orphan_blobs, 2);
+    assert_eq!(server.state.storage.blob_count().unwrap(), 0);
+    assert!(!blob1_file.exists(), "过期孤儿密文分块文件应已从磁盘删除");
+    assert!(!blob2_file.exists(), "过期孤儿密文分块文件应已从磁盘删除");
 }
 
 /// 递归扫描目录下全部文件字节，断言不包含任何禁止明文子串。

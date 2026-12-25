@@ -37,13 +37,17 @@ use zclip_protocol::membership::MembershipRecord;
 use zclip_protocol::relay::{
     blob_path, AuthBeginRequest, AuthBeginResponse, AuthChallengeTranscript, AuthFinishRequest,
     AuthFinishResponse, BackfillEventItem, BackfillQueryRequest, BackfillQueryResponse,
-    CancelAckResponse, ReceiptAckResponse, RelayErrorEnvelope, RelayWsFrame, StageEventRequest,
-    StageEventResponse, CONTENT_TYPE_CBOR, HEADER_EVENT_ID, HEADER_SESSION_TOKEN,
-    HEADER_TARGET_MEMBERSHIP, HEADER_UPLOAD_TOKEN, PATH_AUTH_BEGIN, PATH_AUTH_FINISH,
-    PATH_BACKFILL_LIST, PATH_CANCEL, PATH_EVENTS_STAGE, PATH_RECEIPTS, PATH_WS,
+    CancelAckResponse, P2pSignalPayload, PairingCreateRequest, PairingCreateResponse,
+    PairingExchangeRequest, PairingExchangeResponse, PairingRelayItem, ReceiptAckResponse,
+    RelayErrorEnvelope, RelayWsFrame, StageEventRequest, StageEventResponse, StageFileRequest,
+    StageFileResponse, StageFileUploadTicket, CONTENT_TYPE_CBOR, HEADER_EVENT_ID,
+    HEADER_SESSION_TOKEN, HEADER_TARGET_MEMBERSHIP, HEADER_UPLOAD_TOKEN, PATH_AUTH_BEGIN,
+    PATH_AUTH_FINISH, PATH_BACKFILL_LIST, PATH_CANCEL, PATH_EVENTS_STAGE, PATH_FILES_STAGE,
+    PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE, PATH_RECEIPTS, PATH_WS,
 };
 use zclip_protocol::types::{
-    DeviceId, EventId, GroupId, MembershipId, Signature64, MAX_CIPHERTEXT_BYTES, PROTOCOL_VERSION,
+    DeviceId, Digest32, EventId, GroupId, MembershipId, Signature64, MAX_CIPHERTEXT_BYTES,
+    PROTOCOL_VERSION,
 };
 
 use crate::error::{NetError, NetResult};
@@ -447,6 +451,121 @@ impl RelayClient {
         self.post_cbor_authenticated(PATH_CANCEL, cancel).await
     }
 
+    /// 创建跨网配对有限引导会话（`POST /v1/pairing/session`，服务端仅作不透明信令转发，绝不审批成员）。
+    pub async fn create_pairing_session(
+        &self,
+        group_id: GroupId,
+        inviter_mid: MembershipId,
+        ttl_ms: u64,
+    ) -> NetResult<PairingCreateResponse> {
+        let req = PairingCreateRequest {
+            group_id,
+            inviter_membership_id: inviter_mid,
+            ttl_ms,
+        };
+        self.post_cbor_authenticated(PATH_PAIRING_CREATE, &req)
+            .await
+    }
+
+    /// 在跨网配对引导会话中发送或按序号拉取不透明端到端加密载荷（`POST /v1/pairing/exchange`）。
+    pub async fn exchange_pairing(
+        &self,
+        pairing_id: [u8; 16],
+        pairing_secret: [u8; 16],
+        outbound_payload: Option<Vec<u8>>,
+        after_seq: u64,
+    ) -> NetResult<Vec<PairingRelayItem>> {
+        let req = PairingExchangeRequest {
+            pairing_id,
+            pairing_secret,
+            outbound_payload,
+            after_seq,
+        };
+        let resp: PairingExchangeResponse = self
+            .post_cbor_authenticated(PATH_PAIRING_EXCHANGE, &req)
+            .await?;
+        Ok(resp.items)
+    }
+
+    /// 登记跨网分块文件密文暂存并获取批量上传凭证（`POST /v1/files/stage`）。
+    pub async fn stage_file_chunks(&self, req: &StageFileRequest) -> NetResult<StageFileResponse> {
+        self.post_cbor_authenticated(PATH_FILES_STAGE, req).await
+    }
+
+    /// 按服务端返回的上传凭证决定是否上传单个加密文件分块；若服务端已命中去重则跳过上传并返回 `Ok(false)`。
+    pub async fn upload_file_chunk_if_needed(
+        &self,
+        ticket: &StageFileUploadTicket,
+        ciphertext_body: &[u8],
+    ) -> NetResult<bool> {
+        if ticket.already_present {
+            return Ok(false);
+        }
+        if sha256(ciphertext_body) != ticket.digest.0 {
+            return Err(NetError::SecurityBlocked(
+                "file_chunk_upload_digest_mismatch".to_string(),
+            ));
+        }
+        self.upload_blob(&ticket.digest, &ticket.upload_token, ciphertext_body)
+            .await?;
+        Ok(true)
+    }
+
+    /// 复用 `GET /v1/blobs/{digest_hex}` 下载单个跨网加密文件分块，强制校验字节上限与 SHA-256 摘要。
+    pub async fn download_file_chunk(
+        &self,
+        target_mid: MembershipId,
+        event_id: EventId,
+        expected_digest: Digest32,
+    ) -> NetResult<Vec<u8>> {
+        let path = blob_path(&expected_digest);
+        let session = self.ensure_session().await?;
+        let url = self.endpoint_url(&path);
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HEADER_SESSION_TOKEN,
+            HeaderValue::from_str(&session.token_hex())
+                .map_err(|e| NetError::Codec(format!("无效会话头: {e}")))?,
+        );
+        headers.insert(
+            HEADER_TARGET_MEMBERSHIP,
+            HeaderValue::from_str(&target_mid.to_hex())
+                .map_err(|e| NetError::Codec(format!("无效目标入组头: {e}")))?,
+        );
+        headers.insert(
+            HEADER_EVENT_ID,
+            HeaderValue::from_str(&event_id.to_hex())
+                .map_err(|e| NetError::Codec(format!("无效事件头: {e}")))?,
+        );
+
+        let resp = self
+            .http
+            .get(&url)
+            .headers(headers)
+            .send()
+            .await
+            .map_err(|e| NetError::NetworkRetryable(format!("download_file_chunk:{e}")))?;
+
+        if !resp.status().is_success() {
+            return Err(parse_error_response(resp).await);
+        }
+
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| NetError::NetworkRetryable(format!("read_file_chunk_body:{e}")))?
+            .to_vec();
+
+        // 安全红线：严禁信任服务端返回的任意字节，必须校验 SHA-256 与预期密文摘要完全一致。
+        if bytes.len() > MAX_CIPHERTEXT_BYTES || sha256(&bytes) != expected_digest.0 {
+            return Err(NetError::SecurityBlocked(
+                "relay_file_chunk_digest_mismatch".to_string(),
+            ));
+        }
+        Ok(bytes)
+    }
+
     /// 建立 WebSocket 长连接并立即发送 [`RelayWsFrame::BindRoute`] 绑定当前入组路由。
     pub async fn connect_ws(
         &self,
@@ -600,6 +719,9 @@ enum WsDeliveryOutcome {
 type PendingReceiptMap =
     Arc<StdMutex<HashMap<(EventId, MembershipId), oneshot::Sender<WsDeliveryOutcome>>>>;
 
+/// 入站 P2P 打洞信令转发回调类型：`(from_membership_id, signed_signal)`。
+pub type P2pSignalHandler = Arc<dyn Fn(MembershipId, P2pSignalPayload) + Send + Sync>;
+
 /// 远程中转入站业务处理回调集合（供已连接 WS 后台协程派发使用）。
 #[derive(Clone)]
 pub struct RelayInboundHandlers {
@@ -609,6 +731,23 @@ pub struct RelayInboundHandlers {
     pub on_membership: Option<MembershipHandler>,
     /// 处理精确任务取消通知（可选）。
     pub on_cancel: Option<CancelHandler>,
+    /// 处理对端经中转 WS 转发的签名 P2P 打洞信令（可选）。
+    pub on_p2p_signal: Option<P2pSignalHandler>,
+}
+
+impl Default for RelayInboundHandlers {
+    fn default() -> Self {
+        Self {
+            on_envelope: Arc::new(|_, _| {
+                Err(PeerDispatchError::Retryable(
+                    "unhandled_envelope".to_string(),
+                ))
+            }),
+            on_membership: None,
+            on_cancel: None,
+            on_p2p_signal: None,
+        }
+    }
 }
 
 /// 活跃 WS 传输运行时句柄。
@@ -730,6 +869,42 @@ impl RelayTransport {
         if let Ok(mut guard) = self.ws_handle.lock() {
             guard.take();
         }
+    }
+
+    /// 检查当前远程中转 WebSocket 在线通道是否处于活跃已连接状态。
+    pub fn is_ws_connected(&self) -> bool {
+        self.ws_handle
+            .lock()
+            .ok()
+            .and_then(|guard| {
+                guard
+                    .as_ref()
+                    .map(|h| !h.task.is_finished() && !h.outbound_tx.is_closed())
+            })
+            .unwrap_or(false)
+    }
+
+    /// 通过活跃 WS 在线通道向指定目标转发端到端签名的 [`P2pSignalPayload`] 打洞信令。
+    pub fn send_p2p_signal(
+        &self,
+        target_mid: MembershipId,
+        from_mid: MembershipId,
+        signal: P2pSignalPayload,
+    ) -> bool {
+        let sender = self
+            .ws_handle
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|h| h.outbound_tx.clone()));
+        let Some(tx) = sender else {
+            return false;
+        };
+        tx.try_send(RelayWsFrame::P2pSignal {
+            target_membership_id: target_mid,
+            from_membership_id: from_mid,
+            signal,
+        })
+        .is_ok()
     }
 
     /// 异步执行在线优先、离线回退 `/v1/events/stage` 的密文投递流程。
@@ -884,10 +1059,18 @@ async fn handle_ws_inbound_frame(
                 }
             }
         }
+        RelayWsFrame::P2pSignal {
+            from_membership_id,
+            signal,
+            ..
+        } => {
+            if let Some(cb) = handlers.on_p2p_signal.as_ref() {
+                cb(from_membership_id, signal);
+            }
+        }
         RelayWsFrame::BindRoute { .. }
         | RelayWsFrame::RouteBound { .. }
-        | RelayWsFrame::Pong { .. }
-        | RelayWsFrame::P2pSignal { .. } => {}
+        | RelayWsFrame::Pong { .. } => {}
     }
 }
 

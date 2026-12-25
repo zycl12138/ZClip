@@ -17,7 +17,9 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 use zclip_crypto::sha256;
 use zclip_protocol::delivery::{CancelReason, DeliveryDescriptor, SignedCancel, SignedReceipt};
-use zclip_protocol::relay::{RelayErrorEnvelope, RelayWsFrame, HEADER_SESSION_TOKEN};
+use zclip_protocol::relay::{
+    P2pSignalPayload, RelayErrorEnvelope, RelayWsFrame, HEADER_SESSION_TOKEN,
+};
 use zclip_protocol::types::{MembershipId, MAX_CIPHERTEXT_BYTES, MAX_GROUP_MEMBERS};
 
 use crate::routes::{
@@ -193,13 +195,15 @@ fn handle_inbound_frame(
             from_membership_id,
             signal,
         } => {
-            let _ = state.try_send_online(
-                &target_membership_id,
-                RelayWsFrame::P2pSignal {
-                    target_membership_id,
-                    from_membership_id,
-                    signal,
-                },
+            handle_ws_p2p_signal(
+                state,
+                session,
+                out_tx,
+                bound_memberships,
+                target_membership_id,
+                from_membership_id,
+                signal,
+                now_ms,
             );
         }
         RelayWsFrame::Ping { ts_ms } => {
@@ -362,6 +366,65 @@ fn handle_ws_cancel(
         RelayWsFrame::CancelForward {
             to_membership_id,
             cancel,
+        },
+    );
+}
+
+/// 校验并安全转发 P2P 打洞协商信令：严格核验连接路由绑定、身份一致性、时效与 Ed25519 签名。
+#[allow(clippy::too_many_arguments)]
+fn handle_ws_p2p_signal(
+    state: &ServerState,
+    session: &AuthSession,
+    out_tx: &mpsc::Sender<RelayWsFrame>,
+    bound_memberships: &[MembershipId],
+    target_membership_id: MembershipId,
+    from_membership_id: MembershipId,
+    signal: P2pSignalPayload,
+    now_ms: u64,
+) {
+    // 1. 严禁未绑定该 membership_id 的连接冒充发信令。
+    if !bound_memberships.contains(&from_membership_id) {
+        send_ws_error(
+            out_tx,
+            "access_denied",
+            false,
+            "发送方入组标识未绑定到当前 WebSocket 连接",
+        );
+        return;
+    }
+
+    // 2. 校验帧路由字段与签名载荷中的发送方/目标/设备标识完全一致。
+    if signal.sender_membership_id != from_membership_id
+        || signal.target_membership_id != target_membership_id
+        || signal.sender_device_id != session.device_id
+    {
+        send_ws_error(
+            out_tx,
+            "access_denied",
+            false,
+            "P2P 打洞信令身份字段与当前会话或路由不匹配",
+        );
+        return;
+    }
+
+    // 3. 调用协议层验签与时效检查，拦截伪造、篡改或过期打洞信令。
+    if let Err(err) = signal.verify(&session.identity.signing_public_key, now_ms) {
+        send_ws_error(
+            out_tx,
+            "invalid_p2p_signal",
+            false,
+            format!("P2P 打洞信令校验失败: {err}"),
+        );
+        return;
+    }
+
+    // 4. 验签通过后原样转发给在线目标（不在线时静默忽略，不阻断当前连接）。
+    let _ = state.try_send_online(
+        &target_membership_id,
+        RelayWsFrame::P2pSignal {
+            target_membership_id,
+            from_membership_id,
+            signal,
         },
     );
 }

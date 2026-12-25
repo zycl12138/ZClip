@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use tokio::net::TcpListener;
 use tokio::sync::watch;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
-use zclip_server::{build_router, spawn_cleanup_task, ServerConfig, ServerState};
+use zclip_server::{build_router, spawn_cleanup_task, ServerConfig, ServerState, UdpStunHandle};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -45,11 +45,39 @@ async fn main() -> ExitCode {
         .local_addr()
         .map(|a| a.to_string())
         .unwrap_or(bind_addr);
+
+    // 按配置启动内置 UDP STUN / 地址反射服务（与 HTTP 同端口 UDP 或独立端口）。
+    let stun_handle = match state.config.udp_stun_bind_addr.clone() {
+        Some(udp_bind) => match UdpStunHandle::spawn(&udp_bind).await {
+            Ok(handle) => {
+                state.set_udp_stun_addr(Some(handle.local_addr.to_string()));
+                info!(
+                    udp_stun_addr = %handle.local_addr,
+                    "内置 UDP STUN / 地址反射服务已启动"
+                );
+                Some(handle)
+            }
+            Err(err) => {
+                // 受限容器或宿主禁用 UDP 时安全降级，不阻断 HTTP/WS 密文中转。
+                state.set_udp_stun_addr(None);
+                warn!("内置 UDP STUN 监听 {udp_bind} 绑定失败，已降级关闭 UDP STUN: {err}");
+                None
+            }
+        },
+        None => {
+            state.set_udp_stun_addr(None);
+            info!("内置 UDP STUN / 地址反射服务已按配置关闭");
+            None
+        }
+    };
+
     info!(
         addr = %actual_addr,
+        udp_stun_addr = ?state.udp_stun_addr(),
         data_dir = ?state.config.data_dir,
         max_groups = state.config.max_groups,
         max_staged_events_per_group = state.config.max_staged_events_per_group,
+        max_relay_file_bytes = state.config.max_relay_file_bytes,
         "zclip-server 已启动（零明文密文中转模式）"
     );
 
@@ -63,6 +91,9 @@ async fn main() -> ExitCode {
 
     let _ = shutdown_tx.send(true);
     let _ = cleanup_handle.await;
+    if let Some(handle) = stun_handle {
+        handle.shutdown().await;
+    }
 
     match serve_result {
         Ok(()) => {

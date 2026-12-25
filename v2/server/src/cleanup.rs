@@ -30,6 +30,7 @@ impl CleanupReport {
             || self.ephemeral.expired_pairings > 0
             || self.ephemeral.expired_upload_tokens > 0
             || self.storage.removed_staged_tasks > 0
+            || self.storage.removed_staged_file_chunks > 0
             || self.storage.removed_orphan_blobs > 0
     }
 }
@@ -70,6 +71,7 @@ pub fn spawn_cleanup_task(
                             pairings = report.ephemeral.expired_pairings,
                             upload_tokens = report.ephemeral.expired_upload_tokens,
                             staged_tasks = report.storage.removed_staged_tasks,
+                            staged_file_chunks = report.storage.removed_staged_file_chunks,
                             orphan_blobs = report.storage.removed_orphan_blobs,
                             "后台过期资源清理完成"
                         );

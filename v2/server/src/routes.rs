@@ -25,14 +25,15 @@ use zclip_protocol::relay::{
     AuthFinishResponse, BackfillQueryRequest, BackfillQueryResponse, CancelAckResponse,
     PairingCreateRequest, PairingCreateResponse, PairingExchangeRequest, PairingExchangeResponse,
     ReceiptAckResponse, RelayErrorEnvelope, RelayWsFrame, StageEventRequest, StageEventResponse,
-    CONTENT_TYPE_CBOR, HEADER_EVENT_ID, HEADER_SESSION_TOKEN, HEADER_TARGET_MEMBERSHIP,
-    HEADER_UPLOAD_TOKEN, PATH_AUTH_BEGIN, PATH_AUTH_FINISH, PATH_BACKFILL_LIST, PATH_BLOBS_PREFIX,
-    PATH_CANCEL, PATH_EVENTS_STAGE, PATH_HEALTHZ, PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE,
-    PATH_RECEIPTS, PATH_WS,
+    StageFileRequest, StageFileResponse, StageFileUploadTicket, CONTENT_TYPE_CBOR, HEADER_EVENT_ID,
+    HEADER_SESSION_TOKEN, HEADER_TARGET_MEMBERSHIP, HEADER_UPLOAD_TOKEN, PATH_AUTH_BEGIN,
+    PATH_AUTH_FINISH, PATH_BACKFILL_LIST, PATH_BLOBS_PREFIX, PATH_CANCEL, PATH_EVENTS_STAGE,
+    PATH_FILES_STAGE, PATH_HEALTHZ, PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE, PATH_RECEIPTS,
+    PATH_WS,
 };
 use zclip_protocol::types::{
     DeviceId, Digest32, EventId, GroupId, MembershipId, OperationId, MAX_CIPHERTEXT_BYTES,
-    MAX_CONTROL_TTL_MS, PROTOCOL_VERSION,
+    MAX_CONTROL_TTL_MS, MAX_EVENT_TARGETS, PROTOCOL_VERSION,
 };
 
 use crate::state::{
@@ -46,6 +47,8 @@ use crate::ws;
 const MAX_CONTROL_BODY_BYTES: usize = 256 * 1024;
 /// 离线补收单页允许的最大条数。
 const MAX_BACKFILL_PAGE_LIMIT: usize = 100;
+/// 单次跨网文件分块暂存登记允许携带的最大加密分块数量。
+const MAX_STAGE_FILE_CHUNKS: usize = 2048;
 
 /// `/healthz` 健康检查 JSON 响应结构。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +61,12 @@ pub struct HealthResponse {
     pub online_routes: usize,
     /// 当前未过期的待补收暂存任务数。
     pub staged_tasks: usize,
+    /// 是否已启用内置 UDP STUN / 地址反射服务。
+    pub udp_stun_enabled: bool,
+    /// 内置 UDP STUN / 地址反射实际监听地址（未启用时为 `None`）。
+    pub udp_stun_addr: Option<String>,
+    /// 跨网中转单次文件分块暂存总大小上限（字节）。
+    pub max_relay_file_bytes: u64,
 }
 
 /// 服务端统一 HTTP 错误响应（序列化为 `RelayErrorEnvelope` CBOR）。
@@ -141,6 +150,7 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
         .route(PATH_PAIRING_CREATE, post(pairing_create))
         .route(PATH_PAIRING_EXCHANGE, post(pairing_exchange))
         .route(PATH_EVENTS_STAGE, post(events_stage))
+        .route(PATH_FILES_STAGE, post(files_stage))
         .route(PATH_BACKFILL_LIST, post(backfill_list))
         .route(PATH_RECEIPTS, post(submit_receipt))
         .route(PATH_CANCEL, post(submit_cancel))
@@ -169,18 +179,22 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
         .with_state(state)
 }
 
-/// `GET /healthz`：返回轻量健康状态、协议版本与基础计数。
+/// `GET /healthz`：返回轻量健康状态、协议版本、内置 UDP STUN 状态与配额基础信息。
 async fn healthz(State(state): State<Arc<ServerState>>) -> Result<Json<HealthResponse>, ApiError> {
     let now_ms = current_time_ms();
     let staged_tasks = state
         .storage
         .pending_task_count(now_ms)
         .map_err(|_| ApiError::internal("读取暂存任务计数失败"))?;
+    let udp_stun_addr = state.udp_stun_addr();
     Ok(Json(HealthResponse {
         status: "ok".to_string(),
         protocol: PROTOCOL_VERSION.to_string(),
         online_routes: state.online_route_count(),
         staged_tasks,
+        udp_stun_enabled: udp_stun_addr.is_some(),
+        udp_stun_addr,
+        max_relay_file_bytes: state.config.max_relay_file_bytes,
     }))
 }
 
@@ -466,6 +480,135 @@ async fn events_stage(
         &StageEventResponse {
             upload_token,
             blob_already_present: outcome.blob_already_present,
+            staging_expires_at_ms: outcome.staging_expires_at_ms,
+        },
+    )
+}
+
+/// `POST /v1/files/stage`：校验跨网文件分块总大小上限与存储配额，登记目标授权并批量签发上传凭证。
+async fn files_stage(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let now_ms = current_time_ms();
+    let session = authenticate_headers(&state, &headers, now_ms)?;
+    let req: StageFileRequest = decode_cbor(&body, MAX_CONTROL_BODY_BYTES)?;
+
+    if req.source_device_id != session.device_id {
+        return Err(ApiError::forbidden(
+            "access_denied",
+            "暂存文件来源设备与当前认证会话不一致",
+        ));
+    }
+    if req.targets.is_empty() || req.targets.len() > MAX_EVENT_TARGETS {
+        return Err(ApiError::bad_request(
+            "invalid_targets",
+            format!("targets 数量必须在 1..={MAX_EVENT_TARGETS} 之间"),
+        ));
+    }
+
+    // 禁止目标列表包含重复成员，避免冗余写入。
+    let mut unique_targets = BTreeSet::new();
+    for target in &req.targets {
+        if !unique_targets.insert(*target) {
+            return Err(ApiError::bad_request(
+                "invalid_targets",
+                "targets 包含重复目标成员",
+            ));
+        }
+    }
+
+    if req.chunks.is_empty() || req.chunks.len() > MAX_STAGE_FILE_CHUNKS {
+        return Err(ApiError::bad_request(
+            "invalid_chunks",
+            format!("chunks 数量必须在 1..={MAX_STAGE_FILE_CHUNKS} 之间"),
+        ));
+    }
+    if req.expires_at_ms <= now_ms {
+        return Err(ApiError::bad_request(
+            "event_expired",
+            "文件暂存事件已过有效期",
+        ));
+    }
+
+    // 累加本次事件全部加密分块总字节，超出服务端 max_relay_file_bytes 直接拒绝（413）。
+    let mut total_bytes: u64 = 0;
+    for chunk in &req.chunks {
+        if chunk.length == 0 {
+            return Err(ApiError::bad_request(
+                "invalid_chunks",
+                "加密分块长度必须大于 0",
+            ));
+        }
+        if chunk.length as usize > MAX_CIPHERTEXT_BYTES {
+            return Err(ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "file_too_large",
+                false,
+                format!("单个加密分块超出最大密文上限 {MAX_CIPHERTEXT_BYTES} 字节"),
+            ));
+        }
+        total_bytes = total_bytes.saturating_add(u64::from(chunk.length));
+    }
+
+    if total_bytes > state.config.max_relay_file_bytes {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "file_too_large",
+            false,
+            format!(
+                "文件分块总大小 {total_bytes} 字节超出服务端中转上限 {} 字节",
+                state.config.max_relay_file_bytes
+            ),
+        ));
+    }
+
+    let staging_expires_at_ms = req
+        .expires_at_ms
+        .min(now_ms.saturating_add(state.config.staging_retention_ms));
+
+    let outcome = state
+        .storage
+        .stage_file_chunks(
+            req.event_id,
+            req.origin_group_id,
+            &req.targets,
+            &req.chunks,
+            staging_expires_at_ms,
+            now_ms,
+        )
+        .map_err(map_storage_error)?;
+
+    // 仅对服务端尚不存在的密文分块签发一次性上传令牌，已存在的分块标记免重复上传。
+    let tickets: Vec<StageFileUploadTicket> = req
+        .chunks
+        .iter()
+        .zip(outcome.chunk_already_present)
+        .map(|(chunk, already_present)| {
+            let upload_token = if already_present {
+                String::new()
+            } else {
+                state.issue_upload_token(
+                    chunk.digest,
+                    u64::from(chunk.length),
+                    req.origin_group_id,
+                    session.device_id,
+                    now_ms,
+                )
+            };
+            StageFileUploadTicket {
+                digest: chunk.digest,
+                upload_token,
+                already_present,
+            }
+        })
+        .collect();
+
+    cbor_ok(
+        StatusCode::OK,
+        &StageFileResponse {
+            tickets,
             staging_expires_at_ms: outcome.staging_expires_at_ms,
         },
     )
