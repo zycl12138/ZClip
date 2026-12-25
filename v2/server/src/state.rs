@@ -159,6 +159,8 @@ pub struct ServerState {
     upload_tokens: RwLock<HashMap<String, UploadTokenEntry>>,
     /// 在线 WebSocket 路由表（`membership_id -> OnlineRoute`）。
     online_routes: RwLock<HashMap<MembershipId, OnlineRoute>>,
+    /// 内置 UDP STUN / 地址反射服务实际生效的监听地址（未启用或降级关闭时为 `None`）。
+    udp_stun_addr: RwLock<Option<String>>,
     /// WebSocket 连接单调编号发生器。
     next_conn_id: AtomicU64,
 }
@@ -168,6 +170,7 @@ impl ServerState {
     pub fn new(config: ServerConfig) -> Result<Self, ServerInitError> {
         config.validate()?;
         let storage = RelayStorage::open(&config)?;
+        let initial_udp_stun_addr = config.udp_stun_bind_addr.clone();
         Ok(Self {
             config,
             storage,
@@ -176,8 +179,22 @@ impl ServerState {
             pairings: RwLock::new(HashMap::new()),
             upload_tokens: RwLock::new(HashMap::new()),
             online_routes: RwLock::new(HashMap::new()),
+            udp_stun_addr: RwLock::new(initial_udp_stun_addr),
             next_conn_id: AtomicU64::new(1),
         })
+    }
+
+    /// 更新当前内置 UDP STUN / 地址反射实际监听地址（供服务启动或降级关闭时同步 `/healthz` 状态）。
+    pub fn set_udp_stun_addr(&self, addr: Option<String>) {
+        *self.udp_stun_addr.write().expect("UDP STUN 地址锁被污染") = addr;
+    }
+
+    /// 读取当前生效的内置 UDP STUN / 地址反射监听地址。
+    pub fn udp_stun_addr(&self) -> Option<String> {
+        self.udp_stun_addr
+            .read()
+            .expect("UDP STUN 地址锁被污染")
+            .clone()
     }
 
     /// 分配单调递增的 WebSocket 连接标识。

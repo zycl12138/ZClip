@@ -14,12 +14,14 @@
 | --- | --- | --- | --- |
 | `ZCLIP_SERVER_INSTANCE_PASSWORD` | 是 | 无 | 自建实例接入密码（也兼容简写 `ZCLIP_SERVER_PASSWORD`），仅用于接入实例，不授予组权限 |
 | `ZCLIP_SERVER_BIND_ADDR` | 否 | `0.0.0.0:8787` | HTTP / WebSocket 监听地址 |
+| `ZCLIP_SERVER_UDP_BIND_ADDR` | 否 | 与 `ZCLIP_SERVER_BIND_ADDR` 相同 | 内置 UDP STUN（RFC 5389）与 `ZCP1` 地址反射监听地址；设为 `off` / `none` / `disabled` 时关闭 |
 | `ZCLIP_SERVER_DATA_DIR` | 否 | 空（纯内存模式） | 持久化目录；配置后 SQLite 存入 `zclip-server.db`，密文落盘 `blobs/<digest_hex>.bin` |
 | `ZCLIP_SERVER_MAX_GROUPS` | 否 | `10` | 实例最大活跃暂存同步组数 |
 | `ZCLIP_SERVER_MAX_STAGED_EVENTS_PER_GROUP` | 否 | `1000` | 单组最大活跃暂存事件数 |
 | `ZCLIP_SERVER_STAGING_RETENTION_MS` | 否 | `604800000`（7 天） | 服务端暂存最大保留时长（毫秒，不超过事件自身过期时间） |
 | `ZCLIP_SERVER_MAX_GROUP_BLOB_BYTES` | 否 | `536870912`（512 MiB） | 单组唯一密文容量上限（字节） |
 | `ZCLIP_SERVER_MAX_INSTANCE_BLOB_BYTES` | 否 | `5368709120`（5 GiB） | 实例总唯一密文容量上限（字节） |
+| `ZCLIP_SERVER_MAX_RELAY_FILE_BYTES` | 否 | `52428800`（50 MiB） | 跨网中转单次文件分块暂存总大小上限（字节，必须大于 0） |
 | `ZCLIP_SERVER_CLEANUP_INTERVAL_SECS` | 否 | `300` | 后台过期挑战、会话、配对、暂存任务与孤儿密文清理周期（秒） |
 | `RUST_LOG` | 否 | `info` | 日志过滤级别 |
 
@@ -38,7 +40,7 @@ ZCLIP_SERVER_INSTANCE_PASSWORD='请替换为高强度随机密码' \
 curl -fsS http://127.0.0.1:8787/healthz
 ```
 
-> 生产环境公网部署建议在前端挂载 Caddy 或 Nginx 终结 TLS 1.3（HTTPS / WSS），并将容器端口限制为 `127.0.0.1:8787:8787`。
+> 生产环境公网部署建议在前端挂载 Caddy 或 Nginx 终结 TLS 1.3（HTTPS / WSS），并将容器 TCP 端口限制为 `127.0.0.1:8787:8787/tcp`，同时保留 `8787:8787/udp` 对外暴露以支持内置 UDP STUN / 地址反射辅助跨网 P2P 打洞。
 
 ## 本地源码运行与测试
 
@@ -58,10 +60,12 @@ ZCLIP_SERVER_DATA_DIR='./data' \
 
 ## 核心接口一览（复用 `zclip_protocol::relay`）
 
-- `GET /healthz`：轻量健康状态与基础计数（在线路由数、待补收任务数、协议版本 `zclip/v2`）。
+- `GET /healthz`：轻量健康状态与基础计数（在线路由数、待补收任务数、协议版本 `zclip/v2`、内置 UDP STUN 状态及监听地址、`max_relay_file_bytes` 上限）。
 - `POST /v1/auth/begin`、`POST /v1/auth/finish`：实例密码校验 + Ed25519 域分离挑战验签换取 24h 会话令牌。
 - `POST /v1/pairing/session`、`POST /v1/pairing/exchange`：最长 10 分钟跨网配对有限引导会话与不透明材料交换（单条 ≤ 32 KiB）。
 - `POST /v1/events/stage`、`PUT /v1/blobs/{digest}`：离线暂存登记、配额校验与 SHA-256 强制完整性核验上传。
-- `POST /v1/backfill`、`GET /v1/blobs/{digest}`：按精确 `target_membership_id` 隔离分页补收与下载权限核验。
+- `POST /v1/files/stage`：跨网文件加密分块批量暂存登记（校验 `max_relay_file_bytes` 上限与唯一密文配额，按目标登记下载权限，已存在分块免重复上传）。
+- `POST /v1/backfill`、`GET /v1/blobs/{digest}`：按精确 `target_membership_id` 隔离分页补收与下载权限核验（覆盖普通剪贴板密文与跨网文件加密分块）。
 - `POST /v1/receipts`、`POST /v1/cancel`：目标签名回执确认与精确任务取消（同步尝试在线转发）。
-- `GET /v1/ws`：二进制 CBOR `RelayWsFrame` 实时密文中转通道（支持 `x-zclip-session` 请求头或 `?session=<hex>` 参数）。
+- `GET /v1/ws`：二进制 CBOR `RelayWsFrame` 实时密文中转通道（支持 `x-zclip-session` 请求头或 `?session=<hex>` 参数；`P2pSignal` 强制校验连接路由绑定、身份一致性与 Ed25519 签名后再转发）。
+- 内置 UDP STUN / 地址反射服务（默认同端口 UDP）：兼容标准 RFC 5389 STUN Binding Request（返回 `XOR-MAPPED-ADDRESS`，支持 IPv4/IPv6）与 ZClip `ZCP1` 轻量反射探针。
