@@ -64,14 +64,26 @@ const EVENT_FILES_DROPPED: &str = "zclip://files-dropped";
 /// 向主窗口发送文件拖拽悬停态变更的事件名。
 const EVENT_FILES_DRAG_HOVER: &str = "zclip://files-drag-hover";
 
+/// 向主窗口通知拖拽中过滤了不支持的文件夹/非普通文件条目数量。
+const EVENT_FILES_DRAG_IGNORED: &str = "zclip://files-drag-ignored";
+
 /// 托盘“暂停/恢复同步”菜单项句柄缓存，便于状态变更时原地更新文案。
 #[derive(Default)]
 struct TrayMenuHandles {
     pause_item: Mutex<Option<MenuItem<Wry>>>,
 }
 
-/// 进程级显式退出标记：仅用户点击托盘“退出 ZClip”时置 `true`，其余窗口全销毁时保持后台常驻。
+/// 当前实际向操作系统成功注册的全局快捷键状态（支持启动冲突时用户同值重试注册）。
+#[derive(Default)]
+struct RegisteredShortcutState {
+    current: Mutex<Option<String>>,
+}
+
+/// 进程级显式退出标记：用户点击托盘“退出 ZClip”时置 `true`。
 static EXPLICIT_EXIT: AtomicBool = AtomicBool::new(false);
+
+/// 进程级幂等清理标记：确保 `ExitRequested` 与 `Exit` 至多触发一次优雅清理。
+static SHUTDOWN_DONE: AtomicBool = AtomicBool::new(false);
 
 /// 快捷浮窗唤出事件载荷。
 #[derive(Debug, Clone, Serialize)]
@@ -85,13 +97,17 @@ struct QuickShownPayload {
 pub fn run() {
     init_tracing();
 
-    // 在 Tauri 内置 Tokio 运行时上下文中初始化核心运行时，确保内部 SerialCopyQueue 正常挂载异步工作协程。
-    let runtime = Arc::new(
-        tauri::async_runtime::block_on(async {
-            DesktopRuntime::open_default(ExternalHooks::default())
-        })
-        .expect("初始化 ZClip 桌面核心运行时失败"),
-    );
+    // 在 Tauri 内置 Tokio 运行时上下文中初始化核心运行时，失败时输出可读错误日志后优雅退出（避免无提示 panic 闪退）。
+    let runtime = match tauri::async_runtime::block_on(async {
+        DesktopRuntime::open_default(ExternalHooks::default())
+    }) {
+        Ok(rt) => Arc::new(rt),
+        Err(err) => {
+            error!(error = %err, "初始化 ZClip 桌面核心运行时失败，应用即将退出");
+            eprintln!("初始化 ZClip 桌面核心运行时失败: {err}");
+            return;
+        }
+    };
 
     let builder = tauri::Builder::default()
         .plugin(
@@ -109,6 +125,7 @@ pub fn run() {
         )
         .manage(Arc::clone(&runtime))
         .manage(TrayMenuHandles::default())
+        .manage(RegisteredShortcutState::default())
         .setup(|app| {
             let app_handle = app.handle();
             let rt = app.state::<SharedDesktopRuntime>();
@@ -169,6 +186,7 @@ pub fn run() {
             commands::create_relay_pairing_invite,
             commands::cancel_relay_pairing_invite,
             commands::join_by_pairing_code,
+            commands::respond_pairing_confirmation,
             commands::trigger_sync_now,
             commands::test_relay_connection,
             commands::get_network_diagnostics,
@@ -176,25 +194,47 @@ pub fn run() {
             commands::trigger_p2p_punch_all,
         ]);
 
-    let app = builder
-        .build(tauri::generate_context!())
-        .expect("构建 Tauri 2 桌面端应用上下文失败");
+    let app = match builder.build(tauri::generate_context!()) {
+        Ok(app) => app,
+        Err(err) => {
+            error!(error = %err, "构建 Tauri 2 桌面端应用上下文失败，应用即将退出");
+            eprintln!("构建 Tauri 2 桌面端应用上下文失败: {err}");
+            tauri::async_runtime::block_on(runtime.shutdown());
+            return;
+        }
+    };
 
-    app.run(|app_handle, event| {
-        if let RunEvent::ExitRequested { api, .. } = event {
-            // 未触发显式退出时阻止进程结束，确保所有 WebView 销毁后保留纯 Rust 托盘后台态。
-            if !EXPLICIT_EXIT.load(Ordering::SeqCst) {
+    app.run(|app_handle, event| match event {
+        RunEvent::ExitRequested { api, code, .. } => {
+            // 仅在“全部窗口已关闭引发的自动退出”（code 为 None、非显式退出且无存活窗口）时阻止进程退出以保留纯 Rust 托盘后台态；
+            // 允许显式退出码、系统关机/注销及窗口打开时的 Cmd+Q 正常退出。
+            if code.is_none()
+                && !EXPLICIT_EXIT.load(Ordering::SeqCst)
+                && app_handle.webview_windows().is_empty()
+            {
                 api.prevent_exit();
             } else {
-                if let Some(bridge) = app_handle.try_state::<Arc<DesktopBridge>>() {
-                    tauri::async_runtime::block_on(bridge.inner().shutdown());
-                }
-                if let Some(rt) = app_handle.try_state::<SharedDesktopRuntime>() {
-                    tauri::async_runtime::block_on(rt.shutdown());
-                }
+                perform_shutdown_once(app_handle);
             }
         }
+        RunEvent::Exit => {
+            perform_shutdown_once(app_handle);
+        }
+        _ => {}
     });
+}
+
+/// 幂等执行一次后台桥接与核心运行时优雅关闭（带进程级原子去重，避免重复清理）。
+fn perform_shutdown_once(app_handle: &AppHandle) {
+    if SHUTDOWN_DONE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(bridge) = app_handle.try_state::<Arc<DesktopBridge>>() {
+        tauri::async_runtime::block_on(bridge.inner().shutdown());
+    }
+    if let Some(rt) = app_handle.try_state::<SharedDesktopRuntime>() {
+        tauri::async_runtime::block_on(rt.shutdown());
+    }
 }
 
 /// 初始化轻量日志订阅器（严禁输出任何剪贴板明文、私钥或中转密码）。
@@ -307,7 +347,7 @@ fn setup_tray(app: &AppHandle, runtime: &SharedDesktopRuntime) -> tauri::Result<
     Ok(())
 }
 
-/// 启动时按持久化设置注册全局快捷键，冲突或无效时仅记录脱敏告警不阻断启动。
+/// 启动时按持久化设置注册全局快捷键，冲突或无效时仅记录脱敏告警不阻断启动，并记录实际注册态供后续同值重试。
 fn register_initial_shortcut(app: &AppHandle, runtime: &SharedDesktopRuntime) {
     let shortcut = match runtime.current_settings() {
         Ok(s) => s.quick_shortcut,
@@ -319,37 +359,91 @@ fn register_initial_shortcut(app: &AppHandle, runtime: &SharedDesktopRuntime) {
     if let Err(err) = app.global_shortcut().register(shortcut.as_str()) {
         warn!(shortcut = %shortcut, error = %err, "注册初始全局快捷键失败，可在设置页重新绑定");
     } else {
+        set_registered_shortcut(app, Some(shortcut.clone()));
         info!(shortcut = %shortcut, "已注册快捷浮窗全局快捷键");
     }
 }
 
-/// 两阶段提交修改全局快捷键：先注册新快捷键，再持久化配置，最后注销旧快捷键；任一步失败自动回滚。
-pub(crate) fn update_shortcut_with_rollback(
+/// 查询给定快捷键当前是否已成功注册到系统。
+pub(crate) fn is_shortcut_registered(app: &AppHandle, shortcut: &str) -> bool {
+    app.try_state::<RegisteredShortcutState>()
+        .and_then(|s| {
+            s.current
+                .lock()
+                .ok()
+                .map(|g| g.as_deref() == Some(shortcut))
+        })
+        .unwrap_or(false)
+}
+
+/// 记录当前系统实际生效的全局快捷键。
+fn set_registered_shortcut(app: &AppHandle, shortcut: Option<String>) {
+    if let Some(state) = app.try_state::<RegisteredShortcutState>() {
+        if let Ok(mut guard) = state.current.lock() {
+            *guard = shortcut;
+        }
+    }
+}
+
+/// 读取当前系统实际生效的全局快捷键。
+fn get_registered_shortcut(app: &AppHandle) -> Option<String> {
+    app.try_state::<RegisteredShortcutState>()
+        .and_then(|s| s.current.lock().ok().and_then(|g| g.clone()))
+}
+
+/// 按“注册新快捷键 -> 修改开机自启 -> 持久化加密配置 -> 注销旧快捷键”顺序原子提交设置，任一步失败自动回滚前置副作用。
+pub(crate) fn update_settings_with_rollback(
     app: &AppHandle,
     runtime: &SharedDesktopRuntime,
     old_shortcut: &str,
-    new_shortcut: &str,
+    new_shortcut: Option<&str>,
+    autostart_change: Option<(bool, bool)>,
     patch: UpdateSettingsRequest,
 ) -> Result<(DesktopSettingsView, QuickHideAction), String> {
     let manager = app.global_shortcut();
+    let prev_registered = get_registered_shortcut(app);
 
-    // 阶段 1（Prepare）：先尝试注册新快捷键，避免提前注销旧快捷键导致“双空”。
-    manager.register(new_shortcut).map_err(|e| {
-        format!("无法注册快捷键「{new_shortcut}」（可能已被系统或其他应用占用）: {e}")
-    })?;
+    // 阶段 1（Prepare Shortcut）：先尝试注册新快捷键，失败不触碰自启与配置文件。
+    if let Some(new_sc) = new_shortcut {
+        manager.register(new_sc).map_err(|e| {
+            format!("无法注册快捷键「{new_sc}」（可能已被系统或其他应用占用）: {e}")
+        })?;
+    }
 
-    // 阶段 2（Commit）：持久化更新后的加密配置；若失败则立即回滚注销新快捷键。
+    // 阶段 2（Prepare AutoStart）：配置与快捷键通过后再应用开机自启；失败则回滚新注册快捷键。
+    if let Some((_, desired_autostart)) = autostart_change {
+        if let Err(err) = autostart::set_auto_start_enabled(desired_autostart) {
+            if let Some(new_sc) = new_shortcut {
+                let _ = manager.unregister(new_sc);
+            }
+            return Err(err);
+        }
+    }
+
+    // 阶段 3（Commit）：持久化更新后的加密配置；失败则同时回滚快捷键与系统开机自启。
     let updated = match runtime.update_settings(patch) {
         Ok(res) => res,
         Err(err) => {
-            let _ = manager.unregister(new_shortcut);
-            return Err(format!("保存快捷键配置失败，已自动恢复原快捷键: {err}"));
+            if let Some((prev_autostart, _)) = autostart_change {
+                let _ = autostart::set_auto_start_enabled(prev_autostart);
+            }
+            if let Some(new_sc) = new_shortcut {
+                let _ = manager.unregister(new_sc);
+            }
+            return Err(format!("保存设置失败，已自动回滚原状态: {err}"));
         }
     };
 
-    // 阶段 3（Cleanup）：配置落盘后再移除旧快捷键绑定。
-    if old_shortcut != new_shortcut {
-        let _ = manager.unregister(old_shortcut);
+    // 阶段 4（Cleanup）：配置落盘后再移除旧快捷键绑定并更新内存注册态。
+    if let Some(new_sc) = new_shortcut {
+        if let Some(prev_sc) = prev_registered.as_deref() {
+            if prev_sc != new_sc {
+                let _ = manager.unregister(prev_sc);
+            }
+        } else if old_shortcut != new_sc {
+            let _ = manager.unregister(old_shortcut);
+        }
+        set_registered_shortcut(app, Some(new_sc.to_string()));
     }
 
     Ok(updated)
@@ -428,11 +522,21 @@ pub(crate) fn open_or_focus_main_window(
         WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
             if let Some(w) = app_for_events.get_webview_window(MAIN_WINDOW_LABEL) {
                 let _ = w.emit(EVENT_FILES_DRAG_HOVER, false);
+                let total_dropped = paths.len();
                 let path_strings: Vec<String> = paths
                     .iter()
                     .filter(|p| p.is_file())
                     .map(|p| p.to_string_lossy().into_owned())
                     .collect();
+                let skipped_non_files = total_dropped.saturating_sub(path_strings.len());
+                if skipped_non_files > 0 {
+                    info!(
+                        skipped_non_files,
+                        accepted_files = path_strings.len(),
+                        "拖拽中已过滤文件夹或非普通文件条目"
+                    );
+                    let _ = w.emit(EVENT_FILES_DRAG_IGNORED, skipped_non_files);
+                }
                 if !path_strings.is_empty() {
                     let _ = w.emit(EVENT_FILES_DROPPED, path_strings);
                 }

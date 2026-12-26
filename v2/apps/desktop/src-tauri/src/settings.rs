@@ -247,13 +247,16 @@ impl DesktopSettings {
         if let Some(url) = self.relay_server_url.take() {
             let trimmed = url.trim();
             if !trimmed.is_empty() {
-                let valid_scheme = trimmed.starts_with("https://")
-                    || trimmed.starts_with("http://")
-                    || trimmed.starts_with("wss://")
-                    || trimmed.starts_with("ws://");
+                let parsed = url::Url::parse(trimmed).map_err(|_| {
+                    SettingsError::InvalidInput(
+                        "中转服务器地址格式无效，必须为合法的 http:// 或 https:// 地址".to_string(),
+                    )
+                })?;
+                let valid_scheme =
+                    matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some();
                 if !valid_scheme {
                     return Err(SettingsError::InvalidInput(
-                        "中转服务器地址必须以 http://、https://、ws:// 或 wss:// 开头".to_string(),
+                        "中转服务器地址仅允许以 http:// 或 https:// 开头".to_string(),
                     ));
                 }
                 self.relay_server_url = Some(trimmed.to_string());
@@ -680,13 +683,35 @@ mod tests {
 
     #[test]
     fn settings_reject_invalid_relay_scheme() {
-        let mut settings = DesktopSettings {
-            relay_server_url: Some("ftp://invalid.example.com".to_string()),
-            ..Default::default()
-        };
-        assert!(matches!(
-            settings.normalize_and_validate(),
-            Err(SettingsError::InvalidInput(_))
-        ));
+        for bad in [
+            "ftp://invalid.example.com",
+            "ws://relay.example.com",
+            "wss://relay.example.com",
+            "javascript:alert(1)",
+            "https://",
+        ] {
+            let mut settings = DesktopSettings {
+                relay_server_url: Some(bad.to_string()),
+                ..Default::default()
+            };
+            assert!(
+                matches!(
+                    settings.normalize_and_validate(),
+                    Err(SettingsError::InvalidInput(_))
+                ),
+                "应拒绝非法中转地址: {bad}"
+            );
+        }
+
+        for good in ["http://127.0.0.1:8787", "https://relay.example.com/path"] {
+            let mut settings = DesktopSettings {
+                relay_server_url: Some(good.to_string()),
+                ..Default::default()
+            };
+            assert!(
+                settings.normalize_and_validate().is_ok(),
+                "应接受合法中转地址: {good}"
+            );
+        }
     }
 }

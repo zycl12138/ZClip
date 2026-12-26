@@ -19,9 +19,9 @@ use crate::runtime::{
 use crate::settings::{DesktopSettingsView, UpdateSettingsRequest};
 use crate::sleep::{QuickHideReason, WindowStateSummary};
 use crate::{
-    apply_quick_hide_action, emit_state_changed, hide_quick_window, open_or_focus_main_window,
-    refresh_tray_pause_label, toggle_quick_window as toggle_quick_window_inner,
-    update_shortcut_with_rollback,
+    apply_quick_hide_action, emit_state_changed, hide_quick_window, is_shortcut_registered,
+    open_or_focus_main_window, refresh_tray_pause_label,
+    toggle_quick_window as toggle_quick_window_inner, update_settings_with_rollback,
 };
 
 /// 供 Tauri `manage` 托管的共享桌面运行时状态类型。
@@ -198,11 +198,11 @@ pub async fn save_and_reveal_history_files(
         .collect())
 }
 
-/// 安全使用系统默认浏览器打开 `http://` 或 `https://` 链接（严禁执行非 HTTP 协议）。
+/// 安全使用系统默认浏览器打开 `http://` 或 `https://` 链接（严禁执行非 HTTP 协议与控制字符）。
 #[tauri::command]
 pub fn open_link_in_browser(url: String) -> Result<(), String> {
     let trimmed = url.trim();
-    if !zclip_clipboard::is_valid_http_link(trimmed) {
+    if trimmed.chars().any(char::is_control) || !zclip_clipboard::is_valid_http_link(trimmed) {
         return Err("仅允许打开合法的 http:// 或 https:// 链接".to_string());
     }
     open_url_with_system_browser(trimmed)
@@ -292,7 +292,7 @@ pub fn get_desktop_settings(
     Ok(view)
 }
 
-/// 更新桌面偏好设置；支持两阶段快捷键回滚与系统开机静默自启同步。
+/// 更新桌面偏好设置：先预校验全部配置，再按“快捷键注册 -> 开机自启 -> 持久化”顺序原子提交并支持失败回滚。
 #[tauri::command]
 pub fn update_desktop_settings(
     app: AppHandle,
@@ -300,30 +300,36 @@ pub fn update_desktop_settings(
     patch: UpdateSettingsRequest,
 ) -> Result<DesktopSettingsView, String> {
     let previous = runtime.current_settings().map_err(|e| e.to_string())?;
-    if let Some(desired_autostart) = patch.auto_start {
-        if desired_autostart != autostart::is_auto_start_enabled() {
-            autostart::set_auto_start_enabled(desired_autostart)?;
+    // 1. 先做纯校验，参数非法时直接返回，绝不产生系统快捷键或开机自启副作用。
+    let validated = runtime
+        .preview_and_validate_settings(&patch)
+        .map_err(|e| e.to_string())?;
+
+    // 2. 若快捷键有变化，或初始启动注册失败后用户以同值重试，则触发快捷键注册流程。
+    let shortcut_to_register = patch.quick_shortcut.as_ref().and_then(|_| {
+        let candidate = validated.quick_shortcut.as_str();
+        if candidate != previous.quick_shortcut || !is_shortcut_registered(&app, candidate) {
+            Some(candidate.to_string())
+        } else {
+            None
         }
-    }
+    });
 
-    let shortcut_change = patch
-        .quick_shortcut
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != previous.quick_shortcut)
-        .map(str::to_string);
+    // 3. 检测开机自启是否需要变更（放在校验与快捷键注册之后执行，持久化失败自动回滚）。
+    let current_autostart = autostart::is_auto_start_enabled();
+    let autostart_change = patch
+        .auto_start
+        .filter(|desired| *desired != current_autostart)
+        .map(|desired| (current_autostart, desired));
 
-    let (mut view, sleep_action) = if let Some(new_shortcut) = shortcut_change {
-        update_shortcut_with_rollback(
-            &app,
-            runtime.inner(),
-            &previous.quick_shortcut,
-            &new_shortcut,
-            patch,
-        )?
-    } else {
-        runtime.update_settings(patch).map_err(|e| e.to_string())?
-    };
+    let (mut view, sleep_action) = update_settings_with_rollback(
+        &app,
+        runtime.inner(),
+        &previous.quick_shortcut,
+        shortcut_to_register.as_deref(),
+        autostart_change,
+        patch,
+    )?;
 
     view.auto_start = autostart::is_auto_start_enabled();
     apply_quick_hide_action(&app, runtime.inner(), sleep_action);
@@ -436,6 +442,16 @@ pub async fn join_by_pairing_code(
         .await
 }
 
+/// 提交配对 6 位核对码（SAS）人工确认决定（`approved = true` 放行入组，`false` 拒绝配对）。
+#[tauri::command]
+pub fn respond_pairing_confirmation(
+    bridge: State<'_, Arc<DesktopBridge>>,
+    session_id: String,
+    approved: bool,
+) -> Result<(), String> {
+    bridge.respond_pairing_confirmation(&session_id, approved)
+}
+
 /// 立即手动刷新待发队列与远程离线补收。
 #[tauri::command]
 pub async fn trigger_sync_now(
@@ -494,19 +510,15 @@ return out"#;
             return Ok(Vec::new());
         }
         let text = String::from_utf8_lossy(&output.stdout);
-        Ok(text
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(PathBuf::from)
-            .collect())
+        Ok(parse_picked_file_paths(&text))
     }
 
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let ps = r#"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '选择要加密发送的文件或照片'; $d.Multiselect = $true; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $d.FileNames -join "`n" }"#;
+        // 显式禁用 UTF-8 BOM，防止首条返回路径头部混入 U+FEFF 导致文件打开失败。
+        let ps = r#"[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '选择要加密发送的文件或照片'; $d.Multiselect = $true; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $d.FileNames -join "`n" }"#;
         let output = std::process::Command::new("powershell")
             .args(["-NoProfile", "-STA", "-Command", ps])
             .creation_flags(CREATE_NO_WINDOW)
@@ -516,12 +528,7 @@ return out"#;
             return Ok(Vec::new());
         }
         let text = String::from_utf8_lossy(&output.stdout);
-        Ok(text
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(PathBuf::from)
-            .collect())
+        Ok(parse_picked_file_paths(&text))
     }
 
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
@@ -539,13 +546,26 @@ return out"#;
             return Ok(Vec::new());
         }
         let text = String::from_utf8_lossy(&output.stdout);
-        Ok(text
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(PathBuf::from)
-            .collect())
+        Ok(parse_picked_file_paths(&text))
     }
+}
+
+/// 解析原生文件选择器标准输出（自动剥离 UTF-8 BOM `\u{feff}` 与首尾空白）。
+fn parse_picked_file_paths(raw: &str) -> Vec<PathBuf> {
+    raw.lines()
+        .map(|l| l.trim().trim_start_matches('\u{feff}').trim())
+        .filter(|l| !l.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// 构造 Windows `explorer.exe` 安全 `/select` 原始参数串（兼容含空格与逗号的路径，并去除 `\\?\` 前缀）。
+#[cfg(any(target_os = "windows", test))]
+fn format_windows_explorer_select_arg(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy();
+    let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    let escaped = clean.replace('"', "");
+    format!("/select,\"{escaped}\"")
 }
 
 /// 在系统文件管理器中定位并高亮指定本地文件。
@@ -559,8 +579,11 @@ fn reveal_path_in_file_manager(path: &std::path::Path) {
     }
     #[cfg(target_os = "windows")]
     {
-        let arg = format!("/select,{}", path.to_string_lossy());
-        let _ = std::process::Command::new("explorer").arg(arg).spawn();
+        use std::os::windows::process::CommandExt;
+        let raw_arg = format_windows_explorer_select_arg(path);
+        let _ = std::process::Command::new("explorer.exe")
+            .raw_arg(raw_arg)
+            .spawn();
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
@@ -570,7 +593,7 @@ fn reveal_path_in_file_manager(path: &std::path::Path) {
     }
 }
 
-/// 使用系统默认浏览器打开经过校验的 HTTP/HTTPS URL。
+/// 使用系统默认浏览器打开经过校验的 HTTP/HTTPS URL（Windows 使用原生 `ShellExecuteW`，彻底杜绝 `cmd /C start` 注入与 `&` 截断）。
 fn open_url_with_system_browser(url: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
@@ -582,13 +605,24 @@ fn open_url_with_system_browser(url: &str) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("打开浏览器失败: {e}"))?;
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let operation: Vec<u16> = "open\0".encode_utf16().collect();
+        let wide_url: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+        let rc = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                operation.as_ptr(),
+                wide_url.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (rc as isize) <= 32 {
+            return Err(format!("打开浏览器失败（Win32 错误码 {}）", rc as isize));
+        }
         Ok(())
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
@@ -598,5 +632,39 @@ fn open_url_with_system_browser(url: &str) -> Result<(), String> {
             .spawn()
             .map_err(|e| format!("打开浏览器失败: {e}"))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_picked_file_paths_strips_utf8_bom_and_blank_lines() {
+        let raw = "\u{feff}C:\\Users\\Alice\\a,b c.pdf\r\n\n  \u{feff}D:\\照片\\测试.png  \r\n";
+        let paths = parse_picked_file_paths(raw);
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from(r"C:\Users\Alice\a,b c.pdf"),
+                PathBuf::from(r"D:\照片\测试.png"),
+            ]
+        );
+    }
+
+    #[test]
+    fn format_windows_explorer_select_handles_commas_spaces_and_unc_prefix() {
+        let p = std::path::Path::new(r"\\?\C:\Users\Alice\a, b\report.pdf");
+        assert_eq!(
+            format_windows_explorer_select_arg(p),
+            r#"/select,"C:\Users\Alice\a, b\report.pdf""#
+        );
+    }
+
+    #[test]
+    fn open_link_rejects_non_http_and_control_characters() {
+        assert!(open_link_in_browser("file:///etc/passwd".to_string()).is_err());
+        assert!(open_link_in_browser("javascript:alert(1)".to_string()).is_err());
+        assert!(open_link_in_browser("https://example.com/a\nb".to_string()).is_err());
     }
 }

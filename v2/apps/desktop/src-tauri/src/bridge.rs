@@ -11,41 +11,50 @@
 //!   NAT/P2P 诊断与手动触发打洞能力；
 //! - 显式退出时按顺序优雅关闭全部协程与套接字，杜绝后台任务或句柄泄漏。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter};
-use tokio::sync::{watch, Notify};
+use tokio::sync::{oneshot, watch, Notify};
 use tracing::{debug, info, warn};
 use zclip_clipboard::{
     decode_png_to_rgba, ClipboardBackend, ClipboardWatcher, SystemClipboard, WatcherConfig,
 };
-use zclip_core::{CaptureOutcome, DeliveryRoute, LocalCaptureInput, PeerDispatchError, Transport};
+use zclip_core::{
+    CaptureOutcome, DeliveryRoute, LocalCaptureInput, PeerDispatchError, SyncEngine, SystemClock,
+    Transport,
+};
 use zclip_crypto::identity::DeviceKeyMaterial;
 use zclip_net::{
-    file_chunk_handler_from_vault, invitee_run_relay_pairing, inviter_run_relay_pairing,
-    open_relay_pairing_invite, HybridTransport, LanDiscovery, LanHandlers, LanInviteCode, LanNode,
-    LanTransport, P2pHandlers, P2pNode, P2pTransport, RelayClient, RelayClientConfig,
+    file_chunk_handler_from_vault, invitee_run_relay_pairing,
+    inviter_run_relay_pairing_with_confirm, open_relay_pairing_invite, HybridTransport,
+    LanDiscovery, LanHandlers, LanInviteCode, LanNode, LanTransport, P2pHandlers, P2pNode,
+    P2pTransport, PairingConfirmPrompt, PairingSasConfirmCallback, RelayClient, RelayClientConfig,
     RelayInboundHandlers, RelayInviteCode, RelayTransport, DEFAULT_P2P_PUNCH_TIMEOUT,
     DEFAULT_PAIRING_INVITE_TTL_MS, DEFAULT_RELAY_PAIRING_POLL_INTERVAL,
     DEFAULT_RELAY_PAIRING_TTL_MS, DEFAULT_RELAY_TIMEOUT_MS, DEFAULT_STUN_PROBE_TIMEOUT,
     LAN_INVITE_PREFIX, RELAY_INVITE_PREFIX,
 };
-use zclip_protocol::delivery::{ClipboardPayload, ContentKind};
-use zclip_protocol::relay::{StageFileChunkSpec, StageFileRequest};
-use zclip_protocol::types::{DeviceId, EventId, MembershipId, DEFAULT_RELAY_MAX_FILE_BYTES};
+use zclip_protocol::delivery::{ClipboardPayload, ContentKind, FileTransferManifest};
+use zclip_protocol::relay::StageFileChunkSpec;
+use zclip_protocol::types::{
+    DeviceId, Digest32, EventId, MembershipId, DEFAULT_RELAY_MAX_FILE_BYTES,
+};
+use zclip_storage::SqliteStore;
 
 use crate::commands::SharedDesktopRuntime;
 use crate::emit_state_changed;
 use crate::notify::send_redacted_notification;
 use crate::qrcode::render_qr_svg;
-use crate::runtime::{CacheUsageDto, DeviceGroupInfoDto, ExternalHooks, SyncChannelStatus};
+use crate::runtime::{
+    format_short_hex, CacheUsageDto, DeviceGroupInfoDto, ExternalHooks, SyncChannelStatus,
+};
 
 /// 后台网络同步轮询与 mDNS 地址刷新基础间隔（3 秒，空闲时零数据库/网络开销）。
 const NET_SYNC_TICK_SECS: u64 = 3;
@@ -56,8 +65,157 @@ const AUTO_PRUNE_TICK_INTERVAL: u64 = 200;
 /// 后台周期性尝试 P2P 打洞的间隔（约每 30 秒，10 个 tick）。
 const P2P_RETRY_TICK_INTERVAL: u64 = 10;
 
+/// 后台周期性刷新公网 NAT 映射保活间隔（约每 120 秒，40 个 tick）。
+const NAT_REFRESH_TICK_INTERVAL: u64 = 40;
+
+/// 离线补收单次分页上限（防死循环与内存膨胀）。
+const MAX_BACKFILL_PAGES: usize = 20;
+
+/// 离线补收每页拉取条数。
+const BACKFILL_PAGE_LIMIT: usize = 50;
+
+/// 6 位 SAS 核对码人工确认弹窗默认超时时间（60 秒，超时默认拒绝）。
+const PAIRING_CONFIRM_TIMEOUT_SECS: u64 = 60;
+
+/// 桌面退出阶段等待后台桥接关闭的最长超时时间（超时直接中止残留任务，防止阻塞 GUI 主线程）。
+const BRIDGE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// 待补传中转文件队列上限与最大重试次数。
+const MAX_PENDING_FILE_STAGES: usize = 32;
+const MAX_FILE_STAGE_RETRIES: u32 = 10;
+
 /// 向前端广播流式文件分块传输进度的事件名。
 pub const EVENT_TRANSFER_PROGRESS: &str = "zclip://transfer-progress";
+
+/// 向前端发起 6 位 SAS 核对码人工确认弹窗的事件名。
+pub const EVENT_PAIRING_CONFIRM_REQUEST: &str = "zclip://pairing-confirm-request";
+
+/// 面向前端的 6 位 SAS 核对码人工入组确认请求事件 DTO（与前端 `api.ts` 严格对齐）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingConfirmRequestDto {
+    /// 配对会话十六进制唯一标识。
+    pub session_id: String,
+    /// 配对模式：`lan` 或 `relay`。
+    pub mode: String,
+    /// 对端设备展示名称。
+    pub peer_name: String,
+    /// 对端设备脱敏短指纹。
+    pub peer_device_short_id: String,
+    /// 6 位十进制 SAS 核对码。
+    pub verification_code: String,
+    /// 确认弹窗过期时间戳（Unix 毫秒）。
+    pub expires_at_ms: u64,
+}
+
+/// 待补传远程中转加密文件分块的队列条目。
+#[derive(Debug, Clone)]
+struct PendingFileStageEntry {
+    event_id: EventId,
+    attempts: u32,
+    next_retry_at: Instant,
+}
+
+/// 有界去重的中转文件分块补传队列（按指数退避重试，防止首传瞬断导致远端 404）。
+#[derive(Default)]
+struct PendingFileStageQueue {
+    entries: VecDeque<PendingFileStageEntry>,
+}
+
+impl PendingFileStageQueue {
+    /// 入队或更新某文件事件的下一次退避重试时间；超出上限时淘汰最早条目或放弃已超次数的事件。
+    fn schedule_retry(&mut self, event_id: EventId, now: Instant) {
+        if let Some(existing) = self.entries.iter_mut().find(|e| e.event_id == event_id) {
+            existing.attempts = existing.attempts.saturating_add(1);
+            if existing.attempts >= MAX_FILE_STAGE_RETRIES {
+                self.entries.retain(|e| e.event_id != event_id);
+                return;
+            }
+            existing.next_retry_at = now + stage_retry_backoff(existing.attempts);
+            return;
+        }
+        while self.entries.len() >= MAX_PENDING_FILE_STAGES {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(PendingFileStageEntry {
+            event_id,
+            attempts: 1,
+            next_retry_at: now + stage_retry_backoff(1),
+        });
+    }
+
+    /// 移除已完成或永久无需补传的事件。
+    fn remove(&mut self, event_id: &EventId) {
+        self.entries.retain(|e| &e.event_id != event_id);
+    }
+
+    /// 取出当前已到期的全部待补传事件 ID 列表。
+    fn take_due(&mut self, now: Instant) -> Vec<EventId> {
+        let mut due = Vec::new();
+        for entry in &self.entries {
+            if entry.next_retry_at <= now {
+                due.push(entry.event_id);
+            }
+        }
+        due
+    }
+
+    /// 返回当前排队数量。
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// 计算中转文件补传退避时长（5s -> 10s -> 20s -> 40s -> 80s -> 120s 上限）。
+fn stage_retry_backoff(attempt: u32) -> Duration {
+    let shift = attempt.saturating_sub(1).min(5);
+    let secs = (5u64.saturating_mul(1u64 << shift)).min(120);
+    Duration::from_secs(secs)
+}
+
+/// 单次向中转登记并上传文件分块的尝试结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StageAttemptOutcome {
+    /// 已全部上传或服务端命中去重。
+    Uploaded,
+    /// 超出 50 MiB 密文配额、无目标成员或记录不存在等永久跳过场景。
+    PermanentSkip,
+    /// 中转未在线或网络瞬断，可稍后退避重试。
+    RetryableFailed,
+}
+
+/// 并发文件下载去重集合的 RAII 守卫，确保下载完成、报错或任务被取消时必定释放事件锁。
+struct InflightDownloadGuard {
+    set: Arc<std::sync::Mutex<HashSet<EventId>>>,
+    event_id: EventId,
+}
+
+impl InflightDownloadGuard {
+    /// 尝试登记某文件事件的下载权；若已在下载中返回 `None`。
+    fn try_acquire(
+        set: Arc<std::sync::Mutex<HashSet<EventId>>>,
+        event_id: EventId,
+    ) -> Option<Self> {
+        let mut guard = set.lock().ok()?;
+        if !guard.insert(event_id) {
+            return None;
+        }
+        drop(guard);
+        Some(Self { set, event_id })
+    }
+}
+
+impl Drop for InflightDownloadGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.set.lock() {
+            guard.remove(&self.event_id);
+        }
+    }
+}
+
+/// SAS 配对人工确认待决表类型别名。
+type PendingPairingConfirmMap = Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<bool>>>>;
 
 /// 面向前端的配对邀请码响应 DTO（局域网 `zclip-lan://` 与跨网 `zclip-relay://` 共用结构）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,18 +317,22 @@ pub struct NetworkDiagnosticsDto {
     pub cache_usage: CacheUsageDto,
 }
 
-/// 桌面端后台桥接守护句柄（管理剪贴板监听、局域网/P2P/中转三层网络、流式文件与优雅退出）。
+/// 桌面端后台桥接守护句柄（管理剪贴板监听、局域网/P2P/中转三层网络、流式文件、SAS 配对确认与优雅退出）。
 pub struct DesktopBridge {
     app: AppHandle,
     runtime: SharedDesktopRuntime,
     shutdown_tx: watch::Sender<bool>,
     relay_reload_notify: Arc<Notify>,
-    watcher: std::sync::Mutex<Option<ClipboardWatcher>>,
+    watcher: Arc<std::sync::Mutex<Option<ClipboardWatcher>>>,
     lan_discovery: std::sync::Mutex<Option<LanDiscovery>>,
     lan_node: Arc<RwLock<Option<Arc<LanNode>>>>,
+    lan_authorized_mids: Arc<std::sync::Mutex<HashSet<MembershipId>>>,
     p2p_node: Arc<RwLock<Option<Arc<P2pNode>>>>,
     hybrid_transport: Arc<RwLock<Option<Arc<HybridTransport>>>>,
     relay_transport: Arc<RwLock<Option<Arc<RelayTransport>>>>,
+    pending_pairing_confirms: PendingPairingConfirmMap,
+    pending_file_stages: Arc<std::sync::Mutex<PendingFileStageQueue>>,
+    inflight_downloads: Arc<std::sync::Mutex<HashSet<EventId>>>,
     relay_pairing_task: std::sync::Mutex<Option<JoinHandle<()>>>,
     tasks: std::sync::Mutex<Vec<JoinHandle<()>>>,
 }
@@ -191,12 +353,20 @@ impl DesktopBridge {
             Some(Arc::new(SystemClipboard::new()));
 
         let lan_node_slot: Arc<RwLock<Option<Arc<LanNode>>>> = Arc::new(RwLock::new(None));
+        let lan_authorized_mids: Arc<std::sync::Mutex<HashSet<MembershipId>>> =
+            Arc::new(std::sync::Mutex::new(HashSet::new()));
         let p2p_node_slot: Arc<RwLock<Option<Arc<P2pNode>>>> = Arc::new(RwLock::new(None));
         let hybrid_slot: Arc<RwLock<Option<Arc<HybridTransport>>>> = Arc::new(RwLock::new(None));
         let relay_transport_slot: Arc<RwLock<Option<Arc<RelayTransport>>>> =
             Arc::new(RwLock::new(None));
         let watcher_holder: Arc<std::sync::Mutex<Option<ClipboardWatcher>>> =
             Arc::new(std::sync::Mutex::new(None));
+        let pending_pairing_confirms: PendingPairingConfirmMap =
+            Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let pending_file_stages: Arc<std::sync::Mutex<PendingFileStageQueue>> =
+            Arc::new(std::sync::Mutex::new(PendingFileStageQueue::default()));
+        let inflight_downloads: Arc<std::sync::Mutex<HashSet<EventId>>> =
+            Arc::new(std::sync::Mutex::new(HashSet::new()));
 
         let mut tasks = Vec::new();
 
@@ -222,6 +392,7 @@ impl DesktopBridge {
             let app_for_clip = app.clone();
             let hybrid_for_clip = Arc::clone(&hybrid_slot);
             let relay_for_clip = Arc::clone(&relay_transport_slot);
+            let stages_for_clip = Arc::clone(&pending_file_stages);
             let mut clip_shutdown_rx = shutdown_rx.clone();
 
             let clip_task = tauri::async_runtime::spawn(async move {
@@ -237,22 +408,25 @@ impl DesktopBridge {
                             let Some(evt) = maybe_evt else {
                                 break;
                             };
-                            // 优先处理系统剪贴板复制的文件列表（如 Finder Cmd+C / Explorer Ctrl+C）。
+                            // 优先处理系统剪贴板复制的文件列表（协同检查点去重与自写文件路径防回环）。
                             if !evt.file_paths.is_empty() && !evt.is_startup && !evt.is_hidden_or_unsupported {
                                 let rt_seal = Arc::clone(&rt_for_clip);
+                                let boot_id = evt.boot_id;
+                                let change_count = evt.change_count;
                                 let paths = evt.file_paths;
                                 let sealed_res = tauri::async_runtime::spawn_blocking(move || {
-                                    rt_seal.publish_local_files(paths)
+                                    rt_seal.publish_captured_files(boot_id, change_count, paths)
                                 })
                                 .await;
                                 match sealed_res {
-                                    Ok(Ok((summary, outbound_count))) => {
+                                    Ok(Ok(Some((summary, outbound_count)))) => {
                                         emit_state_changed(&app_for_clip, &rt_for_clip);
                                         if outbound_count > 0 {
                                             if let Some(eid) = EventId::from_hex(&summary.event_id) {
-                                                stage_file_chunks_to_relay_if_eligible(
+                                                stage_file_chunks_or_enqueue_retry(
                                                     Arc::clone(&rt_for_clip),
                                                     Arc::clone(&relay_for_clip),
+                                                    Arc::clone(&stages_for_clip),
                                                     eid,
                                                 )
                                                 .await;
@@ -264,6 +438,9 @@ impl DesktopBridge {
                                             .await;
                                         }
                                     }
+                                    Ok(Ok(None)) => {
+                                        debug!("跳过重复检查点或自身写入触发的剪贴板文件回环");
+                                    }
                                     Ok(Err(err)) => {
                                         debug!(error = %err, "采集剪贴板文件列表跳过或超出上限");
                                     }
@@ -272,6 +449,40 @@ impl DesktopBridge {
                                     }
                                 }
                                 continue;
+                            }
+
+                            // 图片双保险防回环：若系统重编码 PNG 导致密文/字节差异，再按 RGBA 像素摘要核验一次自写守卫。
+                            if !evt.is_startup && !evt.is_hidden_or_unsupported {
+                                if let Some(ref payload) = evt.payload {
+                                    if payload.kind == ContentKind::ImagePng {
+                                        if let Some(ref png) = payload.image_png {
+                                            let png_owned = png.clone();
+                                            let engine_check = Arc::clone(rt_for_clip.engine());
+                                            let is_self_img = tauri::async_runtime::spawn_blocking(move || {
+                                                let Ok(rgba) = decode_png_to_rgba(&png_owned) else {
+                                                    return false;
+                                                };
+                                                let digest = Digest32(zclip_crypto::sha256(&rgba.bytes));
+                                                engine_check
+                                                    .check_and_consume_self_write_image(rgba.width, rgba.height, digest)
+                                                    .unwrap_or(false)
+                                            })
+                                            .await
+                                            .unwrap_or(false);
+                                            if is_self_img {
+                                                let _ = rt_for_clip.ingest_external_capture(LocalCaptureInput {
+                                                    boot_id: evt.boot_id,
+                                                    change_count: evt.change_count,
+                                                    payload: None,
+                                                    is_startup: false,
+                                                    is_hidden_or_unsupported: true,
+                                                });
+                                                debug!("按 RGBA 像素摘要拦截图片自写回环");
+                                                continue;
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
                             let input = LocalCaptureInput {
@@ -304,12 +515,14 @@ impl DesktopBridge {
             tasks.push(clip_task);
         }
 
-        // 2. 构造并注入 ExternalHooks（写剪贴板文本/图片/文件、暂停与黑名单热更新、路由状态查询、广播与配置热重载）。
+        // 2. 构造并注入 ExternalHooks（与 DesktopBridge 共享同一份 watcher_holder，确保黑名单与暂停态实时热生效）。
         let hooks = build_external_hooks(
             clipboard_backend.clone(),
             Arc::clone(&runtime),
             Arc::clone(&paused_flag),
             Arc::clone(&watcher_holder),
+            Arc::clone(&lan_node_slot),
+            Arc::clone(&lan_authorized_mids),
             Arc::clone(&hybrid_slot),
             Arc::clone(&p2p_node_slot),
             Arc::clone(&relay_transport_slot),
@@ -319,20 +532,22 @@ impl DesktopBridge {
             warn!(error = %err, "注入桌面端外部钩子失败");
         }
 
-        let watcher_for_struct = watcher_holder.lock().ok().and_then(|mut g| g.take());
-
         // 3. 后台启动局域网 TLS 1.3、mDNS、纯 Rust QUIC P2P UDP 打洞与支持热重载的远程中转管理循环。
         let bridge = Arc::new(Self {
             app: app.clone(),
             runtime: Arc::clone(&runtime),
             shutdown_tx,
             relay_reload_notify: Arc::clone(&relay_reload_notify),
-            watcher: std::sync::Mutex::new(watcher_for_struct),
+            watcher: watcher_holder,
             lan_discovery: std::sync::Mutex::new(None),
             lan_node: Arc::clone(&lan_node_slot),
+            lan_authorized_mids: Arc::clone(&lan_authorized_mids),
             p2p_node: Arc::clone(&p2p_node_slot),
             hybrid_transport: Arc::clone(&hybrid_slot),
             relay_transport: Arc::clone(&relay_transport_slot),
+            pending_pairing_confirms,
+            pending_file_stages: Arc::clone(&pending_file_stages),
+            inflight_downloads: Arc::clone(&inflight_downloads),
             relay_pairing_task: std::sync::Mutex::new(None),
             tasks: std::sync::Mutex::new(tasks),
         });
@@ -345,9 +560,12 @@ impl DesktopBridge {
                 app,
                 clipboard_backend,
                 lan_node_slot,
+                lan_authorized_mids,
                 p2p_node_slot,
                 hybrid_slot,
                 relay_transport_slot,
+                pending_file_stages,
+                inflight_downloads,
                 relay_reload_notify,
                 shutdown_rx,
             )
@@ -400,7 +618,7 @@ impl DesktopBridge {
             .collect()
     }
 
-    /// 开启限时 5 分钟的局域网配对邀请窗口并生成可分享的 `zclip-lan://...` 邀请码与离线二维码。
+    /// 开启限时 5 分钟的局域网配对邀请窗口（对接 6 位 SAS 核对码人工确认弹窗）并生成 `zclip-lan://...` 邀请码与离线二维码。
     pub fn create_lan_pairing_invite(&self) -> Result<LanPairingInviteDto, String> {
         let lan_node = self
             .lan_node
@@ -425,19 +643,28 @@ impl DesktopBridge {
         let rt_cb = Arc::clone(&self.runtime);
         let app_cb = self.app.clone();
         let hybrid_cb = Arc::clone(&self.hybrid_transport);
+        let lan_cb = Arc::clone(&lan_node);
+        let lan_mids_cb = Arc::clone(&self.lan_authorized_mids);
+        let confirm_cb = self.build_pairing_confirm_callback("lan");
 
         let invite = lan_node
-            .open_pairing_invite(
+            .open_pairing_invite_with_confirm(
                 group_id,
                 settings.device_name,
                 state.next_deps(),
                 None,
                 DEFAULT_PAIRING_INVITE_TTL_MS,
-                Arc::new(move |add_record, member_info, _peer_addr| {
+                Some(confirm_cb),
+                Arc::new(move |add_record, member_info, peer_addr| {
                     rt_cb
                         .engine()
                         .merge_membership_records(std::slice::from_ref(&add_record))
                         .map_err(|e| e.to_string())?;
+                    // 立刻将新加入的局域网对端及连接地址写入白名单，无需等待 3 秒周期刷新。
+                    lan_cb.upsert_authorized_peer(member_info.clone(), peer_addr);
+                    if let Ok(mut mids) = lan_mids_cb.lock() {
+                        mids.insert(member_info.membership_id);
+                    }
                     let full_records = rt_cb
                         .engine()
                         .export_group_records()
@@ -482,7 +709,7 @@ impl DesktopBridge {
         }
     }
 
-    /// 开启限时 5 分钟的互联网跨网配对引导会话，生成 `zclip-relay://...` 邀请码与二维码并在后台等待对端双签加入。
+    /// 开启限时 5 分钟的互联网跨网配对引导会话（对接 6 位 SAS 核对码人工确认弹窗），生成 `zclip-relay://...` 邀请码与二维码并在后台等待对端双签加入。
     pub async fn create_relay_pairing_invite(&self) -> Result<LanPairingInviteDto, String> {
         let client = self.build_configured_relay_client()?;
         let state = self
@@ -533,12 +760,13 @@ impl DesktopBridge {
         let notify_enabled = settings.notifications_enabled;
         let deps = state.next_deps();
         let display_name = settings.device_name;
+        let confirm_cb = self.build_pairing_confirm_callback("relay");
 
         let handle = tauri::async_runtime::spawn(async move {
             let rt_inner = Arc::clone(&rt_cb);
             let app_inner = app_cb.clone();
             let hybrid_inner = Arc::clone(&hybrid_cb);
-            let res = inviter_run_relay_pairing(
+            let res = inviter_run_relay_pairing_with_confirm(
                 &client,
                 &invite,
                 group_id,
@@ -546,6 +774,7 @@ impl DesktopBridge {
                 &keys,
                 display_name,
                 deps,
+                Some(confirm_cb),
                 Arc::new(move |add_record, member_info| {
                     rt_inner
                         .engine()
@@ -596,6 +825,67 @@ impl DesktopBridge {
         }
 
         Ok(dto)
+    }
+
+    /// 构造 6 位 SAS 核对码异步人工确认回调：向前端主窗口发射确认事件并等待 60 秒（超时默认拒绝）。
+    fn build_pairing_confirm_callback(&self, mode: &'static str) -> PairingSasConfirmCallback {
+        let app = self.app.clone();
+        let pending_map = Arc::clone(&self.pending_pairing_confirms);
+        Arc::new(move |prompt: PairingConfirmPrompt| {
+            let app_inner = app.clone();
+            let pending_inner = Arc::clone(&pending_map);
+            Box::pin(async move {
+                let session_id = hex::encode(prompt.session_id);
+                let (tx, rx) = oneshot::channel::<bool>();
+                if let Ok(mut map) = pending_inner.lock() {
+                    map.insert(session_id.clone(), tx);
+                }
+
+                let expires_at_ms =
+                    current_unix_ms().saturating_add(PAIRING_CONFIRM_TIMEOUT_SECS * 1000);
+                let payload = PairingConfirmRequestDto {
+                    session_id: session_id.clone(),
+                    mode: mode.to_string(),
+                    peer_name: prompt.peer_name,
+                    peer_device_short_id: format_short_hex(&prompt.peer_device_short_id),
+                    verification_code: prompt.verification_code,
+                    expires_at_ms,
+                };
+                if let Err(err) = app_inner.emit(EVENT_PAIRING_CONFIRM_REQUEST, payload) {
+                    warn!(error = %err, "发送配对 6 位核对码确认弹窗事件失败，默认拒绝入组");
+                    if let Ok(mut map) = pending_inner.lock() {
+                        map.remove(&session_id);
+                    }
+                    return false;
+                }
+
+                let decision =
+                    tokio::time::timeout(Duration::from_secs(PAIRING_CONFIRM_TIMEOUT_SECS), rx)
+                        .await;
+
+                if let Ok(mut map) = pending_inner.lock() {
+                    map.remove(&session_id);
+                }
+
+                match decision {
+                    Ok(Ok(approved)) => approved,
+                    Ok(Err(_)) => false,
+                    Err(_) => {
+                        warn!(session_id = %session_id, "配对 6 位核对码人工确认超时，已默认拒绝");
+                        false
+                    }
+                }
+            })
+        })
+    }
+
+    /// 回传前端 6 位 SAS 核对码弹窗中的人工确认决定（同意或拒绝）。
+    pub fn respond_pairing_confirmation(
+        &self,
+        session_id: &str,
+        approved: bool,
+    ) -> Result<(), String> {
+        resolve_pairing_confirmation(&self.pending_pairing_confirms, session_id, approved)
     }
 
     /// 取消当前正在等待的跨网配对引导任务。
@@ -650,6 +940,7 @@ impl DesktopBridge {
         sync_authorized_peers_to_nodes(
             &self.runtime,
             &lan_node,
+            &self.lan_authorized_mids,
             self.p2p_node.read().ok().and_then(|g| g.clone()).as_deref(),
         );
         lan_node.update_peer_addr(completed.inviter_membership_id, completed.inviter_addr);
@@ -669,10 +960,12 @@ impl DesktopBridge {
     ) -> Result<DeviceGroupInfoDto, String> {
         let invite = RelayInviteCode::decode_string(raw_code).map_err(|e| e.to_string())?;
         let settings = self.runtime.current_settings().map_err(|e| e.to_string())?;
-        let password = relay_password_override
+        let override_pw = relay_password_override
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_string)
+            .map(str::to_string);
+        let password = override_pw
+            .clone()
             .or_else(|| settings.relay_password.clone())
             .ok_or_else(|| "请先在远程中转配置中填写实例连接密码（或在加入时输入）".to_string())?;
 
@@ -703,10 +996,11 @@ impl DesktopBridge {
             .join_group_with_records(&completed.group_records, completed.assigned_membership_id)
             .map_err(|e| e.to_string())?;
 
-        // 若本机尚未配置同一中转服务器地址，自动保存以便立即建立跨网与 P2P 通道。
-        if settings.relay_server_url.as_deref() != Some(invite.relay_url.as_str())
-            || settings.relay_password.is_none()
-        {
+        // 若地址不同、本机尚未保存密码、或本次跨网配对显式携带了新密码，则更新保存以便立即建立跨网与 P2P 通道。
+        let url_changed = settings.relay_server_url.as_deref() != Some(invite.relay_url.as_str());
+        let password_changed =
+            override_pw.is_some() && settings.relay_password.as_deref() != Some(password.as_str());
+        if url_changed || settings.relay_password.is_none() || password_changed {
             let _ = self
                 .runtime
                 .update_settings(crate::settings::UpdateSettingsRequest {
@@ -720,6 +1014,7 @@ impl DesktopBridge {
             sync_authorized_peers_to_nodes(
                 &self.runtime,
                 &lan_node,
+                &self.lan_authorized_mids,
                 self.p2p_node.read().ok().and_then(|g| g.clone()).as_deref(),
             );
         }
@@ -747,9 +1042,10 @@ impl DesktopBridge {
 
         if outbound_count > 0 {
             if let Some(eid) = EventId::from_hex(&summary.event_id) {
-                stage_file_chunks_to_relay_if_eligible(
+                stage_file_chunks_or_enqueue_retry(
                     Arc::clone(&self.runtime),
                     Arc::clone(&self.relay_transport),
+                    Arc::clone(&self.pending_file_stages),
                     eid,
                 )
                 .await;
@@ -763,7 +1059,7 @@ impl DesktopBridge {
         Ok(summary)
     }
 
-    /// 按需或自动流式下载指定文件事件缺失的加密分块（按 `LanDirect -> P2pDirect -> Relay` 顺序拉取并校验摘要）。
+    /// 按需或自动流式下载指定文件事件缺失的加密分块（按 `LanDirect -> P2pDirect -> Relay` 顺序拉取并校验摘要，带并发下载去重）。
     pub async fn download_history_files(&self, event_id_hex: &str) -> Result<usize, String> {
         let event_id = EventId::from_hex(event_id_hex.trim())
             .ok_or_else(|| "事件 eventId 格式无效".to_string())?;
@@ -773,27 +1069,35 @@ impl DesktopBridge {
             Arc::clone(&self.lan_node),
             Arc::clone(&self.p2p_node),
             Arc::clone(&self.relay_transport),
+            Arc::clone(&self.inflight_downloads),
             event_id,
         )
         .await
     }
 
-    /// 手动触发立即派发待发队列、尝试 P2P 打洞与远程离线补收。
+    /// 手动触发立即派发待发队列、重试待补传中转文件与分页拉全远程离线补收。
     pub async fn trigger_sync_now(&self) -> Result<SyncNowResultDto, String> {
         let mut backfilled = 0usize;
         if let Some(relay) = self.relay_transport.read().ok().and_then(|g| g.clone()) {
             if let Ok(self_mid) = self.runtime.engine().self_membership_id() {
-                if let Ok((envelopes, _)) = relay.client().fetch_backfill(self_mid, 0, 50).await {
-                    for (_seq, env) in envelopes {
-                        if let Ok(decision) = self.runtime.receive_external_envelope(&env, true) {
-                            let _ = relay.client().submit_receipt(&decision.receipt).await;
-                            if !decision.is_duplicate {
-                                backfilled += 1;
-                            }
-                        }
-                    }
-                }
+                backfilled = fetch_all_backfill(
+                    self.app.clone(),
+                    Arc::clone(&self.runtime),
+                    Arc::clone(&self.lan_node),
+                    Arc::clone(&self.p2p_node),
+                    Arc::clone(&self.relay_transport),
+                    Arc::clone(&self.inflight_downloads),
+                    relay.client(),
+                    self_mid,
+                )
+                .await;
             }
+            retry_due_pending_file_stages(
+                Arc::clone(&self.runtime),
+                Arc::clone(&self.relay_transport),
+                Arc::clone(&self.pending_file_stages),
+            )
+            .await;
         }
 
         let (delivered, staged_on_server) =
@@ -941,44 +1245,66 @@ impl DesktopBridge {
         Ok(succeeded)
     }
 
-    /// 优雅停止全部后台监听、网络协程、P2P/LAN 节点与 mDNS 服务，防止退出残留任务或内存泄漏。
+    /// 优雅停止全部后台监听、网络协程、P2P/LAN 节点与 mDNS 服务（带总超时上限，超时强制 `abort()` 绝不卡死 GUI 主线程）。
     pub async fn shutdown(&self) {
         let _ = self.shutdown_tx.send(true);
         self.relay_reload_notify.notify_waiters();
         self.cancel_relay_pairing_invite();
+        reject_all_pending_pairing_confirms(&self.pending_pairing_confirms);
 
         let watcher = self.watcher.lock().ok().and_then(|mut g| g.take());
-        if let Some(w) = watcher {
-            w.stop().await;
-        }
-
-        if let Some(relay) = self.relay_transport.write().ok().and_then(|mut g| g.take()) {
-            relay.disconnect_ws();
-        }
-
-        if let Some(discovery) = self.lan_discovery.lock().ok().and_then(|mut g| g.take()) {
-            discovery.shutdown();
-        }
-
+        let relay = self.relay_transport.write().ok().and_then(|mut g| g.take());
+        let discovery = self.lan_discovery.lock().ok().and_then(|mut g| g.take());
         let p2p_node = self.p2p_node.write().ok().and_then(|mut g| g.take());
-        if let Some(p2p) = p2p_node {
-            p2p.shutdown().await;
-        }
-
         let lan_node = self.lan_node.write().ok().and_then(|mut g| g.take());
-        if let Some(node) = lan_node {
-            node.shutdown().await;
-        }
-
         let tasks: Vec<JoinHandle<()>> = self
             .tasks
             .lock()
             .map(|mut g| std::mem::take(&mut *g))
             .unwrap_or_default();
-        for task in tasks {
-            let _ = task.await;
+
+        if let Some(r) = relay {
+            r.disconnect_ws();
         }
-        info!("桌面端剪贴板与三层混合网络桥接服务已全部优雅停止");
+        if let Some(disc) = discovery {
+            disc.shutdown();
+        }
+
+        let remaining_tasks = Arc::new(std::sync::Mutex::new(tasks));
+        let tasks_for_wait = Arc::clone(&remaining_tasks);
+        let graceful = tokio::time::timeout(BRIDGE_SHUTDOWN_TIMEOUT, async move {
+            if let Some(w) = watcher {
+                w.stop().await;
+            }
+            if let Some(p2p) = p2p_node {
+                p2p.shutdown().await;
+            }
+            if let Some(node) = lan_node {
+                node.shutdown().await;
+            }
+            let handles: Vec<JoinHandle<()>> = tasks_for_wait
+                .lock()
+                .map(|mut g| std::mem::take(&mut *g))
+                .unwrap_or_default();
+            for task in handles {
+                let _ = task.await;
+            }
+        })
+        .await;
+
+        if graceful.is_err() {
+            warn!(
+                timeout_ms = BRIDGE_SHUTDOWN_TIMEOUT.as_millis() as u64,
+                "桌面端桥接优雅关闭超时，正在强制中止未结束后台任务"
+            );
+            if let Ok(mut guard) = remaining_tasks.lock() {
+                for task in guard.drain(..) {
+                    task.abort();
+                }
+            }
+        } else {
+            info!("桌面端剪贴板与三层混合网络桥接服务已全部优雅停止");
+        }
     }
 
     /// 从私有密钥文件加载本机设备身份密钥。
@@ -1028,15 +1354,19 @@ fn build_external_hooks(
     runtime: SharedDesktopRuntime,
     paused_flag: Arc<AtomicBool>,
     watcher_holder: Arc<std::sync::Mutex<Option<ClipboardWatcher>>>,
+    lan_slot: Arc<RwLock<Option<Arc<LanNode>>>>,
+    lan_authorized_mids: Arc<std::sync::Mutex<HashSet<MembershipId>>>,
     hybrid_slot: Arc<RwLock<Option<Arc<HybridTransport>>>>,
     p2p_slot: Arc<RwLock<Option<Arc<P2pNode>>>>,
     relay_slot: Arc<RwLock<Option<Arc<RelayTransport>>>>,
     relay_reload_notify: Arc<Notify>,
 ) -> ExternalHooks {
+    let rt_for_writer = Arc::clone(&runtime);
     let clipboard_writer = clipboard.as_ref().map(|cb| {
         let cb = Arc::clone(cb);
+        let engine = Arc::clone(rt_for_writer.engine());
         let writer: crate::runtime::ClipboardWriterHook =
-            Arc::new(move |_req, payload| write_payload_to_clipboard(&cb, payload));
+            Arc::new(move |_req, payload| write_payload_to_clipboard(&cb, &engine, payload));
         writer
     });
 
@@ -1046,8 +1376,18 @@ fn build_external_hooks(
         writer
     });
 
+    let watcher_for_pause = Arc::clone(&watcher_holder);
     let on_capture_paused_changed: crate::runtime::CaptureStateHook = Arc::new(move |paused| {
         paused_flag.store(paused, Ordering::Release);
+        if let Ok(guard) = watcher_for_pause.lock() {
+            if let Some(watcher) = guard.as_ref() {
+                if paused {
+                    watcher.pause();
+                } else {
+                    watcher.resume();
+                }
+            }
+        }
     });
 
     let on_excluded_apps_changed: crate::runtime::ExcludedAppsHook = Arc::new(move |apps| {
@@ -1069,51 +1409,31 @@ fn build_external_hooks(
         let Ok(self_mid) = rt_for_status.engine().self_membership_id() else {
             return SyncChannelStatus::LocalOnly;
         };
-        let peers = state.peer_members(&self_mid);
-        if peers.is_empty() {
-            return SyncChannelStatus::LocalOnly;
-        }
-
-        if let Ok(guard) = hybrid_for_status.read() {
-            if let Some(hybrid) = guard.as_ref() {
-                if peers.iter().any(|p| {
-                    hybrid.route_state_for(&p.membership_id) == Some(DeliveryRoute::LanDirect)
-                }) {
-                    return SyncChannelStatus::LanDirect;
-                }
-                if peers.iter().any(|p| {
-                    hybrid.route_state_for(&p.membership_id) == Some(DeliveryRoute::P2pDirect)
-                }) {
-                    return SyncChannelStatus::P2pDirect;
-                }
-                if peers.iter().any(|p| {
-                    hybrid.route_state_for(&p.membership_id) == Some(DeliveryRoute::RelayServer)
-                }) {
-                    return SyncChannelStatus::Relay;
-                }
-            }
-        }
-
-        if let Ok(guard) = p2p_for_status.read() {
-            if let Some(p2p) = guard.as_ref() {
-                if !p2p.diagnostics().connected_peers.is_empty() {
-                    return SyncChannelStatus::P2pDirect;
-                }
-            }
-        }
-
-        if relay_for_status
+        let peer_ids: Vec<MembershipId> = state
+            .peer_members(&self_mid)
+            .into_iter()
+            .map(|p| p.membership_id)
+            .collect();
+        let hybrid_routes = hybrid_for_status
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|h| h.all_route_states()))
+            .unwrap_or_default();
+        let p2p_connected = p2p_for_status
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|p| p.diagnostics().connected_peers))
+            .unwrap_or_default();
+        let relay_online = relay_for_status
             .read()
             .ok()
             .and_then(|g| g.as_ref().map(|r| r.is_ws_connected()))
-            .unwrap_or(false)
-        {
-            SyncChannelStatus::Relay
-        } else {
-            SyncChannelStatus::LanDirect
-        }
+            .unwrap_or(false);
+
+        compute_channel_status(&peer_ids, &hybrid_routes, &p2p_connected, relay_online)
     });
 
+    let rt_for_routes = Arc::clone(&runtime);
     let hybrid_for_routes = Arc::clone(&hybrid_slot);
     let p2p_for_routes = Arc::clone(&p2p_slot);
     let relay_for_routes = Arc::clone(&relay_slot);
@@ -1144,37 +1464,67 @@ fn build_external_hooks(
             .and_then(|g| g.as_ref().map(|r| r.is_ws_connected()))
             .unwrap_or(false);
         if relay_online {
-            // 未命中直连/P2P 的成员在前端将回退显示中转就绪或离线。
-            debug!("查询成员路由快照完成（中转 WS 在线）");
+            if let (Ok(state), Ok(self_mid)) = (
+                rt_for_routes.engine().active_group_state(),
+                rt_for_routes.engine().self_membership_id(),
+            ) {
+                for peer in state.peer_members(&self_mid) {
+                    map.entry(peer.membership_id)
+                        .or_insert_with(|| "relay".to_string());
+                }
+            }
         }
         map
     });
 
     let rt_for_bcast = Arc::clone(&runtime);
+    let lan_for_bcast = Arc::clone(&lan_slot);
+    let lan_mids_for_bcast = Arc::clone(&lan_authorized_mids);
+    let p2p_for_bcast = Arc::clone(&p2p_slot);
     let hybrid_for_bcast = Arc::clone(&hybrid_slot);
+    let reload_for_bcast = Arc::clone(&relay_reload_notify);
     let on_membership_broadcast: crate::runtime::MembershipBroadcastHook =
-        Arc::new(move |group_id, records| {
-            let Ok(state) = rt_for_bcast.engine().active_group_state() else {
-                return;
-            };
-            let Ok(self_mid) = rt_for_bcast.engine().self_membership_id() else {
-                return;
-            };
-            let targets: Vec<MembershipId> = state
-                .peer_members(&self_mid)
-                .into_iter()
-                .map(|m| m.membership_id)
-                .collect();
-            if targets.is_empty() {
-                return;
-            }
-            let hybrid_opt = hybrid_for_bcast.read().ok().and_then(|g| g.clone());
-            if let Some(hybrid) = hybrid_opt {
-                let recs = records.to_vec();
-                tauri::async_runtime::spawn_blocking(move || {
-                    let _ = hybrid.broadcast_membership(group_id, &targets, &recs);
-                });
-            }
+        Arc::new(move |group_id, targets, records| {
+            let rt_inner = Arc::clone(&rt_for_bcast);
+            let lan_inner = Arc::clone(&lan_for_bcast);
+            let lan_mids_inner = Arc::clone(&lan_mids_for_bcast);
+            let p2p_inner = Arc::clone(&p2p_for_bcast);
+            let hybrid_inner = Arc::clone(&hybrid_for_bcast);
+            let reload_inner = Arc::clone(&reload_for_bcast);
+
+            tauri::async_runtime::spawn(async move {
+                // 1. 先使用调用方在变更引擎状态前抓取的精确目标名单广播签名记录，确保被移出成员与旧组对端收到通知。
+                if !targets.is_empty() && !records.is_empty() {
+                    if let Some(hybrid) = hybrid_inner.read().ok().and_then(|g| g.clone()) {
+                        let _ = tauri::async_runtime::spawn_blocking(move || {
+                            let _ = hybrid.broadcast_membership(group_id, &targets, &records);
+                        })
+                        .await;
+                    }
+                }
+
+                // 2. 广播完成后立刻收紧 LanNode / P2pNode 授权白名单，清除已移除成员或旧组全部成员。
+                if let Some(lan) = lan_inner.read().ok().and_then(|g| g.clone()) {
+                    let p2p = p2p_inner.read().ok().and_then(|g| g.clone());
+                    sync_authorized_peers_to_nodes(
+                        &rt_inner,
+                        &lan,
+                        &lan_mids_inner,
+                        p2p.as_deref(),
+                    );
+                }
+
+                // 3. 若本机所在同步组发生切换（如主动退组回到全新单机创世组），立即重建中转 WS 绝不留在旧组身份上。
+                let group_changed = rt_inner
+                    .engine()
+                    .current_group_id()
+                    .map(|cur| cur != group_id)
+                    .unwrap_or(false);
+                if group_changed {
+                    info!("检测到本机已切换同步组，立即通知中转 WS 重连并重绑新组身份");
+                    reload_inner.notify_one();
+                }
+            });
         });
 
     let reload_for_relay = Arc::clone(&relay_reload_notify);
@@ -1202,9 +1552,47 @@ fn build_external_hooks(
     }
 }
 
-/// 将解密后的 [`ClipboardPayload`] 写入系统剪贴板（支持文本、链接与 PNG 图片）。
+/// 根据活跃对端路由状态、P2P 连接数与中转 WS 在线状态计算同步通道展示徽章（全离线且无中转时返回 `LocalOnly`）。
+fn compute_channel_status(
+    peer_ids: &[MembershipId],
+    hybrid_routes: &BTreeMap<MembershipId, zclip_net::TargetRouteState>,
+    p2p_connected: &[MembershipId],
+    relay_online: bool,
+) -> SyncChannelStatus {
+    if peer_ids.is_empty() {
+        return SyncChannelStatus::LocalOnly;
+    }
+    if peer_ids.iter().any(|mid| {
+        hybrid_routes
+            .get(mid)
+            .is_some_and(|s| s.route == DeliveryRoute::LanDirect)
+    }) {
+        return SyncChannelStatus::LanDirect;
+    }
+    if peer_ids.iter().any(|mid| {
+        hybrid_routes
+            .get(mid)
+            .is_some_and(|s| s.route == DeliveryRoute::P2pDirect)
+            || p2p_connected.contains(mid)
+    }) {
+        return SyncChannelStatus::P2pDirect;
+    }
+    if relay_online
+        || peer_ids.iter().any(|mid| {
+            hybrid_routes
+                .get(mid)
+                .is_some_and(|s| s.route == DeliveryRoute::RelayServer)
+        })
+    {
+        return SyncChannelStatus::Relay;
+    }
+    SyncChannelStatus::LocalOnly
+}
+
+/// 将解密后的 [`ClipboardPayload`] 写入系统剪贴板（支持文本、链接与 PNG 图片；写图片前登记 RGBA 像素摘要双保险防回环）。
 fn write_payload_to_clipboard(
     clipboard: &SystemClipboard,
+    engine: &SyncEngine<SqliteStore, SystemClock>,
     payload: &ClipboardPayload,
 ) -> Result<(), String> {
     match payload.kind {
@@ -1221,10 +1609,34 @@ fn write_payload_to_clipboard(
                 .as_deref()
                 .ok_or_else(|| "剪贴板图片载荷缺失".to_string())?;
             let rgba = decode_png_to_rgba(png).map_err(|e| e.to_string())?;
+            let rgba_digest = Digest32(zclip_crypto::sha256(&rgba.bytes));
+            let _ = engine.record_self_write_image(rgba.width, rgba.height, rgba_digest);
             clipboard.write_image_rgba(&rgba).map_err(|e| e.to_string())
         }
         ContentKind::File => Err("文件类型需先下载到本地后再写入文件剪贴板".to_string()),
     }
+}
+
+/// 在不阻塞 Tokio 异步工作线程的前提下执行系统剪贴板写入（多线程运行时自动通过 `block_in_place + spawn_blocking` 卸载）。
+fn run_clipboard_write_off_async_worker(
+    clipboard: Arc<SystemClipboard>,
+    engine: Arc<SyncEngine<SqliteStore, SystemClock>>,
+    payload: ClipboardPayload,
+) -> Result<(), String> {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
+            return tokio::task::block_in_place(|| {
+                handle.block_on(async move {
+                    tokio::task::spawn_blocking(move || {
+                        write_payload_to_clipboard(&clipboard, &engine, &payload)
+                    })
+                    .await
+                    .map_err(|e| format!("后台写入系统剪贴板任务异常: {e}"))?
+                })
+            });
+        }
+    }
+    write_payload_to_clipboard(&clipboard, &engine, &payload)
 }
 
 /// 在后台初始化并维护局域网 TLS 1.3、mDNS、QUIC P2P UDP 打洞与远程中转热重载循环。
@@ -1235,9 +1647,12 @@ async fn run_network_supervisor(
     app: AppHandle,
     clipboard: Option<Arc<SystemClipboard>>,
     lan_node_slot: Arc<RwLock<Option<Arc<LanNode>>>>,
+    lan_authorized_mids: Arc<std::sync::Mutex<HashSet<MembershipId>>>,
     p2p_node_slot: Arc<RwLock<Option<Arc<P2pNode>>>>,
     hybrid_slot: Arc<RwLock<Option<Arc<HybridTransport>>>>,
     relay_slot: Arc<RwLock<Option<Arc<RelayTransport>>>>,
+    pending_file_stages: Arc<std::sync::Mutex<PendingFileStageQueue>>,
+    inflight_downloads: Arc<std::sync::Mutex<HashSet<EventId>>>,
     relay_reload_notify: Arc<Notify>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
@@ -1256,24 +1671,35 @@ async fn run_network_supervisor(
 
     let handle = tokio::runtime::Handle::current();
 
-    // 1. 绑定局域网 TLS 1.3 监听节点（挂载流式加密文件分块拉取处理器）。
+    // 1. 绑定局域网 TLS 1.3 监听节点（挂载流式加密文件分块拉取、Written 回执、on_cancel 与自重置重连回调）。
     let lan_handlers = build_inbound_handlers(
         Arc::clone(&runtime),
         app.clone(),
         clipboard.clone(),
         Arc::clone(&lan_node_slot),
+        Arc::clone(&lan_authorized_mids),
         Arc::clone(&p2p_node_slot),
         Arc::clone(&relay_slot),
+        Arc::clone(&inflight_downloads),
+        Arc::clone(&relay_reload_notify),
         true,
     );
-    let lan_node = match LanNode::bind(
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
-        Arc::clone(&keys),
-        self_mid,
-        lan_handlers,
-    )
-    .await
-    {
+    let lan_bind_res = tokio::select! {
+        biased;
+        changed = shutdown_rx.changed() => {
+            if changed.is_err() || *shutdown_rx.borrow() {
+                return;
+            }
+            return;
+        }
+        res = LanNode::bind(
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+            Arc::clone(&keys),
+            self_mid,
+            lan_handlers,
+        ) => res,
+    };
+    let lan_node = match lan_bind_res {
         Ok(node) => Arc::new(node),
         Err(err) => {
             warn!(error = %err, "绑定局域网 TLS 监听节点失败，已降级");
@@ -1287,25 +1713,36 @@ async fn run_network_supervisor(
         *guard = Some(Arc::clone(&lan_node));
     }
 
-    // 2. 绑定单端口复用纯 Rust QUIC P2P UDP 打洞节点（同样挂载流式文件分块处理器）。
+    // 2. 绑定单端口复用纯 Rust QUIC P2P UDP 打洞节点（同样挂载完整入站处理器）。
     let p2p_handlers: P2pHandlers = build_inbound_handlers(
         Arc::clone(&runtime),
         app.clone(),
         clipboard.clone(),
         Arc::clone(&lan_node_slot),
+        Arc::clone(&lan_authorized_mids),
         Arc::clone(&p2p_node_slot),
         Arc::clone(&relay_slot),
+        Arc::clone(&inflight_downloads),
+        Arc::clone(&relay_reload_notify),
         true,
     )
     .into();
-    let p2p_node = match P2pNode::bind(
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
-        Arc::clone(&keys),
-        self_mid,
-        p2p_handlers,
-    )
-    .await
-    {
+    let p2p_bind_res = tokio::select! {
+        biased;
+        changed = shutdown_rx.changed() => {
+            if changed.is_err() || *shutdown_rx.borrow() {
+                return;
+            }
+            return;
+        }
+        res = P2pNode::bind(
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+            Arc::clone(&keys),
+            self_mid,
+            p2p_handlers,
+        ) => res,
+    };
+    let p2p_node = match p2p_bind_res {
         Ok(node) => {
             let arc = Arc::new(node);
             info!(udp_addr = %arc.local_addr(), "QUIC P2P 单端口复用 UDP 节点已启动");
@@ -1321,7 +1758,12 @@ async fn run_network_supervisor(
         *guard = p2p_node.clone();
     }
 
-    sync_authorized_peers_to_nodes(&runtime, &lan_node, p2p_node.as_deref());
+    sync_authorized_peers_to_nodes(
+        &runtime,
+        &lan_node,
+        &lan_authorized_mids,
+        p2p_node.as_deref(),
+    );
 
     // 3. 启动 mDNS 广播与发现（仅暴露 device_id 短指纹，不授予信任）。
     let discovery = match LanDiscovery::new() {
@@ -1350,26 +1792,37 @@ async fn run_network_supervisor(
         Arc::new(P2pTransport::new(Arc::clone(node), handle.clone())) as Arc<dyn Transport>
     });
 
-    // 4. 初次按设置建立远程中转、绑定 P2P 信令并装配三层 HybridTransport。
-    reload_relay_p2p_and_hybrid(
-        &runtime,
-        Arc::clone(&keys),
-        &app,
-        clipboard.clone(),
-        Arc::clone(&lan_transport),
-        p2p_transport_base.clone(),
-        &lan_node_slot,
-        &p2p_node_slot,
-        &relay_slot,
-        &hybrid_slot,
-        handle.clone(),
-    )
-    .await;
+    // 4. 初次按设置建立远程中转、绑定 P2P 信令并装配三层 HybridTransport（可被退出信号即时取消）。
+    tokio::select! {
+        biased;
+        changed = shutdown_rx.changed() => {
+            if changed.is_err() || *shutdown_rx.borrow() {
+                return;
+            }
+        }
+        _ = reload_relay_p2p_and_hybrid(
+            &runtime,
+            Arc::clone(&keys),
+            &app,
+            clipboard.clone(),
+            Arc::clone(&lan_transport),
+            p2p_transport_base.clone(),
+            &lan_node_slot,
+            &lan_authorized_mids,
+            &p2p_node_slot,
+            &relay_slot,
+            &hybrid_slot,
+            &pending_file_stages,
+            &inflight_downloads,
+            &relay_reload_notify,
+            handle.clone(),
+        ) => {}
+    }
 
     // 启动时静默执行一次历史保留策略与孤立密文分块清理。
     let _ = runtime.prune_history_and_gc();
 
-    // 5. 低频后台同步、P2P 探测与热重载循环。
+    // 5. 低频后台同步、待补传文件重试、NAT 映射保活、P2P 探测与热重载循环。
     let mut ticker = tokio::time::interval(Duration::from_secs(NET_SYNC_TICK_SECS));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut tick_count: u64 = 0;
@@ -1383,33 +1836,82 @@ async fn run_network_supervisor(
                 }
             }
             _ = relay_reload_notify.notified() => {
-                sync_authorized_peers_to_nodes(&runtime, &lan_node, p2p_node.as_deref());
-                reload_relay_p2p_and_hybrid(
+                sync_authorized_peers_to_nodes(
                     &runtime,
-                    Arc::clone(&keys),
-                    &app,
-                    clipboard.clone(),
-                    Arc::clone(&lan_transport),
-                    p2p_transport_base.clone(),
-                    &lan_node_slot,
-                    &p2p_node_slot,
-                    &relay_slot,
-                    &hybrid_slot,
-                    handle.clone(),
-                )
-                .await;
+                    &lan_node,
+                    &lan_authorized_mids,
+                    p2p_node.as_deref(),
+                );
+                tokio::select! {
+                    biased;
+                    changed = shutdown_rx.changed() => {
+                        if changed.is_err() || *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                    _ = reload_relay_p2p_and_hybrid(
+                        &runtime,
+                        Arc::clone(&keys),
+                        &app,
+                        clipboard.clone(),
+                        Arc::clone(&lan_transport),
+                        p2p_transport_base.clone(),
+                        &lan_node_slot,
+                        &lan_authorized_mids,
+                        &p2p_node_slot,
+                        &relay_slot,
+                        &hybrid_slot,
+                        &pending_file_stages,
+                        &inflight_downloads,
+                        &relay_reload_notify,
+                        handle.clone(),
+                    ) => {}
+                }
                 emit_state_changed(&app, &runtime);
             }
             _ = ticker.tick() => {
                 tick_count = tick_count.saturating_add(1);
-                sync_authorized_peers_to_nodes(&runtime, &lan_node, p2p_node.as_deref());
+                sync_authorized_peers_to_nodes(
+                    &runtime,
+                    &lan_node,
+                    &lan_authorized_mids,
+                    p2p_node.as_deref(),
+                );
                 if let Ok(guard) = bridge.lan_discovery.lock() {
                     if let Some(disc) = guard.as_ref() {
                         refresh_peer_addresses_from_mdns(&runtime, &lan_node, disc);
                     }
                 }
+                let relay_online = relay_slot
+                    .read()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|r| r.is_ws_connected()))
+                    .unwrap_or(false);
                 if !runtime.is_paused().unwrap_or(false) {
-                    trigger_flush_blocking(Arc::clone(&runtime), Arc::clone(&hybrid_slot)).await;
+                    if relay_online {
+                        tokio::select! {
+                            biased;
+                            changed = shutdown_rx.changed() => {
+                                if changed.is_err() || *shutdown_rx.borrow() {
+                                    break;
+                                }
+                            }
+                            _ = retry_due_pending_file_stages(
+                                Arc::clone(&runtime),
+                                Arc::clone(&relay_slot),
+                                Arc::clone(&pending_file_stages),
+                            ) => {}
+                        }
+                    }
+                    tokio::select! {
+                        biased;
+                        changed = shutdown_rx.changed() => {
+                            if changed.is_err() || *shutdown_rx.borrow() {
+                                break;
+                            }
+                        }
+                        _ = trigger_flush_blocking(Arc::clone(&runtime), Arc::clone(&hybrid_slot)) => {}
+                    }
                 }
                 // 周期性尝试对中转中的非局域网成员发起后台 P2P 打洞升级。
                 if tick_count % P2P_RETRY_TICK_INTERVAL == 0 {
@@ -1418,17 +1920,33 @@ async fn run_network_supervisor(
                             .current_settings()
                             .map(|s| s.p2p_enabled)
                             .unwrap_or(true);
-                        let relay_online = relay_slot
-                            .read()
-                            .ok()
-                            .and_then(|g| g.as_ref().map(|r| r.is_ws_connected()))
-                            .unwrap_or(false);
                         if p2p_enabled && relay_online {
                             maybe_punch_relay_peers(&runtime, &hybrid_slot, p2p);
                         }
                     }
                 }
-                // 周期性执行自动历史裁剪与孤立密文分块 GC。
+                // 每 120 秒按需刷新公网 NAT 映射，保持 UDP 映射新鲜。
+                if tick_count % NAT_REFRESH_TICK_INTERVAL == 0 {
+                    if let Some(p2p) = p2p_node.as_ref() {
+                        if let Ok(settings) = runtime.current_settings() {
+                            if settings.p2p_enabled {
+                                let p2p_refresh = Arc::clone(p2p);
+                                let relay_url = settings.relay_server_url;
+                                let stun_list = settings.stun_servers;
+                                tauri::async_runtime::spawn(async move {
+                                    let addrs =
+                                        resolve_stun_targets(relay_url.as_deref(), &stun_list).await;
+                                    if !addrs.is_empty() {
+                                        let _ = p2p_refresh
+                                            .refresh_nat_if_stale(&addrs, Duration::from_secs(120))
+                                            .await;
+                                    }
+                                });
+                            }
+                        }
+                    }
+                }
+                // 周期性执行自动历史裁剪、配额淘汰与孤立密文分块 GC。
                 if tick_count % AUTO_PRUNE_TICK_INTERVAL == 0 {
                     let _ = runtime.prune_history_and_gc();
                 }
@@ -1447,9 +1965,13 @@ async fn reload_relay_p2p_and_hybrid(
     lan_transport: Arc<dyn Transport>,
     p2p_transport_base: Option<Arc<dyn Transport>>,
     lan_slot: &Arc<RwLock<Option<Arc<LanNode>>>>,
+    lan_authorized_mids: &Arc<std::sync::Mutex<HashSet<MembershipId>>>,
     p2p_slot: &Arc<RwLock<Option<Arc<P2pNode>>>>,
     relay_slot: &Arc<RwLock<Option<Arc<RelayTransport>>>>,
     hybrid_slot: &Arc<RwLock<Option<Arc<HybridTransport>>>>,
+    pending_file_stages: &Arc<std::sync::Mutex<PendingFileStageQueue>>,
+    inflight_downloads: &Arc<std::sync::Mutex<HashSet<EventId>>>,
+    relay_reload_notify: &Arc<Notify>,
     handle: tokio::runtime::Handle,
 ) {
     if let Some(old_relay) = relay_slot.write().ok().and_then(|mut g| g.take()) {
@@ -1474,19 +1996,23 @@ async fn reload_relay_p2p_and_hybrid(
         app.clone(),
         clipboard,
         Arc::clone(lan_slot),
+        Arc::clone(lan_authorized_mids),
         Arc::clone(p2p_slot),
         Arc::clone(relay_slot),
+        Arc::clone(hybrid_slot),
+        Arc::clone(pending_file_stages),
+        Arc::clone(inflight_downloads),
+        Arc::clone(relay_reload_notify),
         handle.clone(),
     )
     .await;
 
-    if let Ok(mut guard) = relay_slot.write() {
-        *guard = new_relay.clone();
-    }
-
-    // 绑定 P2P 节点的 WS 信令发送回调并按配置执行一次非阻塞 NAT 探测。
+    // 绑定 P2P 节点的 WS 信令发送回调并按配置执行一次非阻塞 NAT 探测；禁用 P2P 时清空授权表立刻关闭全部现有 QUIC 连接。
     if let Some(p2p) = p2p_node {
         if settings.p2p_enabled {
+            if let Some(lan) = lan_slot.read().ok().and_then(|g| g.clone()) {
+                sync_authorized_peers_to_nodes(runtime, &lan, lan_authorized_mids, Some(&p2p));
+            }
             let sender = new_relay.as_ref().map(|relay| {
                 let relay_clone = Arc::clone(relay);
                 Arc::new(move |target_mid, from_mid, signal| {
@@ -1513,6 +2039,8 @@ async fn reload_relay_p2p_and_hybrid(
             });
         } else {
             p2p.set_signal_sender(None);
+            p2p.set_authorized_peers(Vec::new());
+            info!("已按设置关闭 P2P 打洞，并断开全部现有 QUIC 直连");
         }
     }
 
@@ -1534,55 +2062,99 @@ async fn reload_relay_p2p_and_hybrid(
     }
 }
 
-/// 构造局域网与 P2P 共用的入站业务与流式文件分块回调处理器。
+/// 构造局域网与 P2P 共用的入站业务、取消通知、成员合并与流式文件分块回调处理器。
+#[allow(clippy::too_many_arguments)]
 fn build_inbound_handlers(
     runtime: SharedDesktopRuntime,
     app: AppHandle,
     clipboard: Option<Arc<SystemClipboard>>,
     lan_slot: Arc<RwLock<Option<Arc<LanNode>>>>,
+    lan_authorized_mids: Arc<std::sync::Mutex<HashSet<MembershipId>>>,
     p2p_slot: Arc<RwLock<Option<Arc<P2pNode>>>>,
     relay_slot: Arc<RwLock<Option<Arc<RelayTransport>>>>,
+    inflight_downloads: Arc<std::sync::Mutex<HashSet<EventId>>>,
+    relay_reload_notify: Arc<Notify>,
     is_direct_channel: bool,
 ) -> LanHandlers {
     let rt_env = Arc::clone(&runtime);
     let app_env = app.clone();
     let cb_env = clipboard;
+    let lan_for_env = Arc::clone(&lan_slot);
+    let p2p_for_env = Arc::clone(&p2p_slot);
+    let relay_for_env = Arc::clone(&relay_slot);
+    let inflight_for_env = Arc::clone(&inflight_downloads);
     let on_envelope = Arc::new(
         move |env: &zclip_protocol::delivery::EncryptedEnvelope, is_backfill: bool| {
             let decision = rt_env
                 .receive_external_envelope(env, is_backfill)
                 .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))?;
+            let mut receipt = decision.receipt;
             if decision.should_auto_write {
-                if let (Some(cb), Some(payload)) =
-                    (cb_env.as_ref(), decision.auto_write_payload.as_ref())
-                {
-                    let _ = write_payload_to_clipboard(cb, payload);
+                if let (Some(cb), Some(payload)) = (cb_env.clone(), decision.auto_write_payload) {
+                    match run_clipboard_write_off_async_worker(
+                        cb,
+                        Arc::clone(rt_env.engine()),
+                        payload,
+                    ) {
+                        Ok(()) => {
+                            if let Ok(written_receipt) =
+                                rt_env.engine().sign_written_receipt(&decision.event_id)
+                            {
+                                receipt = written_receipt;
+                            }
+                        }
+                        Err(err) => {
+                            warn!(
+                                event_id = %decision.event_id,
+                                error = %err,
+                                "直连入站自动写入剪贴板失败，回退 Saved 回执"
+                            );
+                        }
+                    }
                 }
             }
             if !decision.is_duplicate {
                 handle_inbound_file_and_notify(
                     app_env.clone(),
                     Arc::clone(&rt_env),
-                    Arc::clone(&lan_slot),
-                    Arc::clone(&p2p_slot),
-                    Arc::clone(&relay_slot),
+                    Arc::clone(&lan_for_env),
+                    Arc::clone(&p2p_for_env),
+                    Arc::clone(&relay_for_env),
+                    Arc::clone(&inflight_for_env),
                     decision.event_id,
                     is_direct_channel,
                 );
             }
             emit_state_changed(&app_env, &rt_env);
-            Ok(decision.receipt)
+            Ok(receipt)
         },
     );
 
     let rt_mem = Arc::clone(&runtime);
-    let app_mem = app;
+    let app_mem = app.clone();
+    let lan_for_mem = Arc::clone(&lan_slot);
+    let lan_mids_for_mem = Arc::clone(&lan_authorized_mids);
+    let p2p_for_mem = Arc::clone(&p2p_slot);
+    let reload_for_mem = Arc::clone(&relay_reload_notify);
     let on_membership = Arc::new(
         move |_gid, records: &[zclip_protocol::membership::MembershipRecord]| match rt_mem
             .engine()
             .merge_membership_records(records)
         {
-            Ok(_) => {
+            Ok(outcome) => {
+                if let Some(lan) = lan_for_mem.read().ok().and_then(|g| g.clone()) {
+                    let p2p = p2p_for_mem.read().ok().and_then(|g| g.clone());
+                    sync_authorized_peers_to_nodes(
+                        &rt_mem,
+                        &lan,
+                        &lan_mids_for_mem,
+                        p2p.as_deref(),
+                    );
+                }
+                if outcome.self_reset_to_standalone {
+                    info!("直连入站成员变更触发本机退回单机组，立即重建中转 WS 与授权表");
+                    reload_for_mem.notify_one();
+                }
                 emit_state_changed(&app_mem, &rt_mem);
                 true
             }
@@ -1593,17 +2165,35 @@ fn build_inbound_handlers(
         },
     );
 
+    let rt_cancel = Arc::clone(&runtime);
+    let app_cancel = app;
+    let on_cancel =
+        Arc::new(move |cancel: &zclip_protocol::delivery::SignedCancel| {
+            match rt_cancel.engine().apply_inbound_cancel(cancel) {
+                Ok(applied) => {
+                    if applied {
+                        emit_state_changed(&app_cancel, &rt_cancel);
+                    }
+                    applied
+                }
+                Err(err) => {
+                    warn!(error = %err, "直连入站取消指令安全校验未通过，已阻断");
+                    false
+                }
+            }
+        });
+
     let file_chunk_handler = file_chunk_handler_from_vault(Arc::clone(runtime.file_vault()));
 
     LanHandlers {
         on_envelope,
         on_membership: Some(on_membership),
-        on_cancel: None,
+        on_cancel: Some(on_cancel),
         on_file_chunk_request: Some(file_chunk_handler),
     }
 }
 
-/// 根据设置按需连接自建远程中转服务端、挂载 P2P 信令回调并拉取离线补收事件。
+/// 根据设置按需连接自建远程中转服务端：先写入 `relay_slot` 消除竞态，注册断线重连回调，并分页拉全离线补收事件。
 #[allow(clippy::too_many_arguments)]
 async fn maybe_connect_relay(
     runtime: &SharedDesktopRuntime,
@@ -1613,8 +2203,13 @@ async fn maybe_connect_relay(
     app: AppHandle,
     clipboard: Option<Arc<SystemClipboard>>,
     lan_slot: Arc<RwLock<Option<Arc<LanNode>>>>,
+    lan_authorized_mids: Arc<std::sync::Mutex<HashSet<MembershipId>>>,
     p2p_slot: Arc<RwLock<Option<Arc<P2pNode>>>>,
     relay_slot: Arc<RwLock<Option<Arc<RelayTransport>>>>,
+    hybrid_slot: Arc<RwLock<Option<Arc<HybridTransport>>>>,
+    pending_file_stages: Arc<std::sync::Mutex<PendingFileStageQueue>>,
+    inflight_downloads: Arc<std::sync::Mutex<HashSet<EventId>>>,
+    relay_reload_notify: Arc<Notify>,
     handle: tokio::runtime::Handle,
 ) -> Option<Arc<RelayTransport>> {
     let settings = runtime.current_settings().ok()?;
@@ -1641,15 +2236,75 @@ async fn maybe_connect_relay(
 
     let transport = Arc::new(RelayTransport::new(Arc::clone(&client), handle));
 
+    // 注册 WS 断线自动重连成功回调：重连后立刻分页拉全离线补收、补传待上传中转文件并刷新出站队列。
+    {
+        let app_rc = app.clone();
+        let rt_rc = Arc::clone(runtime);
+        let lan_rc = Arc::clone(&lan_slot);
+        let p2p_rc = Arc::clone(&p2p_slot);
+        let relay_rc = Arc::clone(&relay_slot);
+        let hybrid_rc = Arc::clone(&hybrid_slot);
+        let stages_rc = Arc::clone(&pending_file_stages);
+        let inflight_rc = Arc::clone(&inflight_downloads);
+        let client_rc = Arc::clone(&client);
+        transport.set_on_reconnected(Some(Arc::new(move || {
+            let app_t = app_rc.clone();
+            let rt_t = Arc::clone(&rt_rc);
+            let lan_t = Arc::clone(&lan_rc);
+            let p2p_t = Arc::clone(&p2p_rc);
+            let relay_t = Arc::clone(&relay_rc);
+            let hybrid_t = Arc::clone(&hybrid_rc);
+            let stages_t = Arc::clone(&stages_rc);
+            let inflight_t = Arc::clone(&inflight_rc);
+            let client_t = Arc::clone(&client_rc);
+            tauri::async_runtime::spawn(async move {
+                info!("远程中转 WS 自动重连成功，立即触发离线分页补收与待发队列刷新");
+                if let Ok(cur_mid) = rt_t.engine().self_membership_id() {
+                    let _ = fetch_all_backfill(
+                        app_t.clone(),
+                        Arc::clone(&rt_t),
+                        lan_t,
+                        p2p_t,
+                        Arc::clone(&relay_t),
+                        inflight_t,
+                        &client_t,
+                        cur_mid,
+                    )
+                    .await;
+                }
+                if !rt_t.is_paused().unwrap_or(false) {
+                    retry_due_pending_file_stages(Arc::clone(&rt_t), relay_t, stages_t).await;
+                    trigger_flush_blocking(Arc::clone(&rt_t), hybrid_t).await;
+                }
+                emit_state_changed(&app_t, &rt_t);
+            });
+        })));
+    }
+
+    // 先写入 relay_slot，再执行 connect_ws 与离线补收，消除补收/入站触发文件下载时 relay_slot 为空的竞态。
+    if let Ok(mut guard) = relay_slot.write() {
+        *guard = Some(Arc::clone(&transport));
+    }
+
     let rt_env = Arc::clone(runtime);
     let app_env = app.clone();
     let cb_env = clipboard;
     let lan_for_env = Arc::clone(&lan_slot);
     let p2p_for_env = Arc::clone(&p2p_slot);
     let relay_for_env = Arc::clone(&relay_slot);
+    let inflight_for_env = Arc::clone(&inflight_downloads);
 
+    let rt_sig = Arc::clone(runtime);
     let p2p_for_sig = Arc::clone(&p2p_slot);
     let on_p2p_signal: zclip_net::P2pSignalHandler = Arc::new(move |from_mid, signal| {
+        if !rt_sig
+            .current_settings()
+            .map(|s| s.p2p_enabled)
+            .unwrap_or(true)
+        {
+            debug!(from = %from_mid, "P2P 功能已关闭，忽略入站打洞信令");
+            return;
+        }
         if let Some(p2p) = p2p_for_sig.read().ok().and_then(|g| g.clone()) {
             tauri::async_runtime::spawn(async move {
                 if let Err(err) = p2p.handle_incoming_signal(from_mid, signal).await {
@@ -1659,16 +2314,52 @@ async fn maybe_connect_relay(
         }
     });
 
+    let rt_cancel = Arc::clone(runtime);
+    let app_cancel = app.clone();
+    let on_cancel =
+        Arc::new(move |cancel: &zclip_protocol::delivery::SignedCancel| {
+            match rt_cancel.engine().apply_inbound_cancel(cancel) {
+                Ok(applied) => {
+                    if applied {
+                        emit_state_changed(&app_cancel, &rt_cancel);
+                    }
+                    applied
+                }
+                Err(err) => {
+                    warn!(error = %err, "中转入站取消指令安全校验未通过，已阻断");
+                    false
+                }
+            }
+        });
+
     let handlers = RelayInboundHandlers {
         on_envelope: Arc::new(move |env, is_backfill| {
             let decision = rt_env
                 .receive_external_envelope(env, is_backfill)
                 .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))?;
+            let mut receipt = decision.receipt;
             if decision.should_auto_write {
-                if let (Some(cb), Some(payload)) =
-                    (cb_env.as_ref(), decision.auto_write_payload.as_ref())
-                {
-                    let _ = write_payload_to_clipboard(cb, payload);
+                if let (Some(cb), Some(payload)) = (cb_env.clone(), decision.auto_write_payload) {
+                    match run_clipboard_write_off_async_worker(
+                        cb,
+                        Arc::clone(rt_env.engine()),
+                        payload,
+                    ) {
+                        Ok(()) => {
+                            if let Ok(written_receipt) =
+                                rt_env.engine().sign_written_receipt(&decision.event_id)
+                            {
+                                receipt = written_receipt;
+                            }
+                        }
+                        Err(err) => {
+                            warn!(
+                                event_id = %decision.event_id,
+                                error = %err,
+                                "中转入站自动写入剪贴板失败，回退 Saved 回执"
+                            );
+                        }
+                    }
                 }
             }
             if !decision.is_duplicate {
@@ -1678,26 +2369,48 @@ async fn maybe_connect_relay(
                     Arc::clone(&lan_for_env),
                     Arc::clone(&p2p_for_env),
                     Arc::clone(&relay_for_env),
+                    Arc::clone(&inflight_for_env),
                     decision.event_id,
                     false,
                 );
             }
             emit_state_changed(&app_env, &rt_env);
-            Ok(decision.receipt)
+            Ok(receipt)
         }),
         on_membership: Some({
             let rt_m = Arc::clone(runtime);
             let app_m = app.clone();
-            Arc::new(move |_gid, recs| {
-                if rt_m.engine().merge_membership_records(recs).is_ok() {
-                    emit_state_changed(&app_m, &rt_m);
-                    true
-                } else {
-                    false
-                }
-            })
+            let lan_m = Arc::clone(&lan_slot);
+            let lan_mids_m = Arc::clone(&lan_authorized_mids);
+            let p2p_m = Arc::clone(&p2p_slot);
+            let reload_m = Arc::clone(&relay_reload_notify);
+            Arc::new(
+                move |_gid, recs| match rt_m.engine().merge_membership_records(recs) {
+                    Ok(outcome) => {
+                        if let Some(lan) = lan_m.read().ok().and_then(|g| g.clone()) {
+                            let p2p = p2p_m.read().ok().and_then(|g| g.clone());
+                            sync_authorized_peers_to_nodes(
+                                &rt_m,
+                                &lan,
+                                &lan_mids_m,
+                                p2p.as_deref(),
+                            );
+                        }
+                        if outcome.self_reset_to_standalone {
+                            info!("中转入站成员变更触发本机退回单机组，立即重建中转 WS 与授权表");
+                            reload_m.notify_one();
+                        }
+                        emit_state_changed(&app_m, &rt_m);
+                        true
+                    }
+                    Err(err) => {
+                        warn!(error = %err, "合并中转通道成员记录失败");
+                        false
+                    }
+                },
+            )
         }),
-        on_cancel: None,
+        on_cancel: Some(on_cancel),
         on_p2p_signal: Some(on_p2p_signal),
     };
 
@@ -1705,26 +2418,87 @@ async fn maybe_connect_relay(
         warn!(error = %err, "连接远程中转 WebSocket 失败，将在投递时按需重试");
     } else {
         info!("已连接远程密文中转 WebSocket 通道（含 P2P 信令转发）");
-        if let Ok((envelopes, _has_more)) = client.fetch_backfill(self_mid, 0, 50).await {
-            for (_server_seq, env) in envelopes {
-                if let Ok(decision) = runtime.receive_external_envelope(&env, true) {
-                    let _ = client.submit_receipt(&decision.receipt).await;
-                }
-            }
-            emit_state_changed(&app, runtime);
-        }
+        let _ = fetch_all_backfill(
+            app.clone(),
+            Arc::clone(runtime),
+            lan_slot,
+            p2p_slot,
+            relay_slot,
+            inflight_downloads,
+            &client,
+            self_mid,
+        )
+        .await;
     }
 
     Some(transport)
 }
 
+/// 循环分页拉全远程离线补收事件（最多 20 页防死循环），并对新落盘的文件事件触发按阈值自动下载与脱敏通知。
+#[allow(clippy::too_many_arguments)]
+async fn fetch_all_backfill(
+    app: AppHandle,
+    runtime: SharedDesktopRuntime,
+    lan_slot: Arc<RwLock<Option<Arc<LanNode>>>>,
+    p2p_slot: Arc<RwLock<Option<Arc<P2pNode>>>>,
+    relay_slot: Arc<RwLock<Option<Arc<RelayTransport>>>>,
+    inflight_downloads: Arc<std::sync::Mutex<HashSet<EventId>>>,
+    client: &RelayClient,
+    self_mid: MembershipId,
+) -> usize {
+    let mut total_new = 0usize;
+    let mut after_seq = 0u64;
+
+    for _page in 0..MAX_BACKFILL_PAGES {
+        let Ok((envelopes, has_more)) = client
+            .fetch_backfill(self_mid, after_seq, BACKFILL_PAGE_LIMIT)
+            .await
+        else {
+            break;
+        };
+        if envelopes.is_empty() {
+            break;
+        }
+        let prev_seq = after_seq;
+        for (server_seq, env) in envelopes {
+            after_seq = after_seq.max(server_seq);
+            if let Ok(decision) = runtime.receive_external_envelope(&env, true) {
+                let _ = client.submit_receipt(&decision.receipt).await;
+                if !decision.is_duplicate {
+                    total_new = total_new.saturating_add(1);
+                    handle_inbound_file_and_notify(
+                        app.clone(),
+                        Arc::clone(&runtime),
+                        Arc::clone(&lan_slot),
+                        Arc::clone(&p2p_slot),
+                        Arc::clone(&relay_slot),
+                        Arc::clone(&inflight_downloads),
+                        decision.event_id,
+                        false,
+                    );
+                }
+            }
+        }
+        if !has_more || after_seq <= prev_seq {
+            break;
+        }
+    }
+
+    if total_new > 0 {
+        emit_state_changed(&app, &runtime);
+    }
+    total_new
+}
+
 /// 收到新文件事件后：按策略决定直连自动拉取还是跨网按需下载，并发送脱敏系统通知。
+#[allow(clippy::too_many_arguments)]
 fn handle_inbound_file_and_notify(
     app: AppHandle,
     runtime: SharedDesktopRuntime,
     lan_slot: Arc<RwLock<Option<Arc<LanNode>>>>,
     p2p_slot: Arc<RwLock<Option<Arc<P2pNode>>>>,
     relay_slot: Arc<RwLock<Option<Arc<RelayTransport>>>>,
+    inflight_downloads: Arc<std::sync::Mutex<HashSet<EventId>>>,
     event_id: EventId,
     is_direct_channel: bool,
 ) {
@@ -1752,44 +2526,118 @@ fn handle_inbound_file_and_notify(
     let should_auto_download = is_direct_channel || manifest.total_size_bytes <= auto_relay_limit;
     if should_auto_download && !runtime.file_vault().has_all_chunks(&manifest) {
         tauri::async_runtime::spawn(async move {
-            let _ =
-                download_event_files_inner(app, runtime, lan_slot, p2p_slot, relay_slot, event_id)
-                    .await;
+            let _ = download_event_files_inner(
+                app,
+                runtime,
+                lan_slot,
+                p2p_slot,
+                relay_slot,
+                inflight_downloads,
+                event_id,
+            )
+            .await;
         });
     }
 }
 
-/// 若配置了远程中转且文件总大小未超过 50 MiB 中转默认配额，预先向中转登记并流式上传缺失的加密分块。
+/// 计算文件清单全部加密分块的密文总字节数（用于与中转 50 MiB 密文配额精确对齐）。
+fn manifest_total_ciphertext_bytes(manifest: &FileTransferManifest) -> u64 {
+    manifest
+        .files
+        .iter()
+        .flat_map(|f| f.chunks.iter())
+        .fold(0u64, |acc, c| {
+            acc.saturating_add(u64::from(c.ciphertext_len))
+        })
+}
+
+/// 尝试向中转签署并上传加密文件分块；失败时自动入队有界退避重试队列。
+async fn stage_file_chunks_or_enqueue_retry(
+    runtime: SharedDesktopRuntime,
+    relay_slot: Arc<RwLock<Option<Arc<RelayTransport>>>>,
+    pending_stages: Arc<std::sync::Mutex<PendingFileStageQueue>>,
+    event_id: EventId,
+) {
+    match stage_file_chunks_to_relay_if_eligible(runtime, relay_slot, event_id).await {
+        StageAttemptOutcome::Uploaded | StageAttemptOutcome::PermanentSkip => {
+            if let Ok(mut q) = pending_stages.lock() {
+                q.remove(&event_id);
+            }
+        }
+        StageAttemptOutcome::RetryableFailed => {
+            if let Ok(mut q) = pending_stages.lock() {
+                q.schedule_retry(event_id, Instant::now());
+            }
+        }
+    }
+}
+
+/// 重试全部已到期的待补传中转文件事件。
+async fn retry_due_pending_file_stages(
+    runtime: SharedDesktopRuntime,
+    relay_slot: Arc<RwLock<Option<Arc<RelayTransport>>>>,
+    pending_stages: Arc<std::sync::Mutex<PendingFileStageQueue>>,
+) {
+    let due_ids = pending_stages
+        .lock()
+        .map(|mut q| q.take_due(Instant::now()))
+        .unwrap_or_default();
+    for eid in due_ids {
+        stage_file_chunks_or_enqueue_retry(
+            Arc::clone(&runtime),
+            Arc::clone(&relay_slot),
+            Arc::clone(&pending_stages),
+            eid,
+        )
+        .await;
+    }
+}
+
+/// 若配置了远程中转且加密分块总字节未超过 50 MiB 中转配额，调用 `stage_signed_file_chunks` 签名登记并流式上传缺失分块。
 async fn stage_file_chunks_to_relay_if_eligible(
     runtime: SharedDesktopRuntime,
     relay_slot: Arc<RwLock<Option<Arc<RelayTransport>>>>,
     event_id: EventId,
-) {
-    let Some(relay) = relay_slot.read().ok().and_then(|g| g.clone()) else {
-        return;
-    };
+) -> StageAttemptOutcome {
     let Ok(Some(entry)) = runtime.engine().get_history_entry(&event_id) else {
-        return;
+        return StageAttemptOutcome::PermanentSkip;
     };
+    if entry.expires_at_ms <= current_unix_ms() {
+        return StageAttemptOutcome::PermanentSkip;
+    }
     let Some(manifest) = entry.payload.file_manifest else {
-        return;
+        return StageAttemptOutcome::PermanentSkip;
     };
-    if manifest.total_size_bytes > DEFAULT_RELAY_MAX_FILE_BYTES {
+    let total_ciphertext_bytes = manifest_total_ciphertext_bytes(&manifest);
+    if total_ciphertext_bytes > DEFAULT_RELAY_MAX_FILE_BYTES {
         info!(
             event_id = %event_id,
-            bytes = manifest.total_size_bytes,
-            "文件大于 50 MiB 中转默认上限，仅走局域网与 P2P 直连流式传输"
+            ciphertext_bytes = total_ciphertext_bytes,
+            "文件加密后总字节大于 50 MiB 中转配额上限，仅走局域网与 P2P 直连流式传输"
         );
-        return;
+        return StageAttemptOutcome::PermanentSkip;
     }
+    let Some(relay) = relay_slot.read().ok().and_then(|g| g.clone()) else {
+        // 仅在配置了中转服务器但尚未连接时排队等待重试；未配置中转则永久跳过。
+        let relay_configured = runtime
+            .current_settings()
+            .map(|s| s.relay_server_url.is_some() && s.relay_password.is_some())
+            .unwrap_or(false);
+        return if relay_configured {
+            StageAttemptOutcome::RetryableFailed
+        } else {
+            StageAttemptOutcome::PermanentSkip
+        };
+    };
+
     let Ok(group_id) = runtime.engine().current_group_id() else {
-        return;
+        return StageAttemptOutcome::PermanentSkip;
     };
     let Ok(self_mid) = runtime.engine().self_membership_id() else {
-        return;
+        return StageAttemptOutcome::PermanentSkip;
     };
     let Ok(state) = runtime.engine().active_group_state() else {
-        return;
+        return StageAttemptOutcome::PermanentSkip;
     };
     let targets: Vec<MembershipId> = state
         .peer_members(&self_mid)
@@ -1797,7 +2645,7 @@ async fn stage_file_chunks_to_relay_if_eligible(
         .map(|m| m.membership_id)
         .collect();
     if targets.is_empty() {
-        return;
+        return StageAttemptOutcome::PermanentSkip;
     }
 
     let chunks: Vec<StageFileChunkSpec> = manifest
@@ -1811,19 +2659,14 @@ async fn stage_file_chunks_to_relay_if_eligible(
         })
         .collect();
     if chunks.is_empty() {
-        return;
+        return StageAttemptOutcome::PermanentSkip;
     }
 
-    let req = StageFileRequest {
-        event_id,
-        origin_group_id: group_id,
-        source_device_id: runtime.engine().device_id(),
-        targets,
-        expires_at_ms: entry.expires_at_ms,
-        chunks,
-    };
-
-    match relay.client().stage_file_chunks(&req).await {
+    match relay
+        .client()
+        .stage_signed_file_chunks(event_id, group_id, targets, entry.expires_at_ms, chunks)
+        .await
+    {
         Ok(resp) => {
             let vault = Arc::clone(runtime.file_vault());
             for ticket in resp.tickets {
@@ -1832,35 +2675,51 @@ async fn stage_file_chunks_to_relay_if_eligible(
                 }
                 let v = Arc::clone(&vault);
                 let digest = ticket.digest;
-                if let Ok(Ok(chunk_bytes)) =
-                    tauri::async_runtime::spawn_blocking(move || v.read_chunk(&digest)).await
-                {
-                    if let Err(err) = relay
-                        .client()
-                        .upload_blob(&digest, &ticket.upload_token, &chunk_bytes)
-                        .await
-                    {
-                        warn!(error = %err, "向中转上传加密文件分块失败（直连仍可用）");
-                        break;
+                match tauri::async_runtime::spawn_blocking(move || v.read_chunk(&digest)).await {
+                    Ok(Ok(chunk_bytes)) => {
+                        if let Err(err) = relay
+                            .client()
+                            .upload_file_chunk_if_needed(&ticket, &chunk_bytes)
+                            .await
+                        {
+                            warn!(error = %err, "向中转上传加密文件分块失败，已加入退避补传队列");
+                            return StageAttemptOutcome::RetryableFailed;
+                        }
+                    }
+                    Ok(Err(err)) => {
+                        warn!(error = %err, "读取本地加密分块失败，取消中转上传");
+                        return StageAttemptOutcome::PermanentSkip;
+                    }
+                    Err(err) => {
+                        warn!(error = %err, "读取本地加密分块阻塞任务异常");
+                        return StageAttemptOutcome::RetryableFailed;
                     }
                 }
             }
+            StageAttemptOutcome::Uploaded
         }
         Err(err) => {
-            debug!(error = %err, "向中转登记加密文件分块未成功（直连通道不受影响）");
+            debug!(error = %err, "向中转签名登记加密文件分块未成功，已加入退避补传队列");
+            StageAttemptOutcome::RetryableFailed
         }
     }
 }
 
-/// 按 `LanDirect -> P2pDirect -> Relay` 优先级流式拉取文件事件缺失的所有加密分块，核验摘要并落盘密文仓。
+/// 按 `LanDirect -> P2pDirect -> Relay` 优先级流式拉取文件事件缺失的所有加密分块，带按 `event_id` 的并发下载去重。
 async fn download_event_files_inner(
     app: AppHandle,
     runtime: SharedDesktopRuntime,
     lan_slot: Arc<RwLock<Option<Arc<LanNode>>>>,
     p2p_slot: Arc<RwLock<Option<Arc<P2pNode>>>>,
     relay_slot: Arc<RwLock<Option<Arc<RelayTransport>>>>,
+    inflight_downloads: Arc<std::sync::Mutex<HashSet<EventId>>>,
     event_id: EventId,
 ) -> Result<usize, String> {
+    let Some(_inflight_guard) = InflightDownloadGuard::try_acquire(inflight_downloads, event_id)
+    else {
+        return Err("该文件正在下载中，请勿重复并发下载".to_string());
+    };
+
     let entry = runtime
         .engine()
         .get_history_entry(&event_id)
@@ -2020,10 +2879,11 @@ fn notify_other_group_members(
     }
 }
 
-/// 将引擎当前有效平等成员列表同步至局域网与 P2P 节点（维持严格白名单身份认证）。
+/// 将引擎当前有效平等成员列表同步至局域网与 P2P 节点（彻底清除已移除及退组前旧组成员，P2P 禁用时清空 P2P 白名单）。
 fn sync_authorized_peers_to_nodes(
     runtime: &SharedDesktopRuntime,
     lan_node: &LanNode,
+    lan_authorized_mids: &std::sync::Mutex<HashSet<MembershipId>>,
     p2p_node: Option<&P2pNode>,
 ) {
     let Ok(self_mid) = runtime.engine().self_membership_id() else {
@@ -2034,15 +2894,33 @@ fn sync_authorized_peers_to_nodes(
     };
     lan_node.set_self_membership_id(self_mid);
     let peers: Vec<_> = state.peer_members(&self_mid).into_iter().cloned().collect();
+    let active_mids: HashSet<MembershipId> = peers.iter().map(|p| p.membership_id).collect();
+
     for peer in &peers {
         lan_node.upsert_authorized_peer(peer.clone(), None);
     }
     for removed in &state.removed_memberships {
         lan_node.remove_authorized_peer(removed);
     }
+    // 清理退组或切组后遗留在 LanNode 白名单中的旧组成员。
+    if let Ok(mut tracked) = lan_authorized_mids.lock() {
+        for stale in tracked.difference(&active_mids) {
+            lan_node.remove_authorized_peer(stale);
+        }
+        *tracked = active_mids;
+    }
+
     if let Some(p2p) = p2p_node {
         p2p.set_self_membership_id(self_mid);
-        p2p.set_authorized_peers(peers);
+        let p2p_enabled = runtime
+            .current_settings()
+            .map(|s| s.p2p_enabled)
+            .unwrap_or(true);
+        if p2p_enabled {
+            p2p.set_authorized_peers(peers);
+        } else {
+            p2p.set_authorized_peers(Vec::new());
+        }
     }
 }
 
@@ -2131,7 +3009,7 @@ fn format_nat_kind(kind: zclip_protocol::relay::NatKind) -> String {
     }
 }
 
-/// 将 mDNS 发现到的候选局域网地址匹配到已授权成员（只匹配已获批公钥的短指纹，不建立新信任）。
+/// 将 mDNS 发现到的候选局域网地址列表匹配到已授权成员（只匹配已获批公钥的短指纹，不建立新信任）。
 fn refresh_peer_addresses_from_mdns(
     runtime: &SharedDesktopRuntime,
     lan_node: &LanNode,
@@ -2154,12 +3032,12 @@ fn refresh_peer_addresses_from_mdns(
             .iter()
             .find(|d| d.device_fingerprint == expected_fp)
         {
-            if let Some(addr) = found.addresses.first() {
-                lan_node.update_peer_addr(peer.membership_id, *addr);
+            if !found.addresses.is_empty() {
+                lan_node.update_peer_addrs(peer.membership_id, found.addresses.clone());
                 debug!(
                     membership_id = %peer.membership_id,
-                    addr = %addr,
-                    "已根据 mDNS 更新已授权局域网对端地址"
+                    addr_count = found.addresses.len(),
+                    "已根据 mDNS 更新已授权局域网对端候选地址"
                 );
             }
         }
@@ -2181,4 +3059,164 @@ async fn trigger_flush_blocking(
         }
     })
     .await;
+}
+
+/// 将人工确认决定投递至挂起的配对会话 `oneshot`。
+fn resolve_pairing_confirmation(
+    pending_map: &PendingPairingConfirmMap,
+    session_id: &str,
+    approved: bool,
+) -> Result<(), String> {
+    let key = session_id.trim();
+    if key.is_empty() {
+        return Err("配对会话 sessionId 不能为空".to_string());
+    }
+    let tx = pending_map
+        .lock()
+        .map_err(|_| "配对确认状态锁异常".to_string())?
+        .remove(key)
+        .ok_or_else(|| "配对确认请求已过期或不存在".to_string())?;
+    let _ = tx.send(approved);
+    Ok(())
+}
+
+/// 优雅退出时拒绝所有仍在等待的配对 SAS 人工确认会话。
+fn reject_all_pending_pairing_confirms(pending_map: &PendingPairingConfirmMap) {
+    if let Ok(mut map) = pending_map.lock() {
+        for (_, tx) in map.drain() {
+            let _ = tx.send(false);
+        }
+    }
+}
+
+/// 获取当前 Unix 毫秒时间戳。
+fn current_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zclip_protocol::delivery::{FileChunkRef, FileItemMeta};
+
+    #[test]
+    fn pending_file_stage_queue_dedups_backoffs_and_bounds_capacity() {
+        let mut q = PendingFileStageQueue::default();
+        let now = Instant::now();
+        let e1 = EventId::random();
+
+        q.schedule_retry(e1, now);
+        assert_eq!(q.len(), 1);
+        assert!(q.take_due(now).is_empty());
+        assert_eq!(q.take_due(now + Duration::from_secs(5)), vec![e1]);
+
+        // 连续重试至上限后自动淘汰，不无限占用内存。
+        let mut cursor = now;
+        for _ in 1..MAX_FILE_STAGE_RETRIES {
+            cursor += Duration::from_secs(120);
+            q.schedule_retry(e1, cursor);
+        }
+        assert_eq!(q.len(), 0);
+
+        // 超出队列容量上限时淘汰最早条目。
+        for _ in 0..(MAX_PENDING_FILE_STAGES + 5) {
+            q.schedule_retry(EventId::random(), now);
+        }
+        assert_eq!(q.len(), MAX_PENDING_FILE_STAGES);
+    }
+
+    #[test]
+    fn inflight_download_guard_prevents_concurrent_same_event_and_releases_on_drop() {
+        let set = Arc::new(std::sync::Mutex::new(HashSet::new()));
+        let e1 = EventId::random();
+        let e2 = EventId::random();
+
+        let g1 = InflightDownloadGuard::try_acquire(Arc::clone(&set), e1);
+        assert!(g1.is_some());
+        // 同一事件并发下载必须被拦截。
+        assert!(InflightDownloadGuard::try_acquire(Arc::clone(&set), e1).is_none());
+        // 不同事件允许并发下载。
+        let g2 = InflightDownloadGuard::try_acquire(Arc::clone(&set), e2);
+        assert!(g2.is_some());
+
+        drop(g1);
+        // 释放后可再次下载。
+        assert!(InflightDownloadGuard::try_acquire(Arc::clone(&set), e1).is_some());
+        drop(g2);
+    }
+
+    #[tokio::test]
+    async fn pairing_confirmation_resolve_and_shutdown_reject() {
+        let map: PendingPairingConfirmMap = Arc::new(std::sync::Mutex::new(HashMap::new()));
+
+        let (tx1, rx1) = oneshot::channel();
+        map.lock().unwrap().insert("sess-approve".to_string(), tx1);
+        resolve_pairing_confirmation(&map, "sess-approve", true).unwrap();
+        assert!(rx1.await.unwrap());
+
+        assert!(resolve_pairing_confirmation(&map, "missing", true).is_err());
+
+        let (tx2, rx2) = oneshot::channel();
+        map.lock().unwrap().insert("sess-shutdown".to_string(), tx2);
+        reject_all_pending_pairing_confirms(&map);
+        assert!(!rx2.await.unwrap());
+    }
+
+    #[test]
+    fn compute_channel_status_reports_local_only_when_all_peers_offline_and_relay_down() {
+        let peer_a = MembershipId([1u8; 16]);
+        let empty_routes = BTreeMap::new();
+
+        assert_eq!(
+            compute_channel_status(&[], &empty_routes, &[], false),
+            SyncChannelStatus::LocalOnly
+        );
+        // 有已配对对端但全部离线且中转未连，不得误报 LanDirect。
+        assert_eq!(
+            compute_channel_status(&[peer_a], &empty_routes, &[], false),
+            SyncChannelStatus::LocalOnly
+        );
+        // 中转在线但无直连时应返回 Relay。
+        assert_eq!(
+            compute_channel_status(&[peer_a], &empty_routes, &[], true),
+            SyncChannelStatus::Relay
+        );
+        // P2P 已连上时优先返回 P2pDirect。
+        assert_eq!(
+            compute_channel_status(&[peer_a], &empty_routes, &[peer_a], true),
+            SyncChannelStatus::P2pDirect
+        );
+    }
+
+    #[test]
+    fn manifest_ciphertext_bytes_reflects_encrypted_overhead() {
+        let manifest = FileTransferManifest {
+            transfer_id: EventId::random(),
+            file_key: [7u8; 32],
+            total_size_bytes: DEFAULT_RELAY_MAX_FILE_BYTES,
+            files: vec![FileItemMeta {
+                relative_name: "big.bin".to_string(),
+                mime_type: "application/octet-stream".to_string(),
+                size_bytes: DEFAULT_RELAY_MAX_FILE_BYTES,
+                sha256: Digest32([0u8; 32]),
+                chunk_size: 256 * 1024,
+                chunks: vec![
+                    FileChunkRef {
+                        index: 0,
+                        ciphertext_digest: Digest32([1u8; 32]),
+                        ciphertext_len: (DEFAULT_RELAY_MAX_FILE_BYTES as u32) - 1024,
+                    },
+                    FileChunkRef {
+                        index: 1,
+                        ciphertext_digest: Digest32([2u8; 32]),
+                        ciphertext_len: 1024 + 40,
+                    },
+                ],
+            }],
+        };
+        assert!(manifest_total_ciphertext_bytes(&manifest) > DEFAULT_RELAY_MAX_FILE_BYTES);
+    }
 }

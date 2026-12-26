@@ -7,11 +7,13 @@
 //!   `zclip-clipboard` 与 `zclip-net`；
 //! - 为 Tauri IPC 命令层提供清晰、脱敏、可单元测试的业务接口。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
@@ -24,11 +26,14 @@ use zclip_core::{
 };
 use zclip_crypto::identity::DeviceKeyMaterial;
 use zclip_crypto::CryptoError;
-use zclip_protocol::delivery::{ClipboardPayload, ContentKind, EncryptedEnvelope};
+use zclip_protocol::delivery::{
+    ClipboardPayload, ContentKind, EncryptedEnvelope, FileTransferManifest,
+};
 use zclip_protocol::membership::MembershipRecord;
 use zclip_protocol::types::{EventId, GroupId, MembershipId, PlatformKind, MAX_DIRECT_FILE_BYTES};
 use zclip_storage::{
-    EncryptedFileVault, HistoryCursor, HistoryQuery, HistorySummary, SqliteStore, Store, StoreError,
+    ClipboardCheckpoint, EncryptedFileVault, HistoryCursor, HistoryQuery, HistorySummary,
+    SqliteStore, Store, StoreError, DEFAULT_GC_GRACE_SECS,
 };
 
 use crate::settings::{
@@ -42,6 +47,15 @@ pub const DATA_DIR_ENV_KEY: &str = "ZCLIP_DATA_DIR";
 /// 手动添加演示/测试剪贴板事件使用的虚拟启动代次标识。
 const MANUAL_DEMO_BOOT_ID: &str = "desktop-manual-demo";
 
+/// 存储层终态 `outbox` / `event_blobs` / 过期 `replay_guard` 垃圾回收宽限保留期（24 小时）。
+const STORAGE_GC_RETENTION_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// 写入系统文件剪贴板后的自写路径防回环有效期（5 秒）。
+const SELF_WRITE_FILES_TTL: Duration = Duration::from_secs(5);
+
+/// 自写文件路径防回环有界环形队列容量。
+const MAX_SELF_WRITE_FILES_ENTRIES: usize = 16;
+
 /// 外部系统剪贴板写入回调签名（预留给 `zclip-clipboard` 注入）。
 pub type ClipboardWriterHook =
     Arc<dyn Fn(&CopyRequest, &ClipboardPayload) -> Result<(), String> + Send + Sync>;
@@ -52,8 +66,9 @@ pub type CaptureStateHook = Arc<dyn Fn(bool) + Send + Sync>;
 /// 外部网络通道状态查询钩子（预留给 `zclip-net` 注入）。
 pub type NetworkStatusHook = Arc<dyn Fn() -> SyncChannelStatus + Send + Sync>;
 
-/// 外部成员记录广播钩子（预留给 `zclip-net` 在移除成员或退组时推送签名记录）。
-pub type MembershipBroadcastHook = Arc<dyn Fn(GroupId, &[MembershipRecord]) + Send + Sync>;
+/// 外部成员记录广播钩子（接收旧/当前组 ID、变更前抓取的精确目标名单与签名成员记录）。
+pub type MembershipBroadcastHook =
+    Arc<dyn Fn(GroupId, Vec<MembershipId>, Vec<MembershipRecord>) + Send + Sync>;
 
 /// 外部中转服务器配置变更钩子（预留给 `zclip-net` 热更新中转连接，不传明文日志）。
 pub type RelayConfigHook = Arc<dyn Fn(Option<&str>, bool) + Send + Sync>;
@@ -426,6 +441,9 @@ pub fn current_platform() -> PlatformKind {
     }
 }
 
+/// 自写文件路径防回环有界环形队列共享类型别名。
+type SelfWrittenFilesTracker = Arc<Mutex<VecDeque<(Vec<PathBuf>, Instant)>>>;
+
 /// ZClip v2 桌面端共享核心运行时。
 pub struct DesktopRuntime {
     data_dir: PathBuf,
@@ -437,6 +455,7 @@ pub struct DesktopRuntime {
     settings: RwLock<DesktopSettings>,
     lifecycle: Mutex<WindowLifecycleState>,
     hooks: Arc<RwLock<ExternalHooks>>,
+    self_written_files: SelfWrittenFilesTracker,
     history_count: AtomicUsize,
     demo_change_count: AtomicU64,
 }
@@ -479,10 +498,14 @@ impl DesktopRuntime {
         let initial_history_count = count_history_once(&*store)?;
 
         let hooks_holder = Arc::new(RwLock::new(hooks));
+        let self_written_files: SelfWrittenFilesTracker = Arc::new(Mutex::new(
+            VecDeque::with_capacity(MAX_SELF_WRITE_FILES_ENTRIES),
+        ));
         let engine_for_copy = Arc::clone(&engine);
         let hooks_for_copy = Arc::clone(&hooks_holder);
         let vault_for_copy = Arc::clone(&file_vault);
         let recv_dir_for_copy = received_files_dir.clone();
+        let self_files_for_copy = Arc::clone(&self_written_files);
 
         // 5. 启动有界 FIFO 串行复制队列：写入系统剪贴板前先登记自身写入指纹防回环。
         let copy_writer = Arc::new(move |req: &CopyRequest, payload: &ClipboardPayload| {
@@ -498,10 +521,10 @@ impl DesktopRuntime {
                 if !vault_for_copy.has_all_chunks(manifest) {
                     return Err("文件尚未下载到本地，请先点击「下载文件」".to_string());
                 }
-                let sub_dir = recv_dir_for_copy.join(&req.event_id.to_hex()[..12]);
-                let local_paths = vault_for_copy
-                    .materialize_files(manifest, &sub_dir)
-                    .map_err(|e| format!("还原本地文件失败: {e}"))?;
+                let sub_dir = received_event_dir(&recv_dir_for_copy, &req.event_id);
+                let local_paths =
+                    materialize_files_reusing_verified(&vault_for_copy, manifest, &sub_dir)?;
+                record_self_written_files(&self_files_for_copy, &local_paths);
                 let files_writer = hooks_for_copy
                     .read()
                     .ok()
@@ -542,6 +565,7 @@ impl DesktopRuntime {
             settings: RwLock::new(settings),
             lifecycle: Mutex::new(lifecycle),
             hooks: hooks_holder,
+            self_written_files,
             history_count: AtomicUsize::new(initial_history_count),
             demo_change_count: AtomicU64::new(1),
         })
@@ -627,13 +651,11 @@ impl DesktopRuntime {
             .items
             .into_iter()
             .map(|item| {
+                // 直接利用 HistorySummary 携带的分块摘要判断本地就绪态，彻底消除循环内 N+1 查库解密。
                 let files_ready = if item.kind == ContentKind::File {
-                    self.engine
-                        .get_history_entry(&item.event_id)
-                        .ok()
-                        .flatten()
-                        .and_then(|e| e.payload.file_manifest)
-                        .is_some_and(|m| self.file_vault.has_all_chunks(&m))
+                    item.file_chunk_digests
+                        .iter()
+                        .all(|d| self.file_vault.has_chunk(d))
                 } else {
                     true
                 };
@@ -726,6 +748,50 @@ impl DesktopRuntime {
         Ok((summary_to_dto(entry.to_summary(), true), outbound_count))
     }
 
+    /// 采集来自系统剪贴板的文件列表：协同 `(boot_id, change_count)` 检查点去重与自写文件路径守卫防回环。
+    ///
+    /// 若命中暂停态、重复检查点或近期 ZClip 自身写入的文件列表，返回 `Ok(None)` 并安全推进检查点。
+    pub fn publish_captured_files(
+        &self,
+        boot_id: String,
+        change_count: u64,
+        paths: Vec<PathBuf>,
+    ) -> RuntimeResult<Option<(HistorySummaryDto, usize)>> {
+        if paths.is_empty() || self.engine.is_paused()? {
+            return Ok(None);
+        }
+        let checkpoint = ClipboardCheckpoint {
+            boot_id: boot_id.clone(),
+            change_count,
+        };
+        if self.engine.current_meta()?.checkpoint.as_ref() == Some(&checkpoint) {
+            return Ok(None);
+        }
+
+        // 若命中本进程刚写入系统文件剪贴板的自写记录，抑制回环并推进检查点。
+        if consume_self_written_files(&self.self_written_files, &paths) {
+            let _ = self.engine.ingest_local_capture(LocalCaptureInput {
+                boot_id,
+                change_count,
+                payload: None,
+                is_startup: false,
+                is_hidden_or_unsupported: true,
+            });
+            return Ok(None);
+        }
+
+        let res = self.publish_local_files(paths);
+        // 无论封包成功与否均推进 (boot_id, change_count) 检查点，避免同一次系统复制被重复处理。
+        let _ = self.engine.ingest_local_capture(LocalCaptureInput {
+            boot_id,
+            change_count,
+            payload: None,
+            is_startup: false,
+            is_hidden_or_unsupported: true,
+        });
+        res.map(Some)
+    }
+
     /// 将本地密文仓中已下载完整的文件历史流式解密还原到指定目录（默认用户下载目录或 `received/`）。
     pub fn materialize_history_files(
         &self,
@@ -787,7 +853,7 @@ impl DesktopRuntime {
         })
     }
 
-    /// 删除单条本地历史记录并自动回收孤立加密文件分块（不影响设备组安全状态与防重放记录）。
+    /// 删除单条本地历史记录、清理对应 `received/` 明文还原目录并自动回收孤立加密文件分块（不影响设备组安全状态与防重放记录）。
     pub fn delete_history_item(&self, event_id_hex: &str) -> RuntimeResult<bool> {
         let event_id = parse_event_id(event_id_hex)?;
         let deleted = self.engine.delete_history(&event_id)?;
@@ -797,6 +863,7 @@ impl DesktopRuntime {
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |c| {
                     Some(c.saturating_sub(1))
                 });
+            cleanup_received_for_event(&self.received_files_dir, &event_id);
             if let Ok(keep) = self.engine.list_referenced_file_digests() {
                 let _ = self.file_vault.gc_unreferenced(&keep);
             }
@@ -809,7 +876,7 @@ impl DesktopRuntime {
         self.clear_history_with_options(false)
     }
 
-    /// 按选项清空本地历史（`keep_pinned == true` 时保留全部收藏项）并回收孤立加密文件分块。
+    /// 按选项清空本地历史（`keep_pinned == true` 时保留全部收藏项），同步清理 `received/` 明文副本并回收孤立加密文件分块。
     pub fn clear_history_with_options(&self, keep_pinned: bool) -> RuntimeResult<usize> {
         let cleared = self.engine.clear_history_with_options(keep_pinned)?;
         if let Ok(remaining) = count_history_once(self.engine.store().as_ref()) {
@@ -817,27 +884,64 @@ impl DesktopRuntime {
         } else if !keep_pinned {
             self.history_count.store(0, Ordering::Relaxed);
         }
+        if keep_pinned {
+            self.cleanup_orphaned_received_dirs();
+        } else {
+            cleanup_all_received_dirs(&self.received_files_dir);
+        }
         if let Ok(keep) = self.engine.list_referenced_file_digests() {
             let _ = self.file_vault.gc_unreferenced(&keep);
         }
         Ok(cleared)
     }
 
-    /// 按当前保留策略清理过期及超限未收藏历史，并回收孤立加密分块文件。
+    /// 按保留策略裁剪历史、执行 `max_cache_mb` 配额淘汰、回收存储元数据、清理 `received/` 孤立明文并带宽限期回收孤立密文分块。
     pub fn prune_history_and_gc(&self) -> RuntimeResult<PruneResultDto> {
         let settings = self.current_settings()?;
         let max_items = (settings.max_history_items > 0).then_some(settings.max_history_items);
         let max_age_ms = (settings.max_history_days > 0)
             .then_some(u64::from(settings.max_history_days) * 24 * 60 * 60 * 1000);
-        let removed_ids = self.engine.prune_history(max_items, max_age_ms)?;
+
+        // 1. 按条数与保留天数裁剪未收藏历史。
+        let mut removed_ids = self.engine.prune_history(max_items, max_age_ms)?;
+
+        // 2. 若密文仓占用超出 max_cache_mb 配额，按时间顺序淘汰最老未收藏文件历史。
+        let max_cache_bytes = settings.max_cache_mb.saturating_mul(1024 * 1024);
+        let current_vault_bytes = self.file_vault.disk_usage_bytes()?;
+        if max_cache_bytes > 0 && current_vault_bytes > max_cache_bytes {
+            let budget_removed = self
+                .engine
+                .prune_unpinned_files_for_budget(max_cache_bytes)?;
+            removed_ids.extend(budget_removed);
+        }
+
         if !removed_ids.is_empty() {
+            for eid in &removed_ids {
+                cleanup_received_for_event(&self.received_files_dir, eid);
+            }
             if let Ok(remaining) = count_history_once(self.engine.store().as_ref()) {
                 self.history_count.store(remaining, Ordering::Relaxed);
             }
         }
+
+        // 3. 清理 `received/` 中不再对应现存历史条目的孤立明文目录。
+        self.cleanup_orphaned_received_dirs();
+
+        // 4. 回收已完成/过期的 event_blobs、outbox 与 replay_guard 冗余记录。
+        if let Err(err) = self.engine.gc_storage(STORAGE_GC_RETENTION_MS) {
+            warn!(error = %err, "垃圾回收过期存储表记录失败");
+        }
+
+        // 5. 带宽限期安全回收孤立加密分块，防止与在途下载/封包竞态误删。
         let keep = self.engine.list_referenced_file_digests()?;
-        let removed_chunks = self.file_vault.gc_unreferenced(&keep)?;
-        let vault_bytes_after = self.file_vault.disk_usage_bytes()?;
+        let removed_chunks = self
+            .file_vault
+            .gc_unreferenced_with_grace(&keep, DEFAULT_GC_GRACE_SECS)?;
+        let vault_bytes_after = self
+            .file_vault
+            .disk_usage_bytes()?
+            .saturating_add(dir_disk_usage_bytes(&self.received_files_dir));
+
         Ok(PruneResultDto {
             removed_history: removed_ids.len(),
             removed_chunks,
@@ -845,7 +949,7 @@ impl DesktopRuntime {
         })
     }
 
-    /// 统计当前本地 SQLite 加密库与加密文件分块仓的磁盘占用。
+    /// 统计当前本地 SQLite 加密库、加密文件分块仓与 `received/` 临时还原目录的磁盘占用。
     pub fn disk_usage_summary(&self) -> RuntimeResult<CacheUsageDto> {
         let mut sqlite_bytes = 0u64;
         for fname in ["zclip.sqlite", "zclip.sqlite-wal", "zclip.sqlite-shm"] {
@@ -853,13 +957,40 @@ impl DesktopRuntime {
                 sqlite_bytes = sqlite_bytes.saturating_add(meta.len());
             }
         }
-        let vault_bytes = self.file_vault.disk_usage_bytes()?;
+        let vault_bytes = self
+            .file_vault
+            .disk_usage_bytes()?
+            .saturating_add(dir_disk_usage_bytes(&self.received_files_dir));
         Ok(CacheUsageDto {
             sqlite_bytes,
             vault_bytes,
             total_bytes: sqlite_bytes.saturating_add(vault_bytes),
             history_count: self.history_count.load(Ordering::Relaxed),
         })
+    }
+
+    /// 扫描并删除 `received/` 中已无对应历史记录的孤立明文子目录。
+    fn cleanup_orphaned_received_dirs(&self) {
+        let Ok(entries) = fs::read_dir(&self.received_files_dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                let _ = remove_path_any(&path);
+                continue;
+            };
+            if let Some(eid) = EventId::from_hex(name_str) {
+                let exists = self.engine.get_history_entry(&eid).ok().flatten().is_some();
+                if !exists {
+                    let _ = remove_path_any(&path);
+                }
+            } else {
+                // 历史遗留 12 位短前缀目录或未知临时文件，统一回收避免明文长期滞留。
+                let _ = remove_path_any(&path);
+            }
+        }
     }
 
     /// 切换同步暂停或恢复状态，并通知外部剪贴板采集钩子。
@@ -1056,6 +1187,17 @@ impl DesktopRuntime {
         let group_id = self.engine.current_group_id()?;
         let (record, _outcome) = self.engine.approve_quarantined_member(target_mid)?;
 
+        let self_mid = self.engine.self_membership_id()?;
+        let state = self.engine.active_group_state()?;
+        let mut broadcast_targets: Vec<MembershipId> = state
+            .peer_members(&self_mid)
+            .into_iter()
+            .map(|m| m.membership_id)
+            .collect();
+        if !broadcast_targets.contains(&target_mid) {
+            broadcast_targets.push(target_mid);
+        }
+
         let broadcast = self
             .hooks
             .read()
@@ -1063,13 +1205,13 @@ impl DesktopRuntime {
             .on_membership_broadcast
             .clone();
         if let Some(cb) = broadcast {
-            cb(group_id, std::slice::from_ref(&record));
+            cb(group_id, broadcast_targets, vec![record]);
         }
 
         self.get_device_group_info()
     }
 
-    /// 移除同步组内指定对端成员，并通过预留网络钩子广播签名删除记录。
+    /// 移除同步组内指定对端成员：先在变更引擎状态前抓取含被移除成员在内的目标名单，再广播签名删除记录。
     pub fn remove_group_member(
         &self,
         membership_id_hex: &str,
@@ -1078,6 +1220,17 @@ impl DesktopRuntime {
             RuntimeError::InvalidArgument("成员 membershipId 格式无效".to_string())
         })?;
         let group_id = self.engine.current_group_id()?;
+        let self_mid = self.engine.self_membership_id()?;
+        let before_state = self.engine.active_group_state()?;
+        let mut broadcast_targets: Vec<MembershipId> = before_state
+            .peer_members(&self_mid)
+            .into_iter()
+            .map(|m| m.membership_id)
+            .collect();
+        if !broadcast_targets.contains(&target_mid) {
+            broadcast_targets.push(target_mid);
+        }
+
         let (record, _outcome) = self.engine.remove_member(target_mid)?;
 
         let broadcast = self
@@ -1087,15 +1240,23 @@ impl DesktopRuntime {
             .on_membership_broadcast
             .clone();
         if let Some(cb) = broadcast {
-            cb(group_id, std::slice::from_ref(&record));
+            cb(group_id, broadcast_targets, vec![record]);
         }
 
         self.get_device_group_info()
     }
 
-    /// 主动退出当前同步组并回到全新单机创世组（100% 保留本机历史记录）。
+    /// 主动退出当前同步组并回到全新单机创世组（100% 保留本机历史记录）：先抓取原组对端列表，再退组并通知网络层广播与重建连接。
     pub fn exit_device_group(&self) -> RuntimeResult<DeviceGroupInfoDto> {
         let old_group_id = self.engine.current_group_id()?;
+        let self_mid = self.engine.self_membership_id()?;
+        let old_state = self.engine.active_group_state()?;
+        let broadcast_targets: Vec<MembershipId> = old_state
+            .peer_members(&self_mid)
+            .into_iter()
+            .map(|m| m.membership_id)
+            .collect();
+
         let (record, _outcome) = self.engine.exit_group()?;
 
         let broadcast = self
@@ -1105,7 +1266,7 @@ impl DesktopRuntime {
             .on_membership_broadcast
             .clone();
         if let Some(cb) = broadcast {
-            cb(old_group_id, std::slice::from_ref(&record));
+            cb(old_group_id, broadcast_targets, vec![record]);
         }
 
         self.get_device_group_info()
@@ -1125,6 +1286,17 @@ impl DesktopRuntime {
         Ok(self.current_settings()?.to_sanitized_view())
     }
 
+    /// 在不产生任何落盘或系统副作用的前提下，合并并预校验设置补丁（供命令层在修改快捷键/自启前预检）。
+    pub fn preview_and_validate_settings(
+        &self,
+        patch: &UpdateSettingsRequest,
+    ) -> RuntimeResult<DesktopSettings> {
+        let mut next = self.current_settings()?;
+        apply_settings_patch(&mut next, patch);
+        next.normalize_and_validate()?;
+        Ok(next)
+    }
+
     /// 合并补丁并持久化加密设置，同时同步窗口休眠/固定状态与可选中转钩子。
     ///
     /// 返回 `(脱敏设置视图, 若休眠策略变更影响隐藏态浮窗则返回需执行的动作)`。
@@ -1133,75 +1305,8 @@ impl DesktopRuntime {
         patch: UpdateSettingsRequest,
     ) -> RuntimeResult<(DesktopSettingsView, QuickHideAction)> {
         let mut next = self.current_settings()?;
-        let mut relay_changed = false;
-        let mut excluded_changed = false;
-        let mut p2p_changed = false;
-
-        if let Some(name) = patch.device_name {
-            next.device_name = name;
-        }
-        if let Some(theme) = patch.theme {
-            next.theme = theme;
-        }
-        if let Some(glass) = patch.glass_enabled {
-            next.glass_enabled = glass;
-        }
-        if let Some(shortcut) = patch.quick_shortcut {
-            next.quick_shortcut = shortcut;
-        }
-        if let Some(pinned) = patch.quick_pinned {
-            next.quick_pinned = pinned;
-        }
-        if let Some(mode) = patch.sleep_mode {
-            next.apply_sleep_mode(mode);
-        }
-        if let Some(url) = patch.relay_server_url {
-            next.relay_server_url = if url.trim().is_empty() {
-                None
-            } else {
-                Some(url)
-            };
-            relay_changed = true;
-        }
-        if patch.clear_relay_password {
-            next.relay_password = None;
-            relay_changed = true;
-        } else if let Some(pw) = patch.relay_password {
-            if !pw.trim().is_empty() {
-                next.relay_password = Some(pw);
-                relay_changed = true;
-            }
-        }
-        if let Some(auto_start) = patch.auto_start {
-            next.auto_start = auto_start;
-        }
-        if let Some(notifications_enabled) = patch.notifications_enabled {
-            next.notifications_enabled = notifications_enabled;
-        }
-        if let Some(excluded_apps) = patch.excluded_apps {
-            next.excluded_apps = excluded_apps;
-            excluded_changed = true;
-        }
-        if let Some(max_history_items) = patch.max_history_items {
-            next.max_history_items = max_history_items;
-        }
-        if let Some(max_history_days) = patch.max_history_days {
-            next.max_history_days = max_history_days;
-        }
-        if let Some(max_cache_mb) = patch.max_cache_mb {
-            next.max_cache_mb = max_cache_mb;
-        }
-        if let Some(p2p_enabled) = patch.p2p_enabled {
-            next.p2p_enabled = p2p_enabled;
-            p2p_changed = true;
-        }
-        if let Some(stun_servers) = patch.stun_servers {
-            next.stun_servers = stun_servers;
-            p2p_changed = true;
-        }
-        if let Some(auto_dl_mb) = patch.auto_download_relay_file_mb {
-            next.auto_download_relay_file_mb = auto_dl_mb;
-        }
+        let (relay_changed, excluded_changed, p2p_changed) =
+            apply_settings_patch(&mut next, &patch);
 
         next.normalize_and_validate()?;
         self.settings_store.save(&next)?;
@@ -1214,11 +1319,10 @@ impl DesktopRuntime {
             *guard = next.clone();
         }
 
-        // 将本机展示名称同步写入核心引擎运行元数据（不影响检查点与序号）。
-        if let Ok(mut meta) = self.engine.current_meta() {
+        // 通过引擎内部互斥锁更新本机展示名称，避免直接读改写 meta 竞态。
+        if let Ok(meta) = self.engine.current_meta() {
             if meta.display_name != next.device_name {
-                meta.display_name = next.device_name.clone();
-                if let Err(err) = self.engine.store().save_meta(&meta) {
+                if let Err(err) = self.engine.update_display_name(&next.device_name) {
                     warn!(error = %err, "同步更新设备展示名称到核心元数据失败");
                 }
             }
@@ -1376,9 +1480,10 @@ impl DesktopRuntime {
         self.window_state_snapshot()
     }
 
-    /// 优雅关闭后台有界复制队列，释放后台协程避免资源泄漏。
+    /// 优雅关闭后台有界复制队列，并清理 `received/` 明文临时还原副本，避免敏感明文残留或资源泄漏。
     pub async fn shutdown(&self) {
         self.copy_queue.shutdown().await;
+        cleanup_all_received_dirs(&self.received_files_dir);
     }
 
     /// 综合外部网络钩子与配置状态计算同步通道展示徽章。
@@ -1403,6 +1508,465 @@ impl DesktopRuntime {
         } else {
             Ok(SyncChannelStatus::LanDirect)
         }
+    }
+}
+
+/// 将补丁字段合并到配置副本，并返回 `(relay_changed, excluded_changed, p2p_changed)`。
+fn apply_settings_patch(
+    next: &mut DesktopSettings,
+    patch: &UpdateSettingsRequest,
+) -> (bool, bool, bool) {
+    let mut relay_changed = false;
+    let mut excluded_changed = false;
+    let mut p2p_changed = false;
+
+    if let Some(ref name) = patch.device_name {
+        next.device_name = name.clone();
+    }
+    if let Some(theme) = patch.theme {
+        next.theme = theme;
+    }
+    if let Some(glass) = patch.glass_enabled {
+        next.glass_enabled = glass;
+    }
+    if let Some(ref shortcut) = patch.quick_shortcut {
+        next.quick_shortcut = shortcut.clone();
+    }
+    if let Some(pinned) = patch.quick_pinned {
+        next.quick_pinned = pinned;
+    }
+    if let Some(mode) = patch.sleep_mode {
+        next.apply_sleep_mode(mode);
+    }
+    if let Some(ref url) = patch.relay_server_url {
+        next.relay_server_url = if url.trim().is_empty() {
+            None
+        } else {
+            Some(url.clone())
+        };
+        relay_changed = true;
+    }
+    if patch.clear_relay_password {
+        next.relay_password = None;
+        relay_changed = true;
+    } else if let Some(ref pw) = patch.relay_password {
+        if !pw.trim().is_empty() {
+            next.relay_password = Some(pw.clone());
+            relay_changed = true;
+        }
+    }
+    if let Some(auto_start) = patch.auto_start {
+        next.auto_start = auto_start;
+    }
+    if let Some(notifications_enabled) = patch.notifications_enabled {
+        next.notifications_enabled = notifications_enabled;
+    }
+    if let Some(ref excluded_apps) = patch.excluded_apps {
+        next.excluded_apps = excluded_apps.clone();
+        excluded_changed = true;
+    }
+    if let Some(max_history_items) = patch.max_history_items {
+        next.max_history_items = max_history_items;
+    }
+    if let Some(max_history_days) = patch.max_history_days {
+        next.max_history_days = max_history_days;
+    }
+    if let Some(max_cache_mb) = patch.max_cache_mb {
+        next.max_cache_mb = max_cache_mb;
+    }
+    if let Some(p2p_enabled) = patch.p2p_enabled {
+        next.p2p_enabled = p2p_enabled;
+        p2p_changed = true;
+    }
+    if let Some(ref stun_servers) = patch.stun_servers {
+        next.stun_servers = stun_servers.clone();
+        p2p_changed = true;
+    }
+    if let Some(auto_dl_mb) = patch.auto_download_relay_file_mb {
+        next.auto_download_relay_file_mb = auto_dl_mb;
+    }
+
+    (relay_changed, excluded_changed, p2p_changed)
+}
+
+/// 返回某文件事件对应的 `received/<event_id_hex>` 临时明文还原目录。
+fn received_event_dir(received_root: &Path, event_id: &EventId) -> PathBuf {
+    received_root.join(event_id.to_hex())
+}
+
+/// 清理指定文件事件的 `received/` 临时明文目录（同时兼容历史 12 位短前缀目录）。
+fn cleanup_received_for_event(received_root: &Path, event_id: &EventId) {
+    let full_hex = event_id.to_hex();
+    let _ = remove_path_any(&received_root.join(&full_hex));
+    if full_hex.len() >= 12 {
+        let _ = remove_path_any(&received_root.join(&full_hex[..12]));
+    }
+}
+
+/// 清空 `received/` 目录下的全部明文临时文件与子目录（保留根目录本身）。
+fn cleanup_all_received_dirs(received_root: &Path) {
+    let Ok(entries) = fs::read_dir(received_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let _ = remove_path_any(&entry.path());
+    }
+}
+
+/// 安全移除任意文件或目录路径。
+fn remove_path_any(path: &Path) -> std::io::Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    if path.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+/// 递归统计目录内所有常规文件的磁盘总字节数。
+fn dir_disk_usage_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&path) {
+            if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            } else if meta.is_dir() {
+                total = total.saturating_add(dir_disk_usage_bytes(&path));
+            }
+        }
+    }
+    total
+}
+
+/// 在点击复制同一文件事件时复用已有且通过长度与流式 SHA-256 校验的还原文件，避免无限生成 `file (1).ext`。
+fn materialize_files_reusing_verified(
+    vault: &EncryptedFileVault,
+    manifest: &FileTransferManifest,
+    sub_dir: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    if sub_dir.is_dir() {
+        let mut reused = Vec::with_capacity(manifest.files.len());
+        let mut all_valid = !manifest.files.is_empty();
+        for item in &manifest.files {
+            let safe_name = sanitize_cached_file_name(&item.relative_name);
+            let candidate = sub_dir.join(&safe_name);
+            if !verify_file_matches_sha256(&candidate, item.size_bytes, &item.sha256.0) {
+                all_valid = false;
+                break;
+            }
+            reused.push(candidate);
+        }
+        if all_valid {
+            return Ok(reused);
+        }
+        // 既有目录不完整或校验不通过时清空重建，避免落盘产生 `(1)` 后缀重复副本。
+        let _ = fs::remove_dir_all(sub_dir);
+    }
+
+    vault
+        .materialize_files(manifest, sub_dir)
+        .map_err(|e| format!("还原本地文件失败: {e}"))
+}
+
+/// 净化清单中的相对文件名（与 `EncryptedFileVault` 一致，防止路径穿越）。
+fn sanitize_cached_file_name(raw: &str) -> String {
+    let base = Path::new(raw)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let cleaned: String = base
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            other => other,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "file".to_string()
+    } else {
+        trimmed.chars().take(128).collect()
+    }
+}
+
+/// 流式核验磁盘文件大小与 SHA-256 摘要（复用 64 KiB 栈/堆缓冲，零整文件驻留内存）。
+fn verify_file_matches_sha256(path: &Path, expected_size: u64, expected_sha256: &[u8; 32]) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != expected_size {
+        return false;
+    }
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut hasher = StreamingSha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(_) => return false,
+        }
+    }
+    &hasher.finalize() == expected_sha256
+}
+
+/// 登记一次本进程写入系统文件剪贴板的路径集合（有界队列 + 5 秒 TTL 防回环）。
+fn record_self_written_files(tracker: &SelfWrittenFilesTracker, paths: &[PathBuf]) {
+    let normalized: Vec<PathBuf> = paths.iter().map(|p| normalize_compare_path(p)).collect();
+    if normalized.is_empty() {
+        return;
+    }
+    if let Ok(mut guard) = tracker.lock() {
+        let now = Instant::now();
+        while let Some((_, ts)) = guard.front() {
+            if now.saturating_duration_since(*ts) > SELF_WRITE_FILES_TTL {
+                guard.pop_front();
+            } else {
+                break;
+            }
+        }
+        while guard.len() >= MAX_SELF_WRITE_FILES_ENTRIES {
+            guard.pop_front();
+        }
+        guard.push_back((normalized, now));
+    }
+}
+
+/// 检查并一次性消费匹配的自写文件路径记录。
+fn consume_self_written_files(tracker: &SelfWrittenFilesTracker, incoming: &[PathBuf]) -> bool {
+    if incoming.is_empty() {
+        return false;
+    }
+    let incoming_norm: Vec<PathBuf> = incoming.iter().map(|p| normalize_compare_path(p)).collect();
+    let Ok(mut guard) = tracker.lock() else {
+        return false;
+    };
+    let now = Instant::now();
+    while let Some((_, ts)) = guard.front() {
+        if now.saturating_duration_since(*ts) > SELF_WRITE_FILES_TTL {
+            guard.pop_front();
+        } else {
+            break;
+        }
+    }
+    if let Some(idx) = guard.iter().position(|(recorded, _)| {
+        recorded.len() == incoming_norm.len() && incoming_norm.iter().all(|p| recorded.contains(p))
+    }) {
+        guard.remove(idx);
+        return true;
+    }
+    false
+}
+
+/// 规范化用于比对的本地文件路径（优先解析软链接真实路径，失败则保留原路径）。
+fn normalize_compare_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// 零额外依赖流式 SHA-256 增量摘要器（FIPS 180-4），支持大文件 O(1) 内存校验。
+struct StreamingSha256 {
+    state: [u32; 8],
+    block: [u8; 64],
+    block_len: usize,
+    total_bytes: u64,
+}
+
+impl StreamingSha256 {
+    const INITIAL_STATE: [u32; 8] = [
+        0x6a09_e667,
+        0xbb67_ae85,
+        0x3c6e_f372,
+        0xa54f_f53a,
+        0x510e_527f,
+        0x9b05_688c,
+        0x1f83_d9ab,
+        0x5be0_cd19,
+    ];
+
+    const ROUND_CONSTANTS: [u32; 64] = [
+        0x428a_2f98,
+        0x7137_4491,
+        0xb5c0_fbcf,
+        0xe9b5_dba5,
+        0x3956_c25b,
+        0x59f1_11f1,
+        0x923f_82a4,
+        0xab1c_5ed5,
+        0xd807_aa98,
+        0x1283_5b01,
+        0x2431_85be,
+        0x550c_7dc3,
+        0x72be_5d74,
+        0x80de_b1fe,
+        0x9bdc_06a7,
+        0xc19b_f174,
+        0xe49b_69c1,
+        0xefbe_4786,
+        0x0fc1_9dc6,
+        0x240c_a1cc,
+        0x2de9_2c6f,
+        0x4a74_84aa,
+        0x5cb0_a9dc,
+        0x76f9_88da,
+        0x983e_5152,
+        0xa831_c66d,
+        0xb003_27c8,
+        0xbf59_7fc7,
+        0xc6e0_0bf3,
+        0xd5a7_9147,
+        0x06ca_6351,
+        0x1429_2967,
+        0x27b7_0a85,
+        0x2e1b_2138,
+        0x4d2c_6dfc,
+        0x5338_0d13,
+        0x650a_7354,
+        0x766a_0abb,
+        0x81c2_c92e,
+        0x9272_2c85,
+        0xa2bf_e8a1,
+        0xa81a_664b,
+        0xc24b_8b70,
+        0xc76c_51a3,
+        0xd192_e819,
+        0xd699_0624,
+        0xf40e_3585,
+        0x106a_a070,
+        0x19a4_c116,
+        0x1e37_6c08,
+        0x2748_774c,
+        0x34b0_bcb5,
+        0x391c_0cb3,
+        0x4ed8_aa4a,
+        0x5b9c_ca4f,
+        0x682e_6ff3,
+        0x748f_82ee,
+        0x78a5_636f,
+        0x84c8_7814,
+        0x8cc7_0208,
+        0x90be_fffa,
+        0xa450_6ceb,
+        0xbef9_a3f7,
+        0xc671_78f2,
+    ];
+
+    /// 创建新的流式 SHA-256 摘要器。
+    fn new() -> Self {
+        Self {
+            state: Self::INITIAL_STATE,
+            block: [0u8; 64],
+            block_len: 0,
+            total_bytes: 0,
+        }
+    }
+
+    /// 增量输入字节切片。
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_bytes = self.total_bytes.saturating_add(data.len() as u64);
+        if self.block_len > 0 {
+            let need = 64 - self.block_len;
+            let take = need.min(data.len());
+            self.block[self.block_len..self.block_len + take].copy_from_slice(&data[..take]);
+            self.block_len += take;
+            data = &data[take..];
+            if self.block_len == 64 {
+                let blk = self.block;
+                self.compress(&blk);
+                self.block_len = 0;
+            }
+        }
+        while data.len() >= 64 {
+            let mut blk = [0u8; 64];
+            blk.copy_from_slice(&data[..64]);
+            self.compress(&blk);
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.block[..data.len()].copy_from_slice(data);
+            self.block_len = data.len();
+        }
+    }
+
+    /// 完成填充并输出 32 字节 SHA-256 摘要。
+    fn finalize(mut self) -> [u8; 32] {
+        let bit_len = self.total_bytes.wrapping_mul(8);
+        self.block[self.block_len] = 0x80;
+        self.block_len += 1;
+        if self.block_len > 56 {
+            self.block[self.block_len..64].fill(0);
+            let blk = self.block;
+            self.compress(&blk);
+            self.block.fill(0);
+            self.block_len = 0;
+        } else {
+            self.block[self.block_len..56].fill(0);
+        }
+        self.block[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        let blk = self.block;
+        self.compress(&blk);
+
+        let mut out = [0u8; 32];
+        for (i, word) in self.state.iter().enumerate() {
+            out[i * 4..(i + 1) * 4].copy_from_slice(&word.to_be_bytes());
+        }
+        out
+    }
+
+    /// 压缩单个 64 字节消息块。
+    fn compress(&mut self, block: &[u8; 64]) {
+        let mut w = [0u32; 64];
+        for (i, chunk) in block.chunks_exact(4).enumerate() {
+            w[i] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
+        for (i, &wi) in w.iter().enumerate() {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(Self::ROUND_CONSTANTS[i])
+                .wrapping_add(wi);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+
+        self.state[0] = self.state[0].wrapping_add(a);
+        self.state[1] = self.state[1].wrapping_add(b);
+        self.state[2] = self.state[2].wrapping_add(c);
+        self.state[3] = self.state[3].wrapping_add(d);
+        self.state[4] = self.state[4].wrapping_add(e);
+        self.state[5] = self.state[5].wrapping_add(f);
+        self.state[6] = self.state[6].wrapping_add(g);
+        self.state[7] = self.state[7].wrapping_add(h);
     }
 }
 
@@ -1710,12 +2274,126 @@ mod tests {
         assert_eq!(written.len(), 1);
         assert_eq!(fs::read(&written[0]).unwrap(), content);
 
-        // 磁盘统计应反映密文仓占用；保留收藏清空历史后孤立分块应自动 GC 清零。
+        // 磁盘统计应反映密文仓占用；保留收藏清空历史后孤立分块与 received 明文目录均应自动清理归零。
         assert!(rt.disk_usage_summary().unwrap().vault_bytes > 256 * 1024);
         let cleared = rt.clear_history_with_options(true).unwrap();
         assert_eq!(cleared, 1);
         assert_eq!(rt.disk_usage_summary().unwrap().vault_bytes, 0);
         assert_eq!(rt.get_runtime_summary().unwrap().history_count, 1);
+        assert!(
+            !written[0].exists(),
+            "清空非收藏文件历史后 received/ 中对应明文副本必须被同步清理"
+        );
+
+        rt.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn copy_file_reuses_verified_received_and_suppresses_self_write_loop() {
+        let tmp = TempDirGuard::new("file_reuse_loop");
+        fs::create_dir_all(&tmp.0).unwrap();
+        let src_file = tmp.0.join("report.pdf");
+        let content = b"PDF-self-write-dedup-content-2026".repeat(256);
+        fs::write(&src_file, &content).unwrap();
+
+        let copied_batches = Arc::new(Mutex::new(Vec::<Vec<PathBuf>>::new()));
+        let batches_hook = Arc::clone(&copied_batches);
+        let hooks = ExternalHooks {
+            clipboard_files_writer: Some(Arc::new(move |paths| {
+                batches_hook.lock().unwrap().push(paths.to_vec());
+                Ok(())
+            })),
+            ..ExternalHooks::default()
+        };
+
+        let rt = DesktopRuntime::open_in_dir(tmp.0.join("data"), hooks).unwrap();
+        let (file_summary, _) = rt.publish_local_files(vec![src_file.clone()]).unwrap();
+
+        // 连续两次点击复制同一文件事件，必须复用同一个已校验还原路径，不产生 report (1).pdf。
+        let res1 = rt
+            .copy_history_item(&file_summary.event_id, 1)
+            .await
+            .unwrap();
+        let res2 = rt
+            .copy_history_item(&file_summary.event_id, 2)
+            .await
+            .unwrap();
+        assert!(res1.ok && res2.ok);
+        let batches = copied_batches.lock().unwrap().clone();
+        assert_eq!(batches.len(), 2);
+        assert_eq!(batches[0], batches[1]);
+        assert!(batches[0][0].ends_with("report.pdf"));
+
+        // 模拟剪贴板监听器回采刚刚自写的文件路径，应被自写守卫直接拦截不产生重复历史。
+        let loop_res = rt
+            .publish_captured_files("boot-a".to_string(), 42, batches[0].clone())
+            .unwrap();
+        assert!(loop_res.is_none());
+        assert_eq!(rt.get_runtime_summary().unwrap().history_count, 1);
+
+        // 同一 (boot_id, change_count) 再次上报应被检查点直接去重忽略。
+        let dup_cp = rt
+            .publish_captured_files("boot-a".to_string(), 42, vec![src_file])
+            .unwrap();
+        assert!(dup_cp.is_none());
+        assert_eq!(rt.get_runtime_summary().unwrap().history_count, 1);
+
+        // 删除该历史后 received/ 明文文件应一并清除。
+        assert!(rt.delete_history_item(&file_summary.event_id).unwrap());
+        assert!(!batches[0][0].exists());
+
+        rt.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn streaming_sha256_matches_zclip_crypto_and_update_display_name_syncs_meta() {
+        let sample = b"ZClip streaming sha256 test payload across multiple blocks!".repeat(50);
+        let mut s = StreamingSha256::new();
+        for chunk in sample.chunks(17) {
+            s.update(chunk);
+        }
+        assert_eq!(s.finalize(), zclip_crypto::sha256(&sample));
+
+        let tmp = TempDirGuard::new("display_name");
+        let rt = DesktopRuntime::open_in_dir(tmp.0.clone(), ExternalHooks::default()).unwrap();
+        let (view, _) = rt
+            .update_settings(UpdateSettingsRequest {
+                device_name: Some("测试工作站 Pro".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(view.device_name, "测试工作站 Pro");
+        assert_eq!(
+            rt.engine().current_meta().unwrap().display_name,
+            "测试工作站 Pro"
+        );
+        rt.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn exit_device_group_broadcasts_with_pre_exit_targets() {
+        let tmp = TempDirGuard::new("exit_targets");
+        let recorded = Arc::new(Mutex::new(Vec::<(GroupId, Vec<MembershipId>, usize)>::new()));
+        let rec_hook = Arc::clone(&recorded);
+        let hooks = ExternalHooks {
+            on_membership_broadcast: Some(Arc::new(move |gid, targets, recs| {
+                rec_hook.lock().unwrap().push((gid, targets, recs.len()));
+            })),
+            ..ExternalHooks::default()
+        };
+
+        let rt = DesktopRuntime::open_in_dir(tmp.0.clone(), hooks).unwrap();
+        let old_gid = rt.engine().current_group_id().unwrap();
+        let _ = rt.exit_device_group().unwrap();
+        let new_gid = rt.engine().current_group_id().unwrap();
+        assert_ne!(old_gid, new_gid);
+
+        {
+            let calls = recorded.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].0, old_gid);
+            assert_eq!(calls[0].2, 1);
+        }
 
         rt.shutdown().await;
     }

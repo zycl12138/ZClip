@@ -17,11 +17,14 @@ const MACOS_LAUNCH_AGENT_LABEL: &str = "com.zclip.desktop";
 #[cfg(target_os = "windows")]
 const WINDOWS_RUN_VALUE_NAME: &str = "ZClip";
 
-/// 查询当前系统开机自启动是否已启用。
+/// 查询当前系统开机自启动是否已启用，并校验配置指向的可执行文件仍然存在。
 pub fn is_auto_start_enabled() -> bool {
     #[cfg(target_os = "macos")]
     {
-        macos_plist_path().is_some_and(|p| p.is_file())
+        macos_plist_path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|content| extract_macos_plist_exe(&content))
+            .is_some_and(|exe| Path::new(&exe).is_file())
     }
     #[cfg(target_os = "windows")]
     {
@@ -29,7 +32,10 @@ pub fn is_auto_start_enabled() -> bool {
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
-        linux_desktop_entry_path().is_some_and(|p| p.is_file())
+        linux_desktop_entry_path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|content| extract_linux_desktop_exe(&content))
+            .is_some_and(|exe| Path::new(&exe).is_file())
     }
 }
 
@@ -161,12 +167,98 @@ fn xml_escape(input: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-/// 查询 Windows 当前用户 `Run` 注册表是否包含 ZClip 启动项。
+/// XML 特殊字符反转义。
+#[cfg(any(target_os = "macos", test))]
+fn xml_unescape(input: &str) -> String {
+    input
+        .replace("&apos;", "'")
+        .replace("&quot;", "\"")
+        .replace("&gt;", ">")
+        .replace("&lt;", "<")
+        .replace("&amp;", "&")
+}
+
+/// 从 macOS LaunchAgent plist 文本中提取 `ProgramArguments` 首项可执行文件路径。
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn extract_macos_plist_exe(plist_content: &str) -> Option<String> {
+    let key_idx = plist_content.find("<key>ProgramArguments</key>")?;
+    let after_key = &plist_content[key_idx..];
+    let array_idx = after_key.find("<array>")?;
+    let after_array = &after_key[array_idx..];
+    let str_start = after_array.find("<string>")? + "<string>".len();
+    let rest = &after_array[str_start..];
+    let str_end = rest.find("</string>")?;
+    let raw = rest[..str_end].trim();
+    if raw.is_empty() {
+        return None;
+    }
+    Some(xml_unescape(raw))
+}
+
+/// 从 Linux XDG `.desktop` 文件中提取 `Exec=` 指向的可执行文件路径。
+#[cfg(any(all(not(target_os = "macos"), not(target_os = "windows")), test))]
+pub(crate) fn extract_linux_desktop_exe(desktop_content: &str) -> Option<String> {
+    for line in desktop_content.lines() {
+        let trimmed = line.trim();
+        if let Some(exec_val) = trimmed.strip_prefix("Exec=") {
+            let val = exec_val.trim();
+            if let Some(rest) = val.strip_prefix('"') {
+                // 处理带双引号的可执行路径（兼容转义双引号）。
+                let mut out = String::new();
+                let mut chars = rest.chars();
+                while let Some(c) = chars.next() {
+                    if c == '\\' {
+                        if let Some(next) = chars.next() {
+                            out.push(next);
+                        }
+                    } else if c == '"' {
+                        break;
+                    } else {
+                        out.push(c);
+                    }
+                }
+                if !out.is_empty() {
+                    return Some(out);
+                }
+            } else if let Some(first) = val.split_whitespace().next() {
+                if !first.is_empty() {
+                    return Some(first.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 从 Windows `Run` 注册表命令行值中解析可执行文件路径。
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn extract_windows_run_exe(run_cmd: &str) -> Option<String> {
+    let trimmed = run_cmd.trim().trim_end_matches('\0').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let end_quote = rest.find('"')?;
+        let exe = rest[..end_quote].trim();
+        if exe.is_empty() {
+            return None;
+        }
+        Some(exe.to_string())
+    } else {
+        trimmed
+            .split_whitespace()
+            .next()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    }
+}
+
+/// 查询 Windows 当前用户 `Run` 注册表是否包含 ZClip 启动项且指向的可执行文件仍然存在。
 #[cfg(target_os = "windows")]
 fn windows_is_enabled() -> bool {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ,
     };
 
     let subkey = to_wide_nul(r"Software\Microsoft\Windows\CurrentVersion\Run");
@@ -177,21 +269,49 @@ fn windows_is_enabled() -> bool {
     if open_rc != ERROR_SUCCESS {
         return false;
     }
+
+    let mut value_type: u32 = 0;
     let mut data_len: u32 = 0;
-    let query_rc = unsafe {
+    let size_rc = unsafe {
         RegQueryValueExW(
             hkey,
             value_name.as_ptr(),
             std::ptr::null_mut(),
-            std::ptr::null_mut(),
+            &mut value_type,
             std::ptr::null_mut(),
             &mut data_len,
+        )
+    };
+    if size_rc != ERROR_SUCCESS || data_len == 0 || value_type != REG_SZ {
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+        return false;
+    }
+
+    let u16_len = (data_len as usize).div_ceil(std::mem::size_of::<u16>());
+    let mut buf = vec![0u16; u16_len];
+    let mut read_len = data_len;
+    let read_rc = unsafe {
+        RegQueryValueExW(
+            hkey,
+            value_name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut value_type,
+            buf.as_mut_ptr().cast::<u8>(),
+            &mut read_len,
         )
     };
     unsafe {
         let _ = RegCloseKey(hkey);
     }
-    query_rc == ERROR_SUCCESS && data_len > 0
+    if read_rc != ERROR_SUCCESS || read_len == 0 {
+        return false;
+    }
+
+    let valid_u16 = (read_len as usize) / std::mem::size_of::<u16>();
+    let cmd = String::from_utf16_lossy(&buf[..valid_u16.min(buf.len())]);
+    extract_windows_run_exe(&cmd).is_some_and(|exe| Path::new(&exe).is_file())
 }
 
 /// 写入或删除 Windows 当前用户 `Run` 注册表启动项（不弹窗、不启动外部进程）。
@@ -259,18 +379,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_silent_hidden_autostart_configs() {
-        let plist = render_macos_launch_agent_plist(Path::new(
-            "/Applications/ZClip & Co.app/Contents/MacOS/zclip-desktop",
-        ));
+    fn renders_and_extracts_silent_hidden_autostart_configs() {
+        let mac_path = "/Applications/ZClip & Co.app/Contents/MacOS/zclip-desktop";
+        let plist = render_macos_launch_agent_plist(Path::new(mac_path));
         assert!(plist.contains("ZClip &amp; Co.app"));
         assert!(plist.contains("--hidden"));
         assert!(plist.contains("ZCLIP_START_HIDDEN"));
+        assert_eq!(extract_macos_plist_exe(&plist).as_deref(), Some(mac_path));
 
-        let desktop = render_linux_desktop_entry(Path::new("/usr/local/bin/zclip-desktop"));
+        let linux_path = "/usr/local/bin/zclip-desktop";
+        let desktop = render_linux_desktop_entry(Path::new(linux_path));
         assert!(desktop.contains("Exec=\"/usr/local/bin/zclip-desktop\" --hidden"));
+        assert_eq!(
+            extract_linux_desktop_exe(&desktop).as_deref(),
+            Some(linux_path)
+        );
 
         let win_cmd = format_windows_run_command(Path::new(r"\\?\C:\Tools\zclip-desktop.exe"));
         assert_eq!(win_cmd, "\"C:\\Tools\\zclip-desktop.exe\" --hidden");
+        assert_eq!(
+            extract_windows_run_exe(&win_cmd).as_deref(),
+            Some(r"C:\Tools\zclip-desktop.exe")
+        );
+        assert_eq!(extract_windows_run_exe(""), None);
     }
 }
