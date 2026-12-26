@@ -12,6 +12,8 @@ pub mod e2ee;
 pub mod identity;
 pub mod signing;
 
+pub use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 

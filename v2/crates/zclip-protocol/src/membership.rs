@@ -562,10 +562,149 @@ impl GroupState {
     }
 }
 
+/// 内部详细求值结果，供 [`evaluate_group_records`] 与 [`validate_incoming_records`] 复用。
+struct DetailedGroupEval<'a> {
+    state: GroupState,
+    ever_authorized: BTreeMap<MembershipId, MemberInfo>,
+    sig_verified_members: BTreeMap<MembershipId, MemberInfo>,
+    sig_verified_adds: BTreeMap<MembershipId, (&'a MembershipAdd, Digest32)>,
+    removal_causes: BTreeMap<MembershipId, Vec<Digest32>>,
+    record_deps_map: BTreeMap<Digest32, Vec<Digest32>>,
+}
+
+/// 严格校验准备合入本机成员日志的新增记录集合，阻断任何验签失败、重复 `membership_id` 冲突或未经授权的伪造记录。
+///
+/// 仅在全部入站记录均合法且通过确定性状态机求值后返回合并后的 [`GroupState`]，
+/// 供上层引擎在写入本地存储前执行强门禁拦截。
+pub fn validate_incoming_records(
+    existing: &[MembershipRecord],
+    incoming: &[MembershipRecord],
+) -> ProtocolResult<GroupState> {
+    let existing_ops: BTreeSet<OperationId> =
+        existing.iter().map(MembershipRecord::op_id).collect();
+    let mut combined = Vec::with_capacity(existing.len() + incoming.len());
+    combined.extend(existing.iter().cloned());
+    combined.extend(incoming.iter().cloned());
+
+    let detailed = evaluate_group_records_detailed(&combined)?;
+
+    // 对本次新增的每条入站记录追加严格的授权前置门禁校验，杜绝已被移除或未授权成员的伪造记录落盘。
+    for rec in incoming {
+        if existing_ops.contains(&rec.op_id()) {
+            continue;
+        }
+        let digest = rec.unsigned_digest()?;
+        match rec {
+            MembershipRecord::Genesis(_) => {}
+            MembershipRecord::Add(add) => {
+                if !detailed
+                    .ever_authorized
+                    .contains_key(&add.inviter_membership_id)
+                {
+                    return Err(ProtocolError::Unauthorized(
+                        "未获授权或隔离中的成员无权邀请新成员".to_string(),
+                    ));
+                }
+                if let Some(causes) = detailed.removal_causes.get(&add.inviter_membership_id) {
+                    if causes
+                        .iter()
+                        .any(|c| causally_follows(digest, *c, &detailed.record_deps_map))
+                    {
+                        return Err(ProtocolError::Unauthorized(
+                            "已被移除的成员无权继续邀请新成员".to_string(),
+                        ));
+                    }
+                }
+            }
+            MembershipRecord::Remove(rem) => {
+                if !detailed
+                    .ever_authorized
+                    .contains_key(&rem.actor_membership_id)
+                {
+                    return Err(ProtocolError::Unauthorized(
+                        "未获授权或隔离中的成员无权签发移除记录".to_string(),
+                    ));
+                }
+                let target_digest = detailed
+                    .sig_verified_members
+                    .get(&rem.target_membership_id)
+                    .ok_or_else(|| {
+                        ProtocolError::BindingMismatch("移除记录的目标成员不存在".to_string())
+                    })?
+                    .record_digest;
+                if let Some(causes) = detailed.removal_causes.get(&rem.actor_membership_id) {
+                    let post_removal = causes.iter().any(|c| {
+                        causally_follows(digest, *c, &detailed.record_deps_map)
+                            || causally_follows(target_digest, *c, &detailed.record_deps_map)
+                    });
+                    if post_removal {
+                        return Err(ProtocolError::Unauthorized(
+                            "已被移除的历史成员无权继续移除其他成员".to_string(),
+                        ));
+                    }
+                }
+            }
+            MembershipRecord::Exit(ex) => {
+                if !detailed.ever_authorized.contains_key(&ex.membership_id) {
+                    return Err(ProtocolError::Unauthorized(
+                        "未获授权成员无权签发退出记录".to_string(),
+                    ));
+                }
+            }
+            MembershipRecord::Approval(appr) => {
+                let Some((target_add, target_digest)) =
+                    detailed.sig_verified_adds.get(&appr.target_membership_id)
+                else {
+                    return Err(ProtocolError::BindingMismatch(
+                        "补充认可记录指向不存在的加入记录".to_string(),
+                    ));
+                };
+                if *target_digest != appr.target_add_digest {
+                    return Err(ProtocolError::BindingMismatch(
+                        "补充认可记录的 target_add_digest 与目标加入记录不匹配".to_string(),
+                    ));
+                }
+                if appr.approver_membership_id == target_add.inviter_membership_id {
+                    return Err(ProtocolError::Unauthorized(
+                        "邀请人本人不能为自己发起的隔离加入记录签发补充认可".to_string(),
+                    ));
+                }
+                if !detailed
+                    .ever_authorized
+                    .contains_key(&appr.approver_membership_id)
+                {
+                    return Err(ProtocolError::Unauthorized(
+                        "未获授权成员无权签发补充认可".to_string(),
+                    ));
+                }
+                if let Some(causes) = detailed.removal_causes.get(&appr.approver_membership_id) {
+                    if causes
+                        .iter()
+                        .any(|c| causally_follows(digest, *c, &detailed.record_deps_map))
+                    {
+                        return Err(ProtocolError::Unauthorized(
+                            "已被移除的成员无权签发补充认可".to_string(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(detailed.state)
+}
+
 /// 对任意顺序、允许重复的成员变更记录集合执行确定性验签与授权状态机求值。
 ///
 /// 相同有效记录集合无论到达次序、重传次数或分批方式如何，均产生完全一致的 `GroupState`。
 pub fn evaluate_group_records(records: &[MembershipRecord]) -> ProtocolResult<GroupState> {
+    Ok(evaluate_group_records_detailed(records)?.state)
+}
+
+/// 执行完整成员变更状态机求值并返回中间授权与因果上下文。
+fn evaluate_group_records_detailed(
+    records: &[MembershipRecord],
+) -> ProtocolResult<DetailedGroupEval<'_>> {
     if records.len() > MAX_MEMBERSHIP_LOG_RECORDS {
         return Err(ProtocolError::BudgetExceeded(format!(
             "成员记录总数 {} 超出上限 {MAX_MEMBERSHIP_LOG_RECORDS}",
@@ -605,11 +744,13 @@ pub fn evaluate_group_records(records: &[MembershipRecord]) -> ProtocolResult<Gr
     let group_id = genesis.group_id;
     let genesis_digest = MembershipRecord::Genesis(genesis.clone()).unsigned_digest()?;
 
-    // 3. 按类型收集同组记录（错组记录直接拒绝）。
+    // 3. 按类型收集同组记录（错组记录、重复 membership_id 冲突与签名非法记录一律直接拒绝）。
     let mut adds: Vec<(&MembershipAdd, Digest32)> = Vec::new();
     let mut approvals: Vec<(&MembershipApproval, Digest32)> = Vec::new();
     let mut removes: Vec<(&MembershipRemove, Digest32)> = Vec::new();
     let mut exits: Vec<(&MembershipExit, Digest32)> = Vec::new();
+    let mut seen_membership_ops: BTreeMap<MembershipId, OperationId> =
+        BTreeMap::from([(genesis.membership_id, genesis.op_id)]);
 
     for rec in unique_by_op.values() {
         if rec.group_id() != group_id {
@@ -624,6 +765,14 @@ pub fn evaluate_group_records(records: &[MembershipRecord]) -> ProtocolResult<Gr
         match rec {
             MembershipRecord::Genesis(_) => {}
             MembershipRecord::Add(r) => {
+                if let Some(prev_op) = seen_membership_ops.insert(r.membership_id, r.op_id) {
+                    if prev_op != r.op_id {
+                        return Err(ProtocolError::ConflictingOperation(format!(
+                            "重复的 membership_id {} 出现在不同的成员记录 {} 与 {} 中",
+                            r.membership_id, prev_op, r.op_id
+                        )));
+                    }
+                }
                 check_deps_budget(&r.deps)?;
                 verify_add_subject_signature(r)?;
                 adds.push((r, digest));
@@ -643,20 +792,15 @@ pub fn evaluate_group_records(records: &[MembershipRecord]) -> ProtocolResult<Gr
         }
     }
 
-    // 4. 构造「历史上曾经持有有效身份的成员表（含公钥）」用于验签与不动点收敛。
-    //    注意：一条 Add 必须先通过 inviter 验签，且判断 inviter 是否在并发中被移除。
-    let mut ever_known: BTreeMap<MembershipId, MemberInfo> = BTreeMap::new();
-    ever_known.insert(
-        genesis.membership_id,
-        MemberInfo {
-            membership_id: genesis.membership_id,
-            identity: genesis.subject,
-            display_name: genesis.display_name.clone(),
-            record_digest: genesis_digest,
-        },
-    );
+    // 4. 构造创世基线成员表与因果依赖图。
+    let genesis_member = MemberInfo {
+        membership_id: genesis.membership_id,
+        identity: genesis.subject,
+        display_name: genesis.display_name.clone(),
+        record_digest: genesis_digest,
+    };
 
-    // 因果可达性（用于判断某 Remove/Exit 是否已明确观测到早先的 Add）。
+    // 因果可达性（用于判断某 Remove/Exit/Add 之间的因果先后关系）。
     let mut record_deps_map: BTreeMap<Digest32, Vec<Digest32>> = BTreeMap::new();
     for (r, d) in &adds {
         record_deps_map.insert(*d, r.deps.clone());
@@ -671,10 +815,10 @@ pub fn evaluate_group_records(records: &[MembershipRecord]) -> ProtocolResult<Gr
         record_deps_map.insert(*d, r.deps.clone());
     }
 
-    // 阶段 4a：先按签名链展开全部潜在已验签成员（只看签名合法性，尚不授予最终生效权限），
-    // 以便准确收集针对邀请人的合法删除标记。
+    // 阶段 4a：严格展开并验证全部成员记录的密码学签名与基本因果约束，杜绝无效签名记录静默跳过。
     let mut sig_verified_adds: BTreeMap<MembershipId, (&MembershipAdd, Digest32)> = BTreeMap::new();
-    let mut sig_verified_members = ever_known.clone();
+    let mut sig_verified_members: BTreeMap<MembershipId, MemberInfo> =
+        BTreeMap::from([(genesis.membership_id, genesis_member.clone())]);
     loop {
         let mut progressed = false;
         for (add, digest) in &adds {
@@ -682,135 +826,163 @@ pub fn evaluate_group_records(records: &[MembershipRecord]) -> ProtocolResult<Gr
                 continue;
             }
             if let Some(inviter) = sig_verified_members.get(&add.inviter_membership_id) {
-                if verify_add_inviter_signature(add, &inviter.identity.signing_public_key).is_ok() {
-                    sig_verified_adds.insert(add.membership_id, (*add, *digest));
-                    sig_verified_members.insert(
-                        add.membership_id,
-                        MemberInfo {
-                            membership_id: add.membership_id,
-                            identity: add.subject,
-                            display_name: add.display_name.clone(),
-                            record_digest: *digest,
-                        },
-                    );
-                    progressed = true;
-                }
-            }
-        }
-        if !progressed {
-            break;
-        }
-    }
-
-    // 阶段 4b：不动点求值「真正获得授权的成员集合」与「合法删除标记集合」。
-    // 规则：
-    // - 创世成员天然获授权；
-    // - Remove / Exit 只要由当前 ever_authorized 成员签名即合法生效，记录其触发删除的摘要集合；
-    // - 一条已验签的 Add：
-    //   1) 若 inviter 属于 ever_authorized 且未被任何合法 Remove/Exit 撤销 -> 直接授权；
-    //   2) 若 inviter 已被撤销，但所有针对 inviter 的 Remove/Exit 在因果图上都晚于该 Add
-    //      （说明该成员早先已合法入组，邀请人是后来才离开或被移除）-> 保留其历史有效授权；
-    //   3) 否则（邀请人并发被删，无法证明 Add 早于 Remove），若存在任一“当前未被删除的存续有效成员”
-    //      签发了指向该 Add 的合法 Approval -> 经补充认可转正授权；
-    //   4) 否则保持隔离在 quarantined_adds，绝不加入 ever_authorized。
-    let mut ever_authorized: BTreeMap<MembershipId, MemberInfo> = ever_known;
-    // target_membership_id -> 导致其被移除/退出的合法删除记录摘要列表
-    let mut removal_causes: BTreeMap<MembershipId, Vec<Digest32>> = BTreeMap::new();
-    let mut accepted_digests: BTreeSet<Digest32> = BTreeSet::from([genesis_digest]);
-
-    loop {
-        let mut progressed = false;
-
-        // 收集当前所有已授权成员签发的有效 Remove 与 Exit。
-        for (rem, digest) in &removes {
-            if let Some(actor) = ever_authorized.get(&rem.actor_membership_id) {
-                if verify_remove_signature(rem, &actor.identity.signing_public_key).is_ok() {
-                    let causes = removal_causes.entry(rem.target_membership_id).or_default();
-                    if !causes.contains(digest) {
-                        causes.push(*digest);
-                        accepted_digests.insert(*digest);
-                        progressed = true;
-                    }
-                }
-            }
-        }
-        for (ex, digest) in &exits {
-            if let Some(member) = ever_authorized.get(&ex.membership_id) {
-                if verify_exit_signature(ex, &member.identity.signing_public_key).is_ok() {
-                    let causes = removal_causes.entry(ex.membership_id).or_default();
-                    if !causes.contains(digest) {
-                        causes.push(*digest);
-                        accepted_digests.insert(*digest);
-                        progressed = true;
-                    }
-                }
-            }
-        }
-
-        // 计算当前“尚未被移除的存续有效成员”集合，用于校验补充认可 Approval。
-        let surviving_approvers: BTreeMap<MembershipId, [u8; 32]> = ever_authorized
-            .iter()
-            .filter(|(mid, _)| !removal_causes.contains_key(*mid))
-            .map(|(mid, info)| (*mid, info.identity.signing_public_key))
-            .collect();
-
-        // 尝试推进尚未授权的 Add。
-        for (mid, (add, add_digest)) in &sig_verified_adds {
-            if ever_authorized.contains_key(mid) {
-                continue;
-            }
-            if !ever_authorized.contains_key(&add.inviter_membership_id) {
-                continue;
-            }
-
-            let inviter_causes = removal_causes.get(&add.inviter_membership_id);
-            let inviter_not_removed_before_add = match inviter_causes {
-                None => true,
-                Some(causes) => causes.iter().all(|cause_digest| {
-                    causally_follows(*cause_digest, *add_digest, &record_deps_map)
-                }),
-            };
-
-            let approved_by_survivor = approvals.iter().any(|(appr, appr_digest)| {
-                if appr.target_add_digest != *add_digest
-                    || appr.target_membership_id != add.membership_id
-                {
-                    return false;
-                }
-                // 批准人必须是当前存续成员且不能是被移除的邀请人自己。
-                if appr.approver_membership_id == add.inviter_membership_id {
-                    return false;
-                }
-                if let Some(pk) = surviving_approvers.get(&appr.approver_membership_id) {
-                    if verify_approval_signature(appr, pk).is_ok() {
-                        accepted_digests.insert(*appr_digest);
-                        return true;
-                    }
-                }
-                false
-            });
-
-            if inviter_not_removed_before_add || approved_by_survivor {
-                ever_authorized.insert(
-                    *mid,
+                verify_add_inviter_signature(add, &inviter.identity.signing_public_key)?;
+                sig_verified_adds.insert(add.membership_id, (*add, *digest));
+                sig_verified_members.insert(
+                    add.membership_id,
                     MemberInfo {
                         membership_id: add.membership_id,
                         identity: add.subject,
                         display_name: add.display_name.clone(),
-                        record_digest: *add_digest,
+                        record_digest: *digest,
                     },
                 );
-                accepted_digests.insert(*add_digest);
                 progressed = true;
             }
         }
-
         if !progressed {
             break;
         }
     }
+    if sig_verified_adds.len() != adds.len() {
+        return Err(ProtocolError::Unauthorized(
+            "存在邀请人未知或未连接到创世链的加入记录".to_string(),
+        ));
+    }
 
-    // 5. 最终有效成员 = 获授权成员 - 已被移除的入组标识；未获转正但邀请人已授权过的记录进入隔离列表。
+    // 严格校验全部 Remove / Exit / Approval 的签名与 Remove 对目标入组记录的因果依赖。
+    let mut remove_actor_by_digest: BTreeMap<Digest32, MembershipId> = BTreeMap::new();
+    for (rem, rem_digest) in &removes {
+        let actor = sig_verified_members
+            .get(&rem.actor_membership_id)
+            .ok_or_else(|| ProtocolError::Unauthorized("移除记录的操作人不存在".to_string()))?;
+        verify_remove_signature(rem, &actor.identity.signing_public_key)?;
+        let target = sig_verified_members
+            .get(&rem.target_membership_id)
+            .ok_or_else(|| {
+                ProtocolError::BindingMismatch("移除记录的目标成员不存在".to_string())
+            })?;
+        if !causally_follows(*rem_digest, target.record_digest, &record_deps_map) {
+            return Err(ProtocolError::BindingMismatch(
+                "移除记录缺少对目标入组或创世记录的因果依赖".to_string(),
+            ));
+        }
+        remove_actor_by_digest.insert(*rem_digest, rem.actor_membership_id);
+    }
+    for (ex, _digest) in &exits {
+        let member = sig_verified_members
+            .get(&ex.membership_id)
+            .ok_or_else(|| ProtocolError::Unauthorized("退出记录的成员不存在".to_string()))?;
+        verify_exit_signature(ex, &member.identity.signing_public_key)?;
+    }
+    for (appr, _digest) in &approvals {
+        let approver = sig_verified_members
+            .get(&appr.approver_membership_id)
+            .ok_or_else(|| ProtocolError::Unauthorized("补充认可记录的批准人不存在".to_string()))?;
+        verify_approval_signature(appr, &approver.identity.signing_public_key)?;
+    }
+
+    // 阶段 4b：带「删除变更即从 {genesis} 重启」的有界不动点求值。
+    // 每次 removal_causes 发生变化时，均必须从 {genesis} 重新计算 ever_authorized 与 surviving_approvers，
+    // 彻底杜绝非创世成员的 Remove 收集前把并发 Add 提前永久转正的隔离绕过漏洞。
+    let mut removal_causes: BTreeMap<MembershipId, Vec<Digest32>> = BTreeMap::new();
+    let mut ever_authorized: BTreeMap<MembershipId, MemberInfo>;
+    let mut accepted_digests: BTreeSet<Digest32>;
+    let max_restarts = sig_verified_members.len().saturating_add(2);
+
+    let mut restart_count = 0usize;
+    loop {
+        ever_authorized = BTreeMap::from([(genesis.membership_id, genesis_member.clone())]);
+        accepted_digests = BTreeSet::from([genesis_digest]);
+
+        // 内层固定点：基于当前 removal_causes 从 {genesis} 重新展开所有获授权成员。
+        loop {
+            let mut inner_progressed = false;
+
+            // 基于最新 removal_causes 与当前 ever_authorized 重算存续批准人集合。
+            let surviving_approvers: BTreeSet<MembershipId> = ever_authorized
+                .keys()
+                .filter(|mid| !removal_causes.contains_key(*mid))
+                .copied()
+                .collect();
+
+            for (mid, (add, add_digest)) in &sig_verified_adds {
+                if ever_authorized.contains_key(mid) {
+                    continue;
+                }
+                if !ever_authorized.contains_key(&add.inviter_membership_id) {
+                    continue;
+                }
+
+                let inviter_not_removed_before_add =
+                    match removal_causes.get(&add.inviter_membership_id) {
+                        None => true,
+                        Some(causes) => causes.iter().all(|cause_digest| {
+                            causally_follows(*cause_digest, *add_digest, &record_deps_map)
+                                || remove_actor_by_digest.get(cause_digest) == Some(mid)
+                        }),
+                    };
+
+                let mut matched_approval_digest = None;
+                for (appr, appr_digest) in &approvals {
+                    if appr.target_add_digest == *add_digest
+                        && appr.target_membership_id == add.membership_id
+                        && appr.approver_membership_id != add.inviter_membership_id
+                        && surviving_approvers.contains(&appr.approver_membership_id)
+                    {
+                        matched_approval_digest = Some(*appr_digest);
+                        break;
+                    }
+                }
+
+                if inviter_not_removed_before_add || matched_approval_digest.is_some() {
+                    if let Some(appr_digest) = matched_approval_digest {
+                        accepted_digests.insert(appr_digest);
+                    }
+                    ever_authorized.insert(
+                        *mid,
+                        MemberInfo {
+                            membership_id: add.membership_id,
+                            identity: add.subject,
+                            display_name: add.display_name.clone(),
+                            record_digest: *add_digest,
+                        },
+                    );
+                    accepted_digests.insert(*add_digest);
+                    inner_progressed = true;
+                }
+            }
+
+            if !inner_progressed {
+                break;
+            }
+        }
+
+        // 基于最新 ever_authorized 按因果优先与存续者优先规则裁决有效删除/退出记录。
+        let next_removal_causes = resolve_effective_removals(
+            &ever_authorized,
+            &sig_verified_members,
+            &removes,
+            &exits,
+            &record_deps_map,
+        );
+
+        if next_removal_causes == removal_causes || restart_count >= max_restarts {
+            removal_causes = next_removal_causes;
+            break;
+        }
+        removal_causes = next_removal_causes;
+        restart_count += 1;
+    }
+
+    for causes in removal_causes.values() {
+        for d in causes {
+            accepted_digests.insert(*d);
+        }
+    }
+
+    // 5. 最终有效成员 = 获授权成员 - 已被移除的入组标识；
+    //    若并发邀请导致有效成员超过 MAX_GROUP_MEMBERS，按确定性顺序保留前 16 名，超额转入隔离区而非锁死全组。
     let removed_memberships: BTreeSet<MembershipId> = removal_causes.keys().copied().collect();
     let mut active_members = BTreeMap::new();
     for (mid, info) in &ever_authorized {
@@ -819,19 +991,36 @@ pub fn evaluate_group_records(records: &[MembershipRecord]) -> ProtocolResult<Gr
         }
     }
 
+    let mut overflow_mids: BTreeSet<MembershipId> = BTreeSet::new();
     if active_members.len() > MAX_GROUP_MEMBERS {
-        return Err(ProtocolError::BudgetExceeded(format!(
-            "当前有效成员数 {} 超过单组上限 {MAX_GROUP_MEMBERS}",
-            active_members.len()
-        )));
+        let mut ranked: Vec<(u8, u64, OperationId, MembershipId)> = active_members
+            .keys()
+            .map(|mid| {
+                if *mid == genesis.membership_id {
+                    (0u8, genesis.core.created_at_ms, genesis.op_id, *mid)
+                } else {
+                    let (add, _) = sig_verified_adds[mid];
+                    (1u8, add.created_at_ms, add.op_id, *mid)
+                }
+            })
+            .collect();
+        ranked.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| a.1.cmp(&b.1))
+                .then_with(|| a.2.cmp(&b.2))
+        });
+        for (_, _, _, mid) in ranked.into_iter().skip(MAX_GROUP_MEMBERS) {
+            active_members.remove(&mid);
+            overflow_mids.insert(mid);
+        }
     }
 
     let mut quarantined_adds = BTreeMap::new();
     for (mid, (add, digest)) in &sig_verified_adds {
-        if !ever_authorized.contains_key(mid)
+        let is_concurrent_quarantined = !ever_authorized.contains_key(mid)
             && ever_authorized.contains_key(&add.inviter_membership_id)
-            && !removed_memberships.contains(mid)
-        {
+            && !removed_memberships.contains(mid);
+        if is_concurrent_quarantined || overflow_mids.contains(mid) {
             quarantined_adds.insert(
                 *mid,
                 QuarantinedAdd {
@@ -857,13 +1046,221 @@ pub fn evaluate_group_records(records: &[MembershipRecord]) -> ProtocolResult<Gr
         .copied()
         .collect();
 
-    Ok(GroupState {
-        group_id,
-        active_members,
-        removed_memberships,
-        quarantined_adds,
-        frontier_digests,
+    Ok(DetailedGroupEval {
+        state: GroupState {
+            group_id,
+            active_members,
+            removed_memberships,
+            quarantined_adds,
+            frontier_digests,
+        },
+        ever_authorized,
+        sig_verified_members,
+        sig_verified_adds,
+        removal_causes,
+        record_deps_map,
     })
+}
+
+/// 在给定当前 `ever_authorized` 集合下，按因果先后与存续者优先规则裁决生效的移除与退出记录。
+///
+/// 核心保障：
+/// - 已被移除的成员在因果上晚于其移除记录发出的 `Remove`，或针对在其移除之后才入组目标的 `Remove`，一律无效；
+/// - 若 `actor` 存在被存续成员移除的有效删除记录，则该 `actor` 对存续成员的并发 `Remove` 无效；
+/// - 若双方（或多方）真正互相并发移除且彼此均无其他存续者移除自己，仅允许因果更早入组方（或入组记录摘要更小者）胜出，
+///   确保同步组永不被互踢清空，且单向移除（如 B 单独移除失窃的 A）100% 正常生效。
+fn resolve_effective_removals(
+    ever_authorized: &BTreeMap<MembershipId, MemberInfo>,
+    sig_verified_members: &BTreeMap<MembershipId, MemberInfo>,
+    removes: &[(&MembershipRemove, Digest32)],
+    exits: &[(&MembershipExit, Digest32)],
+    record_deps_map: &BTreeMap<Digest32, Vec<Digest32>>,
+) -> BTreeMap<MembershipId, Vec<Digest32>> {
+    let mut effective_causes: BTreeMap<MembershipId, Vec<Digest32>> = BTreeMap::new();
+    let mut confirmed_removed: BTreeSet<MembershipId> = BTreeSet::new();
+
+    // 1. 主动退出记录对退出者本人始终生效。
+    for (ex, digest) in exits {
+        if ever_authorized.contains_key(&ex.membership_id) {
+            let entry = effective_causes.entry(ex.membership_id).or_default();
+            if !entry.contains(digest) {
+                entry.push(*digest);
+            }
+            confirmed_removed.insert(ex.membership_id);
+        }
+    }
+
+    // 2. 初始候选 Remove 仅包含操作人位于 ever_authorized 中的记录。
+    let mut active_candidates: Vec<(&MembershipRemove, Digest32)> = removes
+        .iter()
+        .copied()
+        .filter(|(rem, _)| ever_authorized.contains_key(&rem.actor_membership_id))
+        .collect();
+
+    let mut confirmed_survivors: BTreeSet<MembershipId> = BTreeSet::new();
+    let mut confirmed_remove_digests: BTreeSet<Digest32> = BTreeSet::new();
+
+    loop {
+        // 2a. 处理已被确认移除或退出的操作人遗留候选 Remove：
+        //     - 因果晚于自身移除或目标入组晚于自身移除 -> 拒绝；
+        //     - 严格因果早于自身全部移除/退出记录 -> 属于历史上已合法生效的移除，予以保留确认；
+        //     - 否则属于被移除者发起的并发反杀 -> 拒绝。
+        let mut newly_confirmed_historical = false;
+        let mut filtered = Vec::with_capacity(active_candidates.len());
+        for (rem, rem_digest) in active_candidates {
+            if confirmed_remove_digests.contains(&rem_digest) {
+                continue;
+            }
+            let target_digest = sig_verified_members[&rem.target_membership_id].record_digest;
+            if let Some(actor_causes) = effective_causes.get(&rem.actor_membership_id) {
+                let post_removal = actor_causes.iter().any(|c| {
+                    causally_follows(rem_digest, *c, record_deps_map)
+                        || causally_follows(target_digest, *c, record_deps_map)
+                });
+                if post_removal {
+                    continue;
+                }
+                let strictly_before_actor_removal = actor_causes
+                    .iter()
+                    .all(|c| causally_follows(*c, rem_digest, record_deps_map));
+                if strictly_before_actor_removal {
+                    confirmed_remove_digests.insert(rem_digest);
+                    let causes = effective_causes
+                        .entry(rem.target_membership_id)
+                        .or_default();
+                    if !causes.contains(&rem_digest) {
+                        causes.push(rem_digest);
+                    }
+                    confirmed_removed.insert(rem.target_membership_id);
+                    newly_confirmed_historical = true;
+                }
+                continue;
+            }
+            filtered.push((rem, rem_digest));
+        }
+        active_candidates = filtered;
+        if newly_confirmed_historical {
+            continue;
+        }
+        if active_candidates.is_empty() {
+            break;
+        }
+
+        // 2b. 找出所有尚未被移除、且当前没有任何“非因果从属”剩余候选 Remove 指向自己的成员，
+        //     确认为存续者并执行其移除指令。
+        //     注意：若候选 Remove 本身（或其目标入组记录）因果晚于另一条针对该 actor 的候选 Remove，
+        //     则它属于被移除后的报复性删除，绝不能阻挡前序移除者成为存续者。
+        let targeted_now: BTreeSet<MembershipId> = active_candidates
+            .iter()
+            .filter(|(rem, rem_digest)| {
+                if rem.actor_membership_id == rem.target_membership_id {
+                    return false;
+                }
+                let target_digest = sig_verified_members[&rem.target_membership_id].record_digest;
+                let causally_after_own_removal =
+                    active_candidates.iter().any(|(other_rem, other_digest)| {
+                        other_rem.target_membership_id == rem.actor_membership_id
+                            && (causally_follows(*rem_digest, *other_digest, record_deps_map)
+                                || causally_follows(target_digest, *other_digest, record_deps_map))
+                    });
+                !causally_after_own_removal
+            })
+            .map(|(rem, _)| rem.target_membership_id)
+            .collect();
+
+        let mut progressed = false;
+        for mid in ever_authorized.keys() {
+            if !confirmed_removed.contains(mid)
+                && !targeted_now.contains(mid)
+                && confirmed_survivors.insert(*mid)
+            {
+                progressed = true;
+            }
+        }
+
+        let mut remaining = Vec::with_capacity(active_candidates.len());
+        for (rem, rem_digest) in active_candidates {
+            if confirmed_survivors.contains(&rem.actor_membership_id) {
+                confirmed_remove_digests.insert(rem_digest);
+                let causes = effective_causes
+                    .entry(rem.target_membership_id)
+                    .or_default();
+                if !causes.contains(&rem_digest) {
+                    causes.push(rem_digest);
+                }
+                confirmed_removed.insert(rem.target_membership_id);
+                progressed = true;
+            } else {
+                remaining.push((rem, rem_digest));
+            }
+        }
+        active_candidates = remaining;
+
+        if progressed {
+            continue;
+        }
+
+        // 2c. 剩余候选 Remove 形成真正的并发互踢环：按因果入组最早（无因果顺序时取入组记录摘要更小者）确定性裁决胜出方。
+        let involved_actors: BTreeSet<MembershipId> = active_candidates
+            .iter()
+            .map(|(rem, _)| rem.actor_membership_id)
+            .collect();
+        if let Some(winner) =
+            select_earliest_member(&involved_actors, ever_authorized, record_deps_map)
+        {
+            active_candidates.retain(|(rem, _)| {
+                rem.target_membership_id != winner || rem.actor_membership_id == winner
+            });
+            confirmed_survivors.insert(winner);
+        } else {
+            break;
+        }
+    }
+
+    effective_causes
+}
+
+/// 在并发互踢参与方中按「因果更早入组优先，无因果先后时入组记录摘要更小优先」确定性选出胜出成员。
+fn select_earliest_member(
+    candidates: &BTreeSet<MembershipId>,
+    ever_authorized: &BTreeMap<MembershipId, MemberInfo>,
+    record_deps_map: &BTreeMap<Digest32, Vec<Digest32>>,
+) -> Option<MembershipId> {
+    let mut minimal: Vec<(Digest32, MembershipId)> = Vec::new();
+    for &mid in candidates {
+        let Some(info) = ever_authorized.get(&mid) else {
+            continue;
+        };
+        let has_earlier_in_set = candidates.iter().any(|&other| {
+            other != mid
+                && ever_authorized.get(&other).is_some_and(|other_info| {
+                    causally_follows(
+                        info.record_digest,
+                        other_info.record_digest,
+                        record_deps_map,
+                    )
+                })
+        });
+        if !has_earlier_in_set {
+            minimal.push((info.record_digest, mid));
+        }
+    }
+    if minimal.is_empty() {
+        candidates
+            .iter()
+            .filter_map(|&mid| {
+                ever_authorized
+                    .get(&mid)
+                    .map(|info| (info.record_digest, mid))
+            })
+            .min_by_key(|(d, _)| *d)
+            .map(|(_, mid)| mid)
+    } else {
+        minimal
+            .into_iter()
+            .min_by_key(|(d, _)| *d)
+            .map(|(_, mid)| mid)
+    }
 }
 
 /// 校验依赖数组长度不超过安全预算。
@@ -1159,7 +1556,7 @@ mod tests {
     }
 
     #[test]
-    fn mutual_removal_keeps_third_survivor_and_drops_both_removed() {
+    fn mutual_removal_deterministically_keeps_earlier_joiner_and_never_empties_group() {
         let a = DeviceKeyMaterial::generate();
         let b = DeviceKeyMaterial::generate();
         let c = DeviceKeyMaterial::generate();
@@ -1179,15 +1576,332 @@ mod tests {
         let mid_c = extract_mid(&add_c);
         let d_c = add_c.unsigned_digest().unwrap();
 
-        // A 和 B 互相移除（都基于已看到的 add_c），两者均失效，历史已合法入组的 C 存续。
+        // A 和 B 互相并发移除：A 因果入组早于 B，因此仅 A 移除 B 生效，A 与 C 均存续（组永不被清空）。
         let rem_b =
             MembershipRecord::create_remove(gid, mid_b, mid_a, &a, vec![d_c], 3_000).unwrap();
         let rem_a =
             MembershipRecord::create_remove(gid, mid_a, mid_b, &b, vec![d_c], 3_000).unwrap();
 
-        let state = evaluate_group_records(&[g_a, add_b, add_c, rem_b, rem_a]).unwrap();
-        assert!(!state.is_active(&mid_a));
+        let state = evaluate_group_records(&[
+            g_a.clone(),
+            add_b.clone(),
+            add_c,
+            rem_b.clone(),
+            rem_a.clone(),
+        ])
+        .unwrap();
+        assert!(state.is_active(&mid_a));
         assert!(!state.is_active(&mid_b));
         assert!(state.is_active(&mid_c));
+
+        // 2 人组互踢场景同样保证因果更早入组方 A 存续，不会清空整个同步组。
+        let rem_b_2 =
+            MembershipRecord::create_remove(gid, mid_b, mid_a, &a, vec![d_b], 3_000).unwrap();
+        let rem_a_2 =
+            MembershipRecord::create_remove(gid, mid_a, mid_b, &b, vec![d_b], 3_000).unwrap();
+        let state_2 = evaluate_group_records(&[g_a, add_b, rem_b_2, rem_a_2]).unwrap();
+        assert!(state_2.is_active(&mid_a));
+        assert!(!state_2.is_active(&mid_b));
+    }
+
+    /// 构造指定 `membership_id` 的双签 `Add` 记录（用于复现依赖 BTreeMap 字典序的边界回归）。
+    #[allow(clippy::too_many_arguments)]
+    fn create_add_with_mid(
+        group_id: GroupId,
+        membership_id: MembershipId,
+        inviter_membership_id: MembershipId,
+        inviter: &DeviceKeyMaterial,
+        subject_keys: &DeviceKeyMaterial,
+        display_name: &str,
+        deps: Vec<Digest32>,
+        created_at_ms: u64,
+    ) -> MembershipRecord {
+        let subject = subject_keys.public_identity();
+        let op_id = OperationId::random();
+        let unsigned = UnsignedAdd {
+            op_id,
+            group_id,
+            membership_id,
+            subject: &subject,
+            display_name,
+            inviter_membership_id,
+            deps: &deps,
+            created_at_ms,
+        };
+        let inviter_sig = sign_canonical(
+            &inviter.signing_key(),
+            "membership-add",
+            "inviter",
+            &unsigned,
+        )
+        .unwrap();
+        let subject_sig = sign_canonical(
+            &subject_keys.signing_key(),
+            "membership-add",
+            "subject",
+            &unsigned,
+        )
+        .unwrap();
+        MembershipRecord::Add(MembershipAdd {
+            op_id,
+            group_id,
+            membership_id,
+            subject,
+            display_name: display_name.to_string(),
+            inviter_membership_id,
+            deps,
+            created_at_ms,
+            inviter_signature: Signature64(inviter_sig),
+            subject_signature: Signature64(subject_sig),
+        })
+    }
+
+    #[test]
+    fn p0_1_concurrent_remove_isolation_holds_for_same_level_and_deep_chain_regardless_of_mid_order(
+    ) {
+        // 1. 同层回归：强制 mid_D > mid_B，验证 A 移除 B 同时 B 并发加 D 时，D 绝不会被提前转正。
+        let a = DeviceKeyMaterial::generate();
+        let b = DeviceKeyMaterial::generate();
+        let c = DeviceKeyMaterial::generate();
+        let d = DeviceKeyMaterial::generate();
+
+        let g_a = MembershipRecord::create_genesis(&a, "A", 1_000).unwrap();
+        let gid = g_a.group_id();
+        let mid_a = extract_mid(&g_a);
+        let d_ga = g_a.unsigned_digest().unwrap();
+
+        let mid_b = MembershipId([0x10; 16]);
+        let mid_c = MembershipId([0x20; 16]);
+        let mid_d = MembershipId([0xF0; 16]); // 故意大于 mid_b 和 mid_c
+
+        let add_b = create_add_with_mid(gid, mid_b, mid_a, &a, &b, "B", vec![d_ga], 2_000);
+        let d_add_b = add_b.unsigned_digest().unwrap();
+
+        let add_d_same =
+            create_add_with_mid(gid, mid_d, mid_b, &b, &d, "D-Same", vec![d_add_b], 3_000);
+        let rem_b_by_a =
+            MembershipRecord::create_remove(gid, mid_b, mid_a, &a, vec![d_add_b], 3_000).unwrap();
+
+        let state_same =
+            evaluate_group_records(&[add_d_same.clone(), rem_b_by_a, add_b.clone(), g_a.clone()])
+                .unwrap();
+        assert!(state_same.is_active(&mid_a));
+        assert!(!state_same.is_active(&mid_b));
+        assert!(
+            !state_same.is_active(&mid_d),
+            "同层 mid_D > mid_B 必须被隔离"
+        );
+        assert!(state_same.quarantined_adds.contains_key(&mid_d));
+
+        // 2. 深层回归：A -> B -> C，非创世成员 C 移除 B，同时 B 并发加 D（mid_D > mid_B）。
+        //    旧实现会在收集 C 的 Remove(B) 之前把 D 永久塞入 ever_authorized，现必须从 {genesis} 重启隔离 D。
+        let add_c = create_add_with_mid(gid, mid_c, mid_b, &b, &c, "C", vec![d_add_b], 2_500);
+        let d_add_c = add_c.unsigned_digest().unwrap();
+        let rem_b_by_c =
+            MembershipRecord::create_remove(gid, mid_b, mid_c, &c, vec![d_add_c], 3_000).unwrap();
+        let add_d_deep =
+            create_add_with_mid(gid, mid_d, mid_b, &b, &d, "D-Deep", vec![d_add_b], 3_000);
+
+        let state_deep =
+            evaluate_group_records(&[add_d_deep, rem_b_by_c, add_c, add_b, g_a]).unwrap();
+        assert!(state_deep.is_active(&mid_a));
+        assert!(!state_deep.is_active(&mid_b));
+        assert!(
+            state_deep.is_active(&mid_c),
+            "C 早于移除 B 入组且是移除者，必须存续"
+        );
+        assert!(
+            !state_deep.is_active(&mid_d),
+            "深层 C 移除 B 且 B 并发加 D 时，D 绝不能绕过隔离"
+        );
+        assert!(state_deep.quarantined_adds.contains_key(&mid_d));
+    }
+
+    #[test]
+    fn p0_2_rejects_empty_deps_post_removal_and_retaliatory_removes_while_keeping_unilateral() {
+        let a = DeviceKeyMaterial::generate();
+        let b = DeviceKeyMaterial::generate();
+        let c = DeviceKeyMaterial::generate();
+        let d = DeviceKeyMaterial::generate();
+
+        let g_a = MembershipRecord::create_genesis(&a, "A", 1_000).unwrap();
+        let gid = g_a.group_id();
+        let mid_a = extract_mid(&g_a);
+        let d_ga = g_a.unsigned_digest().unwrap();
+
+        let add_b =
+            MembershipRecord::create_add(gid, mid_a, &a, &b, "B", vec![d_ga], 2_000).unwrap();
+        let mid_b = extract_mid(&add_b);
+        let d_b = add_b.unsigned_digest().unwrap();
+
+        let add_c =
+            MembershipRecord::create_add(gid, mid_a, &a, &c, "C", vec![d_b], 2_500).unwrap();
+        let mid_c = extract_mid(&add_c);
+        let d_c = add_c.unsigned_digest().unwrap();
+
+        // 1. 合法单向移除：B 单独移除失窃的创世成员 A 必须 100% 正常工作。
+        let unilateral_rem_a =
+            MembershipRecord::create_remove(gid, mid_a, mid_b, &b, vec![d_b], 3_000).unwrap();
+        let state_uni =
+            evaluate_group_records(&[g_a.clone(), add_b.clone(), unilateral_rem_a]).unwrap();
+        assert!(
+            !state_uni.is_active(&mid_a),
+            "B 合法单向移除失窃 A 必须生效"
+        );
+        assert!(state_uni.is_active(&mid_b));
+
+        // 2. 空 deps 伪造删除必须被拒绝。
+        let empty_deps_rem =
+            MembershipRecord::create_remove(gid, mid_b, mid_a, &a, vec![], 3_000).unwrap();
+        assert!(evaluate_group_records(&[g_a.clone(), add_b.clone(), empty_deps_rem]).is_err());
+
+        // 3. 存续者保护：C 移除 B，同时 B 并发尝试移除 A -> B 被存续者 C 移除，B 对 A 的并发移除无效。
+        let rem_b_by_c =
+            MembershipRecord::create_remove(gid, mid_b, mid_c, &c, vec![d_c], 3_000).unwrap();
+        let d_rem_b = rem_b_by_c.unsigned_digest().unwrap();
+        let concurrent_rem_a_by_b =
+            MembershipRecord::create_remove(gid, mid_a, mid_b, &b, vec![d_c], 3_000).unwrap();
+        let state_prot = evaluate_group_records(&[
+            g_a.clone(),
+            add_b.clone(),
+            add_c.clone(),
+            rem_b_by_c.clone(),
+            concurrent_rem_a_by_b,
+        ])
+        .unwrap();
+        assert!(
+            state_prot.is_active(&mid_a),
+            "被存续者 C 移除的 B 不能并发反杀 A"
+        );
+        assert!(state_prot.is_active(&mid_c));
+        assert!(!state_prot.is_active(&mid_b));
+
+        // 4. 已被移除的历史成员 B 事后继续踢人（rem 因果晚于 rem_b）-> 无效，且 validate_incoming_records 直接阻断。
+        let post_rem_c_by_b =
+            MembershipRecord::create_remove(gid, mid_c, mid_b, &b, vec![d_rem_b], 4_000).unwrap();
+        let base_after_rem = vec![
+            g_a.clone(),
+            add_b.clone(),
+            add_c.clone(),
+            rem_b_by_c.clone(),
+        ];
+        let state_post = evaluate_group_records(&[
+            g_a.clone(),
+            add_b.clone(),
+            add_c.clone(),
+            rem_b_by_c.clone(),
+            post_rem_c_by_b.clone(),
+        ])
+        .unwrap();
+        assert!(state_post.is_active(&mid_c));
+        assert!(validate_incoming_records(&base_after_rem, &[post_rem_c_by_b]).is_err());
+
+        // 5. B 被移除后 A 新加入 D（add_d 因果晚于 rem_b），B 伪造 Remove(D) 只填 deps=[add_d] -> 仍被拒绝。
+        let add_d =
+            MembershipRecord::create_add(gid, mid_a, &a, &d, "D", vec![d_rem_b], 5_000).unwrap();
+        let mid_d = extract_mid(&add_d);
+        let d_d = add_d.unsigned_digest().unwrap();
+        let rem_d_by_removed_b =
+            MembershipRecord::create_remove(gid, mid_d, mid_b, &b, vec![d_d], 6_000).unwrap();
+        let state_post_target = evaluate_group_records(&[
+            g_a,
+            add_b,
+            add_c,
+            rem_b_by_c,
+            add_d.clone(),
+            rem_d_by_removed_b.clone(),
+        ])
+        .unwrap();
+        assert!(state_post_target.is_active(&mid_d));
+        let mut with_d = base_after_rem;
+        with_d.push(add_d);
+        assert!(validate_incoming_records(&with_d, &[rem_d_by_removed_b]).is_err());
+    }
+
+    #[test]
+    fn p0_6_validate_incoming_rejects_bad_signatures_and_duplicate_membership_id() {
+        let a = DeviceKeyMaterial::generate();
+        let b = DeviceKeyMaterial::generate();
+        let c = DeviceKeyMaterial::generate();
+
+        let g_a = MembershipRecord::create_genesis(&a, "A", 1_000).unwrap();
+        let gid = g_a.group_id();
+        let mid_a = extract_mid(&g_a);
+        let d_ga = g_a.unsigned_digest().unwrap();
+
+        let add_b =
+            MembershipRecord::create_add(gid, mid_a, &a, &b, "B", vec![d_ga], 2_000).unwrap();
+        let mid_b = extract_mid(&add_b);
+        let d_b = add_b.unsigned_digest().unwrap();
+
+        // 1. 篡改 Remove 签名必须报错阻断，绝不静默忽略。
+        let mut bad_rem =
+            MembershipRecord::create_remove(gid, mid_b, mid_a, &a, vec![d_b], 3_000).unwrap();
+        if let MembershipRecord::Remove(ref mut r) = bad_rem {
+            r.signature.0[0] ^= 0xFF;
+        }
+        assert!(validate_incoming_records(&[g_a.clone(), add_b.clone()], &[bad_rem]).is_err());
+
+        // 2. 篡改 Add 邀请人签名必须报错阻断。
+        let mut bad_add =
+            MembershipRecord::create_add(gid, mid_a, &a, &c, "C", vec![d_b], 3_000).unwrap();
+        if let MembershipRecord::Add(ref mut r) = bad_add {
+            r.inviter_signature.0[0] ^= 0xFF;
+        }
+        assert!(validate_incoming_records(&[g_a.clone(), add_b.clone()], &[bad_add]).is_err());
+
+        // 3. 不同 op_id 复用同一个 membership_id 必须报冲突错误。
+        let dup_mid_add =
+            create_add_with_mid(gid, mid_b, mid_a, &a, &c, "Fake-B", vec![d_b], 3_000);
+        assert!(validate_incoming_records(&[g_a, add_b], &[dup_mid_add]).is_err());
+    }
+
+    #[test]
+    fn p1_8_concurrent_invites_exceeding_max_members_quarantine_overflow_without_deadlock() {
+        let founder = DeviceKeyMaterial::generate();
+        let g = MembershipRecord::create_genesis(&founder, "Founder", 1_000).unwrap();
+        let gid = g.group_id();
+        let mid_founder = extract_mid(&g);
+        let d_g = g.unsigned_digest().unwrap();
+
+        // 创世成员 + 16 个并发邀请 = 17 人（超出 MAX_GROUP_MEMBERS=16）。
+        let mut records = vec![g];
+        let mut invited_mids = Vec::new();
+        for i in 0..MAX_GROUP_MEMBERS {
+            let dev = DeviceKeyMaterial::generate();
+            let add = MembershipRecord::create_add(
+                gid,
+                mid_founder,
+                &founder,
+                &dev,
+                format!("Peer-{i}"),
+                vec![d_g],
+                2_000 + i as u64,
+            )
+            .unwrap();
+            invited_mids.push(extract_mid(&add));
+            records.push(add);
+        }
+
+        let state = evaluate_group_records(&records).expect("17 人并发合并不得返回错误锁死状态机");
+        assert_eq!(state.active_members.len(), MAX_GROUP_MEMBERS);
+        assert!(state.is_active(&mid_founder));
+        // 最晚的第 17 人被确定性转入隔离区，其余 15 名受邀者活跃。
+        let overflow_mid = *invited_mids.last().unwrap();
+        assert!(!state.is_active(&overflow_mid));
+        assert!(state.quarantined_adds.contains_key(&overflow_mid));
+
+        // 乱序输入求值结果必须完全一致。
+        let mut reversed = records.clone();
+        reversed.reverse();
+        let state_rev = evaluate_group_records(&reversed).unwrap();
+        assert_eq!(
+            state.active_members.keys().collect::<Vec<_>>(),
+            state_rev.active_members.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            state.quarantined_adds.keys().collect::<Vec<_>>(),
+            state_rev.quarantined_adds.keys().collect::<Vec<_>>()
+        );
     }
 }

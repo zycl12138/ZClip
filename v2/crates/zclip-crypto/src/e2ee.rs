@@ -2,8 +2,8 @@
 //!
 //! 密码构造：
 //! - 内容加密：`body = nonce24 || XChaCha20-Poly1305(content_key32, nonce24, plaintext, aad_content)`；
-//! - 目标密钥封装：每个目标单独生成临时 X25519 密钥对，派生 `wrap_key = HKDF-SHA256(shared, salt=event_id, info="zclip/v2/wrap"||target_membership_id)`，
-//!   输出固定 **104 字节** `eph_pub32 || nonce24 || AEAD(wrap_key, nonce24, content_key32, aad_wrap)`；
+//! - 目标密钥封装：每个目标单独生成临时 X25519 密钥对，派生 `wrap_key = HKDF-SHA256(shared, salt=event_id, info="zclip/v2/wrap/"||target_membership_id||eph_pub)`，
+//!   并将 `eph_pub` 纳入 AEAD AAD，输出固定 **104 字节** `eph_pub32 || nonce24 || AEAD(wrap_key, nonce24, content_key32, bound_aad_wrap)`；
 //! - 本地存储加密：使用本机独立 `storage_master_key` 按表与记录上下文派生子密钥并执行 XChaCha20-Poly1305 保护，确保落盘零明文。
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -13,7 +13,7 @@ use rand::rngs::OsRng;
 use serde::Serialize;
 use sha2::Sha256;
 use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey, StaticSecret};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::canonical::to_canonical_cbor;
 use crate::{random_bytes, sha256, CryptoError, CryptoResult, PROTOCOL_DOMAIN_PREFIX};
@@ -157,6 +157,38 @@ pub fn decrypt_content_body(
         .map_err(|_| CryptoError::DecryptionFailed)
 }
 
+/// 将调用方提供的 [`WrapAad`] 与本次封装生成的临时 X25519 公钥 `eph_pub` 绑定的规范认证数据。
+#[derive(Serialize)]
+struct BoundWrapAad<'a> {
+    #[serde(with = "serde_bytes")]
+    event_id: &'a [u8; 16],
+    #[serde(with = "serde_bytes")]
+    origin_group_id: &'a [u8; 16],
+    #[serde(with = "serde_bytes")]
+    source_device_id: &'a [u8; 32],
+    #[serde(with = "serde_bytes")]
+    source_membership_id: &'a [u8; 16],
+    #[serde(with = "serde_bytes")]
+    target_membership_id: &'a [u8; 16],
+    #[serde(with = "serde_bytes")]
+    ciphertext_digest: &'a [u8; 32],
+    #[serde(with = "serde_bytes")]
+    eph_pub: &'a [u8; 32],
+}
+
+/// 构造包含 `eph_pub` 绑定的封装 AAD 规范 CBOR 字节，防止 X25519 低阶挠子群注入。
+fn encode_bound_wrap_aad(aad: &WrapAad, eph_pub: &[u8; 32]) -> CryptoResult<Vec<u8>> {
+    to_canonical_cbor(&BoundWrapAad {
+        event_id: &aad.event_id,
+        origin_group_id: &aad.origin_group_id,
+        source_device_id: &aad.source_device_id,
+        source_membership_id: &aad.source_membership_id,
+        target_membership_id: &aad.target_membership_id,
+        ciphertext_digest: &aad.ciphertext_digest,
+        eph_pub,
+    })
+}
+
 /// 为指定接收目标封装内容密钥，输出固定 104 字节的 `wrapped_key`。
 pub fn wrap_content_key_for_target(
     content_key: &ContentKey,
@@ -166,6 +198,7 @@ pub fn wrap_content_key_for_target(
     let peer_pub = X25519PublicKey::from(*target_agreement_public_key);
     let ephemeral = EphemeralSecret::random_from_rng(OsRng);
     let eph_pub = X25519PublicKey::from(&ephemeral);
+    let eph_pub_bytes = eph_pub.to_bytes();
     let shared = ephemeral.diffie_hellman(&peer_pub);
 
     // 拒绝低阶点/全零共享秘密，阻断弱公钥攻击。
@@ -175,11 +208,16 @@ pub fn wrap_content_key_for_target(
         ));
     }
 
-    let mut wrap_key =
-        derive_wrap_key(shared.as_bytes(), &aad.event_id, &aad.target_membership_id)?;
-    let aad_bytes = to_canonical_cbor(aad)?;
+    // 使用 Zeroizing 包装派生密钥，确保任何 `?` 提前返回路径都自动清零。
+    let wrap_key = derive_wrap_key(
+        shared.as_bytes(),
+        &aad.event_id,
+        &aad.target_membership_id,
+        &eph_pub_bytes,
+    )?;
+    let aad_bytes = encode_bound_wrap_aad(aad, &eph_pub_bytes)?;
     let nonce_bytes = random_bytes::<NONCE_LEN>();
-    let cipher = XChaCha20Poly1305::new((&wrap_key).into());
+    let cipher = XChaCha20Poly1305::new((&*wrap_key).into());
     let encrypted = cipher
         .encrypt(
             XNonce::from_slice(&nonce_bytes),
@@ -189,7 +227,6 @@ pub fn wrap_content_key_for_target(
             },
         )
         .map_err(|_| CryptoError::EncryptionFailed)?;
-    wrap_key.zeroize();
 
     if encrypted.len() != 32 + TAG_LEN {
         return Err(CryptoError::InvalidLength {
@@ -199,7 +236,7 @@ pub fn wrap_content_key_for_target(
     }
 
     let mut out = [0u8; WRAPPED_KEY_LEN];
-    out[..32].copy_from_slice(eph_pub.as_bytes());
+    out[..32].copy_from_slice(&eph_pub_bytes);
     out[32..32 + NONCE_LEN].copy_from_slice(&nonce_bytes);
     out[32 + NONCE_LEN..].copy_from_slice(&encrypted);
     Ok(out)
@@ -222,36 +259,40 @@ pub fn unwrap_content_key(
         ));
     }
 
-    let mut wrap_key =
-        derive_wrap_key(shared.as_bytes(), &aad.event_id, &aad.target_membership_id)?;
-    let aad_bytes = to_canonical_cbor(aad)?;
+    // 使用 Zeroizing 包装派生密钥与解封明文，确保错误路径自动擦除。
+    let wrap_key = derive_wrap_key(
+        shared.as_bytes(),
+        &aad.event_id,
+        &aad.target_membership_id,
+        &eph_pub_bytes,
+    )?;
+    let aad_bytes = encode_bound_wrap_aad(aad, &eph_pub_bytes)?;
     let nonce_bytes = &wrapped_key[32..32 + NONCE_LEN];
     let ciphertext = &wrapped_key[32 + NONCE_LEN..];
 
-    let cipher = XChaCha20Poly1305::new((&wrap_key).into());
-    let mut plain_key = cipher
-        .decrypt(
-            XNonce::from_slice(nonce_bytes),
-            Payload {
-                msg: ciphertext,
-                aad: &aad_bytes,
-            },
-        )
-        .map_err(|_| CryptoError::DecryptionFailed)?;
-    wrap_key.zeroize();
+    let cipher = XChaCha20Poly1305::new((&*wrap_key).into());
+    let plain_key = Zeroizing::new(
+        cipher
+            .decrypt(
+                XNonce::from_slice(nonce_bytes),
+                Payload {
+                    msg: ciphertext,
+                    aad: &aad_bytes,
+                },
+            )
+            .map_err(|_| CryptoError::DecryptionFailed)?,
+    );
 
     if plain_key.len() != 32 {
-        plain_key.zeroize();
         return Err(CryptoError::InvalidLength {
             expected: 32,
             actual: plain_key.len(),
         });
     }
 
-    let mut key_arr = [0u8; 32];
+    let mut key_arr = Zeroizing::new([0u8; 32]);
     key_arr.copy_from_slice(&plain_key);
-    plain_key.zeroize();
-    Ok(ContentKey::from_bytes(key_arr))
+    Ok(ContentKey::from_bytes(*key_arr))
 }
 
 /// 本地存储加密器：使用本机主密钥派生独立子密钥保护 SQLite 密文列。
@@ -314,20 +355,22 @@ impl LocalStorageCipher {
     }
 }
 
-/// 通过 HKDF-SHA256 派生目标密钥封装专用对称密钥。
+/// 通过 HKDF-SHA256 派生目标密钥封装专用对称密钥（显式绑定 `eph_pub` 防挠子群注入）。
 fn derive_wrap_key(
     shared_secret: &[u8; 32],
     event_id: &[u8; 16],
     target_membership_id: &[u8; 16],
-) -> CryptoResult<[u8; 32]> {
+    eph_pub: &[u8; 32],
+) -> CryptoResult<Zeroizing<[u8; 32]>> {
     let hk = Hkdf::<Sha256>::new(Some(event_id), shared_secret);
-    let mut info = Vec::with_capacity(PROTOCOL_DOMAIN_PREFIX.len() + 6 + 16);
+    let mut info = Vec::with_capacity(PROTOCOL_DOMAIN_PREFIX.len() + 6 + 16 + 32);
     info.extend_from_slice(PROTOCOL_DOMAIN_PREFIX.as_bytes());
     info.extend_from_slice(b"/wrap/");
     info.extend_from_slice(target_membership_id);
+    info.extend_from_slice(eph_pub);
 
-    let mut out = [0u8; 32];
-    hk.expand(&info, &mut out)
+    let mut out = Zeroizing::new([0u8; 32]);
+    hk.expand(&info, &mut *out)
         .map_err(|_| CryptoError::EncryptionFailed)?;
     Ok(out)
 }
@@ -398,6 +441,17 @@ mod tests {
 
         // 全零恶意协商公钥必须被拒绝。
         assert!(wrap_content_key_for_target(&key, &[0u8; 32], &wrap_aad).is_err());
+
+        // 篡改 wrapped_key 头部 eph_pub 的任一字节（包括低阶挠子群注入或最高位翻转）必须解封失败。
+        let mut tampered_eph = wrapped;
+        tampered_eph[31] ^= 0x80;
+        assert!(unwrap_content_key(&bob.agreement_secret(), &tampered_eph, &wrap_aad).is_err());
+
+        // 校验 derive_wrap_key 输出强绑定 eph_pub。
+        let shared = [0x42u8; 32];
+        let k1 = derive_wrap_key(&shared, &event_id, &bob_mid, &[0x11u8; 32]).unwrap();
+        let k2 = derive_wrap_key(&shared, &event_id, &bob_mid, &[0x22u8; 32]).unwrap();
+        assert_ne!(&*k1, &*k2);
     }
 
     #[test]

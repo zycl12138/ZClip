@@ -11,7 +11,7 @@ pub mod memory;
 pub mod sqlite;
 pub mod traits;
 
-pub use file_vault::{EncryptedFileVault, SealedFilesOutcome};
+pub use file_vault::{EncryptedFileVault, SealedFilesOutcome, DEFAULT_GC_GRACE_SECS};
 pub use memory::MemoryStore;
 pub use sqlite::SqliteStore;
 pub use traits::{

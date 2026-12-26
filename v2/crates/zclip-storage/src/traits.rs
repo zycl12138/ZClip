@@ -100,18 +100,24 @@ pub struct HistoryEntry {
 impl HistoryEntry {
     /// 提取用于历史列表展示的轻量摘要（不含图片大载荷，控制内存占用）。
     pub fn to_summary(&self) -> HistorySummary {
-        let (file_count, total_file_bytes, primary_file_name) = self
+        let (file_count, total_file_bytes, primary_file_name, file_chunk_digests) = self
             .payload
             .file_manifest
             .as_ref()
             .map(|m| {
+                let digests = m
+                    .files
+                    .iter()
+                    .flat_map(|f| f.chunks.iter().map(|c| c.ciphertext_digest))
+                    .collect();
                 (
                     m.files.len(),
                     m.total_size_bytes,
                     m.primary_name().map(str::to_string),
+                    digests,
                 )
             })
-            .unwrap_or((0, 0, None));
+            .unwrap_or_else(|| (0, 0, None, Vec::new()));
         HistorySummary {
             event_id: self.event_id,
             created_at_ms: self.created_at_ms,
@@ -128,6 +134,7 @@ impl HistoryEntry {
             file_count,
             total_file_bytes,
             primary_file_name,
+            file_chunk_digests,
         }
     }
 }
@@ -169,6 +176,9 @@ pub struct HistorySummary {
     /// 首个共享文件展示名称（非文件类型为 `None`）。
     #[serde(default)]
     pub primary_file_name: Option<String>,
+    /// 关联的加密文件分块摘要列表（供上层直接调用 `vault.has_chunk` 检查就绪态，消除 N+1 查库）。
+    #[serde(default)]
+    pub file_chunk_digests: Vec<Digest32>,
 }
 
 /// 历史游标分页定位点（按 `(created_at_ms DESC, event_id DESC)` 严格全序翻页）。
@@ -381,8 +391,14 @@ pub trait Store: Send + Sync {
         now_ms: u64,
     ) -> StoreResult<Vec<EventId>>;
 
-    /// 收集所有现存文件历史条目引用的密文分块摘要集合（供密文仓孤立分块垃圾回收）。
+    /// 按磁盘缓存字节预算淘汰最老的未收藏文件历史记录，返回被删除的 `EventId` 列表（收藏项永不淘汰）。
+    fn prune_unpinned_files_for_budget(&self, max_bytes: u64) -> StoreResult<Vec<EventId>>;
+
+    /// 收集所有现存文件历史条目及活跃出站任务引用的密文分块摘要集合（供密文仓孤立分块垃圾回收）。
     fn list_referenced_file_digests(&self) -> StoreResult<BTreeSet<Digest32>>;
+
+    /// 回收已过期或全部终态的 `outbox`、无活跃出站引用的 `event_blobs` 以及已过期的 `replay_guard` 记录，返回清理总行数。
+    fn gc_expired_and_completed(&self, now_ms: u64, retention_ms: u64) -> StoreResult<usize>;
 
     /// 读取指定事件的共享加密载荷包。
     fn get_event_blob(&self, event_id: &EventId) -> StoreResult<Option<EventBlobRecord>>;
@@ -420,4 +436,10 @@ pub trait Store: Send + Sync {
         source_membership_id: &MembershipId,
         event_id: &EventId,
     ) -> StoreResult<Option<ReplayEntry>>;
+
+    /// 按 `event_id` 查找对应的防重放记录（供桌面端完成系统剪贴板写入后补签 `Written` 回执）。
+    fn get_replay_entry_by_event(&self, event_id: &EventId) -> StoreResult<Option<ReplayEntry>>;
+
+    /// 原地刷新已存在的防重放缓存回执（用于重复事件命中但缓存回执临期/过期时的重签更新，不触碰历史表）。
+    fn update_replay_receipt(&self, replay: &ReplayEntry) -> StoreResult<bool>;
 }

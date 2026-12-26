@@ -12,7 +12,7 @@
 //! - 平等设备组与精准撤销：移除 `c1` 立即终止 `c1` 活跃出站任务而不影响其他成员或未来新 `c2`，
 //!   本机被移除或主动退组时终止旧组任务并重置为全新单机创世组，同时 100% 保留本机历史。
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use thiserror::Error;
@@ -20,13 +20,15 @@ use tracing::{debug, info, warn};
 use zclip_crypto::identity::{DeviceKeyMaterial, DevicePublicIdentity};
 use zclip_crypto::{sha256, CryptoError};
 use zclip_protocol::delivery::{
-    open_clipboard_envelope, seal_clipboard_envelope, CancelReason, ClipboardPayload,
+    open_clipboard_envelope, seal_clipboard_envelope, CancelReason, ClipboardPayload, ContentKind,
     DeliveryDescriptor, EncryptedEnvelope, ReceiptPhase, SignedCancel, SignedReceipt,
 };
-use zclip_protocol::membership::{evaluate_group_records, GroupState, MembershipRecord};
+use zclip_protocol::membership::{
+    evaluate_group_records, validate_incoming_records, GroupState, MembershipRecord,
+};
 use zclip_protocol::types::{
     DeviceId, Digest32, EventId, GroupId, MembershipId, PlatformKind, DEFAULT_REALTIME_WINDOW_MS,
-    MAX_EVENT_TTL_MS,
+    MAX_CONTROL_TTL_MS, MAX_EVENT_TTL_MS, MAX_RECORD_DEPS,
 };
 use zclip_protocol::ProtocolError;
 use zclip_storage::{
@@ -37,8 +39,26 @@ use zclip_storage::{
 use crate::clock::Clock;
 use crate::transport::{SendOutcome, Transport};
 
-/// 自身写入剪贴板后的默认回环抑制窗口（10 秒，单位毫秒）。
-pub const SELF_WRITE_SUPPRESS_WINDOW_MS: u64 = 10_000;
+/// 自身写入剪贴板后的默认回环抑制窗口（5 秒，单位毫秒）。
+pub const SELF_WRITE_SUPPRESS_WINDOW_MS: u64 = 5_000;
+
+/// 自身写入回环抑制环形队列最大容量（保留最近 8 条写入指纹）。
+const MAX_SELF_WRITE_GUARD_ENTRIES: usize = 8;
+
+/// 出站任务指数退避基础间隔（2 秒，依次 2s/4s/8s/16s/32s/60s）。
+pub const OUTBOX_BACKOFF_BASE_MS: u64 = 2_000;
+
+/// 出站任务指数退避最大间隔上限（60 秒）。
+pub const OUTBOX_BACKOFF_MAX_MS: u64 = 60_000;
+
+/// 已在服务端暂存（`StagedOnServer`）任务重新探测直连的默认间隔（30 秒）。
+pub const OUTBOX_STAGED_RETRY_INTERVAL_MS: u64 = 30_000;
+
+/// 重复入站命中缓存回执时触发自动重签的剩余有效期阈值（30 秒）。
+const RECEIPT_REFRESH_MARGIN_MS: u64 = 30_000;
+
+/// 入站取消记录的内存有界集合上限（防源端取消后迟到重放被重新接受）。
+const MAX_CANCELLED_INBOUND_ENTRIES: usize = 256;
 
 /// 同步核心引擎统一错误类型（所有错误信息严禁包含剪贴板明文、私钥或配对凭据）。
 #[derive(Debug, Error)]
@@ -172,17 +192,21 @@ pub struct JoinGroupOutcome {
     pub self_membership_id: MembershipId,
 }
 
-/// 最近一次由 ZClip 自身写入系统剪贴板的轻量指纹守卫（零明文驻留）。
+/// 最近由 ZClip 自身写入系统剪贴板的轻量指纹守卫条目（零明文驻留）。
 #[derive(Debug, Clone, Copy)]
 struct SelfWriteGuard {
-    fingerprint: Digest32,
+    fingerprint: Option<Digest32>,
+    image_dims: Option<(u32, u32)>,
+    image_rgba_digest: Option<Digest32>,
     recorded_at_ms: u64,
 }
 
 /// 引擎内存可变运行态（由短锁保护）。
 #[derive(Default)]
 struct EngineRuntimeState {
-    self_write_guard: Option<SelfWriteGuard>,
+    self_write_guards: VecDeque<SelfWriteGuard>,
+    cancelled_inbound_order: VecDeque<(MembershipId, EventId)>,
+    cancelled_inbound_set: BTreeSet<(MembershipId, EventId)>,
 }
 
 /// ZClip v2 跨平台共享同步核心引擎。
@@ -196,6 +220,9 @@ pub struct SyncEngine<S: Store, C: Clock> {
 
 impl<S: Store, C: Clock> SyncEngine<S, C> {
     /// 初始化同步引擎；首次启动若存储中无元数据则自动生成单机创世组并落盘。
+    ///
+    /// 若重启恢复时检测到本机 `self_membership_id` 在旧组中已被移除/退出（例如上次在写完删除记录与重置单机组之间崩溃），
+    /// 自动撤销旧组残留出站任务并平稳旋转为全新单机创世组，确保绝不永久启动失败。
     pub fn init(
         keys: DeviceKeyMaterial,
         store: Arc<S>,
@@ -206,21 +233,41 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         let display_name = display_name.into();
         let now_ms = clock.now_ms();
 
-        if let Some(meta) = store.load_meta()? {
+        if let Some(mut meta) = store.load_meta()? {
             // 恢复重启前状态时校验当前组成员记录合法性，绝不篡改既有检查点与序号。
             let records = store.list_membership_records(&meta.current_group_id)?;
             let state = evaluate_group_records(&records)?;
             if !state.is_active(&meta.self_membership_id) {
-                return Err(CoreError::InvalidState(
-                    "已持久化的本机入组标识在当前组记录中无效".to_string(),
-                ));
+                if state.removed_memberships.contains(&meta.self_membership_id) {
+                    // 崩溃自愈：上次写完删除/退出记录后尚未完成单机组切换即崩溃，启动时自动收尾。
+                    let old_group_id = meta.current_group_id;
+                    let revoked = store.revoke_outbox_for_group(&old_group_id, now_ms)?;
+                    let genesis =
+                        MembershipRecord::create_genesis(&keys, meta.display_name.clone(), now_ms)?;
+                    let (new_group_id, new_membership_id) = extract_genesis_ids(&genesis)?;
+                    store.append_membership_records(&[genesis])?;
+                    meta.current_group_id = new_group_id;
+                    meta.self_membership_id = new_membership_id;
+                    store.save_meta(&meta)?;
+                    warn!(
+                        old_group_id = %old_group_id,
+                        new_group_id = %new_group_id,
+                        revoked_outbox_tasks = revoked,
+                        "检测到上次退组/被移除后未完成单机组切换，已自动撤销旧组任务并自愈到全新单机创世组"
+                    );
+                } else {
+                    return Err(CoreError::InvalidState(
+                        "已持久化的本机入组标识在当前组记录中无效".to_string(),
+                    ));
+                }
+            } else {
+                info!(
+                    group_id = %meta.current_group_id,
+                    membership_id = %meta.self_membership_id,
+                    paused = meta.paused,
+                    "恢复同步引擎运行状态"
+                );
             }
-            info!(
-                group_id = %meta.current_group_id,
-                membership_id = %meta.self_membership_id,
-                paused = meta.paused,
-                "恢复同步引擎运行状态"
-            );
         } else {
             // 首次启动单机即用：自动生成单机创世组，不依赖外部服务器或手动建组。
             let genesis = MembershipRecord::create_genesis(&keys, display_name.clone(), now_ms)?;
@@ -343,6 +390,49 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         Ok(())
     }
 
+    /// 登记一次由平台层直接写入系统剪贴板的图片尺寸与 RGBA 像素摘要（兼容系统重编码 PNG 导致的字节差异）。
+    pub fn record_self_write_image(
+        &self,
+        width: u32,
+        height: u32,
+        rgba_digest: Digest32,
+    ) -> CoreResult<()> {
+        let mut guard = self.lock_runtime()?;
+        let now_ms = self.clock.now_ms();
+        Self::prune_expired_self_writes(&mut guard, now_ms);
+        while guard.self_write_guards.len() >= MAX_SELF_WRITE_GUARD_ENTRIES {
+            guard.self_write_guards.pop_front();
+        }
+        guard.self_write_guards.push_back(SelfWriteGuard {
+            fingerprint: None,
+            image_dims: Some((width, height)),
+            image_rgba_digest: Some(rgba_digest),
+            recorded_at_ms: now_ms,
+        });
+        Ok(())
+    }
+
+    /// 供平台剪贴板监听器按 `(width, height, rgba_digest)` 检查并一次性消费自身写入的图片回环守卫。
+    pub fn check_and_consume_self_write_image(
+        &self,
+        width: u32,
+        height: u32,
+        rgba_digest: Digest32,
+    ) -> CoreResult<bool> {
+        let mut guard = self.lock_runtime()?;
+        let now_ms = self.clock.now_ms();
+        Self::prune_expired_self_writes(&mut guard, now_ms);
+        if let Some(idx) = guard.self_write_guards.iter().position(|entry| {
+            entry.image_dims == Some((width, height))
+                && (entry.image_rgba_digest == Some(rgba_digest)
+                    || entry.image_rgba_digest.is_none())
+        }) {
+            guard.self_write_guards.remove(idx);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// 处理本机系统剪贴板采集上报。
     pub fn ingest_local_capture(&self, input: LocalCaptureInput) -> CoreResult<CaptureOutcome> {
         let mut guard = self.lock_runtime()?;
@@ -374,21 +464,30 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             return Ok(CaptureOutcome::SuppressedHiddenOrUnsupported);
         }
 
-        // 4. 自身写入剪贴板回环抑制（匹配命中后一次性消费，避免误杀用户随后的真实同文本复制）。
+        // 4. 自身写入剪贴板回环抑制（有界环形队列、5 秒 TTL；仅消费命中条目，不匹配时不清空整队列）。
         let now_ms = self.clock.now_ms();
         let fp = payload_content_fingerprint(&payload);
-        if let Some(sw) = guard.self_write_guard {
-            let within_window =
-                now_ms.saturating_sub(sw.recorded_at_ms) <= SELF_WRITE_SUPPRESS_WINDOW_MS;
-            if within_window && sw.fingerprint == fp {
-                guard.self_write_guard = None;
-                meta.checkpoint = Some(checkpoint);
-                self.store.save_meta(&meta)?;
-                debug!("抑制本机自身写入触发的剪贴板回环采集");
-                return Ok(CaptureOutcome::SuppressedSelfWrite);
-            }
-            // 超窗或内容已变化，清除旧的回环指纹守卫。
-            guard.self_write_guard = None;
+        let img_dims = (payload.kind == ContentKind::ImagePng)
+            .then(|| payload.image_width.zip(payload.image_height))
+            .flatten();
+        Self::prune_expired_self_writes(&mut guard, now_ms);
+        let matched_idx = guard
+            .self_write_guards
+            .iter()
+            .position(|sw| sw.fingerprint == Some(fp))
+            .or_else(|| {
+                img_dims.and_then(|dims| {
+                    guard.self_write_guards.iter().position(|sw| {
+                        sw.image_dims == Some(dims) && sw.image_rgba_digest.is_none()
+                    })
+                })
+            });
+        if let Some(idx) = matched_idx {
+            guard.self_write_guards.remove(idx);
+            meta.checkpoint = Some(checkpoint);
+            self.store.save_meta(&meta)?;
+            debug!("抑制本机自身写入触发的剪贴板回环采集");
+            return Ok(CaptureOutcome::SuppressedSelfWrite);
         }
 
         // 5. 启动时采集到的既有剪贴板内容永久不具备实时自动写入资格。
@@ -472,12 +571,14 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         })
     }
 
-    /// 手动向当前组全部或指定部分有效成员发送一条新剪贴板事件。
+    /// 手动向当前组全部或指定部分有效成员发送一条新剪贴板事件（永久不具备实时自动写入资格）。
     pub fn send_manual(
         &self,
-        payload: ClipboardPayload,
+        mut payload: ClipboardPayload,
         target_memberships: Option<&[MembershipId]>,
     ) -> CoreResult<EventId> {
+        // 手动补发/定向发送永久禁用对端自动覆盖系统剪贴板。
+        payload.realtime_eligible = false;
         let _guard = self.lock_runtime()?;
         let mut meta = self.load_meta_required()?;
         if meta.paused {
@@ -679,9 +780,20 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         Ok(self.store.prune_history(max_items, max_age_ms, now_ms)?)
     }
 
-    /// 收集全部现存文件历史记录引用的加密分块摘要集合（用于密文仓孤立分块 GC）。
+    /// 收集全部现存文件历史记录及活跃出站任务引用的加密分块摘要集合（用于密文仓孤立分块 GC）。
     pub fn list_referenced_file_digests(&self) -> CoreResult<BTreeSet<Digest32>> {
         Ok(self.store.list_referenced_file_digests()?)
+    }
+
+    /// 按磁盘缓存字节预算淘汰最老的未收藏文件历史记录，返回被删除的事件 ID 列表。
+    pub fn prune_unpinned_files_for_budget(&self, max_bytes: u64) -> CoreResult<Vec<EventId>> {
+        Ok(self.store.prune_unpinned_files_for_budget(max_bytes)?)
+    }
+
+    /// 垃圾回收已过期或全部终态的 `outbox`、无活跃引用的 `event_blobs` 与过期 `replay_guard`，返回清理总行数。
+    pub fn gc_storage(&self, retention_ms: u64) -> CoreResult<usize> {
+        let now_ms = self.clock.now_ms();
+        Ok(self.store.gc_expired_and_completed(now_ms, retention_ms)?)
     }
 
     /// 更新本机持久化展示名称。
@@ -725,141 +837,241 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         Ok(self.store.list_outbox_for_event(event_id)?)
     }
 
-    /// 批量拉取出站活跃任务并通过 `transport` 逐目标派发。
-    ///
-    /// 性能优化：单次批量查询活跃任务，按 `event_id` 内存缓存共享密文包，避免在循环内重复读库。
+    /// 批量拉取出站活跃任务并通过 `transport` 逐目标派发（默认跳过未到指数退避或暂存重探窗口的任务）。
     pub fn flush_outbox(&self, transport: &dyn Transport, limit: usize) -> CoreResult<FlushReport> {
+        self.flush_outbox_with_options(transport, limit, false)
+    }
+
+    /// 带控制选项的批量出站派发：`force_staged == true` 时显式触发对 `StagedOnServer` 任务的直连重试。
+    ///
+    /// 安全与性能约束：
+    /// - 基于 `retry_count` 与 `updated_at_ms` 实施 2s~60s 指数退避，`StagedOnServer` 默认 30s 重探，
+    ///   且扩大候选扫描窗跳过退避中任务，杜绝离线设备饿死在线设备；
+    /// - 每次发包前后加锁复核最新成员授权态与任务当前状态，并发撤销后立即丢弃回执、绝不覆盖终态；
+    /// - 按需逐事件读取密文体，最多仅在内存中保留当前正在处理的单条事件载荷包，杜绝 `limit × 32 MiB` 峰值暴涨。
+    pub fn flush_outbox_with_options(
+        &self,
+        transport: &dyn Transport,
+        limit: usize,
+        force_staged: bool,
+    ) -> CoreResult<FlushReport> {
         let mut report = FlushReport::default();
         if limit == 0 {
             return Ok(report);
         }
 
-        let (meta, group_state, now_ms) = {
+        let now_ms = {
             let _guard = self.lock_runtime()?;
             let meta = self.load_meta_required()?;
             if meta.paused {
                 return Ok(report);
             }
-            let group_state = self.evaluate_group(&meta.current_group_id)?;
-            (meta, group_state, self.clock.now_ms())
+            self.clock.now_ms()
         };
 
-        // 使用 now_ms = 0 批量取出所有活跃任务，以便将已过期任务显式推进为 Expired。
-        let active_tasks = self.store.list_pending_outbox(0, limit)?;
-        let mut blob_cache: HashMap<EventId, Option<EventBlobRecord>> = HashMap::new();
+        // 扩大候选扫描窗口以跳过处于指数退避期的离线任务，避免在线目标被饿死。
+        let scan_limit = limit.saturating_mul(8).clamp(limit, 512);
+        let candidate_tasks = self.store.list_pending_outbox(0, scan_limit)?;
+        // 仅缓存相邻任务共享的最近 1 条事件密文包，切换到下一事件时立即释放内存。
+        let mut current_blob: Option<EventBlobRecord> = None;
 
-        for task in active_tasks {
+        for task in candidate_tasks {
+            if report.attempted >= limit {
+                break;
+            }
+            if !is_outbox_task_due(&task, now_ms, force_staged) {
+                continue;
+            }
+
+            // 1. 发包前加锁复核最新元数据、成员授权态与任务实时状态（防并发撤销/退组/暂停竞态）。
+            let pre_check = {
+                let _guard = self.lock_runtime()?;
+                let meta = self.load_meta_required()?;
+                if meta.paused {
+                    return Ok(report);
+                }
+                let latest_now = self.clock.now_ms();
+                let current_task = self
+                    .store
+                    .list_outbox_for_event(&task.event_id)?
+                    .into_iter()
+                    .find(|t| t.target_membership_id == task.target_membership_id);
+                let Some(live_task) = current_task else {
+                    continue;
+                };
+                if !live_task.status.is_active() {
+                    continue;
+                }
+                if latest_now > live_task.expires_at_ms {
+                    self.store.update_outbox_status(
+                        &live_task.event_id,
+                        &live_task.target_membership_id,
+                        OutboxStatus::Expired,
+                        latest_now,
+                        Some("event_expired".to_string()),
+                    )?;
+                    report.attempted += 1;
+                    report.expired += 1;
+                    continue;
+                }
+
+                let group_state = self.evaluate_group(&meta.current_group_id)?;
+                if live_task.origin_group_id != meta.current_group_id
+                    || !group_state.is_active(&live_task.target_membership_id)
+                {
+                    self.store.update_outbox_status(
+                        &live_task.event_id,
+                        &live_task.target_membership_id,
+                        OutboxStatus::Revoked,
+                        latest_now,
+                        Some("target_not_active".to_string()),
+                    )?;
+                    report.attempted += 1;
+                    report.revoked += 1;
+                    continue;
+                }
+
+                // 按需加载当前事件的密文体（与上一条相同时直接复用，否则替换并释放旧密文）。
+                let need_load = current_blob
+                    .as_ref()
+                    .map_or(true, |b| b.event_id != live_task.event_id);
+                if need_load {
+                    current_blob = self.store.get_event_blob(&live_task.event_id)?;
+                }
+                let Some(ref blob) = current_blob else {
+                    self.store.update_outbox_status(
+                        &live_task.event_id,
+                        &live_task.target_membership_id,
+                        OutboxStatus::BlockedSecurity,
+                        latest_now,
+                        Some("missing_event_blob".to_string()),
+                    )?;
+                    report.attempted += 1;
+                    report.security_blocked += 1;
+                    continue;
+                };
+
+                (
+                    live_task,
+                    EncryptedEnvelope {
+                        descriptor: blob.descriptor.clone(),
+                        ciphertext_body: blob.ciphertext_body.clone(),
+                    },
+                )
+            };
+
+            let (live_task, envelope) = pre_check;
             report.attempted += 1;
 
-            // 1. 先检查事件绝对有效期，已过期直接标为 Expired 停止重试。
-            if now_ms > task.expires_at_ms {
-                self.store.update_outbox_status(
-                    &task.event_id,
-                    &task.target_membership_id,
-                    OutboxStatus::Expired,
-                    now_ms,
-                    Some("event_expired".to_string()),
-                )?;
-                report.expired += 1;
-                continue;
-            }
+            // 2. 释放内部锁执行网络投递，避免阻塞并发成员同步或用户操作。
+            let outcome = transport.send_envelope(live_task.target_membership_id, &envelope);
 
-            // 2. 二次校验组与目标授权：防止跨组或已撤销成员在任意竞态下被误发。
-            if task.origin_group_id != meta.current_group_id
-                || !group_state.is_active(&task.target_membership_id)
+            // 3. 发包后重新加锁复核最新成员授权态与任务当前状态，并发撤销后绝不覆盖终态。
             {
-                self.store.update_outbox_status(
-                    &task.event_id,
-                    &task.target_membership_id,
-                    OutboxStatus::Revoked,
-                    now_ms,
-                    Some("target_not_active".to_string()),
-                )?;
-                report.revoked += 1;
-                continue;
-            }
-
-            // 3. 同一事件多目标共享一份密文载荷包，按 event_id 缓存避免重复查库。
-            let blob_opt = match blob_cache.get(&task.event_id) {
-                Some(cached) => cached.as_ref(),
-                None => {
-                    let loaded = self.store.get_event_blob(&task.event_id)?;
-                    blob_cache.insert(task.event_id, loaded);
-                    blob_cache.get(&task.event_id).and_then(Option::as_ref)
+                let _guard = self.lock_runtime()?;
+                let meta = self.load_meta_required()?;
+                let post_now = self.clock.now_ms();
+                let current_task = self
+                    .store
+                    .list_outbox_for_event(&live_task.event_id)?
+                    .into_iter()
+                    .find(|t| t.target_membership_id == live_task.target_membership_id);
+                let Some(fresh_task) = current_task else {
+                    continue;
+                };
+                if !fresh_task.status.is_active() {
+                    debug!(
+                        event_id = %live_task.event_id,
+                        target_membership_id = %live_task.target_membership_id,
+                        status = ?fresh_task.status,
+                        "发包期间出站任务已被并发终止，丢弃滞后投递结果"
+                    );
+                    continue;
                 }
-            };
-            let Some(blob) = blob_opt else {
-                self.store.update_outbox_status(
-                    &task.event_id,
-                    &task.target_membership_id,
-                    OutboxStatus::BlockedSecurity,
-                    now_ms,
-                    Some("missing_event_blob".to_string()),
-                )?;
-                report.security_blocked += 1;
-                continue;
-            };
 
-            let envelope = EncryptedEnvelope {
-                descriptor: blob.descriptor.clone(),
-                ciphertext_body: blob.ciphertext_body.clone(),
-            };
+                let group_state = self.evaluate_group(&meta.current_group_id)?;
+                if fresh_task.origin_group_id != meta.current_group_id
+                    || !group_state.is_active(&fresh_task.target_membership_id)
+                {
+                    let _ = self.store.update_outbox_status(
+                        &fresh_task.event_id,
+                        &fresh_task.target_membership_id,
+                        OutboxStatus::Revoked,
+                        post_now,
+                        Some("target_revoked_inflight".to_string()),
+                    )?;
+                    report.revoked += 1;
+                    continue;
+                }
 
-            match transport.send_envelope(task.target_membership_id, &envelope) {
-                SendOutcome::AcceptedByPeer { route: _, receipt } => {
-                    match self.apply_receipt_with_context(&receipt, &task, blob, &group_state) {
-                        Ok(_) => {
-                            report.delivered += 1;
-                        }
-                        Err(err) => {
-                            // 伪造或错绑回执绝不推进任务状态，仅记录脱敏安全告警。
-                            warn!(
-                                event_id = %task.event_id,
-                                target_membership_id = %task.target_membership_id,
-                                error = %err,
-                                "收到非法或错绑回执，拒绝推进投递状态"
-                            );
-                            report.invalid_receipts += 1;
+                let Some(ref blob) = current_blob else {
+                    continue;
+                };
+
+                match outcome {
+                    SendOutcome::AcceptedByPeer { route: _, receipt } => {
+                        match self.apply_receipt_with_context(
+                            &receipt,
+                            &fresh_task,
+                            blob,
+                            &group_state,
+                        ) {
+                            Ok(_) => {
+                                report.delivered += 1;
+                            }
+                            Err(err) => {
+                                // 伪造或错绑回执绝不推进任务状态，仅记录脱敏安全告警。
+                                warn!(
+                                    event_id = %fresh_task.event_id,
+                                    target_membership_id = %fresh_task.target_membership_id,
+                                    error = %err,
+                                    "收到非法或错绑回执，拒绝推进投递状态"
+                                );
+                                report.invalid_receipts += 1;
+                            }
                         }
                     }
-                }
-                SendOutcome::StagedOnServer => {
-                    // 服务端暂存仅推进为 StagedOnServer，绝不能冒充目标已送达。
-                    self.store.update_outbox_status(
-                        &task.event_id,
-                        &task.target_membership_id,
-                        OutboxStatus::StagedOnServer,
-                        now_ms,
-                        None,
-                    )?;
-                    report.staged_on_server += 1;
-                }
-                SendOutcome::NetworkRetryable(reason) => {
-                    self.store.update_outbox_status(
-                        &task.event_id,
-                        &task.target_membership_id,
-                        OutboxStatus::Pending,
-                        now_ms,
-                        Some(sanitize_reason(&reason)),
-                    )?;
-                    report.retryable_failed += 1;
-                }
-                SendOutcome::SecurityBlocked(reason) => {
-                    // 安全校验失败必须立即阻断该目标任务，严禁重试或降级明文。
-                    warn!(
-                        event_id = %task.event_id,
-                        target_membership_id = %task.target_membership_id,
-                        reason = %sanitize_reason(&reason),
-                        "出站投递触发安全阻断，立即停止重试"
-                    );
-                    self.store.update_outbox_status(
-                        &task.event_id,
-                        &task.target_membership_id,
-                        OutboxStatus::BlockedSecurity,
-                        now_ms,
-                        Some(sanitize_reason(&reason)),
-                    )?;
-                    report.security_blocked += 1;
+                    SendOutcome::StagedOnServer => {
+                        // 服务端暂存仅推进为 StagedOnServer，绝不能冒充目标已送达。
+                        if self.store.update_outbox_status(
+                            &fresh_task.event_id,
+                            &fresh_task.target_membership_id,
+                            OutboxStatus::StagedOnServer,
+                            post_now,
+                            None,
+                        )? {
+                            report.staged_on_server += 1;
+                        }
+                    }
+                    SendOutcome::NetworkRetryable(reason) => {
+                        if self.store.update_outbox_status(
+                            &fresh_task.event_id,
+                            &fresh_task.target_membership_id,
+                            OutboxStatus::Pending,
+                            post_now,
+                            Some(sanitize_reason(&reason)),
+                        )? {
+                            report.retryable_failed += 1;
+                        }
+                    }
+                    SendOutcome::SecurityBlocked(reason) => {
+                        // 安全校验失败必须立即阻断该目标任务，严禁重试或降级明文。
+                        warn!(
+                            event_id = %fresh_task.event_id,
+                            target_membership_id = %fresh_task.target_membership_id,
+                            reason = %sanitize_reason(&reason),
+                            "出站投递触发安全阻断，立即停止重试"
+                        );
+                        if self.store.update_outbox_status(
+                            &fresh_task.event_id,
+                            &fresh_task.target_membership_id,
+                            OutboxStatus::BlockedSecurity,
+                            post_now,
+                            Some(sanitize_reason(&reason)),
+                        )? {
+                            report.security_blocked += 1;
+                        }
+                    }
                 }
             }
         }
@@ -939,8 +1151,26 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             ));
         }
 
-        // 2. 防重放与幂等检查：先核对是否已处理过 (source_membership_id, event_id)。
-        if let Some(existing) = self
+        // 1.5 防未来时钟偏移超限与验签前置：先校验来源签名再访问 replay_guard，杜绝未授权探测。
+        if desc.created_at_ms > now_ms.saturating_add(MAX_CONTROL_TTL_MS) {
+            return Err(CoreError::SecurityBlocked(
+                "入站事件时间戳超前本机时钟超过 300 秒".to_string(),
+            ));
+        }
+        desc.verify_source_signature(&source_member.identity.signing_public_key, now_ms)
+            .map_err(|e| CoreError::SecurityBlocked(format!("入站描述符验签失败: {e}")))?;
+
+        if guard
+            .cancelled_inbound_set
+            .contains(&(desc.source_membership_id, desc.event_id))
+        {
+            return Err(CoreError::SecurityBlocked(
+                "该入站事件已被来源端签名取消".to_string(),
+            ));
+        }
+
+        // 2. 防重放与幂等检查：核对是否已处理过 (source_membership_id, event_id)。
+        if let Some(mut existing) = self
             .store
             .get_replay_entry(&desc.source_membership_id, &desc.event_id)?
         {
@@ -952,10 +1182,25 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
                 && actual_body_digest == existing.ciphertext_digest
                 && incoming_desc_digest == existing.receipt.descriptor_digest
             {
-                // 合法重传：直接幂等返回初次保存的原回执，绝不重复入库或二次自动写入。
+                // 合法重传：若缓存回执已过期或剩余有效期不足 30 秒，用当前 now_ms 自动重签新鲜回执并持久化更新。
+                let receipt = if now_ms.saturating_add(RECEIPT_REFRESH_MARGIN_MS)
+                    >= existing.receipt.expires_at_ms
+                {
+                    let fresh = SignedReceipt::sign_from_existing(
+                        &existing.receipt,
+                        &self.keys,
+                        existing.receipt.phase,
+                        now_ms,
+                    )?;
+                    existing.receipt = fresh.clone();
+                    let _ = self.store.update_replay_receipt(&existing)?;
+                    fresh
+                } else {
+                    existing.receipt
+                };
                 return Ok(InboundDecision {
                     event_id: desc.event_id,
-                    receipt: existing.receipt,
+                    receipt,
                     written_receipt: None,
                     is_duplicate: true,
                     should_auto_write: false,
@@ -968,7 +1213,7 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             ));
         }
 
-        // 3. 验证来源签名、密文完整性并解封解密载荷（任何异常一律安全阻断）。
+        // 3. 验证密文完整性并解封解密载荷（任何异常一律安全阻断）。
         let payload = open_clipboard_envelope(
             envelope,
             &source_member.identity.signing_public_key,
@@ -1010,37 +1255,154 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         };
         self.store.save_inbound_event_atomic(&entry, &replay)?;
 
-        // 5. 严格判定是否触发桌面端实时自动写入剪贴板（全部条件同时满足方可触发）。
+        // 5. 严格判定是否触发桌面端实时自动写入剪贴板（同时防过去超窗与未来超窗 > 5s）。
         let should_auto_write = self.platform.supports_auto_write()
             && !meta.paused
             && !is_backfill
             && payload.realtime_eligible
+            && desc.created_at_ms <= now_ms.saturating_add(DEFAULT_REALTIME_WINDOW_MS)
             && now_ms.saturating_sub(desc.created_at_ms) <= DEFAULT_REALTIME_WINDOW_MS
             && desc.created_at_ms >= meta.last_local_op_ms;
 
-        let (written_receipt, auto_write_payload) = if should_auto_write {
+        // 注意：receive_envelope 仅签发 Saved 回执，Written 回执必须由上层在真实写入系统剪贴板成功后调用 sign_written_receipt 签发。
+        let auto_write_payload = if should_auto_write {
             // 预先登记自身写入内容指纹，防止系统剪贴板监听器紧接着回采并循环发送。
             Self::record_self_write_locked(&mut guard, &payload, now_ms);
-            let written = SignedReceipt::sign_for_descriptor(
-                desc,
-                meta.self_membership_id,
-                &self.keys,
-                ReceiptPhase::Written,
-                now_ms,
-            )?;
-            (Some(written), Some(payload))
+            Some(payload)
         } else {
-            (None, None)
+            None
         };
 
         Ok(InboundDecision {
             event_id: desc.event_id,
             receipt: saved_receipt,
-            written_receipt,
+            written_receipt: None,
             is_duplicate: false,
             should_auto_write,
             auto_write_payload,
         })
+    }
+
+    /// 供上层在真实写入系统剪贴板成功后，基于已保存的入站事件补签 `Written` 阶段可验证回执。
+    pub fn sign_written_receipt(&self, event_id: &EventId) -> CoreResult<SignedReceipt> {
+        let _guard = self.lock_runtime()?;
+        let meta = self.load_meta_required()?;
+        let now_ms = self.clock.now_ms();
+        let replay = self
+            .store
+            .get_replay_entry_by_event(event_id)?
+            .ok_or_else(|| {
+                CoreError::InvalidState(
+                    "指定入站事件不存在防重放保存记录，无法签发 Written 回执".to_string(),
+                )
+            })?;
+        if replay.receipt.origin_group_id != meta.current_group_id
+            || replay.receipt.target_membership_id != meta.self_membership_id
+        {
+            return Err(CoreError::SecurityBlocked(
+                "入站事件与本机当前同步组或入组身份不匹配，拒绝签发 Written 回执".to_string(),
+            ));
+        }
+        Ok(SignedReceipt::sign_from_existing(
+            &replay.receipt,
+            &self.keys,
+            ReceiptPhase::Written,
+            now_ms,
+        )?)
+    }
+
+    /// 验签并应用收到的精确任务取消指令（支持源端取消 `SourceCancel` 与目标拒收 `RecipientReject`）。
+    ///
+    /// 返回 `Ok(true)` 表示取消指令实际生效（撤销了活跃出站任务或登记了未接收事件的拦截标记），
+    /// 返回 `Ok(false)` 表示目标任务已终结或事件已接收落盘，绝不覆盖已送达状态。
+    pub fn apply_inbound_cancel(&self, cancel: &SignedCancel) -> CoreResult<bool> {
+        let mut guard = self.lock_runtime()?;
+        let meta = self.load_meta_required()?;
+        let group_state = self.evaluate_group(&meta.current_group_id)?;
+        let now_ms = self.clock.now_ms();
+
+        if cancel.origin_group_id != meta.current_group_id {
+            return Err(CoreError::SecurityBlocked(
+                "取消指令所属组与本机当前活跃组不匹配".to_string(),
+            ));
+        }
+
+        match cancel.reason {
+            CancelReason::RecipientReject => {
+                if cancel.source_membership_id != meta.self_membership_id {
+                    return Err(CoreError::SecurityBlocked(
+                        "RecipientReject 的 source_membership_id 与本机不匹配".to_string(),
+                    ));
+                }
+                let target_member = group_state
+                    .active_members
+                    .get(&cancel.target_membership_id)
+                    .ok_or_else(|| {
+                        CoreError::SecurityBlocked(
+                            "RecipientReject 签名方未处于当前组有效授权状态".to_string(),
+                        )
+                    })?;
+                cancel
+                    .verify(&target_member.identity.signing_public_key, now_ms)
+                    .map_err(|e| CoreError::SecurityBlocked(format!("取消指令验签失败: {e}")))?;
+
+                let Some(blob) = self.store.get_event_blob(&cancel.event_id)? else {
+                    return Ok(false);
+                };
+                if blob.descriptor.unsigned_digest()? != cancel.descriptor_digest {
+                    return Err(CoreError::SecurityBlocked(
+                        "取消指令 descriptor_digest 与本地出站事件不匹配".to_string(),
+                    ));
+                }
+                // update_outbox_status 自带终态守卫：仅撤销 Pending/StagedOnServer，不覆盖已 Delivered 任务。
+                Ok(self.store.update_outbox_status(
+                    &cancel.event_id,
+                    &cancel.target_membership_id,
+                    OutboxStatus::Revoked,
+                    now_ms,
+                    Some("recipient_rejected".to_string()),
+                )?)
+            }
+            CancelReason::SourceCancel => {
+                if cancel.target_membership_id != meta.self_membership_id {
+                    return Err(CoreError::SecurityBlocked(
+                        "SourceCancel 的 target_membership_id 与本机不匹配".to_string(),
+                    ));
+                }
+                let source_member = group_state
+                    .active_members
+                    .get(&cancel.source_membership_id)
+                    .ok_or_else(|| {
+                        CoreError::SecurityBlocked(
+                            "SourceCancel 来源成员未处于当前组有效授权状态".to_string(),
+                        )
+                    })?;
+                cancel
+                    .verify(&source_member.identity.signing_public_key, now_ms)
+                    .map_err(|e| CoreError::SecurityBlocked(format!("取消指令验签失败: {e}")))?;
+
+                if self
+                    .store
+                    .get_replay_entry(&cancel.source_membership_id, &cancel.event_id)?
+                    .is_some()
+                {
+                    return Ok(false);
+                }
+
+                let key = (cancel.source_membership_id, cancel.event_id);
+                if guard.cancelled_inbound_set.insert(key) {
+                    guard.cancelled_inbound_order.push_back(key);
+                    while guard.cancelled_inbound_order.len() > MAX_CANCELLED_INBOUND_ENTRIES {
+                        if let Some(oldest) = guard.cancelled_inbound_order.pop_front() {
+                            guard.cancelled_inbound_set.remove(&oldest);
+                        }
+                    }
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
+        }
     }
 
     /// 合并接收到的不可变签名成员变更记录，并联动终止被移除成员或旧组的活跃出站任务。
@@ -1166,12 +1528,33 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         }
 
         let now_ms = self.clock.now_ms();
+        let mut deps = group_state.next_deps();
+        // 始终将目标成员（有效或隔离中）的入组/创世记录摘要直接纳入 deps，
+        // 既满足 Remove 必须因果依赖目标入组记录的强约束，也保证单条 Remove 乱序早于中间记录到达时仍可独立验证。
+        let target_digest = group_state
+            .active_members
+            .get(&target_membership_id)
+            .map(|m| m.record_digest)
+            .or_else(|| {
+                group_state
+                    .quarantined_adds
+                    .get(&target_membership_id)
+                    .map(|q| q.digest)
+            });
+        if let Some(td) = target_digest {
+            if !deps.contains(&td) {
+                if deps.len() >= MAX_RECORD_DEPS {
+                    deps.pop();
+                }
+                deps.push(td);
+            }
+        }
         let remove_record = MembershipRecord::create_remove(
             meta.current_group_id,
             target_membership_id,
             meta.self_membership_id,
             &self.keys,
-            group_state.next_deps(),
+            deps,
             now_ms,
         )?;
         let outcome = self.merge_membership_records_locked(std::slice::from_ref(&remove_record))?;
@@ -1236,7 +1619,7 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         Ok((approval_record, outcome))
     }
 
-    /// 签发针对单个精确目标任务的取消指令，将本地对应任务标记为 `Revoked` 并可选立即发送。
+    /// 签发针对单个精确目标任务的取消指令，校验目标任务存在且不覆盖已送达任务，并可选立即发送。
     pub fn cancel_outbox_task(
         &self,
         event_id: EventId,
@@ -1257,6 +1640,22 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             ));
         }
 
+        let target_task = self
+            .store
+            .list_outbox_for_event(&event_id)?
+            .into_iter()
+            .find(|t| t.target_membership_id == target_membership_id)
+            .ok_or_else(|| CoreError::InvalidState("指定目标出站任务不存在".to_string()))?;
+
+        if matches!(
+            target_task.status,
+            OutboxStatus::Delivered | OutboxStatus::WrittenOnTarget
+        ) {
+            return Err(CoreError::InvalidState(
+                "已送达的目标出站任务不可取消".to_string(),
+            ));
+        }
+
         let cancel = SignedCancel::sign(
             &blob.descriptor,
             target_membership_id,
@@ -1264,13 +1663,15 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             &self.keys,
             now_ms,
         )?;
-        self.store.update_outbox_status(
-            &event_id,
-            &target_membership_id,
-            OutboxStatus::Revoked,
-            now_ms,
-            Some("source_cancelled".to_string()),
-        )?;
+        if target_task.status.is_active() {
+            self.store.update_outbox_status(
+                &event_id,
+                &target_membership_id,
+                OutboxStatus::Revoked,
+                now_ms,
+                Some("source_cancelled".to_string()),
+            )?;
+        }
 
         if let Some(t) = transport {
             let _ = t.send_cancel(target_membership_id, &cancel);
@@ -1321,13 +1722,20 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             (_, ReceiptPhase::Saved) => OutboxStatus::Delivered,
         };
 
-        self.store.update_outbox_status(
-            &task.event_id,
-            &task.target_membership_id,
-            next_status,
-            now_ms,
-            None,
-        )?;
+        if task.status != next_status {
+            let updated = self.store.update_outbox_status(
+                &task.event_id,
+                &task.target_membership_id,
+                next_status,
+                now_ms,
+                None,
+            )?;
+            if !updated {
+                return Err(CoreError::SecurityBlocked(
+                    "出站任务已被并发终止，拒绝覆盖终态".to_string(),
+                ));
+            }
+        }
         Ok(next_status)
     }
 
@@ -1360,11 +1768,8 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         let existing = self.store.list_membership_records(&meta.current_group_id)?;
         let before_state = evaluate_group_records(&existing)?;
 
-        // 先在内存中试算合并结果，验证通过后才持久化，避免非法记录污染存储。
-        let mut combined = Vec::with_capacity(existing.len() + incoming.len());
-        combined.extend(existing);
-        combined.extend(incoming.iter().cloned());
-        let after_state = evaluate_group_records(&combined)
+        // 先在内存中执行严格验签与授权门禁校验，阻断任何伪造/无效签名记录落盘污染存储。
+        let after_state = validate_incoming_records(&existing, incoming)
             .map_err(|e| CoreError::SecurityBlocked(format!("成员记录合并校验失败: {e}")))?;
 
         let inserted_records = self.store.append_membership_records(incoming)?;
@@ -1432,14 +1837,30 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         Ok(())
     }
 
-    /// 在持锁前提下更新自身写入回环指纹。
+    /// 在持锁前提下清理超过 TTL 的自身写入回环指纹条目。
+    fn prune_expired_self_writes(guard: &mut EngineRuntimeState, now_ms: u64) {
+        guard
+            .self_write_guards
+            .retain(|sw| now_ms.saturating_sub(sw.recorded_at_ms) <= SELF_WRITE_SUPPRESS_WINDOW_MS);
+    }
+
+    /// 在持锁前提下向有界环形队列追加自身写入回环指纹。
     fn record_self_write_locked(
         guard: &mut EngineRuntimeState,
         payload: &ClipboardPayload,
         now_ms: u64,
     ) {
-        guard.self_write_guard = Some(SelfWriteGuard {
-            fingerprint: payload_content_fingerprint(payload),
+        Self::prune_expired_self_writes(guard, now_ms);
+        while guard.self_write_guards.len() >= MAX_SELF_WRITE_GUARD_ENTRIES {
+            guard.self_write_guards.pop_front();
+        }
+        let image_dims = (payload.kind == ContentKind::ImagePng)
+            .then(|| payload.image_width.zip(payload.image_height))
+            .flatten();
+        guard.self_write_guards.push_back(SelfWriteGuard {
+            fingerprint: Some(payload_content_fingerprint(payload)),
+            image_dims,
+            image_rgba_digest: None,
             recorded_at_ms: now_ms,
         });
     }
@@ -1515,6 +1936,34 @@ fn sanitize_reason(reason: &str) -> String {
         return "unknown_error".to_string();
     }
     trimmed.chars().take(128).collect()
+}
+
+/// 判断单个出站任务在 `now_ms` 时刻是否已到达可发送/重探窗口（实施 2s~60s 指数退避与 30s 暂存重探间隔）。
+fn is_outbox_task_due(task: &OutboxTask, now_ms: u64, force_staged: bool) -> bool {
+    if now_ms > task.expires_at_ms {
+        return true;
+    }
+    match task.status {
+        OutboxStatus::Pending => {
+            if task.retry_count == 0 {
+                true
+            } else {
+                let shift = (task.retry_count - 1).min(5);
+                let backoff_ms = OUTBOX_BACKOFF_BASE_MS
+                    .saturating_mul(1u64 << shift)
+                    .min(OUTBOX_BACKOFF_MAX_MS);
+                now_ms >= task.updated_at_ms.saturating_add(backoff_ms)
+            }
+        }
+        OutboxStatus::StagedOnServer => {
+            force_staged
+                || now_ms
+                    >= task
+                        .updated_at_ms
+                        .saturating_add(OUTBOX_STAGED_RETRY_INTERVAL_MS)
+        }
+        _ => false,
+    }
 }
 
 /// 便捷构造仅含投递描述符和密文体的测试校验辅助（不暴露明文）。

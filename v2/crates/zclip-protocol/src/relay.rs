@@ -5,7 +5,8 @@
 //! 服务端绝不持有客户端私钥或内容解密密钥，所有剪贴板正文与图片在任何路径上均保持端到端密文。
 
 use serde::{Deserialize, Serialize};
-use zclip_crypto::identity::{DeviceKeyMaterial, DevicePublicIdentity};
+use zclip_crypto::identity::{derive_device_id, DeviceKeyMaterial, DevicePublicIdentity};
+use zclip_crypto::sha256;
 use zclip_crypto::signing::{sign_canonical, verify_canonical};
 
 use crate::delivery::{DeliveryDescriptor, SignedCancel, SignedReceipt};
@@ -272,6 +273,98 @@ pub struct StageFileRequest {
     pub expires_at_ms: u64,
     /// 本次事件关联的全部加密分块摘要与长度列表。
     pub chunks: Vec<StageFileChunkSpec>,
+    /// 来源设备对本暂存请求的 Ed25519 签名（域分离 `kind="stage-file", role="source"`）。
+    pub source_signature: Signature64,
+}
+
+#[derive(Serialize)]
+struct UnsignedStageFileRequest<'a> {
+    event_id: EventId,
+    origin_group_id: GroupId,
+    source_device_id: DeviceId,
+    targets: &'a [MembershipId],
+    expires_at_ms: u64,
+    chunk_count: u64,
+    chunks_digest: Digest32,
+}
+
+impl StageFileRequest {
+    /// 构造并由来源设备私钥签署跨网文件分块暂存请求（域分离 `kind="stage-file", role="source"`）。
+    pub fn sign(
+        event_id: EventId,
+        origin_group_id: GroupId,
+        source_keys: &DeviceKeyMaterial,
+        targets: Vec<MembershipId>,
+        expires_at_ms: u64,
+        chunks: Vec<StageFileChunkSpec>,
+    ) -> ProtocolResult<Self> {
+        let source_device_id = DeviceId(source_keys.device_id());
+        let chunks_digest = compute_stage_file_chunks_digest(&chunks);
+        let unsigned = UnsignedStageFileRequest {
+            event_id,
+            origin_group_id,
+            source_device_id,
+            targets: &targets,
+            expires_at_ms,
+            chunk_count: chunks.len() as u64,
+            chunks_digest,
+        };
+        let sig = sign_canonical(
+            &source_keys.signing_key(),
+            "stage-file",
+            "source",
+            &unsigned,
+        )?;
+        Ok(Self {
+            event_id,
+            origin_group_id,
+            source_device_id,
+            targets,
+            expires_at_ms,
+            chunks,
+            source_signature: Signature64(sig),
+        })
+    }
+
+    /// 校验跨网文件分块暂存请求的来源设备身份绑定与 Ed25519 签名。
+    pub fn verify(&self, signing_public_key: &[u8; 32]) -> ProtocolResult<()> {
+        let expected_device_id = DeviceId(derive_device_id(signing_public_key));
+        if self.source_device_id != expected_device_id {
+            return Err(ProtocolError::BindingMismatch(
+                "文件暂存请求的 source_device_id 与签名公钥不匹配".to_string(),
+            ));
+        }
+        let chunks_digest = compute_stage_file_chunks_digest(&self.chunks);
+        let unsigned = UnsignedStageFileRequest {
+            event_id: self.event_id,
+            origin_group_id: self.origin_group_id,
+            source_device_id: self.source_device_id,
+            targets: &self.targets,
+            expires_at_ms: self.expires_at_ms,
+            chunk_count: self.chunks.len() as u64,
+            chunks_digest,
+        };
+        verify_canonical(
+            signing_public_key,
+            "stage-file",
+            "source",
+            &unsigned,
+            &self.source_signature.0,
+        )?;
+        Ok(())
+    }
+}
+
+/// 对暂存文件分块列表计算确定性 SHA-256 承诺摘要（支持超大文件分块数而不受 64 KiB 控制 CBOR 上限限制）。
+fn compute_stage_file_chunks_digest(chunks: &[StageFileChunkSpec]) -> Digest32 {
+    let mut buf = Vec::with_capacity(28 + 8 + chunks.len() * 36);
+    buf.extend_from_slice(b"zclip/v2/stage-file-chunks:\0");
+    buf.extend_from_slice(&(chunks.len() as u64).to_be_bytes());
+    for c in chunks {
+        buf.extend_from_slice(c.digest.as_bytes());
+        buf.extend_from_slice(&c.length.to_be_bytes());
+    }
+    Digest32(sha256(&buf))
 }
 
 /// 单个加密文件分块的上传凭证。
@@ -634,6 +727,51 @@ mod tests {
         sig.candidates[0].addr = "198.51.100.99:9999".to_string();
         assert!(sig
             .verify(&alice.public_identity().signing_public_key, 15_000)
+            .is_err());
+    }
+
+    #[test]
+    fn stage_file_request_sign_verify_and_tamper_rejection() {
+        let alice = DeviceKeyMaterial::generate();
+        let bob = DeviceKeyMaterial::generate();
+        let req = StageFileRequest::sign(
+            EventId::random(),
+            GroupId::random(),
+            &alice,
+            vec![MembershipId::random()],
+            99_000,
+            vec![StageFileChunkSpec {
+                digest: Digest32([0x5A; 32]),
+                length: 4096,
+            }],
+        )
+        .unwrap();
+
+        req.verify(&alice.public_identity().signing_public_key)
+            .expect("合法源端签名应通过验证");
+        // 错误公钥必须拒绝。
+        assert!(req
+            .verify(&bob.public_identity().signing_public_key)
+            .is_err());
+
+        // 篡改目标列表必须验签失败。
+        let mut tampered_targets = req.clone();
+        tampered_targets.targets.push(MembershipId::random());
+        assert!(tampered_targets
+            .verify(&alice.public_identity().signing_public_key)
+            .is_err());
+
+        // 篡改分块摘要或长度必须验签失败。
+        let mut tampered_chunk = req.clone();
+        tampered_chunk.chunks[0].length += 1;
+        assert!(tampered_chunk
+            .verify(&alice.public_identity().signing_public_key)
+            .is_err());
+
+        let mut tampered_exp = req;
+        tampered_exp.expires_at_ms += 1_000;
+        assert!(tampered_exp
+            .verify(&alice.public_identity().signing_public_key)
             .is_err());
     }
 }

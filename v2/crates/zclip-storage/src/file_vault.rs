@@ -8,19 +8,21 @@
 //! - 安全落盘还原：将文件解密还原到用户下载/另存目录时，强制校验文件名无路径穿越、
 //!   校验每个分块密文摘要与整文件明文 SHA-256 摘要，并自动处理同名冲突避免误覆盖。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use image::codecs::png::PngEncoder;
 use image::imageops::FilterType;
-use image::{ColorType, ImageEncoder};
+use image::{ColorType, ImageEncoder, ImageReader, Limits};
 use sha2::{Digest as _, Sha256};
-use zclip_crypto::{random_bytes, sha256};
+use zclip_crypto::{random_bytes, sha256, Zeroizing};
 use zclip_protocol::delivery::{
-    decrypt_file_chunk, encrypt_file_chunk, guess_mime_type, sanitize_file_name, FileChunkRef,
-    FileItemMeta, FileTransferManifest,
+    guess_mime_type, sanitize_file_name, FileChunkKey, FileChunkRef, FileItemMeta,
+    FileTransferManifest,
 };
 use zclip_protocol::types::{
     Digest32, EventId, FILE_CHUNK_SIZE, MAX_DIRECT_FILE_BYTES, MAX_FILE_ITEMS_PER_EVENT,
@@ -38,6 +40,15 @@ const MAX_THUMBNAIL_SOURCE_BYTES: u64 = 32 * 1024 * 1024;
 /// 密文分块文件后缀名。
 const CHUNK_FILE_EXT: &str = "zcb";
 
+/// 后台孤立分块垃圾回收的推荐默认安全宽限期（120 秒，避免与刚密封未落库的在途文件竞态）。
+pub const DEFAULT_GC_GRACE_SECS: u64 = 120;
+
+/// 生成照片预览缩略图允许的最大像素宽度或高度（防超大尺寸解压炸弹）。
+const MAX_THUMBNAIL_IMAGE_DIM: u32 = 16_384;
+
+/// 生成照片预览缩略图允许解码器分配的最大内存字节数（24 MiB，防 512 MiB 解压炸弹）。
+const MAX_THUMBNAIL_DECODE_ALLOC_BYTES: u64 = 24 * 1024 * 1024;
+
 /// 加密文件分块仓的流式写入结果。
 #[derive(Debug, Clone)]
 pub struct SealedFilesOutcome {
@@ -47,12 +58,53 @@ pub struct SealedFilesOutcome {
     pub thumbnail_png: Option<(Vec<u8>, u32, u32)>,
 }
 
+/// 在途写入分块摘要的 RAII 保护守卫（离开作用域时自动归还引用计数）。
+struct InFlightDigestGuard {
+    active_digests: Arc<Mutex<BTreeMap<Digest32, usize>>>,
+    digests: Vec<Digest32>,
+}
+
+impl InFlightDigestGuard {
+    /// 创建空在途保护守卫。
+    fn new(active_digests: Arc<Mutex<BTreeMap<Digest32, usize>>>) -> Self {
+        Self {
+            active_digests,
+            digests: Vec::new(),
+        }
+    }
+
+    /// 注册一个正在写入或密封的密文分块摘要，阻断并发 GC 误删。
+    fn track(&mut self, digest: Digest32) {
+        if let Ok(mut map) = self.active_digests.lock() {
+            *map.entry(digest).or_insert(0) += 1;
+            self.digests.push(digest);
+        }
+    }
+}
+
+impl Drop for InFlightDigestGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.active_digests.lock() {
+            for d in &self.digests {
+                if let Some(cnt) = map.get_mut(d) {
+                    if *cnt <= 1 {
+                        map.remove(d);
+                    } else {
+                        *cnt -= 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// 基于内容寻址的流式端到端加密文件分块仓。
 ///
 /// 底层目录结构：`<root_dir>/<digest_hex>.zcb`，Unix 下强制目录 `0700`、文件 `0600`。
 #[derive(Debug, Clone)]
 pub struct EncryptedFileVault {
     root_dir: PathBuf,
+    active_digests: Arc<Mutex<BTreeMap<Digest32, usize>>>,
 }
 
 impl EncryptedFileVault {
@@ -60,7 +112,10 @@ impl EncryptedFileVault {
     pub fn open(root_dir: impl Into<PathBuf>) -> StoreResult<Self> {
         let root_dir = root_dir.into();
         ensure_private_dir(&root_dir)?;
-        Ok(Self { root_dir })
+        Ok(Self {
+            root_dir,
+            active_digests: Arc::new(Mutex::new(BTreeMap::new())),
+        })
     }
 
     /// 返回密文分块仓根目录路径。
@@ -134,10 +189,13 @@ impl EncryptedFileVault {
             }
         }
 
-        let file_key = random_bytes::<32>();
+        let file_key = Zeroizing::new(random_bytes::<32>());
+        let chunk_key = FileChunkKey::derive(&file_key)
+            .map_err(|e| StoreError::Corrupted(format!("派生文件分块密钥失败: {e}")))?;
         let mut file_metas = Vec::with_capacity(paths.len());
-        let mut buf = vec![0u8; FILE_CHUNK_SIZE];
+        let mut buf = Zeroizing::new(vec![0u8; FILE_CHUNK_SIZE]);
         let mut actual_total = 0u64;
+        let mut inflight_guard = InFlightDigestGuard::new(Arc::clone(&self.active_digests));
 
         for (file_idx, path) in paths.iter().enumerate() {
             let raw_name = path
@@ -170,15 +228,11 @@ impl EncryptedFileVault {
                     )));
                 }
 
-                let (ciphertext, digest) = encrypt_file_chunk(
-                    &transfer_id,
-                    &file_key,
-                    file_idx as u32,
-                    chunk_index,
-                    slice,
-                )
-                .map_err(|e| StoreError::Corrupted(format!("加密文件分块失败: {e}")))?;
+                let (ciphertext, digest) = chunk_key
+                    .encrypt_chunk(&transfer_id, file_idx as u32, chunk_index, slice)
+                    .map_err(|e| StoreError::Corrupted(format!("加密文件分块失败: {e}")))?;
 
+                inflight_guard.track(digest);
                 self.write_chunk_verified(&digest, &ciphertext)?;
                 chunks.push(FileChunkRef {
                     index: chunk_index,
@@ -202,7 +256,7 @@ impl EncryptedFileVault {
 
         let manifest = FileTransferManifest {
             transfer_id,
-            file_key,
+            file_key: *file_key,
             total_size_bytes: actual_total,
             files: file_metas,
         };
@@ -230,13 +284,15 @@ impl EncryptedFileVault {
         })
     }
 
-    /// 校验密文 SHA-256 摘要一致后，将加密分块原子写入密文仓。
+    /// 校验密文 SHA-256 摘要一致后，将加密分块原子写入密文仓（写入期间受在途摘要锁保护免被并发 GC 误删）。
     pub fn write_chunk(&self, expected_digest: &Digest32, ciphertext: &[u8]) -> StoreResult<()> {
         if sha256(ciphertext) != expected_digest.0 {
             return Err(StoreError::Corrupted(
                 "写入密文分块失败：SHA-256 摘要不匹配".to_string(),
             ));
         }
+        let mut inflight = InFlightDigestGuard::new(Arc::clone(&self.active_digests));
+        inflight.track(*expected_digest);
         self.write_chunk_verified(expected_digest, ciphertext)
     }
 
@@ -269,16 +325,18 @@ impl EncryptedFileVault {
                 .map_err(|e| StoreError::Corrupted(format!("创建还原目录失败: {e}")))?;
         }
 
+        let chunk_key = FileChunkKey::derive(&manifest.file_key)
+            .map_err(|e| StoreError::Corrupted(format!("派生文件分块解密密钥失败: {e}")))?;
+
         let mut output_paths = Vec::with_capacity(manifest.files.len());
         for (file_idx, item) in manifest.files.iter().enumerate() {
             let safe_name = sanitize_file_name(&item.relative_name);
-            let final_path = allocate_conflict_free_path(dest_dir, &safe_name);
             let tmp_path = dest_dir.join(format!(
                 ".zclip_recv_{}.part",
                 hex::encode(random_bytes::<6>())
             ));
 
-            let write_result = (|| -> StoreResult<()> {
+            let write_result = (|| -> StoreResult<PathBuf> {
                 let mut out_file = File::create(&tmp_path)
                     .map_err(|e| StoreError::Corrupted(format!("创建临时还原文件失败: {e}")))?;
                 let mut hasher = Sha256::new();
@@ -286,20 +344,22 @@ impl EncryptedFileVault {
 
                 for chunk in &item.chunks {
                     let ciphertext = self.read_chunk(&chunk.ciphertext_digest)?;
-                    let plaintext = decrypt_file_chunk(
-                        &manifest.transfer_id,
-                        &manifest.file_key,
-                        file_idx as u32,
-                        chunk.index,
-                        &chunk.ciphertext_digest,
-                        &ciphertext,
-                    )
-                    .map_err(|e| StoreError::Corrupted(format!("解密文件分块失败: {e}")))?;
+                    let plaintext = Zeroizing::new(
+                        chunk_key
+                            .decrypt_chunk(
+                                &manifest.transfer_id,
+                                file_idx as u32,
+                                chunk.index,
+                                &chunk.ciphertext_digest,
+                                &ciphertext,
+                            )
+                            .map_err(|e| StoreError::Corrupted(format!("解密文件分块失败: {e}")))?,
+                    );
 
                     out_file
                         .write_all(&plaintext)
                         .map_err(|e| StoreError::Corrupted(format!("写入还原文件失败: {e}")))?;
-                    hasher.update(&plaintext);
+                    hasher.update(&*plaintext);
                     written_bytes = written_bytes.saturating_add(plaintext.len() as u64);
                 }
 
@@ -315,16 +375,16 @@ impl EncryptedFileVault {
                     ));
                 }
 
-                fs::rename(&tmp_path, &final_path)
-                    .map_err(|e| StoreError::Corrupted(format!("原子落盘还原文件失败: {e}")))?;
-                Ok(())
+                commit_temp_file_without_overwrite(&tmp_path, dest_dir, &safe_name)
             })();
 
-            if let Err(err) = write_result {
-                let _ = fs::remove_file(&tmp_path);
-                return Err(err);
+            match write_result {
+                Ok(final_path) => output_paths.push(final_path),
+                Err(err) => {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(err);
+                }
             }
-            output_paths.push(final_path);
         }
 
         Ok(output_paths)
@@ -348,11 +408,24 @@ impl EncryptedFileVault {
         Ok(total)
     }
 
-    /// 回收不再被任何本地历史记录引用的孤立加密分块，返回删除的分块文件数量。
+    /// 回收不再被任何本地历史或活跃出站引用的孤立加密分块（受内部在途摘要保护，返回删除数量）。
     pub fn gc_unreferenced(&self, keep_digests: &BTreeSet<Digest32>) -> StoreResult<usize> {
+        self.gc_unreferenced_with_grace(keep_digests, 0)
+    }
+
+    /// 回收不再被引用且磁盘修改时间超过宽限期（`min_age_secs` 秒）的孤立加密分块。
+    ///
+    /// 同时跳过当前 `seal_files` / `write_chunk` 正在写入的在途摘要，避免并发 GC 误删。
+    pub fn gc_unreferenced_with_grace(
+        &self,
+        keep_digests: &BTreeSet<Digest32>,
+        min_age_secs: u64,
+    ) -> StoreResult<usize> {
         if !self.root_dir.exists() {
             return Ok(0);
         }
+        let now = SystemTime::now();
+        let min_age = Duration::from_secs(min_age_secs);
         let mut removed = 0usize;
         let entries = fs::read_dir(&self.root_dir)
             .map_err(|e| StoreError::Corrupted(format!("遍历密文仓目录失败: {e}")))?;
@@ -365,19 +438,44 @@ impl EncryptedFileVault {
                 Some(s) => s,
                 None => continue,
             };
-            let keep = Digest32::from_hex(stem).is_some_and(|d| keep_digests.contains(&d));
-            if !keep && fs::remove_file(&path).is_ok() {
+            let parsed_digest = Digest32::from_hex(stem);
+            if let Some(d) = parsed_digest {
+                if keep_digests.contains(&d) {
+                    continue;
+                }
+                if let Ok(active) = self.active_digests.lock() {
+                    if active.contains_key(&d) {
+                        continue;
+                    }
+                }
+            }
+            if min_age_secs > 0 {
+                if let Ok(meta) = entry.metadata() {
+                    if let Ok(modified) = meta.modified() {
+                        let age = now.duration_since(modified).unwrap_or(Duration::ZERO);
+                        if age < min_age {
+                            continue;
+                        }
+                    }
+                }
+            }
+            if fs::remove_file(&path).is_ok() {
                 removed += 1;
             }
         }
         Ok(removed)
     }
 
-    /// 将已验证摘要的密文分块原子落盘（Unix 下强制 0600 私有权限）。
+    /// 将已验证摘要的密文分块原子落盘（Unix 下强制 0600 私有权限，写盘后 `sync_all()`；若既有块损坏则原子覆盖修复）。
     fn write_chunk_verified(&self, digest: &Digest32, ciphertext: &[u8]) -> StoreResult<()> {
         let dest = self.chunk_path(digest);
         if dest.is_file() {
-            return Ok(());
+            // 校验既有分块磁盘完整性：完整则直接复用，损坏则继续走原子覆盖修复。
+            if let Ok(existing) = fs::read(&dest) {
+                if sha256(&existing) == digest.0 {
+                    return Ok(());
+                }
+            }
         }
         ensure_private_dir(&self.root_dir)?;
         let tmp = self.root_dir.join(format!(
@@ -392,19 +490,39 @@ impl EncryptedFileVault {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        let mut file = opts
-            .open(&tmp)
-            .map_err(|e| StoreError::Corrupted(format!("创建临时密文分块失败: {e}")))?;
-        file.write_all(ciphertext)
-            .map_err(|e| StoreError::Corrupted(format!("写入临时密文分块失败: {e}")))?;
-        drop(file);
-        if let Err(err) = fs::rename(&tmp, &dest) {
+        let write_res = (|| -> StoreResult<()> {
+            let mut file = opts
+                .open(&tmp)
+                .map_err(|e| StoreError::Corrupted(format!("创建临时密文分块失败: {e}")))?;
+            file.write_all(ciphertext)
+                .map_err(|e| StoreError::Corrupted(format!("写入临时密文分块失败: {e}")))?;
+            file.sync_all()
+                .map_err(|e| StoreError::Corrupted(format!("刷盘临时密文分块失败: {e}")))?;
+            Ok(())
+        })();
+        if let Err(err) = write_res {
             let _ = fs::remove_file(&tmp);
-            if !dest.is_file() {
-                return Err(StoreError::Corrupted(format!(
-                    "原子落盘密文分块失败: {err}"
-                )));
+            return Err(err);
+        }
+        if let Err(err) = fs::rename(&tmp, &dest) {
+            // Windows 上目标已存在时 rename 可能失败，若目标已损坏则删旧后重试一次。
+            if dest.is_file() {
+                let intact = fs::read(&dest)
+                    .map(|b| sha256(&b) == digest.0)
+                    .unwrap_or(false);
+                if intact {
+                    let _ = fs::remove_file(&tmp);
+                    return Ok(());
+                }
+                let _ = fs::remove_file(&dest);
+                if fs::rename(&tmp, &dest).is_ok() {
+                    return Ok(());
+                }
             }
+            let _ = fs::remove_file(&tmp);
+            return Err(StoreError::Corrupted(format!(
+                "原子落盘密文分块失败: {err}"
+            )));
         }
         Ok(())
     }
@@ -424,10 +542,17 @@ fn read_full_or_eof(reader: &mut impl Read, buf: &mut [u8]) -> StoreResult<usize
     Ok(filled)
 }
 
-/// 为常见图片文件生成不超过 `MAX_THUMBNAIL_EDGE_PX` 且 ≤ 64 KiB 的 PNG 轻量缩略图。
+/// 为常见图片文件流式解码并生成不超过 `MAX_THUMBNAIL_EDGE_PX` 且 ≤ 64 KiB 的 PNG 轻量缩略图。
+///
+/// 显式限制最大宽高（16384）与解码内存上限（24 MiB），彻底杜绝解压炸弹 OOM。
 fn generate_image_thumbnail_png(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
-    let raw = fs::read(path).ok()?;
-    let dyn_img = image::load_from_memory(&raw).ok()?;
+    let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_THUMBNAIL_IMAGE_DIM);
+    limits.max_image_height = Some(MAX_THUMBNAIL_IMAGE_DIM);
+    limits.max_alloc = Some(MAX_THUMBNAIL_DECODE_ALLOC_BYTES);
+    reader.limits(limits);
+    let dyn_img = reader.decode().ok()?;
     let (orig_w, orig_h) = (dyn_img.width(), dyn_img.height());
     if orig_w == 0 || orig_h == 0 {
         return None;
@@ -457,29 +582,50 @@ fn generate_image_thumbnail_png(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
     None
 }
 
-/// 在目标目录内分配不覆盖已有文件的安全目标路径（如 `photo.jpg` -> `photo (1).jpg`）。
-fn allocate_conflict_free_path(dest_dir: &Path, safe_name: &str) -> PathBuf {
-    let initial = dest_dir.join(safe_name);
-    if !initial.exists() {
-        return initial;
-    }
+/// 通过原子 `hard_link` + 冲突重命名将临时文件安全提交到目标目录，彻底消除先查后写 TOCTOU 静默覆盖。
+fn commit_temp_file_without_overwrite(
+    tmp_path: &Path,
+    dest_dir: &Path,
+    safe_name: &str,
+) -> StoreResult<PathBuf> {
     let path_obj = Path::new(safe_name);
     let stem = path_obj
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or(safe_name);
     let ext = path_obj.extension().and_then(|e| e.to_str());
-    for i in 1..=9999u32 {
-        let candidate_name = match ext {
-            Some(ext) => format!("{stem} ({i}).{ext}"),
-            None => format!("{stem} ({i})"),
+
+    for i in 0..=9999u32 {
+        let candidate = if i == 0 {
+            dest_dir.join(safe_name)
+        } else {
+            let candidate_name = match ext {
+                Some(ext) => format!("{stem} ({i}).{ext}"),
+                None => format!("{stem} ({i})"),
+            };
+            dest_dir.join(candidate_name)
         };
-        let candidate = dest_dir.join(candidate_name);
-        if !candidate.exists() {
-            return candidate;
+        match fs::hard_link(tmp_path, &candidate) {
+            Ok(()) => {
+                let _ = fs::remove_file(tmp_path);
+                return Ok(candidate);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => {
+                // 不支持硬链接的文件系统（如 FAT32/exFAT）回退为非覆盖检查后重命名。
+                if !candidate.exists() {
+                    fs::rename(tmp_path, &candidate)
+                        .map_err(|err| StoreError::Corrupted(format!("落盘还原文件失败: {err}")))?;
+                    return Ok(candidate);
+                }
+            }
         }
     }
-    dest_dir.join(format!("{}_{safe_name}", hex::encode(random_bytes::<4>())))
+
+    let fallback = dest_dir.join(format!("{}_{safe_name}", hex::encode(random_bytes::<4>())));
+    fs::rename(tmp_path, &fallback)
+        .map_err(|e| StoreError::Corrupted(format!("原子落盘还原文件失败: {e}")))?;
+    Ok(fallback)
 }
 
 /// 确保密文仓目录存在并在 Unix 平台设置 `0700` 仅当前用户访问权限。
@@ -550,10 +696,49 @@ mod tests {
         assert_ne!(restored[0], restored2[0]);
         assert!(restored2[0].to_string_lossy().contains("(1)"));
 
-        // 孤立分块 GC 回收验证。
+        // 孤立分块宽限期 GC 验证：在宽限期内不删，0 宽限期回收全部。
+        assert_eq!(
+            vault
+                .gc_unreferenced_with_grace(&BTreeSet::new(), 3600)
+                .unwrap(),
+            0
+        );
         let removed = vault.gc_unreferenced(&BTreeSet::new()).unwrap();
         assert_eq!(removed, 3);
         assert_eq!(vault.disk_usage_bytes().unwrap(), 0);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn write_chunk_repairs_corrupted_file_and_inflight_guard_blocks_gc() {
+        let base = std::env::temp_dir().join(format!(
+            "zclip_vault_repair_{}",
+            hex::encode(random_bytes::<6>())
+        ));
+        let vault = EncryptedFileVault::open(&base).unwrap();
+
+        let data = b"verified-encrypted-chunk-bytes-for-repair-test";
+        let digest = Digest32(sha256(data));
+        vault.write_chunk(&digest, data).unwrap();
+        assert_eq!(vault.read_chunk(&digest).unwrap(), data);
+
+        // 模拟磁盘分块损坏 -> read_chunk 必须报错，再次 write_chunk 必须自动原子覆盖修复。
+        fs::write(vault.chunk_path(&digest), b"corrupted-garbage").unwrap();
+        assert!(vault.read_chunk(&digest).is_err());
+        vault.write_chunk(&digest, data).unwrap();
+        assert_eq!(vault.read_chunk(&digest).unwrap(), data);
+
+        // 在途保护守卫激活期间，即使 keep_digests 为空且宽限期为 0，GC 也绝不误删该分块。
+        let mut guard = InFlightDigestGuard::new(Arc::clone(&vault.active_digests));
+        guard.track(digest);
+        assert_eq!(vault.gc_unreferenced(&BTreeSet::new()).unwrap(), 0);
+        assert!(vault.has_chunk(&digest));
+        drop(guard);
+
+        // 释放守卫后，GC 正常回收。
+        assert_eq!(vault.gc_unreferenced(&BTreeSet::new()).unwrap(), 1);
+        assert!(!vault.has_chunk(&digest));
 
         let _ = fs::remove_dir_all(&base);
     }

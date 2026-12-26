@@ -19,7 +19,8 @@ pub use copy_queue::{
 };
 pub use engine::{
     CaptureOutcome, CoreError, CoreResult, FlushReport, InboundDecision, JoinGroupOutcome,
-    LocalCaptureInput, MembershipMergeOutcome, SyncEngine, SELF_WRITE_SUPPRESS_WINDOW_MS,
+    LocalCaptureInput, MembershipMergeOutcome, SyncEngine, OUTBOX_BACKOFF_BASE_MS,
+    OUTBOX_BACKOFF_MAX_MS, OUTBOX_STAGED_RETRY_INTERVAL_MS, SELF_WRITE_SUPPRESS_WINDOW_MS,
 };
 pub use transport::{
     CancelHandler, DeliveryRoute, EnvelopeHandler, EnvelopeMutator, MembershipHandler,

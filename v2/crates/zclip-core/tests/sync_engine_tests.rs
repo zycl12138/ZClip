@@ -7,13 +7,17 @@ use std::sync::{Arc, Mutex};
 use zclip_core::{
     CaptureOutcome, Clock, CoreError, DeliveryRoute, FakeClock, InboundDecision, LocalCaptureInput,
     MemoryPeerEndpoint, MemoryTransport, PeerDispatchError, SyncEngine, TargetRoutePolicy,
-    Transport,
+    Transport, OUTBOX_BACKOFF_BASE_MS, OUTBOX_STAGED_RETRY_INTERVAL_MS,
+    SELF_WRITE_SUPPRESS_WINDOW_MS,
 };
 use zclip_crypto::identity::DeviceKeyMaterial;
-use zclip_protocol::delivery::{ClipboardPayload, ReceiptPhase, SignedReceipt};
+use zclip_protocol::delivery::{
+    CancelReason, ClipboardPayload, ReceiptPhase, SignedCancel, SignedReceipt,
+};
 use zclip_protocol::membership::MembershipRecord;
 use zclip_protocol::types::{
-    MembershipId, PlatformKind, DEFAULT_REALTIME_WINDOW_MS, MAX_EVENT_TTL_MS,
+    Digest32, MembershipId, PlatformKind, DEFAULT_REALTIME_WINDOW_MS, MAX_CONTROL_TTL_MS,
+    MAX_EVENT_TTL_MS,
 };
 use zclip_storage::{ClipboardCheckpoint, HistoryQuery, MemoryStore, OutboxStatus, Store};
 
@@ -500,7 +504,14 @@ fn realtime_auto_write_window_platform_and_newer_local_op_guards() {
     clock.advance_ms(DEFAULT_REALTIME_WINDOW_MS);
     let b_dec_5s = b_desktop.receive_envelope(&env_5s, false).unwrap();
     assert!(b_dec_5s.should_auto_write, "桌面端 5000ms 内应自动写入");
-    assert!(b_dec_5s.written_receipt.is_some());
+    assert!(
+        b_dec_5s.written_receipt.is_none(),
+        "receive_envelope 仅签发 Saved 回执，Written 须在系统剪贴板写入成功后补签"
+    );
+    let b_written = b_desktop
+        .sign_written_receipt(&e_5s)
+        .expect("桌面端写入系统剪贴板后应可补签 Written 回执");
+    assert_eq!(b_written.phase, ReceiptPhase::Written);
 
     let c_dec_5s = c_mobile.receive_envelope(&env_5s, false).unwrap();
     assert!(!c_dec_5s.should_auto_write, "移动端永远禁止自动写入");
@@ -617,10 +628,10 @@ fn multi_device_e2ee_sync_receipt_idempotency_staged_and_expiry() {
         assert!(decs[2].is_duplicate);
         assert_eq!(decs[2].receipt, decs[0].receipt);
 
-        // 把 B 的 Written 回执提交给 A，状态进一步单调推进至 WrittenOnTarget。
-        let written = decs[0].written_receipt.as_ref().unwrap();
+        // 模拟 B 写入系统剪贴板后调用 sign_written_receipt 补签 Written 回执并提交给 A，状态单调推进至 WrittenOnTarget。
+        let written = b.sign_written_receipt(&event_id).unwrap();
         assert_eq!(
-            a.apply_receipt(written).unwrap(),
+            a.apply_receipt(&written).unwrap(),
             OutboxStatus::WrittenOnTarget
         );
         // 再次提交早先的 Saved 回执不会回退 WrittenOnTarget。
@@ -728,7 +739,8 @@ fn security_blocking_matrix_rejects_tampering_replay_unauthorized_wrong_group_an
     let err = a.apply_receipt(&forged_receipt).unwrap_err();
     assert!(matches!(err, CoreError::SecurityBlocked(_)));
 
-    // 经 flush_outbox 收到被中间人篡改的回执，同样不推进为 Delivered。
+    // 推进时钟越过首次指数退避窗口（2s），再经 flush_outbox 收到被中间人篡改的回执，同样不推进为 Delivered。
+    clock.advance_ms(OUTBOX_BACKOFF_BASE_MS);
     let transport2 = MemoryTransport::new();
     attach_device(&transport2, &c);
     transport2.set_receipt_mutator(
@@ -974,4 +986,279 @@ fn self_exit_and_self_removal_reset_to_standalone_while_preserving_all_local_his
         }
     ));
     let _ = mid_b;
+}
+
+#[test]
+fn p0_6_and_p1_7_reject_forged_membership_and_self_heal_after_crash() {
+    let clock = Arc::new(FakeClock::new(11_000_000));
+    let (a, b, _c, mid_a, mid_b, _mid_c) = setup_three_device_group(&clock, PlatformKind::Android);
+
+    // 1. P0-6：伪造签名的成员移除记录在 merge_membership_records 阶段必须直接阻断且绝不落盘。
+    let (mut forged_rem, _) = a.remove_member(mid_b).unwrap();
+    if let MembershipRecord::Remove(ref mut r) = forged_rem {
+        r.signature.0[0] ^= 0xFF;
+    }
+    let before_count = b.export_group_records().unwrap().len();
+    assert!(matches!(
+        b.merge_membership_records(&[forged_rem]),
+        Err(CoreError::SecurityBlocked(_))
+    ));
+    assert_eq!(b.export_group_records().unwrap().len(), before_count);
+
+    // 2. P1-7：模拟崩溃窗口——先把移除 B 的合法记录写入 B 的 store，但不更新 B 的 meta，随后重启 SyncEngine::init。
+    let (a2, b2, _c2, _mid_a2, mid_b2, _mid_c2) =
+        setup_three_device_group(&clock, PlatformKind::Android);
+    let old_gid = b2.current_group_id().unwrap();
+    b2.ingest_local_capture(text_capture("boot-b2", 1, "崩溃前待发任务", false))
+        .unwrap();
+    let (rem_b2, _) = a2.remove_member(mid_b2).unwrap();
+
+    // 直接将 rem_b2 写入 B2 底层 store，模拟写入删除记录后、重置单机组前进程崩溃。
+    b2.store().append_membership_records(&[rem_b2]).unwrap();
+    let b2_owned = Arc::try_unwrap(b2).ok().expect("应可独占 B2");
+    let (keys_b2, store_b2, clock_b2) = b2_owned.into_parts();
+
+    // 重启 init 必须自动自愈：撤销旧组残留出站任务并平稳旋转到全新单机创世组，绝不永久失败。
+    let healed = SyncEngine::init(keys_b2, store_b2, clock_b2, PlatformKind::Windows, "Win-B2")
+        .expect("崩溃后重启应自动自愈为单机创世组");
+    assert_ne!(healed.current_group_id().unwrap(), old_gid);
+    assert_eq!(healed.active_group_state().unwrap().active_members.len(), 1);
+    assert!(healed
+        .store()
+        .list_pending_outbox(0, 100)
+        .unwrap()
+        .is_empty());
+    let _ = mid_a;
+}
+
+#[test]
+fn p1_1_outbox_backoff_anti_starvation_and_staged_interval() {
+    let clock = Arc::new(FakeClock::new(12_000_000));
+    let (a, b, c, _mid_a, mid_b, mid_c) = setup_three_device_group(&clock, PlatformKind::Windows);
+    let transport = MemoryTransport::new();
+    attach_device(&transport, &b);
+    attach_device(&transport, &c);
+
+    // B 离线，C 在线。先发 5 条仅给 B 的消息使其全部进入退避期。
+    transport.set_policy(mid_b, TargetRoutePolicy::Offline);
+    for i in 1..=5 {
+        a.send_manual(
+            ClipboardPayload::text(format!("offline-{i}"), false),
+            Some(&[mid_b]),
+        )
+        .unwrap();
+    }
+    let r1 = a.flush_outbox(&transport, 10).unwrap();
+    assert_eq!(r1.attempted, 5);
+    assert_eq!(r1.retryable_failed, 5);
+
+    // 紧接着未满 2 秒退避窗口再 flush，离线任务被跳过；同时新增发给在线 C 的事件绝不被离线 B 饿死！
+    a.send_manual(ClipboardPayload::text("online-c", false), Some(&[mid_c]))
+        .unwrap();
+    let r2 = a.flush_outbox(&transport, 2).unwrap();
+    assert_eq!(r2.attempted, 1);
+    assert_eq!(r2.delivered, 1);
+
+    // 验证 StagedOnServer 在 30 秒内不重复尝试，推进 30 秒后重新尝试并送达。
+    transport.set_policy(mid_c, TargetRoutePolicy::StageOnRelay);
+    a.send_manual(ClipboardPayload::text("staged-msg", false), Some(&[mid_c]))
+        .unwrap();
+    let r3 = a.flush_outbox(&transport, 10).unwrap();
+    assert_eq!(r3.staged_on_server, 1);
+
+    transport.set_policy(mid_c, TargetRoutePolicy::Online(DeliveryRoute::LanDirect));
+    clock.advance_ms(OUTBOX_STAGED_RETRY_INTERVAL_MS - 1);
+    let r4 = a.flush_outbox(&transport, 10).unwrap();
+    assert_eq!(r4.delivered, 0, "未到 30 秒暂存重探间隔不应自动重试");
+
+    clock.advance_ms(1);
+    let r5 = a.flush_outbox(&transport, 10).unwrap();
+    assert_eq!(r5.delivered, 1, "满 30 秒后应重新探测直连并确认送达");
+}
+
+#[test]
+fn p1_2_and_p1_9_p1_10_expired_receipt_resign_future_clock_ring_guard_and_cancel() {
+    let clock = Arc::new(FakeClock::new(13_000_000));
+    let (a, b, _c, _mid_a, mid_b, _mid_c) = setup_three_device_group(&clock, PlatformKind::Android);
+
+    // 1. P1-2：重复入站命中已过期缓存回执时，自动用当前 now_ms 重签新鲜回执并可被 A 验签通过。
+    let CaptureOutcome::Captured { event_id: e1, .. } = a
+        .ingest_local_capture(text_capture("boot-a", 1, "回执过期重签验证", false))
+        .unwrap()
+    else {
+        panic!("采集应成功");
+    };
+    let blob1 = a.store().get_event_blob(&e1).unwrap().unwrap();
+    let env1 = zclip_protocol::delivery::EncryptedEnvelope {
+        descriptor: blob1.descriptor.clone(),
+        ciphertext_body: blob1.ciphertext_body.clone(),
+    };
+    let dec_first = b.receive_envelope(&env1, false).unwrap();
+    assert!(!dec_first.is_duplicate);
+
+    // 推进时钟超出原回执 300s 有效期，但仍在事件 7 天有效期内 -> 重传必须自动重签新鲜回执。
+    clock.advance_ms(MAX_CONTROL_TTL_MS + 10_000);
+    let dec_resigned = b.receive_envelope(&env1, false).unwrap();
+    assert!(dec_resigned.is_duplicate);
+    assert_ne!(dec_resigned.receipt.op_id, dec_first.receipt.op_id);
+    assert!(dec_resigned.receipt.expires_at_ms > clock.now_ms());
+    assert_eq!(
+        a.apply_receipt(&dec_resigned.receipt).unwrap(),
+        OutboxStatus::Delivered
+    );
+
+    // 2. P1-9：有界环形自写队列遇到非匹配采集时不清空整队列，仍能抑制稍后到达的回环。
+    let p_self = ClipboardPayload::text("self-written-item", true);
+    b.record_self_write(&p_self).unwrap();
+    let unrelated = b
+        .ingest_local_capture(text_capture("boot-b", 10, "unrelated-user-copy", false))
+        .unwrap();
+    assert!(matches!(unrelated, CaptureOutcome::Captured { .. }));
+    let echo = b
+        .ingest_local_capture(text_capture("boot-b", 11, "self-written-item", false))
+        .unwrap();
+    assert_eq!(
+        echo,
+        CaptureOutcome::SuppressedSelfWrite,
+        "非匹配采集绝不能清空环形自写队列"
+    );
+
+    // 图片尺寸 + RGBA 摘要自写守卫兼容接口校验。
+    let rgba_digest = Digest32([0x77; 32]);
+    b.record_self_write_image(800, 600, rgba_digest).unwrap();
+    assert!(b
+        .check_and_consume_self_write_image(800, 600, rgba_digest)
+        .unwrap());
+    assert!(!b
+        .check_and_consume_self_write_image(800, 600, rgba_digest)
+        .unwrap());
+
+    // 超过 5 秒 TTL 后自写守卫自然过期失效。
+    b.record_self_write(&p_self).unwrap();
+    clock.advance_ms(SELF_WRITE_SUPPRESS_WINDOW_MS + 1);
+    let after_ttl = b
+        .ingest_local_capture(text_capture("boot-b", 12, "self-written-item", false))
+        .unwrap();
+    assert!(matches!(after_ttl, CaptureOutcome::Captured { .. }));
+
+    // 3. P1-10：send_manual 强制 realtime_eligible = false，且未来时钟 > +5s 禁止自动写入、> +300s 安全阻断。
+    let manual_id = a
+        .send_manual(
+            ClipboardPayload::text("manual-no-autowrite", true),
+            Some(&[mid_b]),
+        )
+        .unwrap();
+    let manual_entry = a.get_history_entry(&manual_id).unwrap().unwrap();
+    assert!(!manual_entry.payload.realtime_eligible);
+
+    // 构造未来时钟 +10 秒的合法签名事件（通过独立时钟的 B 端验证：应入历史但不自动写入）。
+    let blob_m = a.store().get_event_blob(&manual_id).unwrap().unwrap();
+    let env_m = zclip_protocol::delivery::EncryptedEnvelope {
+        descriptor: blob_m.descriptor,
+        ciphertext_body: blob_m.ciphertext_body,
+    };
+    let dec_m = b.receive_envelope(&env_m, false).unwrap();
+    assert!(!dec_m.should_auto_write);
+
+    // 4. P1-10：cancel_outbox_task 校验目标存在且拒绝取消已 Delivered 任务；apply_inbound_cancel 闭环。
+    assert!(a.cancel_outbox_task(e1, mid_b, None).is_err());
+    assert!(a
+        .cancel_outbox_task(e1, MembershipId::random(), None)
+        .is_err());
+
+    let e_cancel = a
+        .send_manual(
+            ClipboardPayload::text("to-be-cancelled", false),
+            Some(&[mid_b]),
+        )
+        .unwrap();
+    let src_cancel = a.cancel_outbox_task(e_cancel, mid_b, None).unwrap();
+    assert!(b.apply_inbound_cancel(&src_cancel).unwrap());
+    // 源端取消后，迟到送达的同一事件信封必须被接收端阻断。
+    let blob_cancel = a.store().get_event_blob(&e_cancel).unwrap().unwrap();
+    let env_cancel = zclip_protocol::delivery::EncryptedEnvelope {
+        descriptor: blob_cancel.descriptor,
+        ciphertext_body: blob_cancel.ciphertext_body,
+    };
+    assert!(matches!(
+        b.receive_envelope(&env_cancel, false),
+        Err(CoreError::SecurityBlocked(_))
+    ));
+
+    // 目标端签发 RecipientReject 通知源端撤销活跃出站任务。
+    let e_reject = a
+        .send_manual(
+            ClipboardPayload::text("recipient-reject", false),
+            Some(&[mid_b]),
+        )
+        .unwrap();
+    let blob_reject = a.store().get_event_blob(&e_reject).unwrap().unwrap();
+    let reject_cmd = SignedCancel::sign(
+        &blob_reject.descriptor,
+        mid_b,
+        CancelReason::RecipientReject,
+        b.key_material(),
+        clock.now_ms(),
+    )
+    .unwrap();
+    assert!(a.apply_inbound_cancel(&reject_cmd).unwrap());
+    assert_eq!(
+        a.list_outbox_for_event(&e_reject).unwrap()[0].status,
+        OutboxStatus::Revoked
+    );
+
+    // 5. gc_storage 透传清理验证。
+    assert!(a.gc_storage(0).unwrap() >= 1);
+}
+
+#[test]
+fn future_clock_skew_blocks_autowrite_over_5s_and_rejects_over_300s() {
+    let clock_a = Arc::new(FakeClock::new(20_000_000));
+    let clock_b = Arc::new(FakeClock::new(20_000_000));
+    let (a, _) = new_device(Arc::clone(&clock_a), PlatformKind::Macos, "Mac-A");
+    let (b, _) = new_device(Arc::clone(&clock_b), PlatformKind::Windows, "Win-B");
+
+    let (_, mid_b) = a.invite_member(b.key_material(), "Win-B").unwrap();
+    b.join_group_with_records(&a.export_group_records().unwrap(), mid_b)
+        .unwrap();
+
+    // A 时钟比 B 快 6 秒（> 5s 且 <= 300s）：允许入历史但禁止触发自动写入。
+    clock_a.advance_ms(6_000);
+    let CaptureOutcome::Captured { event_id: e_6s, .. } = a
+        .ingest_local_capture(text_capture("boot-a", 1, "future-6s", false))
+        .unwrap()
+    else {
+        panic!("采集应成功");
+    };
+    let blob_6s = a.store().get_event_blob(&e_6s).unwrap().unwrap();
+    let env_6s = zclip_protocol::delivery::EncryptedEnvelope {
+        descriptor: blob_6s.descriptor,
+        ciphertext_body: blob_6s.ciphertext_body,
+    };
+    let dec_6s = b.receive_envelope(&env_6s, false).unwrap();
+    assert!(
+        !dec_6s.should_auto_write,
+        "未来时钟超前超过 5 秒不得触发自动写入"
+    );
+    assert!(b.get_history_entry(&e_6s).unwrap().is_some());
+
+    // A 时钟比 B 快 301 秒（> 300s）：直接安全阻断。
+    clock_a.advance_ms(300_000);
+    let CaptureOutcome::Captured {
+        event_id: e_301s, ..
+    } = a
+        .ingest_local_capture(text_capture("boot-a", 2, "future-301s", false))
+        .unwrap()
+    else {
+        panic!("采集应成功");
+    };
+    let blob_301s = a.store().get_event_blob(&e_301s).unwrap().unwrap();
+    let env_301s = zclip_protocol::delivery::EncryptedEnvelope {
+        descriptor: blob_301s.descriptor,
+        ciphertext_body: blob_301s.ciphertext_body,
+    };
+    assert!(matches!(
+        b.receive_envelope(&env_301s, false),
+        Err(CoreError::SecurityBlocked(_))
+    ));
 }

@@ -14,7 +14,7 @@ use zclip_crypto::e2ee::{
 };
 use zclip_crypto::identity::DeviceKeyMaterial;
 use zclip_crypto::signing::{sign_canonical, verify_canonical};
-use zclip_crypto::{random_bytes, sha256};
+use zclip_crypto::{random_bytes, sha256, Zeroize, Zeroizing};
 
 use crate::membership::MemberInfo;
 use crate::types::{
@@ -103,6 +103,12 @@ pub struct FileTransferManifest {
     pub files: Vec<FileItemMeta>,
 }
 
+impl Drop for FileTransferManifest {
+    fn drop(&mut self) {
+        self.file_key.zeroize();
+    }
+}
+
 impl fmt::Debug for FileTransferManifest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FileTransferManifest")
@@ -140,15 +146,10 @@ impl FileTransferManifest {
             )));
         }
         let ceiling = max_total_bytes.min(MAX_DIRECT_FILE_BYTES);
+        let max_chunk_ciphertext_len = FILE_CHUNK_SIZE as u32 + 64;
         let mut computed_total = 0u64;
         for file in &self.files {
-            if file.relative_name.is_empty()
-                || file.relative_name.contains('/')
-                || file.relative_name.contains('\\')
-                || file.relative_name == "."
-                || file.relative_name == ".."
-                || file.relative_name.contains('\0')
-            {
+            if !is_safe_relative_file_name(&file.relative_name) {
                 return Err(ProtocolError::BindingMismatch(
                     "文件清单包含不安全的文件名".to_string(),
                 ));
@@ -179,6 +180,12 @@ impl FileTransferManifest {
                         "文件密文分块长度低于认证加密最小开销".to_string(),
                     ));
                 }
+                if chunk.ciphertext_len > max_chunk_ciphertext_len {
+                    return Err(ProtocolError::BudgetExceeded(format!(
+                        "文件密文分块长度 {} 超出上限 {max_chunk_ciphertext_len}",
+                        chunk.ciphertext_len
+                    )));
+                }
             }
             computed_total = computed_total.saturating_add(file.size_bytes);
         }
@@ -207,20 +214,70 @@ impl FileTransferManifest {
     }
 }
 
-/// 净化任意文件名：去除路径分隔符、控制字符与目录穿越序列，确保只保留安全单层文件名。
+/// 判断文件名主干是否命中 Windows 保留设备名（不区分大小写，含带扩展名形式如 `CON.txt`）。
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// 校验单个展示文件名是否绝对安全（无路径分隔符、冒号、控制字符及 Windows 保留设备名）。
+fn is_safe_relative_file_name(name: &str) -> bool {
+    if name.is_empty() || name == "." || name == ".." {
+        return false;
+    }
+    if name
+        .chars()
+        .any(|c| c.is_control() || c == '/' || c == '\\' || c == ':' || c == '\0')
+    {
+        return false;
+    }
+    if is_windows_reserved_name(name) {
+        return false;
+    }
+    true
+}
+
+/// 净化任意文件名：去除路径分隔符、冒号、控制字符、目录穿越与 Windows 保留设备名，确保只保留安全单层文件名。
 pub fn sanitize_file_name(raw: &str) -> String {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or("file").trim();
     let cleaned: String = base
         .chars()
-        .filter(|&c| !c.is_control() && c != '/' && c != '\\' && c != '\0')
+        .filter(|&c| !c.is_control() && c != '/' && c != '\\' && c != ':' && c != '\0')
         .take(180)
         .collect();
+    let cleaned = cleaned.trim().trim_end_matches(['.', ' ']).to_string();
     let trimmed = cleaned.trim_matches('.').trim();
     if trimmed.is_empty() || cleaned == "." || cleaned == ".." {
-        "untitled.bin".to_string()
-    } else {
-        cleaned
+        return "untitled.bin".to_string();
     }
+    if is_windows_reserved_name(&cleaned) {
+        return format!("file_{cleaned}");
+    }
+    cleaned
 }
 
 /// 根据文件扩展名推断常见 MIME 类型（覆盖照片、文档、压缩包与媒体文件）。
@@ -264,6 +321,52 @@ fn file_chunk_aad(transfer_id: &EventId, file_index: u32, chunk_index: u32) -> [
     aad
 }
 
+/// 预派生文件分块加解密密钥句柄（单次 HKDF 派生后复用，避免多块流式加解密重复派生开销）。
+pub struct FileChunkKey {
+    cipher: LocalStorageCipher,
+}
+
+impl FileChunkKey {
+    /// 由文件传输专用主密钥派生分块加密子密钥句柄。
+    pub fn derive(file_key: &[u8; 32]) -> ProtocolResult<Self> {
+        Ok(Self {
+            cipher: LocalStorageCipher::derive(file_key, "file_chunk")?,
+        })
+    }
+
+    /// 加密单个明文分块，返回 `(密文体, 密文 SHA-256 摘要)`。
+    pub fn encrypt_chunk(
+        &self,
+        transfer_id: &EventId,
+        file_index: u32,
+        chunk_index: u32,
+        plaintext_chunk: &[u8],
+    ) -> ProtocolResult<(Vec<u8>, Digest32)> {
+        let aad = file_chunk_aad(transfer_id, file_index, chunk_index);
+        let ciphertext = self.cipher.encrypt(plaintext_chunk, &aad)?;
+        let digest = Digest32(sha256(&ciphertext));
+        Ok((ciphertext, digest))
+    }
+
+    /// 核验分块密文摘要并解密单个文件分块（摘要不匹配或 AAD 错绑立即阻断）。
+    pub fn decrypt_chunk(
+        &self,
+        transfer_id: &EventId,
+        file_index: u32,
+        chunk_index: u32,
+        expected_digest: &Digest32,
+        ciphertext_chunk: &[u8],
+    ) -> ProtocolResult<Vec<u8>> {
+        if sha256(ciphertext_chunk) != expected_digest.0 {
+            return Err(ProtocolError::BindingMismatch(
+                "文件密文分块 SHA-256 摘要校验失败".to_string(),
+            ));
+        }
+        let aad = file_chunk_aad(transfer_id, file_index, chunk_index);
+        Ok(self.cipher.decrypt(ciphertext_chunk, &aad)?)
+    }
+}
+
 /// 使用文件传输专用主密钥加密单个明文分块，返回 `(密文体, 密文 SHA-256 摘要)`。
 pub fn encrypt_file_chunk(
     transfer_id: &EventId,
@@ -272,11 +375,12 @@ pub fn encrypt_file_chunk(
     chunk_index: u32,
     plaintext_chunk: &[u8],
 ) -> ProtocolResult<(Vec<u8>, Digest32)> {
-    let cipher = LocalStorageCipher::derive(file_key, "file_chunk")?;
-    let aad = file_chunk_aad(transfer_id, file_index, chunk_index);
-    let ciphertext = cipher.encrypt(plaintext_chunk, &aad)?;
-    let digest = Digest32(sha256(&ciphertext));
-    Ok((ciphertext, digest))
+    FileChunkKey::derive(file_key)?.encrypt_chunk(
+        transfer_id,
+        file_index,
+        chunk_index,
+        plaintext_chunk,
+    )
 }
 
 /// 核验分块密文摘要并解密单个文件分块（摘要不匹配或 AAD 错绑立即阻断）。
@@ -288,14 +392,13 @@ pub fn decrypt_file_chunk(
     expected_digest: &Digest32,
     ciphertext_chunk: &[u8],
 ) -> ProtocolResult<Vec<u8>> {
-    if sha256(ciphertext_chunk) != expected_digest.0 {
-        return Err(ProtocolError::BindingMismatch(
-            "文件密文分块 SHA-256 摘要校验失败".to_string(),
-        ));
-    }
-    let cipher = LocalStorageCipher::derive(file_key, "file_chunk")?;
-    let aad = file_chunk_aad(transfer_id, file_index, chunk_index);
-    Ok(cipher.decrypt(ciphertext_chunk, &aad)?)
+    FileChunkKey::derive(file_key)?.decrypt_chunk(
+        transfer_id,
+        file_index,
+        chunk_index,
+        expected_digest,
+        ciphertext_chunk,
+    )
 }
 
 /// 端到端加密内部的明文剪贴板载荷（仅在源端与授权目标端内存中以明文存在）。
@@ -565,10 +668,16 @@ impl DeliveryDescriptor {
                 "targets 存在重复目标".to_string(),
             ));
         }
+        let mut wrapped_target_set = BTreeSet::new();
         for wk in &self.wrapped_keys {
             if !target_set.contains(&wk.target_membership_id) {
                 return Err(ProtocolError::BindingMismatch(
                     "wrapped_keys 包含未在 targets 中声明的成员".to_string(),
+                ));
+            }
+            if !wrapped_target_set.insert(wk.target_membership_id) {
+                return Err(ProtocolError::BindingMismatch(
+                    "wrapped_keys 存在重复的 target_membership_id".to_string(),
                 ));
             }
         }
@@ -648,7 +757,8 @@ pub fn seal_clipboard_envelope(
     }
 
     // 序列化明文载荷（图片可能超过 CBOR 控制包 64KiB 限额，因此明文体使用标准 CBOR 直接加密，不走 64KiB 控制上限）。
-    let mut plaintext = Vec::new();
+    // 使用 Zeroizing 包装明文缓冲，确保任意返回路径均自动擦除内存明文。
+    let mut plaintext = Zeroizing::new(Vec::new());
     encode_payload_bytes(payload, &mut plaintext)?;
     if plaintext.len() + BODY_OVERHEAD_LEN > MAX_CIPHERTEXT_BYTES {
         return Err(ProtocolError::BudgetExceeded(
@@ -769,8 +879,24 @@ pub fn open_clipboard_envelope(
     )?;
 
     let content_aad = envelope.descriptor.content_aad();
-    let plaintext = decrypt_content_body(&content_key, &envelope.ciphertext_body, &content_aad)?;
-    decode_payload_bytes(&plaintext)
+    let plaintext = Zeroizing::new(decrypt_content_body(
+        &content_key,
+        &envelope.ciphertext_body,
+        &content_aad,
+    )?);
+    let payload = decode_payload_bytes(&plaintext)?;
+    if payload.kind == ContentKind::File {
+        let manifest = payload.file_manifest.as_ref().ok_or_else(|| {
+            ProtocolError::BindingMismatch("文件类型载荷缺少 file_manifest 清单".to_string())
+        })?;
+        manifest.validate(MAX_DIRECT_FILE_BYTES)?;
+        if manifest.transfer_id != envelope.descriptor.event_id {
+            return Err(ProtocolError::BindingMismatch(
+                "文件清单 transfer_id 与事件 event_id 不一致".to_string(),
+            ));
+        }
+    }
+    Ok(payload)
 }
 
 /// 目标接收确认阶段（区分“已可靠保存”与“已写入剪贴板”两个不同事实）。
@@ -870,6 +996,53 @@ impl SignedReceipt {
             event_id: descriptor.event_id,
             descriptor_digest,
             ciphertext_digest: descriptor.ciphertext_digest,
+            phase,
+            issued_at_ms: now_ms,
+            expires_at_ms,
+            signature: Signature64(sig),
+        })
+    }
+
+    /// 基于已持久化的原回执元数据重新签发指定阶段（如刷新过期 `Saved` 回执或事后签发 `Written` 回执）。
+    pub fn sign_from_existing(
+        existing: &SignedReceipt,
+        target_keys: &DeviceKeyMaterial,
+        phase: ReceiptPhase,
+        now_ms: u64,
+    ) -> ProtocolResult<Self> {
+        let op_id = OperationId::random();
+        let target_device_id = DeviceId(target_keys.device_id());
+        if target_device_id != existing.target_device_id {
+            return Err(ProtocolError::BindingMismatch(
+                "回执目标设备身份与签名私钥不匹配".to_string(),
+            ));
+        }
+        let expires_at_ms = now_ms.saturating_add(MAX_CONTROL_TTL_MS);
+        let unsigned = UnsignedReceipt {
+            op_id,
+            origin_group_id: existing.origin_group_id,
+            source_device_id: existing.source_device_id,
+            source_membership_id: existing.source_membership_id,
+            target_device_id,
+            target_membership_id: existing.target_membership_id,
+            event_id: existing.event_id,
+            descriptor_digest: existing.descriptor_digest,
+            ciphertext_digest: existing.ciphertext_digest,
+            phase,
+            issued_at_ms: now_ms,
+            expires_at_ms,
+        };
+        let sig = sign_canonical(&target_keys.signing_key(), "receipt", "target", &unsigned)?;
+        Ok(Self {
+            op_id,
+            origin_group_id: existing.origin_group_id,
+            source_device_id: existing.source_device_id,
+            source_membership_id: existing.source_membership_id,
+            target_device_id,
+            target_membership_id: existing.target_membership_id,
+            event_id: existing.event_id,
+            descriptor_digest: existing.descriptor_digest,
+            ciphertext_digest: existing.ciphertext_digest,
             phase,
             issued_at_ms: now_ms,
             expires_at_ms,
@@ -1108,8 +1281,18 @@ pub fn decode_payload_bytes(bytes: &[u8]) -> ProtocolResult<ClipboardPayload> {
         .ok_or_else(|| ProtocolError::BindingMismatch("明文载荷为空".to_string()))?;
     match tag {
         0x01 => Ok(from_canonical_cbor(rest)?),
-        0x03 => ciborium::from_reader(rest)
-            .map_err(|e| ProtocolError::BindingMismatch(format!("解码扩展剪贴板载荷失败: {e}"))),
+        0x03 => {
+            let mut cursor = std::io::Cursor::new(rest);
+            let payload: ClipboardPayload = ciborium::from_reader(&mut cursor).map_err(|e| {
+                ProtocolError::BindingMismatch(format!("解码扩展剪贴板载荷失败: {e}"))
+            })?;
+            if cursor.position() as usize != rest.len() {
+                return Err(ProtocolError::BindingMismatch(
+                    "扩展剪贴板载荷存在未消费尾部字节".to_string(),
+                ));
+            }
+            Ok(payload)
+        }
         0x02 => {
             if rest.len() < 18 {
                 return Err(ProtocolError::BindingMismatch(
@@ -1279,7 +1462,20 @@ mod tests {
         assert_eq!(sanitize_file_name("../../etc/passwd"), "passwd");
         assert_eq!(sanitize_file_name("..\\..\\evil.exe"), "evil.exe");
         assert_eq!(sanitize_file_name("..."), "untitled.bin");
+        assert_eq!(sanitize_file_name("CON.txt"), "file_CON.txt");
+        assert_eq!(sanitize_file_name("nul"), "file_nul");
+        assert_eq!(sanitize_file_name("a:b\nc.txt"), "abc.txt");
         assert_eq!(guess_mime_type("vacation.JPG"), "image/jpeg");
+
+        // 复用 FileChunkKey 加解密结果应与单次接口完全一致。
+        let chunk_key = FileChunkKey::derive(&key).unwrap();
+        let (ct2, digest2) = chunk_key.encrypt_chunk(&transfer_id, 0, 0, plain).unwrap();
+        assert_eq!(
+            chunk_key
+                .decrypt_chunk(&transfer_id, 0, 0, &digest2, &ct2)
+                .unwrap(),
+            plain
+        );
 
         let manifest = FileTransferManifest {
             transfer_id,
@@ -1299,6 +1495,26 @@ mod tests {
             }],
         };
         manifest.validate(MAX_DIRECT_FILE_BYTES).unwrap();
+
+        // 非法文件名（冒号、控制字符、Windows 保留设备名）与超大密文块长度必须拒绝。
+        for bad_name in [
+            "CON",
+            "prn.txt",
+            "LPT9.log",
+            "bad:name.txt",
+            "ctrl\nname.txt",
+        ] {
+            let mut bad_manifest = manifest.clone();
+            bad_manifest.files[0].relative_name = bad_name.to_string();
+            assert!(
+                bad_manifest.validate(MAX_DIRECT_FILE_BYTES).is_err(),
+                "应拒绝非法文件名 {bad_name}"
+            );
+        }
+        let mut oversized_chunk = manifest.clone();
+        oversized_chunk.files[0].chunks[0].ciphertext_len = FILE_CHUNK_SIZE as u32 + 65;
+        assert!(oversized_chunk.validate(MAX_DIRECT_FILE_BYTES).is_err());
+
         let debug_str = format!("{manifest:?}");
         assert!(debug_str.contains("[REDACTED]"));
 
@@ -1308,5 +1524,121 @@ mod tests {
         let decoded = decode_payload_bytes(&encoded).unwrap();
         assert_eq!(decoded.kind, ContentKind::File);
         assert_eq!(decoded.file_manifest, Some(manifest));
+
+        // tag 0x03 尾部多余字节必须被拒绝。
+        encoded.push(0x00);
+        assert!(decode_payload_bytes(&encoded).is_err());
+    }
+
+    #[test]
+    fn open_envelope_validates_file_manifest_and_duplicate_wrapped_keys() {
+        let alice = DeviceKeyMaterial::generate();
+        let bob = DeviceKeyMaterial::generate();
+        let charlie = DeviceKeyMaterial::generate();
+
+        let g_a = MembershipRecord::create_genesis(&alice, "A", 1_000).unwrap();
+        let gid = g_a.group_id();
+        let mid_a = match &g_a {
+            MembershipRecord::Genesis(g) => g.membership_id,
+            _ => unreachable!(),
+        };
+        let add_b = MembershipRecord::create_add(
+            gid,
+            mid_a,
+            &alice,
+            &bob,
+            "B",
+            vec![g_a.unsigned_digest().unwrap()],
+            2_000,
+        )
+        .unwrap();
+        let mid_b = match &add_b {
+            MembershipRecord::Add(a) => a.membership_id,
+            _ => unreachable!(),
+        };
+        let add_c = MembershipRecord::create_add(
+            gid,
+            mid_a,
+            &alice,
+            &charlie,
+            "C",
+            vec![add_b.unsigned_digest().unwrap()],
+            2_500,
+        )
+        .unwrap();
+        let mid_c = match &add_c {
+            MembershipRecord::Add(a) => a.membership_id,
+            _ => unreachable!(),
+        };
+        let state = evaluate_group_records(&[g_a, add_b, add_c]).unwrap();
+        let bob_info = state.active_members.get(&mid_b).unwrap();
+        let charlie_info = state.active_members.get(&mid_c).unwrap();
+
+        // 1. manifest.transfer_id 与 envelope.descriptor.event_id 不一致必须在 open_clipboard_envelope 拒绝。
+        let event_id = EventId::random();
+        let mismatched_transfer_id = EventId::random();
+        let key = random_bytes::<32>();
+        let (ct, digest) = encrypt_file_chunk(&mismatched_transfer_id, &key, 0, 0, b"hi").unwrap();
+        let bad_manifest = FileTransferManifest {
+            transfer_id: mismatched_transfer_id,
+            file_key: key,
+            total_size_bytes: 2,
+            files: vec![FileItemMeta {
+                relative_name: "ok.txt".to_string(),
+                mime_type: "text/plain".to_string(),
+                size_bytes: 2,
+                sha256: Digest32(sha256(b"hi")),
+                chunk_size: FILE_CHUNK_SIZE as u32,
+                chunks: vec![FileChunkRef {
+                    index: 0,
+                    ciphertext_digest: digest,
+                    ciphertext_len: ct.len() as u32,
+                }],
+            }],
+        };
+        let file_payload = ClipboardPayload::files(bad_manifest, None, false);
+        let env = seal_clipboard_envelope(
+            event_id,
+            gid,
+            mid_a,
+            &alice,
+            1,
+            &[bob_info],
+            &file_payload,
+            10_000,
+            60_000,
+        )
+        .unwrap();
+        assert!(open_clipboard_envelope(
+            &env,
+            &alice.public_identity().signing_public_key,
+            mid_b,
+            &bob,
+            12_000,
+        )
+        .is_err());
+
+        // 2. wrapped_keys 存在重复 target_membership_id 必须在 verify_source_signature 拒绝。
+        let mut dup_env = seal_clipboard_envelope(
+            EventId::random(),
+            gid,
+            mid_a,
+            &alice,
+            2,
+            &[bob_info, charlie_info],
+            &ClipboardPayload::text("hi", true),
+            10_000,
+            60_000,
+        )
+        .unwrap();
+        dup_env.descriptor.wrapped_keys[1].target_membership_id = mid_b;
+        let unsigned = dup_env.descriptor.as_unsigned();
+        let resigned =
+            sign_canonical(&alice.signing_key(), "delivery", "source", &unsigned).unwrap();
+        dup_env.descriptor.signature = Signature64(resigned);
+        assert!(dup_env
+            .descriptor
+            .verify_source_signature(&alice.public_identity().signing_public_key, 12_000)
+            .is_err());
     }
 }

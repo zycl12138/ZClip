@@ -16,7 +16,7 @@ use ed25519_dalek::{SigningKey, VerifyingKey};
 use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::canonical::{from_canonical_cbor, to_canonical_cbor};
 use crate::{random_bytes, sha256, CryptoError, CryptoResult};
@@ -164,7 +164,7 @@ impl DeviceKeyMaterial {
             agreement_secret: self.agreement_secret,
             storage_master_key: self.storage_master_key,
         };
-        let mut encoded = to_canonical_cbor(&record)?;
+        let encoded = Zeroizing::new(to_canonical_cbor(&record)?);
 
         // 先写入同目录临时文件再原子重命名，防止中途异常留下半截文件。
         let tmp_name = format!(
@@ -176,9 +176,7 @@ impl DeviceKeyMaterial {
         );
         let tmp_path = parent.join(tmp_name);
 
-        let write_result = write_private_file_bytes(&tmp_path, &encoded);
-        encoded.zeroize();
-        write_result?;
+        write_private_file_bytes(&tmp_path, &encoded)?;
 
         fs::rename(&tmp_path, path).map_err(|e| {
             let _ = fs::remove_file(&tmp_path);
@@ -187,13 +185,15 @@ impl DeviceKeyMaterial {
         Ok(())
     }
 
-    /// 从应用专属私有文件加载密钥材料，加载前校验文件权限。
+    /// 从应用专属私有文件加载密钥材料，加载前校验文件类型、属主与权限。
     pub fn load_from_private_file(path: &Path) -> CryptoResult<Self> {
         verify_private_file_permissions(path)?;
-        let mut raw = fs::read(path)
-            .map_err(|e| CryptoError::KeyFileError(format!("读取密钥文件失败: {e}")))?;
+        // 使用 Zeroizing 包装原始文件字节，确保反序列化失败等提前返回路径也会自动清零。
+        let raw = Zeroizing::new(
+            fs::read(path)
+                .map_err(|e| CryptoError::KeyFileError(format!("读取密钥文件失败: {e}")))?,
+        );
         let parsed: StoredKeyFile = from_canonical_cbor(&raw)?;
-        raw.zeroize();
 
         if parsed.version != KEY_FILE_VERSION {
             return Err(CryptoError::KeyFileError(format!(
@@ -208,23 +208,76 @@ impl DeviceKeyMaterial {
         })
     }
 
-    /// 若密钥文件已存在则加载，否则自动生成并安全持久化（首次启动单机即用）。
+    /// 若密钥文件已存在则加载，否则原子创建并安全持久化（消除 `exists()` 检查 TOCTOU 竞态）。
     pub fn load_or_create(path: &Path) -> CryptoResult<Self> {
-        if path.exists() {
-            Self::load_from_private_file(path)
-        } else {
-            let keys = Self::generate();
-            keys.save_to_private_file(path)?;
-            Ok(keys)
+        let parent = path
+            .parent()
+            .ok_or_else(|| CryptoError::KeyFileError("密钥文件路径缺少父目录".to_string()))?;
+        ensure_private_dir(parent)?;
+
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+
+        match opts.open(path) {
+            Ok(mut file) => {
+                let keys = Self::generate();
+                let record = StoredKeyFile {
+                    version: KEY_FILE_VERSION,
+                    signing_secret: keys.signing_secret,
+                    agreement_secret: keys.agreement_secret,
+                    storage_master_key: keys.storage_master_key,
+                };
+                let write_res = (|| -> CryptoResult<()> {
+                    let encoded = Zeroizing::new(to_canonical_cbor(&record)?);
+                    file.write_all(&encoded).map_err(|e| {
+                        CryptoError::KeyFileError(format!("写入私有密钥文件失败: {e}"))
+                    })?;
+                    file.sync_all().map_err(|e| {
+                        CryptoError::KeyFileError(format!("同步刷盘密钥文件失败: {e}"))
+                    })?;
+                    Ok(())
+                })();
+                if let Err(err) = write_res {
+                    drop(file);
+                    let _ = fs::remove_file(path);
+                    return Err(err);
+                }
+                Ok(keys)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                Self::load_from_private_file(path)
+            }
+            Err(e) => Err(CryptoError::KeyFileError(format!(
+                "原子创建私有密钥文件失败: {e}"
+            ))),
         }
     }
 }
 
-/// 确保父目录存在且在 Unix 下为 `0700` 权限。
+/// 确保父目录存在且不是符号链接，在 Unix 下强制为 `0700` 权限。
 fn ensure_private_dir(dir: &Path) -> CryptoResult<()> {
-    if !dir.exists() {
-        fs::create_dir_all(dir)
-            .map_err(|e| CryptoError::KeyFileError(format!("创建私有目录失败: {e}")))?;
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(CryptoError::KeyFileError(
+                    "密钥父目录必须为普通目录，拒绝符号链接或非目录路径".to_string(),
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(dir)
+                .map_err(|err| CryptoError::KeyFileError(format!("创建私有目录失败: {err}")))?;
+        }
+        Err(e) => {
+            return Err(CryptoError::KeyFileError(format!(
+                "检查私有目录元数据失败: {e}"
+            )));
+        }
     }
     #[cfg(unix)]
     {
@@ -256,28 +309,35 @@ fn write_private_file_bytes(path: &Path, data: &[u8]) -> CryptoResult<()> {
     Ok(())
 }
 
-/// 校验现有密钥文件在 Unix 平台上没有对同组或其他用户开放权限。
+/// 校验现有密钥文件不是符号链接、为普通文件，且在 Unix 平台上属主与权限符合 `0600` 要求。
 fn verify_private_file_permissions(path: &Path) -> CryptoResult<()> {
+    let meta = fs::symlink_metadata(path)
+        .map_err(|e| CryptoError::KeyFileError(format!("读取密钥文件元数据失败: {e}")))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(CryptoError::KeyFileError(
+            "密钥路径必须为普通文件，拒绝符号链接或非常规文件".to_string(),
+        ));
+    }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let meta = fs::metadata(path)
-            .map_err(|e| CryptoError::KeyFileError(format!("读取密钥文件元数据失败: {e}")))?;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        extern "C" {
+            fn geteuid() -> u32;
+        }
+        let current_uid = unsafe { geteuid() };
+        if meta.uid() != current_uid {
+            return Err(CryptoError::KeyFileError(format!(
+                "密钥文件属主 UID({}) 与当前进程 UID({}) 不一致，拒绝加载",
+                meta.uid(),
+                current_uid
+            )));
+        }
         let mode = meta.permissions().mode() & 0o777;
         if (mode & 0o077) != 0 {
             return Err(CryptoError::KeyFileError(format!(
                 "密钥文件权限过宽（当前 {:03o}，要求 0600），拒绝加载",
                 mode
             )));
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        // 非 Unix 平台校验文件存在且可读；阶段 2 在 Windows 原生壳补充专用账户 ACL 校验。
-        if !path.is_file() {
-            return Err(CryptoError::KeyFileError(
-                "密钥路径不是有效文件".to_string(),
-            ));
         }
     }
     Ok(())
@@ -314,12 +374,50 @@ mod tests {
 
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            // 符号链接必须被拒绝（防止 symlink 欺骗读取外部文件）。
+            let link_path = tmp_dir.join("identity_link.key");
+            symlink(&key_path, &link_path).unwrap();
+            let sym_err = DeviceKeyMaterial::load_from_private_file(&link_path).unwrap_err();
+            assert!(matches!(sym_err, CryptoError::KeyFileError(_)));
+
             // 故意放宽权限为 0644，必须拒绝加载。
             fs::set_permissions(&key_path, fs::Permissions::from_mode(0o644)).unwrap();
             let err = DeviceKeyMaterial::load_from_private_file(&key_path).unwrap_err();
             assert!(matches!(err, CryptoError::KeyFileError(_)));
         }
+
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn load_or_create_is_atomic_under_already_exists_and_rejects_corrupt_file() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "zclip_crypto_atomic_{}",
+            hex::encode(random_bytes::<6>())
+        ));
+        let key_path = tmp_dir.join("identity.key");
+        let first = DeviceKeyMaterial::load_or_create(&key_path).unwrap();
+
+        // 并发回读均应返回同一套密钥材料。
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let p = key_path.clone();
+                std::thread::spawn(move || {
+                    DeviceKeyMaterial::load_or_create(&p)
+                        .unwrap()
+                        .public_identity()
+                })
+            })
+            .collect();
+        for h in handles {
+            assert_eq!(h.join().unwrap(), first.public_identity());
+        }
+
+        // 损坏文件内容在错误路径应返回解析错误而不 panic。
+        let corrupt_path = tmp_dir.join("corrupt.key");
+        write_private_file_bytes(&corrupt_path, b"\xFF\xFEnot-cbor").unwrap();
+        assert!(DeviceKeyMaterial::load_from_private_file(&corrupt_path).is_err());
 
         let _ = fs::remove_dir_all(&tmp_dir);
     }
