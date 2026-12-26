@@ -643,3 +643,629 @@ fn mobile_validation_paused_share_rejection_and_zero_plaintext_on_disk() {
         "错误信息不得泄露明文"
     );
 }
+
+/// 验证全部新增 C ABI：链接/图片/多块文件加解密还原、`pinned_only` 与文件摘要字段、
+/// 收藏/删除/清空/裁剪 GC、暂停、成员查询/审批/移除/退组及分享扩展链接入队。
+#[test]
+fn c_api_rich_media_files_management_and_members_roundtrip() {
+    use zclip_ffi::c_api::{
+        zclip_mobile_approve_member_json, zclip_mobile_clear_history_json,
+        zclip_mobile_configure_relay_json, zclip_mobile_delete_history_json,
+        zclip_mobile_exit_group_json, zclip_mobile_list_members_json,
+        zclip_mobile_materialize_file_json, zclip_mobile_prune_history_json,
+        zclip_mobile_remove_member_json, zclip_mobile_send_files_json,
+        zclip_mobile_send_image_png_json, zclip_mobile_send_link_json,
+        zclip_mobile_set_history_pinned_json, zclip_mobile_set_paused_json,
+        zclip_share_enqueue_link_json,
+    };
+    use zclip_protocol::membership::MembershipRecord;
+
+    let tmp = TempDirGuard::new("c_api_full_suite");
+    let data_dir = tmp.path().join("mobile_data");
+    let src_file = tmp.path().join("mobile_report.bin");
+    let out_dir = tmp.path().join("restored_out");
+    let file_payload: Vec<u8> = (0..(310 * 1024)).map(|i| ((i * 13) % 256) as u8).collect();
+    fs::write(&src_file, &file_payload).unwrap();
+
+    let dir_c = CString::new(data_dir.to_str().unwrap()).unwrap();
+    let name_c = CString::new("iPhone-Full-ABI").unwrap();
+    let out_c = CString::new(out_dir.to_str().unwrap()).unwrap();
+
+    unsafe {
+        // 1. 新增 C ABI 空指针防护核验。
+        assert_eq!(
+            take_and_parse_c_json(zclip_mobile_send_link_json(ptr::null_mut(), ptr::null()))["ok"],
+            Value::Bool(false)
+        );
+        assert_eq!(
+            take_and_parse_c_json(zclip_mobile_send_image_png_json(
+                ptr::null_mut(),
+                ptr::null(),
+                0,
+                0,
+                0
+            ))["ok"],
+            Value::Bool(false)
+        );
+        assert_eq!(
+            take_and_parse_c_json(zclip_mobile_send_files_json(ptr::null_mut(), ptr::null()))["ok"],
+            Value::Bool(false)
+        );
+        assert_eq!(
+            take_and_parse_c_json(zclip_mobile_list_members_json(ptr::null_mut()))["ok"],
+            Value::Bool(false)
+        );
+
+        let handle = zclip_mobile_open(dir_c.as_ptr(), 2, name_c.as_ptr());
+        assert!(!handle.is_null());
+
+        // 2. 发送链接、PNG 图片与多块文件。
+        let link_c = CString::new("https://zclip.example/mobile-abi").unwrap();
+        let link_resp = take_and_parse_c_json(zclip_mobile_send_link_json(handle, link_c.as_ptr()));
+        assert_eq!(link_resp["ok"], Value::Bool(true));
+        let link_id = link_resp["data"]["event_id_hex"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let png_bytes = vec![0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+        let img_resp = take_and_parse_c_json(zclip_mobile_send_image_png_json(
+            handle,
+            png_bytes.as_ptr(),
+            png_bytes.len(),
+            32,
+            32,
+        ));
+        assert_eq!(img_resp["ok"], Value::Bool(true));
+
+        let paths_json = serde_json::to_string(&vec![src_file.to_str().unwrap()]).unwrap();
+        let paths_c = CString::new(paths_json).unwrap();
+        let file_resp =
+            take_and_parse_c_json(zclip_mobile_send_files_json(handle, paths_c.as_ptr()));
+        assert_eq!(file_resp["ok"], Value::Bool(true));
+        assert_eq!(file_resp["data"]["file_count"], 1);
+        assert_eq!(file_resp["data"]["chunk_count"], 2);
+        let file_id = file_resp["data"]["event_id_hex"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // 3. 验证 query_history 暴露 pinned / file_count / total_file_bytes / primary_file_name / files_ready_locally。
+        let file_q = CString::new(r#"{"kind":"file","limit":10}"#).unwrap();
+        let file_page =
+            take_and_parse_c_json(zclip_mobile_query_history_json(handle, file_q.as_ptr()));
+        assert_eq!(file_page["ok"], Value::Bool(true));
+        let f_item = &file_page["data"]["items"][0];
+        assert_eq!(f_item["event_id_hex"], file_id);
+        assert_eq!(f_item["pinned"], Value::Bool(false));
+        assert_eq!(f_item["file_count"], 1);
+        assert_eq!(f_item["total_file_bytes"], file_payload.len() as u64);
+        assert_eq!(f_item["primary_file_name"], "mobile_report.bin");
+        assert_eq!(f_item["files_ready_locally"], Value::Bool(true));
+
+        // 4. 校验 materialize_file 逐字节还原文件。
+        let file_id_c = CString::new(file_id.clone()).unwrap();
+        let mat_resp = take_and_parse_c_json(zclip_mobile_materialize_file_json(
+            handle,
+            file_id_c.as_ptr(),
+            out_c.as_ptr(),
+        ));
+        assert_eq!(mat_resp["ok"], Value::Bool(true));
+        assert_eq!(mat_resp["data"]["downloaded_chunks"], 0);
+        let restored_path = mat_resp["data"]["paths"][0].as_str().unwrap();
+        assert_eq!(fs::read(restored_path).unwrap(), file_payload);
+
+        // 5. 验证收藏置顶与 pinned_only 查询。
+        let link_id_c = CString::new(link_id.clone()).unwrap();
+        let pin_resp = take_and_parse_c_json(zclip_mobile_set_history_pinned_json(
+            handle,
+            link_id_c.as_ptr(),
+            1,
+        ));
+        assert_eq!(pin_resp["ok"], Value::Bool(true));
+        assert_eq!(pin_resp["data"]["updated"], Value::Bool(true));
+
+        let pinned_q = CString::new(r#"{"pinned_only":true,"limit":10}"#).unwrap();
+        let pinned_page =
+            take_and_parse_c_json(zclip_mobile_query_history_json(handle, pinned_q.as_ptr()));
+        assert_eq!(pinned_page["ok"], Value::Bool(true));
+        assert_eq!(pinned_page["data"]["items"].as_array().unwrap().len(), 1);
+        assert_eq!(pinned_page["data"]["items"][0]["event_id_hex"], link_id);
+        assert_eq!(pinned_page["data"]["items"][0]["pinned"], Value::Bool(true));
+
+        // 6. 验证 prune_history 保留收藏项、删除未收藏文件并回收全部孤立分块。
+        let prune_resp = take_and_parse_c_json(zclip_mobile_prune_history_json(handle, 0, -1));
+        assert_eq!(prune_resp["ok"], Value::Bool(true));
+        assert_eq!(prune_resp["data"]["pruned_count"], 2);
+        assert_eq!(prune_resp["data"]["reclaimed_chunks"], 2);
+        assert_eq!(prune_resp["data"]["file_vault_bytes"], 0);
+
+        // 7. 验证分享扩展链接入队、单条删除、清空（保留收藏 vs 清空全部）与暂停态切换。
+        let share_url_c = CString::new("https://zclip.example/safari-share").unwrap();
+        let share_link_resp = take_and_parse_c_json(zclip_share_enqueue_link_json(
+            dir_c.as_ptr(),
+            2,
+            name_c.as_ptr(),
+            share_url_c.as_ptr(),
+        ));
+        assert_eq!(share_link_resp["ok"], Value::Bool(true));
+        let share_link_id = share_link_resp["data"]["event_id_hex"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let share_link_id_c = CString::new(share_link_id).unwrap();
+        let del_resp = take_and_parse_c_json(zclip_mobile_delete_history_json(
+            handle,
+            share_link_id_c.as_ptr(),
+        ));
+        assert_eq!(del_resp["ok"], Value::Bool(true));
+        assert_eq!(del_resp["data"]["updated"], Value::Bool(true));
+
+        let clear_keep = take_and_parse_c_json(zclip_mobile_clear_history_json(handle, 1));
+        assert_eq!(clear_keep["ok"], Value::Bool(true));
+        assert_eq!(clear_keep["data"]["kept_pinned"], Value::Bool(true));
+        let clear_all = take_and_parse_c_json(zclip_mobile_clear_history_json(handle, 0));
+        assert_eq!(clear_all["ok"], Value::Bool(true));
+        assert_eq!(clear_all["data"]["cleared_count"], 1);
+
+        let pause_on = take_and_parse_c_json(zclip_mobile_set_paused_json(handle, 1));
+        assert_eq!(pause_on["data"]["paused"], Value::Bool(true));
+        let pause_off = take_and_parse_c_json(zclip_mobile_set_paused_json(handle, 0));
+        assert_eq!(pause_off["data"]["paused"], Value::Bool(false));
+
+        // 8. 验证中转配置加密持久化（磁盘不含明文密码）与清空配置。
+        let relay_url_c = CString::new("https://relay.mobile.invalid:8787").unwrap();
+        let relay_pw_c = CString::new("MOBILE_SECRET_RELAY_PW_778899").unwrap();
+        let cfg_on = take_and_parse_c_json(zclip_mobile_configure_relay_json(
+            handle,
+            relay_url_c.as_ptr(),
+            relay_pw_c.as_ptr(),
+        ));
+        assert_eq!(cfg_on["ok"], Value::Bool(true));
+        assert_eq!(cfg_on["data"]["relay_configured"], Value::Bool(true));
+        let relay_file = fs::read(data_dir.join("mobile_relay.cbor")).unwrap();
+        assert!(
+            !relay_file
+                .windows(b"MOBILE_SECRET_RELAY_PW_778899".len())
+                .any(|w| w == b"MOBILE_SECRET_RELAY_PW_778899"),
+            "移动端加密中转配置文件严禁包含明文密码"
+        );
+        let cfg_off = take_and_parse_c_json(zclip_mobile_configure_relay_json(
+            handle,
+            ptr::null(),
+            ptr::null(),
+        ));
+        assert_eq!(cfg_off["ok"], Value::Bool(true));
+        assert_eq!(cfg_off["data"]["relay_configured"], Value::Bool(false));
+
+        // 9. 验证成员列表、移除、并发隔离审批与退组重置。
+        let members_resp = take_and_parse_c_json(zclip_mobile_list_members_json(handle));
+        assert_eq!(members_resp["ok"], Value::Bool(true));
+        assert_eq!(
+            members_resp["data"]["active_members"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+
+        zclip_mobile_free(handle);
+    }
+
+    // 构造多设备并发隔离场景并通过 C ABI 验证 remove_member / approve_member / exit_group。
+    let core = MobileCore::open(&data_dir, MobilePlatform::Ios, "iPhone-Full-ABI").unwrap();
+    let b_keys = DeviceKeyMaterial::generate();
+    let c_keys = DeviceKeyMaterial::generate();
+    let (_add_b, b_mid) = core.engine().invite_member(&b_keys, "Peer-B").unwrap();
+    let group_id = core.engine().current_group_id().unwrap();
+    let pre_deps = core.engine().active_group_state().unwrap().next_deps();
+    let concurrent_add_c = MembershipRecord::create_add(
+        group_id,
+        b_mid,
+        &b_keys,
+        &c_keys,
+        "Peer-C",
+        pre_deps,
+        1_700_000_009_000,
+    )
+    .unwrap();
+    let c_mid = match &concurrent_add_c {
+        MembershipRecord::Add(a) => a.membership_id,
+        _ => unreachable!(),
+    };
+    drop(core);
+
+    unsafe {
+        let handle = zclip_mobile_open(dir_c.as_ptr(), 2, name_c.as_ptr());
+        let b_mid_c = CString::new(b_mid.to_hex()).unwrap();
+        let rem_resp =
+            take_and_parse_c_json(zclip_mobile_remove_member_json(handle, b_mid_c.as_ptr()));
+        assert_eq!(rem_resp["ok"], Value::Bool(true));
+        assert_eq!(rem_resp["data"]["active_member_count"], 1);
+        zclip_mobile_free(handle);
+    }
+
+    // 合入并发 C 的 Add 使其进入隔离态，再经 C ABI 审批通过并退组。
+    let core2 = MobileCore::open(&data_dir, MobilePlatform::Ios, "iPhone-Full-ABI").unwrap();
+    core2
+        .engine()
+        .merge_membership_records(std::slice::from_ref(&concurrent_add_c))
+        .unwrap();
+    drop(core2);
+
+    unsafe {
+        let handle = zclip_mobile_open(dir_c.as_ptr(), 2, name_c.as_ptr());
+        let c_mid_c = CString::new(c_mid.to_hex()).unwrap();
+        let app_resp =
+            take_and_parse_c_json(zclip_mobile_approve_member_json(handle, c_mid_c.as_ptr()));
+        assert_eq!(app_resp["ok"], Value::Bool(true));
+        assert_eq!(app_resp["data"]["active_member_count"], 2);
+        assert_eq!(app_resp["data"]["quarantined_member_count"], 0);
+
+        let exit_resp = take_and_parse_c_json(zclip_mobile_exit_group_json(handle));
+        assert_eq!(exit_resp["ok"], Value::Bool(true));
+        assert_eq!(
+            exit_resp["data"]["self_reset_to_standalone"],
+            Value::Bool(true)
+        );
+        zclip_mobile_free(handle);
+    }
+}
+
+/// 验证双端 `MobileCore` 经本地模拟中转完成跨网 `zclip-relay://` 双签配对、
+/// 文件分块预上传、`sync_now` 离线补收与按需从中转下载还原全链路闭环（全程 C ABI 调用）。
+#[test]
+fn c_api_two_mobile_devices_relay_pairing_sync_and_file_download() {
+    use std::collections::HashMap;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use zclip_ffi::c_api::{
+        zclip_mobile_complete_relay_pairing_invite_json, zclip_mobile_configure_relay_json,
+        zclip_mobile_create_relay_pairing_invite_json, zclip_mobile_join_pairing_code_json,
+        zclip_mobile_materialize_file_json, zclip_mobile_send_files_json,
+        zclip_mobile_sync_now_json,
+    };
+    use zclip_protocol::delivery::DeliveryDescriptor;
+    use zclip_protocol::relay::{
+        AuthBeginRequest, AuthBeginResponse, AuthFinishRequest, AuthFinishResponse,
+        BackfillEventItem, BackfillQueryRequest, BackfillQueryResponse, PairingCreateRequest,
+        PairingCreateResponse, PairingExchangeRequest, PairingExchangeResponse, PairingRelayItem,
+        ReceiptAckResponse, StageEventRequest, StageEventResponse, StageFileRequest,
+        StageFileResponse, StageFileUploadTicket, PATH_AUTH_BEGIN, PATH_AUTH_FINISH,
+        PATH_BACKFILL_LIST, PATH_BLOBS_PREFIX, PATH_EVENTS_STAGE, PATH_FILES_STAGE,
+        PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE, PATH_RECEIPTS,
+    };
+    use zclip_protocol::types::{DeviceId, Digest32, MembershipId};
+
+    #[derive(Default)]
+    struct MockRelay {
+        challenges: HashMap<[u8; 16], DeviceId>,
+        sessions: HashMap<String, DeviceId>,
+        pairings: HashMap<[u8; 16], Vec<PairingRelayItem>>,
+        blobs: HashMap<Digest32, Vec<u8>>,
+        events: Vec<(u64, Vec<MembershipId>, DeliveryDescriptor)>,
+        next_seq: u64,
+    }
+
+    fn dec<T: serde::de::DeserializeOwned>(b: &[u8]) -> T {
+        ciborium::from_reader(b).unwrap()
+    }
+    fn enc<T: serde::Serialize>(v: &T) -> Vec<u8> {
+        let mut out = Vec::new();
+        ciborium::into_writer(v, &mut out).unwrap();
+        out
+    }
+
+    // 在独立后台线程托管内存模拟中转，确保 C ABI 的同步阻塞调用安全执行。
+    let (addr_tx, addr_rx) = std::sync::mpsc::channel::<std::net::SocketAddr>();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let server_thread = std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let state = Arc::new(Mutex::new(MockRelay::default()));
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            addr_tx.send(listener.local_addr().unwrap()).unwrap();
+            tokio::pin!(stop_rx);
+            loop {
+                tokio::select! {
+                    _ = &mut stop_rx => break,
+                    Ok((mut sock, _)) = listener.accept() => {
+                        let st = Arc::clone(&state);
+                        tokio::spawn(async move {
+                            let mut raw = Vec::new();
+                            let mut buf = [0u8; 4096];
+                            let header_end = loop {
+                                let n = match sock.read(&mut buf).await {
+                                    Ok(0) | Err(_) => return,
+                                    Ok(n) => n,
+                                };
+                                raw.extend_from_slice(&buf[..n]);
+                                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                                    break pos + 4;
+                                }
+                            };
+                            let head = String::from_utf8_lossy(&raw[..header_end]).to_string();
+                            let mut lines = head.lines();
+                            let first = lines.next().unwrap_or_default();
+                            let mut parts = first.split_whitespace();
+                            let method = parts.next().unwrap_or_default().to_string();
+                            let path = parts.next().unwrap_or_default().to_string();
+
+                            let mut clen = 0usize;
+                            let mut tok = String::new();
+                            for l in lines {
+                                if let Some((k, v)) = l.split_once(':') {
+                                    if k.eq_ignore_ascii_case("content-length") {
+                                        clen = v.trim().parse().unwrap_or(0);
+                                    } else if k.eq_ignore_ascii_case("x-zclip-session") {
+                                        tok = v.trim().to_string();
+                                    }
+                                }
+                            }
+                            while raw.len() < header_end + clen {
+                                let n = match sock.read(&mut buf).await {
+                                    Ok(0) | Err(_) => return,
+                                    Ok(n) => n,
+                                };
+                                raw.extend_from_slice(&buf[..n]);
+                            }
+                            let body = &raw[header_end..header_end + clen];
+
+                            let (status, resp_body) = if method == "POST" && path == PATH_AUTH_BEGIN {
+                                let req: AuthBeginRequest = dec(body);
+                                assert_eq!(req.instance_password, "FFI_RELAY_PW");
+                                let cid = random_bytes::<16>();
+                                st.lock().unwrap().challenges.insert(cid, DeviceId(req.identity.device_id));
+                                ("200 OK", enc(&AuthBeginResponse {
+                                    challenge_id: cid,
+                                    server_nonce: random_bytes::<32>(),
+                                    issued_at_ms: 1_700_000_000_000,
+                                    expires_at_ms: 4_102_444_800_000,
+                                }))
+                            } else if method == "POST" && path == PATH_AUTH_FINISH {
+                                let req: AuthFinishRequest = dec(body);
+                                let s = random_bytes::<16>();
+                                let dev = st.lock().unwrap().challenges.remove(&req.challenge_id).unwrap();
+                                st.lock().unwrap().sessions.insert(hex::encode(s), dev);
+                                ("200 OK", enc(&AuthFinishResponse {
+                                    session_token: s,
+                                    expires_at_ms: 4_102_444_800_000,
+                                }))
+                            } else if method == "POST" && path == PATH_PAIRING_CREATE {
+                                let _req: PairingCreateRequest = dec(body);
+                                let pid = random_bytes::<16>();
+                                let psec = random_bytes::<16>();
+                                st.lock().unwrap().pairings.insert(pid, Vec::new());
+                                ("200 OK", enc(&PairingCreateResponse {
+                                    pairing_id: pid,
+                                    pairing_secret: psec,
+                                    short_code: "654321".to_string(),
+                                    expires_at_ms: 4_102_444_800_000,
+                                }))
+                            } else if method == "POST" && path == PATH_PAIRING_EXCHANGE {
+                                let req: PairingExchangeRequest = dec(body);
+                                let mut g = st.lock().unwrap();
+                                let sender = *g.sessions.get(&tok).unwrap();
+                                let items = g.pairings.get_mut(&req.pairing_id).unwrap();
+                                if let Some(payload) = req.outbound_payload {
+                                    let seq = (items.len() as u64) + 1;
+                                    items.push(PairingRelayItem { seq, sender_device_id: sender, payload });
+                                }
+                                let out: Vec<PairingRelayItem> = items
+                                    .iter()
+                                    .filter(|i| i.seq > req.after_seq && i.sender_device_id != sender)
+                                    .cloned()
+                                    .collect();
+                                ("200 OK", enc(&PairingExchangeResponse { items: out }))
+                            } else if method == "POST" && path == PATH_FILES_STAGE {
+                                let req: StageFileRequest = dec(body);
+                                let g = st.lock().unwrap();
+                                let tickets = req
+                                    .chunks
+                                    .into_iter()
+                                    .map(|c| StageFileUploadTicket {
+                                        digest: c.digest,
+                                        upload_token: hex::encode(random_bytes::<8>()),
+                                        already_present: g.blobs.contains_key(&c.digest),
+                                    })
+                                    .collect();
+                                ("200 OK", enc(&StageFileResponse {
+                                    tickets,
+                                    staging_expires_at_ms: req.expires_at_ms,
+                                }))
+                            } else if method == "POST" && path == PATH_EVENTS_STAGE {
+                                let req: StageEventRequest = dec(body);
+                                let mut g = st.lock().unwrap();
+                                g.next_seq += 1;
+                                let seq = g.next_seq;
+                                let present = g.blobs.contains_key(&req.descriptor.ciphertext_digest);
+                                let exp = req.descriptor.expires_at_ms;
+                                g.events.push((seq, req.stage_targets, req.descriptor));
+                                ("200 OK", enc(&StageEventResponse {
+                                    upload_token: hex::encode(random_bytes::<8>()),
+                                    blob_already_present: present,
+                                    staging_expires_at_ms: exp,
+                                }))
+                            } else if let Some(h) = path.strip_prefix(&format!("{PATH_BLOBS_PREFIX}/")) {
+                                let d = Digest32::from_hex(h).unwrap();
+                                if method == "PUT" {
+                                    st.lock().unwrap().blobs.insert(d, body.to_vec());
+                                    ("200 OK", Vec::new())
+                                } else {
+                                    match st.lock().unwrap().blobs.get(&d).cloned() {
+                                        Some(b) => ("200 OK", b),
+                                        None => ("404 Not Found", Vec::new()),
+                                    }
+                                }
+                            } else if method == "POST" && path == PATH_BACKFILL_LIST {
+                                let req: BackfillQueryRequest = dec(body);
+                                let g = st.lock().unwrap();
+                                let items: Vec<BackfillEventItem> = g
+                                    .events
+                                    .iter()
+                                    .filter(|(seq, targets, _)| {
+                                        *seq > req.after_seq && targets.contains(&req.target_membership_id)
+                                    })
+                                    .take(req.limit)
+                                    .map(|(seq, _, desc)| BackfillEventItem {
+                                        server_seq: *seq,
+                                        descriptor: desc.clone(),
+                                        staging_expires_at_ms: desc.expires_at_ms,
+                                    })
+                                    .collect();
+                                ("200 OK", enc(&BackfillQueryResponse { items, has_more: false }))
+                            } else if method == "POST" && path == PATH_RECEIPTS {
+                                let receipt: zclip_protocol::delivery::SignedReceipt = dec(body);
+                                ("200 OK", enc(&ReceiptAckResponse {
+                                    op_id: receipt.op_id,
+                                    accepted: true,
+                                }))
+                            } else {
+                                ("404 Not Found", Vec::new())
+                            };
+
+                            let hdr = format!(
+                                "HTTP/1.1 {status}\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                resp_body.len()
+                            );
+                            let _ = sock.write_all(hdr.as_bytes()).await;
+                            let _ = sock.write_all(&resp_body).await;
+                        });
+                    }
+                }
+            }
+        });
+    });
+
+    let relay_addr = addr_rx.recv().unwrap();
+    let relay_url = format!("http://{relay_addr}");
+    let tmp = TempDirGuard::new("c_api_two_mobile_relay");
+    let dir_a = tmp.path().join("ios_a");
+    let dir_b = tmp.path().join("android_b");
+    let src_file = tmp.path().join("mobile_photo_archive.bin");
+    let restore_dir = tmp.path().join("b_restored");
+    let raw_file: Vec<u8> = (0..(290 * 1024)).map(|i| ((i * 19) % 256) as u8).collect();
+    fs::write(&src_file, &raw_file).unwrap();
+
+    let dir_a_c = CString::new(dir_a.to_str().unwrap()).unwrap();
+    let dir_b_c = CString::new(dir_b.to_str().unwrap()).unwrap();
+    let name_a_c = CString::new("iPhone-A").unwrap();
+    let name_b_c = CString::new("Pixel-B").unwrap();
+    let url_c = CString::new(relay_url).unwrap();
+    let pw_c = CString::new("FFI_RELAY_PW").unwrap();
+
+    unsafe {
+        let handle_a = zclip_mobile_open(dir_a_c.as_ptr(), 2, name_a_c.as_ptr());
+        let handle_b = zclip_mobile_open(dir_b_c.as_ptr(), 1, name_b_c.as_ptr());
+        assert!(!handle_a.is_null() && !handle_b.is_null());
+
+        // 1. 设备 A 配置中转并申请跨网配对邀请码。
+        let cfg_a = take_and_parse_c_json(zclip_mobile_configure_relay_json(
+            handle_a,
+            url_c.as_ptr(),
+            pw_c.as_ptr(),
+        ));
+        assert_eq!(cfg_a["ok"], Value::Bool(true));
+
+        let invite_resp =
+            take_and_parse_c_json(zclip_mobile_create_relay_pairing_invite_json(handle_a, 30));
+        assert_eq!(invite_resp["ok"], Value::Bool(true));
+        let invite_code = invite_resp["data"]["invite_code"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(invite_code.starts_with("zclip-relay://"));
+
+        // 2. 并发完成双签跨网配对（A 侧完成邀请握手，B 侧凭邀请码与密码入组）。
+        let handle_a_addr = handle_a as usize;
+        let inviter_thread = std::thread::spawn(move || {
+            let ptr_a = handle_a_addr as *mut zclip_ffi::c_api::ZClipMobileHandle;
+            take_and_parse_c_json(zclip_mobile_complete_relay_pairing_invite_json(ptr_a, 15))
+        });
+
+        let code_c = CString::new(invite_code).unwrap();
+        let join_resp = take_and_parse_c_json(zclip_mobile_join_pairing_code_json(
+            handle_b,
+            code_c.as_ptr(),
+            pw_c.as_ptr(),
+        ));
+        let inviter_done = inviter_thread.join().unwrap();
+
+        assert_eq!(inviter_done["ok"], Value::Bool(true));
+        assert_eq!(inviter_done["data"]["active_member_count"], 2);
+        assert_eq!(join_resp["ok"], Value::Bool(true));
+        assert_eq!(join_resp["data"]["active_member_count"], 2);
+        assert_eq!(
+            inviter_done["data"]["group_id_hex"],
+            join_resp["data"]["group_id_hex"]
+        );
+
+        // 3. 设备 A 发送文本与 290 KiB 多块文件并执行 sync_now 上送中转。
+        let text_c = CString::new("移动端跨设备中转同步端到端密文").unwrap();
+        let send_text_resp =
+            take_and_parse_c_json(zclip_mobile_send_text_json(handle_a, text_c.as_ptr()));
+        assert_eq!(send_text_resp["ok"], Value::Bool(true));
+
+        let paths_json = serde_json::to_string(&vec![src_file.to_str().unwrap()]).unwrap();
+        let paths_c = CString::new(paths_json).unwrap();
+        let send_file_resp =
+            take_and_parse_c_json(zclip_mobile_send_files_json(handle_a, paths_c.as_ptr()));
+        assert_eq!(send_file_resp["ok"], Value::Bool(true));
+        assert_eq!(
+            send_file_resp["data"]["uploaded_to_relay"],
+            Value::Bool(true)
+        );
+        let file_event_id = send_file_resp["data"]["event_id_hex"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let sync_a = take_and_parse_c_json(zclip_mobile_sync_now_json(handle_a));
+        assert_eq!(sync_a["ok"], Value::Bool(true));
+        assert_eq!(sync_a["data"]["staged_on_server"], 2);
+
+        // 4. 设备 B 执行 sync_now 离线补收（不自动覆写剪贴板），此时文件尚未本地就绪。
+        let sync_b = take_and_parse_c_json(zclip_mobile_sync_now_json(handle_b));
+        assert_eq!(sync_b["ok"], Value::Bool(true));
+        assert_eq!(sync_b["data"]["backfilled"], 2);
+        assert_eq!(sync_b["data"]["security_blocked"], 0);
+
+        let file_q = CString::new(r#"{"kind":"file","limit":10}"#).unwrap();
+        let b_files_before =
+            take_and_parse_c_json(zclip_mobile_query_history_json(handle_b, file_q.as_ptr()));
+        assert_eq!(
+            b_files_before["data"]["items"][0]["files_ready_locally"],
+            Value::Bool(false)
+        );
+
+        // 5. 设备 B 调用 materialize_file 自动从中转按需下载分块、核验摘要并逐字节还原文件。
+        let fid_c = CString::new(file_event_id).unwrap();
+        let out_c = CString::new(restore_dir.to_str().unwrap()).unwrap();
+        let mat_b = take_and_parse_c_json(zclip_mobile_materialize_file_json(
+            handle_b,
+            fid_c.as_ptr(),
+            out_c.as_ptr(),
+        ));
+        assert_eq!(mat_b["ok"], Value::Bool(true));
+        assert_eq!(mat_b["data"]["downloaded_chunks"], 2);
+        let restored_path = mat_b["data"]["paths"][0].as_str().unwrap();
+        assert_eq!(fs::read(restored_path).unwrap(), raw_file);
+
+        // 还原后本地分块已全部就绪。
+        let b_files_after =
+            take_and_parse_c_json(zclip_mobile_query_history_json(handle_b, file_q.as_ptr()));
+        assert_eq!(
+            b_files_after["data"]["items"][0]["files_ready_locally"],
+            Value::Bool(true)
+        );
+
+        zclip_mobile_free(handle_a);
+        zclip_mobile_free(handle_b);
+    }
+
+    let _ = stop_tx.send(());
+    let _ = server_thread.join();
+}

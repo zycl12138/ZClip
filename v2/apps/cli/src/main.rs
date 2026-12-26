@@ -83,10 +83,13 @@ enum Command {
     Pause,
     /// 恢复同步。
     Resume,
-    /// 生成一次性局域网配对邀请码并阻塞等待对端加入。
-    PairInvite { timeout_secs: u64 },
-    /// 通过局域网邀请码完成双签配对入组。
-    PairJoin { invite_code: String },
+    /// 生成一次性局域网（`zclip-lan://`）或跨网中转（`zclip-relay://`）配对邀请码并等待对端加入。
+    PairInvite { relay: bool, timeout_secs: u64 },
+    /// 自动识别局域网或跨网邀请码完成双签配对入组。
+    PairJoin {
+        invite_code: String,
+        relay_password: Option<String>,
+    },
     /// 执行一次同步或启动无头持续同步守护。
     Sync { watch: bool, interval_secs: u64 },
 }
@@ -253,7 +256,7 @@ async fn run_cli(raw_args: Vec<String>) -> CliResult<()> {
             id_or_prefix,
             out_dir,
         } => {
-            let outcome = app.get_item(&id_or_prefix, &out_dir)?;
+            let outcome = app.get_item(&id_or_prefix, &out_dir).await?;
             match outcome {
                 GetItemOutcome::Text { text, .. } => {
                     let mut stdout = io::stdout().lock();
@@ -365,28 +368,33 @@ async fn run_cli(raw_args: Vec<String>) -> CliResult<()> {
             }
         }
         Command::Approve { membership_id } => {
-            let report = app.approve_member(&membership_id)?;
+            let report = app.approve_member(&membership_id).await?;
             println!(
-                "已批准成员 {} 加入同步组（当前活跃 {} / 待审批 {}）",
+                "已批准成员 {} 加入同步组（当前活跃 {} / 待审批 {}，广播通知 {} 台设备）",
                 report.target_membership_id,
                 report.active_member_count,
-                report.quarantined_member_count
+                report.quarantined_member_count,
+                report.broadcast_notified
             );
         }
         Command::Remove { membership_id } => {
-            let report = app.remove_member(&membership_id)?;
+            let report = app.remove_member(&membership_id).await?;
             println!(
-                "已移除成员 {}（终止 {} 条待发任务，当前活跃 {}）",
+                "已移除成员 {}（终止 {} 条待发任务，当前活跃 {}，广播通知 {} 台设备）",
                 report.target_membership_id,
                 report.revoked_outbox_tasks,
-                report.active_member_count
+                report.active_member_count,
+                report.broadcast_notified
             );
         }
         Command::ExitGroup => {
-            let report = app.exit_group()?;
+            let report = app.exit_group().await?;
             println!(
-                "已退出同步组 {} 并重置为单机创世组 {}（终止 {} 条旧组待发任务，本机历史完整保留）",
-                report.old_group_short_id, report.new_group_short_id, report.revoked_outbox_tasks
+                "已退出同步组 {} 并重置为单机创世组 {}（终止 {} 条旧组待发任务，广播通知 {} 台原组成员，本机历史完整保留）",
+                report.old_group_short_id,
+                report.new_group_short_id,
+                report.revoked_outbox_tasks,
+                report.broadcast_notified
             );
         }
         Command::Pause => {
@@ -397,10 +405,26 @@ async fn run_cli(raw_args: Vec<String>) -> CliResult<()> {
             let _ = app.set_paused(false)?;
             println!("已恢复同步");
         }
-        Command::PairInvite { timeout_secs } => {
-            let bind_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
-            let completed = app
-                .pair_invite(
+        Command::PairInvite {
+            relay,
+            timeout_secs,
+        } => {
+            let completed = if relay {
+                app.pair_invite_relay(
+                    timeout_secs,
+                    |info| {
+                        println!("跨网配对邀请码: {}", info.invite_code);
+                        println!("6 位核对码: {}", info.short_code);
+                        println!("中转地址: {}", info.addrs.join(", "));
+                        println!("等待对端执行 zclip pair-join（超时 {timeout_secs} 秒，按 Ctrl+C 取消）...");
+                        let _ = io::stdout().flush();
+                    },
+                    wait_ctrl_c(),
+                )
+                .await?
+            } else {
+                let bind_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
+                app.pair_invite(
                     timeout_secs,
                     bind_addr,
                     |info| {
@@ -412,7 +436,8 @@ async fn run_cli(raw_args: Vec<String>) -> CliResult<()> {
                     },
                     wait_ctrl_c(),
                 )
-                .await?;
+                .await?
+            };
             println!(
                 "配对成功: {} ({}) 已加入同步组 {}（当前活跃成员 {}）",
                 completed.peer_display_name,
@@ -421,9 +446,14 @@ async fn run_cli(raw_args: Vec<String>) -> CliResult<()> {
                 completed.active_member_count
             );
         }
-        Command::PairJoin { invite_code } => {
+        Command::PairJoin {
+            invite_code,
+            relay_password,
+        } => {
             let bind_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
-            let completed = app.pair_join(&invite_code, bind_addr).await?;
+            let completed = app
+                .pair_join_with_relay_password(&invite_code, bind_addr, relay_password.as_deref())
+                .await?;
             println!(
                 "已成功加入同步组 {}（本机入组标识: {}，当前活跃成员 {}，终止旧组待发 {} 条）",
                 completed.group_short_id,
@@ -626,9 +656,7 @@ fn parse_args(args: &[String]) -> CliResult<ParsedInvocation> {
             Command::Resume
         }
         "pair-invite" => parse_pair_invite(tail)?,
-        "pair-join" => Command::PairJoin {
-            invite_code: parse_single_positional("pair-join", "zclip-lan://...", tail)?,
-        },
+        "pair-join" => parse_pair_join(tail)?,
         "sync" => parse_sync(tail)?,
         other => {
             return Err(CliError::InvalidArgument(format!(
@@ -870,12 +898,16 @@ fn parse_members(args: &[String]) -> CliResult<Command> {
     Ok(Command::Members { json })
 }
 
-/// 解析 `pair-invite [--timeout-secs N]` 参数。
+/// 解析 `pair-invite [--relay] [--timeout-secs N]` 参数。
 fn parse_pair_invite(args: &[String]) -> CliResult<Command> {
+    let mut relay = false;
     let mut timeout_secs = DEFAULT_PAIR_TIMEOUT_SECS;
     let mut i = 0usize;
     while i < args.len() {
-        if let Some(val) = consume_option_value(args, &mut i, "--timeout-secs")? {
+        if args[i] == "--relay" {
+            relay = true;
+            i += 1;
+        } else if let Some(val) = consume_option_value(args, &mut i, "--timeout-secs")? {
             timeout_secs = val.parse::<u64>().map_err(|_| {
                 CliError::InvalidArgument(format!("--timeout-secs 必须为正整数，收到 '{val}'"))
             })?;
@@ -891,7 +923,53 @@ fn parse_pair_invite(args: &[String]) -> CliResult<Command> {
             )));
         }
     }
-    Ok(Command::PairInvite { timeout_secs })
+    Ok(Command::PairInvite {
+        relay,
+        timeout_secs,
+    })
+}
+
+/// 解析 `pair-join <zclip-lan://... | zclip-relay://...> [--relay-password <pw>]` 参数。
+fn parse_pair_join(args: &[String]) -> CliResult<Command> {
+    let mut invite_code: Option<String> = None;
+    let mut relay_password: Option<String> = None;
+    let mut i = 0usize;
+
+    while i < args.len() {
+        if let Some(val) = consume_option_value(args, &mut i, "--relay-password")? {
+            if val.trim().is_empty() {
+                return Err(CliError::InvalidArgument(
+                    "--relay-password 不能为空".to_string(),
+                ));
+            }
+            relay_password = Some(val);
+            continue;
+        }
+        let arg = &args[i];
+        if arg.starts_with('-') {
+            return Err(CliError::InvalidArgument(format!(
+                "pair-join 不支持选项 '{arg}'"
+            )));
+        }
+        if invite_code.is_some() {
+            return Err(CliError::InvalidArgument(
+                "pair-join 仅接受单个配对邀请码".to_string(),
+            ));
+        }
+        invite_code = Some(arg.clone());
+        i += 1;
+    }
+
+    let code = invite_code.ok_or_else(|| {
+        CliError::InvalidArgument(
+            "pair-join 缺少邀请码，用法: zclip pair-join <zclip-lan://... | zclip-relay://...> [--relay-password <pw>]"
+                .to_string(),
+        )
+    })?;
+    Ok(Command::PairJoin {
+        invite_code: code,
+        relay_password,
+    })
 }
 
 /// 解析 `sync [--watch] [--interval-secs N]` 参数。
@@ -982,30 +1060,36 @@ ZClip v2 极致轻量化端到端加密命令行客户端 ({version})
 
 环境变量:
   ZCLIP_DATA_DIR         覆盖默认共享数据目录 (默认: dirs::data_local_dir()/ZClip/v2)
-  ZCLIP_RELAY_URL        自建远程密文中转服务地址 (可选)
-  ZCLIP_RELAY_PASSWORD   自建远程中转实例连接密码 (可选，严禁记录到日志)
+  ZCLIP_RELAY_URL        自建远程密文中转服务地址 (未设置时自动只读复用桌面端 settings.cbor)
+  ZCLIP_RELAY_PASSWORD   自建远程中转实例连接密码 (未设置时自动只读复用桌面端 settings.cbor，严禁记录日志)
+
+与桌面端共用数据目录说明:
+  - CLI 在写操作期间使用 data_dir/.zclip-cli.lock 排他文件锁串行化并发 CLI 实例；
+  - 若本机同时运行 ZClip 桌面端并共用同一目录，只读查询（status / history / members）可安全并发执行；
+  - 建议不要在与运行中桌面端共用目录时同时启动 `zclip sync --watch` 或频繁并发写入，以免产生重复 WS 会话或 SQLite 锁竞争。
 
 核心子命令:
   status [--json]                                  查看设备、同步组、历史与缓存占用
   send-text <text | -> [--dispatch]                发送文本或自动识别链接 (- 读取 stdin)
-  send-file <path1> [path2 ...] [--dispatch]       流式分块加密发送文件 (≤ 500 MiB)
+  send-file <path1> [path2 ...] [--dispatch]       流式分块加密发送文件 (≤ 500 MiB；≤ 50 MiB 自动上传中转)
   history [--limit N] [--kind text|link|image|file]
           [--pinned] [--search kw] [--json]        筛选与搜索加密历史轻量摘要
-  get <event_id_or_prefix> [--out <dir>]           输出正文、导出图片或流式解密还原文件
+  get <event_id_or_prefix> [--out <dir>]           输出正文、导出图片或按 LAN/P2P/中转 拉取并还原文件
   pin <event_id_or_prefix>                         收藏置顶指定历史记录
   unpin <event_id_or_prefix>                       取消收藏指定历史记录
-  delete <event_id_or_prefix>                      删除单条历史记录
-  clear [--all]                                    清空历史 (默认保留收藏，--all 全部清空)
+  delete <event_id_or_prefix>                      删除单条历史记录并回收孤立密文分块
+  clear [--all]                                    清空历史 (默认保留收藏，--all 全部清空并回收孤立分块)
   prune [--max-items N] [--max-days D]             清理超限/过期未收藏历史并回收孤立密文分块
   members [--json]                                 列出当前同步组活跃成员与待审批隔离成员
-  approve <membership_id>                          审批通过并发冲突隔离成员
-  remove <membership_id>                           移除指定成员并终止其活跃出站任务
-  exit-group                                       退组并重置为全新单机创世组 (保留历史)
+  approve <membership_id>                          审批通过并发冲突隔离成员并广播给对端
+  remove <membership_id>                           移除指定成员、终止待发任务并广播移除记录
+  exit-group                                       退组、广播退组记录并重置为全新单机创世组 (保留历史)
   pause                                            暂停同步
   resume                                           恢复同步
-  pair-invite [--timeout-secs N]                   生成一次性局域网配对邀请码并等待加入
-  pair-join <zclip-lan://...>                      经局域网 TLS 1.3 双签配对加入同步组
-  sync [--watch] [--interval-secs N]               单次同步刷新或启动无头同步守护",
+  pair-invite [--relay] [--timeout-secs N]         生成局域网或跨网 (--relay) 一次性配对邀请码
+  pair-join <zclip-lan://... | zclip-relay://...>
+            [--relay-password <pw>]                自动识别局域网或跨网邀请码完成双签配对入组
+  sync [--watch] [--interval-secs N]               单次同步刷新或启动无头三层同步守护 (LAN+P2P+Relay)",
         version = env!("CARGO_PKG_VERSION")
     );
 }
@@ -1068,6 +1152,40 @@ mod tests {
             Command::SendText {
                 text_or_stdin: "--literal-flag".into(),
                 dispatch: false,
+            }
+        );
+    }
+
+    /// 验证 `pair-invite --relay` 与 `pair-join --relay-password` 参数解析。
+    #[test]
+    fn parse_pair_invite_relay_and_pair_join_password() {
+        let inv = parse_args(&[
+            "pair-invite".into(),
+            "--relay".into(),
+            "--timeout-secs".into(),
+            "90".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            inv.command,
+            Command::PairInvite {
+                relay: true,
+                timeout_secs: 90,
+            }
+        );
+
+        let join = parse_args(&[
+            "pair-join".into(),
+            "zclip-relay://abc123".into(),
+            "--relay-password".into(),
+            "my-pw".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            join.command,
+            Command::PairJoin {
+                invite_code: "zclip-relay://abc123".into(),
+                relay_password: Some("my-pw".into()),
             }
         );
     }

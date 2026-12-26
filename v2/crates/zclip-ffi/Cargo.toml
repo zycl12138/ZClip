@@ -15,7 +15,12 @@ hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 zclip-core.workspace = true
 zclip-crypto.workspace = true
+zclip-net.workspace = true
 zclip-protocol.workspace = true
 zclip-storage.workspace = true
+
+[dev-dependencies]
+ciborium.workspace = true

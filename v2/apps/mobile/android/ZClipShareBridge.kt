@@ -1,12 +1,12 @@
 // ZClipShareBridge.kt
-// ZClip v2 Android Share Intent (`ACTION_SEND`) 轻量桥接模板。
+// ZClip v2 Android 主应用与 Share Intent (`ACTION_SEND`) 轻量桥接模板。
 //
 // 设计原则：
-// 1. Android 端接收系统 `Intent.ACTION_SEND`（`text/plain`）后，直接将文本写入应用私有共享目录
+// 1. Android 端接收系统 `Intent.ACTION_SEND`（`text/plain`）后，直接将文本或链接写入应用私有共享目录
 //    （`filesDir/zclip_data`），与主应用复用同一套 `identity.key` 与加密 `store.sqlite`；
-// 2. 通过极薄的 JNI/C 适配层调用 `libzclip_ffi.so` 导出的 `zclip_share_enqueue_text_json`，
-//    在底层 C 胶水中拷贝完返回字符串后立刻调用 `zclip_string_free` 释放；
-// 3. 移动端首版永久不自动覆写 Android 系统剪贴板，仅在用户主动点按历史记录时写入系统剪贴板。
+// 2. 通过 `jni/zclip_ffi_jni.c` 编译生成的 `libzclip_ffi_jni.so` 桥接 `libzclip_ffi.so` 导出的全套 C ABI，
+//    底层 C 胶水拷贝完返回字符串后立刻调用 `zclip_string_free` 释放，杜绝内存泄漏；
+// 3. 移动端永久不自动覆写 Android 系统剪贴板，仅在用户主动点按历史记录时写入系统剪贴板。
 
 package dev.zclip.mobile.share
 
@@ -32,34 +32,170 @@ data class ZClipShareResult(
 )
 
 /**
- * Android 原生 `libzclip_ffi.so` 轻量 JNI 绑定声明。
- *
- * 打包 Android 真机时，在 C/C++ JNI 适配层中将各 `external fun` 转发至 `zclip_ffi.h`
- * 对应函数，并在返回 `jstring` 前立刻调用 `zclip_string_free()` 释放原生内存。
+ * Android 原生 `libzclip_ffi_jni.so` JNI 绑定声明（与 `jni/zclip_ffi_jni.c` 100% 符号对齐）。
  */
 object ZClipNativeFfi {
     /** 移动端平台码：Android（与 `zclip_ffi.h` 中 `ZCLIP_PLATFORM_ANDROID` 一致）。 */
     const val PLATFORM_ANDROID: Int = 1
 
     init {
-        // 加载交叉编译生成的 Rust 共享库（与薄 JNI 胶水一同打包在 jniLibs/<abi>/ 下）。
+        // 加载 JNI 胶水共享库（自动依赖同 ABI 目录下的 libzclip_ffi.so）。
         System.loadLibrary("zclip_ffi_jni")
     }
 
+    /** 打开或初始化共享数据目录，返回不透明原生句柄（0 表示打开失败）。 */
+    @JvmStatic
+    external fun open(
+        dataDir: String,
+        platformCode: Int,
+        displayName: String,
+    ): Long
+
+    /** 释放原生核心句柄并自动清零内存中密钥材料。 */
+    @JvmStatic
+    external fun close(handle: Long)
+
+    /** 查询本机脱敏设备、同步组、文件缓存与待发任务摘要 JSON。 */
+    @JvmStatic
+    external fun status(handle: Long): String
+
+    /** 分页查询加密历史轻量摘要 JSON（`queryJson` 可为 null）。 */
+    @JvmStatic
+    external fun queryHistory(handle: Long, queryJson: String?): String
+
+    /** 按需解密并获取单条历史完整详情 JSON。 */
+    @JvmStatic
+    external fun getDetail(handle: Long, eventIdHex: String): String
+
+    /** 主动发送纯文本并返回事件标识 JSON。 */
+    @JvmStatic
+    external fun sendText(handle: Long, text: String): String
+
+    /** 主动发送链接并返回事件标识 JSON。 */
+    @JvmStatic
+    external fun sendLink(handle: Long, url: String): String
+
+    /** 主动发送 PNG 图片字节并返回事件标识 JSON。 */
+    @JvmStatic
+    external fun sendImagePng(
+        handle: Long,
+        pngBytes: ByteArray,
+        width: Int,
+        height: Int,
+    ): String
+
+    /** 流式分块加密发送文件列表（`pathsJson` 为文件路径 JSON 数组，如 `["/path/a.pdf"]`）。 */
+    @JvmStatic
+    external fun sendFile(handle: Long, pathsJson: String): String
+
+    /** 校验并还原文件到指定目录（本地缺失分块时自动从中转按需下载后还原）。 */
+    @JvmStatic
+    external fun materializeFile(
+        handle: Long,
+        eventIdHex: String,
+        outDir: String,
+    ): String
+
+    /** 设置或取消单条历史的收藏置顶状态。 */
+    @JvmStatic
+    external fun setHistoryPinned(
+        handle: Long,
+        eventIdHex: String,
+        pinned: Boolean,
+    ): String
+
+    /** 删除单条本地历史记录并同步回收孤立加密文件分块。 */
+    @JvmStatic
+    external fun deleteHistory(handle: Long, eventIdHex: String): String
+
+    /** 清空本地历史（`keepPinned = true` 保留收藏项）并回收孤立分块。 */
+    @JvmStatic
+    external fun clearHistory(handle: Long, keepPinned: Boolean): String
+
+    /** 按最大条数与天数清理过期未收藏历史并执行存储与文件仓 GC（负数表示不限制）。 */
+    @JvmStatic
+    external fun pruneHistory(handle: Long, maxItems: Long, maxDays: Long): String
+
+    /** 切换同步暂停或恢复状态。 */
+    @JvmStatic
+    external fun setPaused(handle: Long, paused: Boolean): String
+
+    /** 列出当前同步组活跃成员与待审批隔离成员。 */
+    @JvmStatic
+    external fun listMembers(handle: Long): String
+
+    /** 审批通过处于隔离态的待确认成员。 */
+    @JvmStatic
+    external fun approveMember(handle: Long, membershipIdHex: String): String
+
+    /** 移除同步组内指定成员。 */
+    @JvmStatic
+    external fun removeMember(handle: Long, membershipIdHex: String): String
+
+    /** 主动退出当前同步组并重置为单机创世组（保留本地历史）。 */
+    @JvmStatic
+    external fun exitGroup(handle: Long): String
+
+    /** 配置或清空远程密文中转（两者均传 null 表示清空）。 */
+    @JvmStatic
+    external fun configureRelay(
+        handle: Long,
+        relayUrl: String?,
+        relayPassword: String?,
+    ): String
+
+    /** 自动识别 `zclip-lan://` 与 `zclip-relay://` 邀请码并执行双签配对入组。 */
+    @JvmStatic
+    external fun joinPairing(
+        handle: Long,
+        code: String,
+        relayPassword: String?,
+    ): String
+
+    /** 申请一次性跨网 `zclip-relay://` 配对邀请码（`ttlSecs = 0` 使用默认 300 秒）。 */
+    @JvmStatic
+    external fun createRelayPairingInvite(handle: Long, ttlSecs: Long): String
+
+    /** 完成最近一次跨网配对邀请握手（`timeoutSecs = 0` 使用默认 300 秒）。 */
+    @JvmStatic
+    external fun completeRelayPairingInvite(handle: Long, timeoutSecs: Long): String
+
+    /** 执行一次按需跨设备同步（刷新出站 + 分页补收 + 签名回执，绝不自动覆写剪贴板）。 */
+    @JvmStatic
+    external fun syncNow(handle: Long): String
+
     /**
-     * 调用原生 `zclip_share_enqueue_text_json` 完成一次性端到端加密入队。
+     * 调用原生 `zclip_share_enqueue_text_json` 完成一次性端到端加密纯文本入队。
      *
      * @param sharedDir 应用私有共享目录绝对路径。
      * @param platformCode 平台码（固定传 `PLATFORM_ANDROID`）。
      * @param displayName 本机展示名称。
      * @param text 分享传入的纯文本正文。
-     * @return 统一 JSON 信封字符串（`{"ok":true,"data":{...}}` 或 `{"ok":false,"error":"..."}`）。
+     * @return 统一 JSON 信封字符串。
      */
+    @JvmStatic
     external fun shareEnqueueTextJson(
         sharedDir: String,
         platformCode: Int,
         displayName: String,
         text: String,
+    ): String
+
+    /**
+     * 调用原生 `zclip_share_enqueue_link_json` 完成一次性端到端加密链接入队。
+     *
+     * @param sharedDir 应用私有共享目录绝对路径。
+     * @param platformCode 平台码（固定传 `PLATFORM_ANDROID`）。
+     * @param displayName 本机展示名称。
+     * @param url 分享传入的链接字符串。
+     * @return 统一 JSON 信封字符串。
+     */
+    @JvmStatic
+    external fun shareEnqueueLinkJson(
+        sharedDir: String,
+        platformCode: Int,
+        displayName: String,
+        url: String,
     ): String
 }
 
@@ -71,7 +207,7 @@ object ZClipShareBridge {
     private const val SHARED_DATA_SUBDIR = "zclip_data"
 
     /**
-     * 处理来自系统分享面板的 `Intent`，将纯文本加密写入本地共享容器与待发队列。
+     * 处理来自系统分享面板的 `Intent`，将纯文本或链接加密写入本地共享容器与待发队列。
      *
      * 注意：绝不将剪贴板明文输出到 Logcat，也绝不自动覆写 Android 系统剪贴板。
      *
@@ -100,13 +236,25 @@ object ZClipShareBridge {
             }
         }
         val displayName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android-Device"
+        val trimmed = sharedText.trim()
+        val isHttpLink = (trimmed.startsWith("http://") || trimmed.startsWith("https://")) &&
+            !trimmed.any { it.isWhitespace() }
 
-        val rawJson = ZClipNativeFfi.shareEnqueueTextJson(
-            sharedDir = sharedDir.absolutePath,
-            platformCode = ZClipNativeFfi.PLATFORM_ANDROID,
-            displayName = displayName,
-            text = sharedText,
-        )
+        val rawJson = if (isHttpLink) {
+            ZClipNativeFfi.shareEnqueueLinkJson(
+                sharedDir = sharedDir.absolutePath,
+                platformCode = ZClipNativeFfi.PLATFORM_ANDROID,
+                displayName = displayName,
+                url = trimmed,
+            )
+        } else {
+            ZClipNativeFfi.shareEnqueueTextJson(
+                sharedDir = sharedDir.absolutePath,
+                platformCode = ZClipNativeFfi.PLATFORM_ANDROID,
+                displayName = displayName,
+                text = sharedText,
+            )
+        }
         return parseResultJson(rawJson)
     }
 
