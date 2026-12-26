@@ -5,14 +5,18 @@
 //!   返回标准 Binding Success Response（`0x0101`）与 `XOR-MAPPED-ADDRESS`（支持 IPv4 与 IPv6）；
 //! - 识别 ZClip 轻量反射探针（`b"ZCP1\x03" || nonce16`，共 21 字节），
 //!   回传 `b"ZCP1\x04" || nonce16 || utf8(peer_socket_addr)`；
+//! - 内置固定容量按源 IP 分桶限流（单源每秒最多 30 包，总桶数硬封顶 4096），防 UDP 反射放大与内存膨胀；
 //! - 严格忽略任何畸形、截断或超长 UDP 报文，绝不 panic，且不分配无界内存。
 
-use std::net::SocketAddr;
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 
 use tokio::net::UdpSocket;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::debug;
+
+use crate::state::current_time_ms;
 
 /// RFC 5389 固定魔数（`0x2112A442`）。
 pub const STUN_MAGIC_COOKIE: u32 = 0x2112_A442;
@@ -38,6 +42,73 @@ pub const ZCP1_REFLECT_REQ_LEN: usize = 21;
 const MAX_UDP_PACKET_BYTES: usize = 1280;
 /// 复用接收缓冲区大小（比最大允许包长多 1 字节用于识别超长包）。
 const RECV_BUF_BYTES: usize = MAX_UDP_PACKET_BYTES + 1;
+
+/// UDP STUN 单源 IP 每秒最大允许应答包数（防 UDP 反射放大滥用）。
+pub const MAX_STUN_PACKETS_PER_SEC: u32 = 30;
+/// UDP STUN 限流表最大源 IP 桶数（固定容量封顶，杜绝伪造源 IP 撑爆内存）。
+const MAX_STUN_RATE_BUCKETS: usize = 4096;
+/// 限流统计窗口长度（1 秒，单位毫秒）。
+const STUN_RATE_WINDOW_MS: u64 = 1_000;
+
+/// 单个源 IP 在当前 1 秒窗口内的请求计数。
+#[derive(Debug, Clone, Copy)]
+struct IpRateWindow {
+    window_start_ms: u64,
+    count: u32,
+}
+
+/// 固定容量按源 IP 分桶的轻量 UDP STUN 速率限制器。
+struct UdpRateLimiter {
+    buckets: HashMap<IpAddr, IpRateWindow>,
+    max_buckets: usize,
+    max_per_sec: u32,
+}
+
+impl UdpRateLimiter {
+    /// 创建默认容量（4096 桶，每秒 30 包）的 UDP 限流器。
+    fn new() -> Self {
+        Self::with_limits(MAX_STUN_RATE_BUCKETS, MAX_STUN_PACKETS_PER_SEC)
+    }
+
+    /// 创建指定上限的 UDP 限流器（便于单元测试覆盖边界条件）。
+    fn with_limits(max_buckets: usize, max_per_sec: u32) -> Self {
+        Self {
+            buckets: HashMap::new(),
+            max_buckets: max_buckets.max(1),
+            max_per_sec: max_per_sec.max(1),
+        }
+    }
+
+    /// 检查给定源 IP 在 `now_ms` 时刻是否允许应答；超限或桶满时静默丢弃并返回 `false`。
+    fn allow(&mut self, ip: IpAddr, now_ms: u64) -> bool {
+        if !self.buckets.contains_key(&ip) && self.buckets.len() >= self.max_buckets {
+            // 优先回收已过期窗口的桶，防止伪造源 IP 泛洪引发内存无限增长。
+            self.buckets
+                .retain(|_, w| now_ms.saturating_sub(w.window_start_ms) < STUN_RATE_WINDOW_MS * 2);
+            if self.buckets.len() >= self.max_buckets {
+                return false;
+            }
+        }
+
+        let entry = self.buckets.entry(ip).or_insert(IpRateWindow {
+            window_start_ms: now_ms,
+            count: 0,
+        });
+
+        if now_ms.saturating_sub(entry.window_start_ms) >= STUN_RATE_WINDOW_MS {
+            entry.window_start_ms = now_ms;
+            entry.count = 1;
+            return true;
+        }
+
+        if entry.count < self.max_per_sec {
+            entry.count += 1;
+            true
+        } else {
+            false
+        }
+    }
+}
 
 /// 内置 UDP STUN / 地址反射服务运行句柄。
 ///
@@ -73,9 +144,10 @@ impl UdpStunHandle {
     }
 }
 
-/// 驱动内置 UDP STUN / 地址反射主循环，复用固定栈缓冲区实现零额外常驻内存开销。
+/// 驱动内置 UDP STUN / 地址反射主循环，复用固定栈缓冲区与有界限流器实现低内存防放大运行。
 async fn run_udp_stun_loop(socket: UdpSocket, mut shutdown_rx: watch::Receiver<bool>) {
     let mut recv_buf = [0u8; RECV_BUF_BYTES];
+    let mut limiter = UdpRateLimiter::new();
 
     loop {
         tokio::select! {
@@ -84,6 +156,9 @@ async fn run_udp_stun_loop(socket: UdpSocket, mut shutdown_rx: watch::Receiver<b
                     Ok((len, peer)) => {
                         // 超长或空包直接静默忽略，绝不 panic。
                         if len == 0 || len > MAX_UDP_PACKET_BYTES {
+                            continue;
+                        }
+                        if !limiter.allow(peer.ip(), current_time_ms()) {
                             continue;
                         }
                         if let Some(reply) = build_udp_response(&recv_buf[..len], peer) {
@@ -297,5 +372,28 @@ mod tests {
         truncated_attr[2..4].copy_from_slice(&16u16.to_be_bytes());
         assert!(build_udp_response(&truncated_attr, peer).is_none());
         assert!(build_udp_response(&vec![0xFFu8; MAX_UDP_PACKET_BYTES + 10], peer).is_none());
+    }
+
+    #[test]
+    fn udp_rate_limiter_enforces_per_ip_rate_and_bucket_cap() {
+        let mut limiter = UdpRateLimiter::with_limits(2, 30);
+        let ip1 = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1));
+        let ip2 = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 2));
+        let ip3 = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 3));
+
+        // 同一秒内允许 30 包，第 31 包被丢弃。
+        for _ in 0..30 {
+            assert!(limiter.allow(ip1, 10_000));
+        }
+        assert!(!limiter.allow(ip1, 10_500));
+
+        // 第二个源 IP 不受影响，且此时桶数达到上限 2，第三个新源 IP 在桶未过期前被拒绝（不涨内存）。
+        assert!(limiter.allow(ip2, 10_500));
+        assert!(!limiter.allow(ip3, 10_500));
+        assert_eq!(limiter.buckets.len(), 2);
+
+        // 跨过 1 秒窗口后 ip1 自动恢复；跨过 2 秒过期清理后 ip3 可接纳。
+        assert!(limiter.allow(ip1, 11_000));
+        assert!(limiter.allow(ip3, 14_000));
     }
 }

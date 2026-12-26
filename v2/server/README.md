@@ -15,6 +15,7 @@
 | `ZCLIP_SERVER_INSTANCE_PASSWORD` | 是 | 无 | 自建实例接入密码（也兼容简写 `ZCLIP_SERVER_PASSWORD`），仅用于接入实例，不授予组权限 |
 | `ZCLIP_SERVER_BIND_ADDR` | 否 | `0.0.0.0:8787` | HTTP / WebSocket 监听地址 |
 | `ZCLIP_SERVER_UDP_BIND_ADDR` | 否 | 与 `ZCLIP_SERVER_BIND_ADDR` 相同 | 内置 UDP STUN（RFC 5389）与 `ZCP1` 地址反射监听地址；设为 `off` / `none` / `disabled` 时关闭 |
+| `ZCLIP_SERVER_PUBLIC_STUN_ADDR` | 否 | 空（回退返回实际监听地址） | 可选：容器/NAT 部署时在 `/healthz` 对外返回的公网可访问 UDP STUN 地址（如 `relay.example.com:8787`）；未设置时返回内置 UDP 实际监听地址 |
 | `ZCLIP_SERVER_DATA_DIR` | 否 | 空（纯内存模式） | 持久化目录；配置后 SQLite 存入 `zclip-server.db`，密文落盘 `blobs/<digest_hex>.bin` |
 | `ZCLIP_SERVER_MAX_GROUPS` | 否 | `10` | 实例最大活跃暂存同步组数 |
 | `ZCLIP_SERVER_MAX_STAGED_EVENTS_PER_GROUP` | 否 | `1000` | 单组最大活跃暂存事件数 |
@@ -64,8 +65,8 @@ ZCLIP_SERVER_DATA_DIR='./data' \
 - `POST /v1/auth/begin`、`POST /v1/auth/finish`：实例密码校验 + Ed25519 域分离挑战验签换取 24h 会话令牌。
 - `POST /v1/pairing/session`、`POST /v1/pairing/exchange`：最长 10 分钟跨网配对有限引导会话与不透明材料交换（单条 ≤ 32 KiB）。
 - `POST /v1/events/stage`、`PUT /v1/blobs/{digest}`：离线暂存登记、配额校验与 SHA-256 强制完整性核验上传。
-- `POST /v1/files/stage`：跨网文件加密分块批量暂存登记（校验 `max_relay_file_bytes` 上限与唯一密文配额，按目标登记下载权限，已存在分块免重复上传）。
-- `POST /v1/backfill`、`GET /v1/blobs/{digest}`：按精确 `target_membership_id` 隔离分页补收与下载权限核验（覆盖普通剪贴板密文与跨网文件加密分块）。
-- `POST /v1/receipts`、`POST /v1/cancel`：目标签名回执确认与精确任务取消（同步尝试在线转发）。
-- `GET /v1/ws`：二进制 CBOR `RelayWsFrame` 实时密文中转通道（支持 `x-zclip-session` 请求头或 `?session=<hex>` 参数；`P2pSignal` 强制校验连接路由绑定、身份一致性与 Ed25519 签名后再转发）。
-- 内置 UDP STUN / 地址反射服务（默认同端口 UDP）：兼容标准 RFC 5389 STUN Binding Request（返回 `XOR-MAPPED-ADDRESS`，支持 IPv4/IPv6）与 ZClip `ZCP1` 轻量反射探针。
+- `POST /v1/files/stage`：跨网文件加密分块批量暂存登记（强制校验源端 Ed25519 签名、同 `event_id` 累计 `max_relay_file_bytes` 上限、组/事件数与唯一密文配额，按目标登记下载权限，已存在分块免重复上传）。
+- `POST /v1/backfill`、`GET /v1/blobs/{digest}`：按精确 `target_membership_id` 隔离分页补收与下载权限核验（校验入组身份设备归属，覆盖普通剪贴板密文与跨网文件加密分块）。
+- `POST /v1/receipts`、`POST /v1/cancel`：目标签名回执确认与精确任务取消（同步撤销对应文件分块授权并回收孤儿密文，同时尝试在线转发）。
+- `GET /v1/ws`：二进制 CBOR `RelayWsFrame` 实时密文中转通道（仅接受 `x-zclip-session` 请求头鉴权，杜绝反代访问日志泄露会话令牌；内置 30s Ping 心跳与 75s 僵尸连接清理；`BindRoute` 强制校验设备归属防路由劫持；`P2pSignal` 强制校验连接路由绑定、身份一致性与 Ed25519 签名后再转发）。
+- 内置 UDP STUN / 地址反射服务（默认同端口 UDP，内置按源 IP 分桶限流）：兼容标准 RFC 5389 STUN Binding Request（返回 `XOR-MAPPED-ADDRESS`，支持 IPv4/IPv6）与 ZClip `ZCP1` 轻量反射探针。

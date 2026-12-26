@@ -1,7 +1,7 @@
 //! 后台定期清理任务模块。
 //!
 //! 按配置周期清理过期认证挑战、过期会话、过期配对引导会话、过期上传令牌、
-//! 过期/已终结暂存任务以及无引用的孤儿密文 Blob，支持优雅退出无泄漏。
+//! 过期/已终结暂存任务以及无引用的孤儿密文 Blob，通过 `spawn_blocking` 执行存储清理，支持优雅退出无泄漏。
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -63,18 +63,25 @@ pub fn spawn_cleanup_task(
         loop {
             tokio::select! {
                 _ = ticker.tick() => {
-                    let report = run_cleanup_once(&state, current_time_ms());
-                    if report.has_reclaimed() {
-                        debug!(
-                            challenges = report.ephemeral.expired_challenges,
-                            sessions = report.ephemeral.expired_sessions,
-                            pairings = report.ephemeral.expired_pairings,
-                            upload_tokens = report.ephemeral.expired_upload_tokens,
-                            staged_tasks = report.storage.removed_staged_tasks,
-                            staged_file_chunks = report.storage.removed_staged_file_chunks,
-                            orphan_blobs = report.storage.removed_orphan_blobs,
-                            "后台过期资源清理完成"
-                        );
+                    let state_for_blocking = Arc::clone(&state);
+                    let now_ms = current_time_ms();
+                    let report_res = tokio::task::spawn_blocking(move || {
+                        run_cleanup_once(&state_for_blocking, now_ms)
+                    })
+                    .await;
+                    if let Ok(report) = report_res {
+                        if report.has_reclaimed() {
+                            debug!(
+                                challenges = report.ephemeral.expired_challenges,
+                                sessions = report.ephemeral.expired_sessions,
+                                pairings = report.ephemeral.expired_pairings,
+                                upload_tokens = report.ephemeral.expired_upload_tokens,
+                                staged_tasks = report.storage.removed_staged_tasks,
+                                staged_file_chunks = report.storage.removed_staged_file_chunks,
+                                orphan_blobs = report.storage.removed_orphan_blobs,
+                                "后台过期资源清理完成"
+                            );
+                        }
                     }
                 }
                 changed = shutdown_rx.changed() => {
@@ -123,11 +130,14 @@ mod tests {
                 identity: pub_id,
                 expires_at_ms: 2_000,
             },
+            1_000,
         );
         let _ = state
             .create_pairing_session(GroupId::random(), MembershipId::random(), 1_000, 1_000)
             .unwrap();
-        let _ = state.issue_upload_token(Digest32([5u8; 32]), 64, GroupId::random(), dev_id, 1_000);
+        let _ = state
+            .issue_upload_token(Digest32([5u8; 32]), 64, GroupId::random(), dev_id, 1_000)
+            .unwrap();
 
         let report = run_cleanup_once(&state, 10_000_000);
         assert_eq!(report.ephemeral.expired_challenges, 1);

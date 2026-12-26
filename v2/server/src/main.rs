@@ -1,8 +1,9 @@
 //! ZClip v2 轻量中转服务端可执行入口。
 //!
 //! 负责初始化脱敏日志、加载 `ZCLIP_SERVER_*` 环境变量配置、启动后台定期清理任务、
-//! 托管 `axum::serve` HTTP/WebSocket 服务，并监听 `Ctrl+C` / `SIGTERM` 实现优雅停机。
+//! 托管 `axum::serve` HTTP/WebSocket 服务，并监听 `Ctrl+C` / `SIGTERM` 立即广播优雅停机信号。
 
+use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -24,8 +25,10 @@ async fn main() -> ExitCode {
         }
     };
 
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
     let bind_addr = config.bind_addr.clone();
-    let state = match ServerState::new(config) {
+    let state = match ServerState::new_with_shutdown(config, shutdown_tx.clone()) {
         Ok(state) => Arc::new(state),
         Err(err) => {
             error!("服务端状态与存储初始化失败: {err}");
@@ -53,6 +56,7 @@ async fn main() -> ExitCode {
                 state.set_udp_stun_addr(Some(handle.local_addr.to_string()));
                 info!(
                     udp_stun_addr = %handle.local_addr,
+                    advertised_stun_addr = ?state.udp_stun_addr(),
                     "内置 UDP STUN / 地址反射服务已启动"
                 );
                 Some(handle)
@@ -81,13 +85,20 @@ async fn main() -> ExitCode {
         "zclip-server 已启动（零明文密文中转模式）"
     );
 
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let cleanup_handle = spawn_cleanup_task(Arc::clone(&state), shutdown_rx);
 
     let router = build_router(state);
-    let serve_result = axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
-        .await;
+    let shutdown_tx_for_signal = shutdown_tx.clone();
+    let serve_result = axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        // 停机信号到达瞬间立刻广播给所有 WebSocket 连接与后台任务，避免优雅停机被长连接阻塞。
+        let _ = shutdown_tx_for_signal.send(true);
+    })
+    .await;
 
     let _ = shutdown_tx.send(true);
     let _ = cleanup_handle.await;

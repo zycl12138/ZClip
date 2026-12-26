@@ -53,6 +53,8 @@ pub struct ServerConfig {
     pub bind_addr: String,
     /// 内置 UDP STUN / 地址反射服务监听地址（未设置时默认与 `bind_addr` 相同；为 `None` 时关闭）。
     pub udp_stun_bind_addr: Option<String>,
+    /// 对外宣告的公网 UDP STUN / 地址反射地址（容器/NAT 场景下配置，`/healthz` 优先返回该地址）。
+    pub public_stun_addr: Option<String>,
     /// 自建实例连接密码（仅用于接入实例，绝不授予任何同步组权限）。
     pub instance_password: String,
     /// 数据持久化目录；为 `None` 时运行于纯内存 SQLite 与内存 Blob 模式。
@@ -78,6 +80,7 @@ impl fmt::Debug for ServerConfig {
         f.debug_struct("ServerConfig")
             .field("bind_addr", &self.bind_addr)
             .field("udp_stun_bind_addr", &self.udp_stun_bind_addr)
+            .field("public_stun_addr", &self.public_stun_addr)
             .field("instance_password", &"[REDACTED]")
             .field("data_dir", &self.data_dir)
             .field("max_groups", &self.max_groups)
@@ -99,6 +102,7 @@ impl Default for ServerConfig {
         Self {
             bind_addr: DEFAULT_BIND_ADDR.to_string(),
             udp_stun_bind_addr: Some(DEFAULT_BIND_ADDR.to_string()),
+            public_stun_addr: None,
             instance_password: String::new(),
             data_dir: None,
             max_groups: DEFAULT_MAX_GROUPS,
@@ -145,6 +149,9 @@ impl ServerConfig {
             Some(raw) if is_disabled_literal(&raw) => None,
             Some(addr) => Some(addr),
         };
+        if let Some(pub_stun) = non_empty(get("ZCLIP_SERVER_PUBLIC_STUN_ADDR")) {
+            cfg.public_stun_addr = Some(pub_stun);
+        }
         // 兼容 ZCLIP_SERVER_INSTANCE_PASSWORD 与简写 ZCLIP_SERVER_PASSWORD。
         if let Some(pwd) = non_empty(get("ZCLIP_SERVER_INSTANCE_PASSWORD"))
             .or_else(|| non_empty(get("ZCLIP_SERVER_PASSWORD")))
@@ -197,6 +204,13 @@ impl ServerConfig {
                 ));
             }
         }
+        if let Some(ref pub_stun) = self.public_stun_addr {
+            if pub_stun.trim().is_empty() {
+                return Err(ConfigError::InvalidConfig(
+                    "public_stun_addr 不能为空字符串".to_string(),
+                ));
+            }
+        }
         if self.max_groups == 0 {
             return Err(ConfigError::InvalidConfig(
                 "max_groups 必须大于 0".to_string(),
@@ -207,9 +221,9 @@ impl ServerConfig {
                 "max_staged_events_per_group 必须大于 0".to_string(),
             ));
         }
-        if self.staging_retention_ms == 0 {
+        if self.staging_retention_ms == 0 || self.staging_retention_ms > i64::MAX as u64 {
             return Err(ConfigError::InvalidConfig(
-                "staging_retention_ms 必须大于 0".to_string(),
+                "staging_retention_ms 必须在 1..=i64::MAX 范围内".to_string(),
             ));
         }
         if self.max_group_blob_bytes == 0 {
@@ -361,6 +375,25 @@ mod tests {
         zero_file.insert("ZCLIP_SERVER_MAX_RELAY_FILE_BYTES", "0");
         assert!(matches!(
             ServerConfig::from_env_with(|k| zero_file.get(k).map(|v| (*v).to_string())),
+            Err(ConfigError::InvalidConfig(_))
+        ));
+
+        // 显式指定公网 STUN 宣告地址。
+        let mut pub_stun_env = HashMap::new();
+        pub_stun_env.insert("ZCLIP_SERVER_INSTANCE_PASSWORD", "test-pass");
+        pub_stun_env.insert("ZCLIP_SERVER_PUBLIC_STUN_ADDR", "relay.example.com:8787");
+        let cfg =
+            ServerConfig::from_env_with(|k| pub_stun_env.get(k).map(|v| (*v).to_string())).unwrap();
+        assert_eq!(
+            cfg.public_stun_addr.as_deref(),
+            Some("relay.example.com:8787")
+        );
+
+        // staging_retention_ms 超出 i64::MAX 必须被拦截，防止 SQLite 整数回绕。
+        let mut huge_retention = ServerConfig::for_test("test-pass");
+        huge_retention.staging_retention_ms = (i64::MAX as u64) + 1;
+        assert!(matches!(
+            huge_retention.validate(),
             Err(ConfigError::InvalidConfig(_))
         ));
     }

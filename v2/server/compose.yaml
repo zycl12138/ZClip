@@ -20,6 +20,8 @@ services:
       ZCLIP_SERVER_BIND_ADDR: "0.0.0.0:8787"
       # 内置 UDP STUN / 地址反射监听地址（默认与 ZCLIP_SERVER_BIND_ADDR 相同；设为 off/none/disabled 可关闭）
       ZCLIP_SERVER_UDP_BIND_ADDR: "${ZCLIP_SERVER_UDP_BIND_ADDR:-0.0.0.0:8787}"
+      # 可选：对外公网宣告的 UDP STUN 地址（例如 relay.example.com:8787；留空时 /healthz 返回本地监听地址）
+      ZCLIP_SERVER_PUBLIC_STUN_ADDR: "${ZCLIP_SERVER_PUBLIC_STUN_ADDR:-}"
       # 必填：实例接入密码（仅用于接入中转实例，绝不授予任何同步组权限）
       ZCLIP_SERVER_INSTANCE_PASSWORD: "${ZCLIP_SERVER_INSTANCE_PASSWORD:?请在环境变量或 .env 中设置 ZCLIP_SERVER_INSTANCE_PASSWORD}"
       # 持久化目录（存放 SQLite 元数据与密文 Blob 文件，均无任何明文正文）

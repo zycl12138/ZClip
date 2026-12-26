@@ -15,7 +15,8 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use zclip_crypto::canonical::to_canonical_cbor;
 use zclip_crypto::identity::DeviceKeyMaterial;
@@ -55,13 +56,17 @@ struct TestServer {
     stun_addr: Option<SocketAddr>,
     state: Arc<ServerState>,
     shutdown_tx: Option<oneshot::Sender<()>>,
+    server_task: Option<JoinHandle<()>>,
     _stun_handle: Option<UdpStunHandle>,
 }
 
 impl TestServer {
     /// 启动绑定在 `127.0.0.1:0` 的测试服务端，并按配置同步启动内置 UDP STUN 服务。
     async fn spawn(config: ServerConfig) -> Self {
-        let state = Arc::new(ServerState::new(config).expect("初始化服务端状态失败"));
+        let (ws_shutdown_tx, _) = watch::channel(false);
+        let state = Arc::new(
+            ServerState::new_with_shutdown(config, ws_shutdown_tx).expect("初始化服务端状态失败"),
+        );
         let stun_handle = match state.config.udp_stun_bind_addr.clone() {
             Some(udp_bind) => {
                 let handle = UdpStunHandle::spawn(&udp_bind)
@@ -83,13 +88,18 @@ impl TestServer {
         let addr = listener.local_addr().expect("读取监听地址失败");
         let router = build_router(Arc::clone(&state));
         let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+        let state_for_shutdown = Arc::clone(&state);
 
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, router)
-                .with_graceful_shutdown(async {
-                    let _ = shutdown_rx.await;
-                })
-                .await;
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async move {
+                let _ = shutdown_rx.await;
+                state_for_shutdown.trigger_shutdown();
+            })
+            .await;
         });
 
         Self {
@@ -97,7 +107,21 @@ impl TestServer {
             stun_addr,
             state,
             shutdown_tx: Some(shutdown_tx),
+            server_task: Some(server_task),
             _stun_handle: stun_handle,
+        }
+    }
+
+    /// 主动触发优雅停机并等待 `axum::serve` 主任务完全结束。
+    async fn shutdown_and_wait(mut self) {
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+        if let Some(task) = self.server_task.take() {
+            timeout(Duration::from_secs(2), task)
+                .await
+                .expect("服务端优雅停机超时，疑似被活跃 WS 连接卡死")
+                .expect("服务端主任务异常退出");
         }
     }
 }
@@ -267,6 +291,24 @@ impl TestWsClient {
         })
         .await
         .expect("等待 WebSocket 业务帧超时")
+    }
+
+    /// 等待服务端下发 Close 帧或主动关闭连接（用于验证优雅停机行为）。
+    async fn wait_for_server_close(&mut self) {
+        timeout(Duration::from_secs(2), async {
+            let mut head = [0u8; 2];
+            match self.stream.read_exact(&mut head).await {
+                Ok(_) => {
+                    let opcode = head[0] & 0x0f;
+                    assert_eq!(opcode, 0x08, "停机时应收到 WebSocket Close 帧");
+                }
+                Err(_) => {
+                    // 连接已由服务端直接 EOF 关闭。
+                }
+            }
+        })
+        .await
+        .expect("等待服务端发送 WS Close 帧超时");
     }
 
     /// 主动关闭连接。
@@ -721,19 +763,25 @@ async fn test_04_websocket_realtime_relay_receipt_and_target_offline() {
     let bob_member = make_member(&bob, bob_m, "Bob-Mac");
     let charlie_member = make_member(&charlie, charlie_m, "Charlie-Win");
 
-    // 未鉴权 WS 握手被拒（401）。
+    // 未鉴权或仅通过 `?session=` 查询参数传令牌的 WS 握手均必须被拒（401）。
     assert_eq!(
         TestWsClient::connect(server.addr, PATH_WS, &[]).await.err(),
         Some(401)
     );
+    assert_eq!(
+        TestWsClient::connect(server.addr, &format!("{PATH_WS}?session={bob_tok}"), &[])
+            .await
+            .err(),
+        Some(401)
+    );
 
-    // Alice 使用请求头鉴权，Bob 使用 `?session=` 参数鉴权。
+    // Alice 与 Bob 均通过 `x-zclip-session` 请求头鉴权建连。
     let mut ws_alice =
         TestWsClient::connect(server.addr, PATH_WS, &[(HEADER_SESSION_TOKEN, &alice_tok)])
             .await
             .expect("Alice 连接 WS 失败");
     let mut ws_bob =
-        TestWsClient::connect(server.addr, &format!("{PATH_WS}?session={bob_tok}"), &[])
+        TestWsClient::connect(server.addr, PATH_WS, &[(HEADER_SESSION_TOKEN, &bob_tok)])
             .await
             .expect("Bob 连接 WS 失败");
 
@@ -1707,27 +1755,29 @@ async fn test_12_file_chunk_staging_access_control_limit_zero_plaintext_and_gc()
     let digest_2 = Digest32(sha256(&enc_chunk_2));
 
     // 12.1 超出 max_relay_file_bytes（4 KiB）必须返回 413 Payload Too Large（file_too_large）。
+    let oversized_req = StageFileRequest::sign(
+        EventId::random(),
+        group_id,
+        &alice,
+        vec![bob_m],
+        now + 60_000,
+        vec![
+            StageFileChunkSpec {
+                digest: Digest32::random(),
+                length: 3000,
+            },
+            StageFileChunkSpec {
+                digest: Digest32::random(),
+                length: 2000,
+            },
+        ],
+    )
+    .expect("签署超限文件暂存请求失败");
     let oversized_resp = post_cbor(
         server.addr,
         PATH_FILES_STAGE,
         Some(&alice_tok),
-        &StageFileRequest {
-            event_id: EventId::random(),
-            origin_group_id: group_id,
-            source_device_id: DeviceId(alice.device_id()),
-            targets: vec![bob_m],
-            expires_at_ms: now + 60_000,
-            chunks: vec![
-                StageFileChunkSpec {
-                    digest: Digest32::random(),
-                    length: 3000,
-                },
-                StageFileChunkSpec {
-                    digest: Digest32::random(),
-                    length: 2000,
-                },
-            ],
-        },
+        &oversized_req,
     )
     .await;
     assert_eq!(oversized_resp.status, 413);
@@ -1735,13 +1785,13 @@ async fn test_12_file_chunk_staging_access_control_limit_zero_plaintext_and_gc()
     assert_eq!(oversized_err.code, "file_too_large");
 
     // 12.2 正常登记两个加密文件分块。
-    let stage_req = StageFileRequest {
+    let stage_req = StageFileRequest::sign(
         event_id,
-        origin_group_id: group_id,
-        source_device_id: DeviceId(alice.device_id()),
-        targets: vec![bob_m],
-        expires_at_ms: now + 60_000,
-        chunks: vec![
+        group_id,
+        &alice,
+        vec![bob_m],
+        now + 60_000,
+        vec![
             StageFileChunkSpec {
                 digest: digest_1,
                 length: enc_chunk_1.len() as u32,
@@ -1751,7 +1801,8 @@ async fn test_12_file_chunk_staging_access_control_limit_zero_plaintext_and_gc()
                 length: enc_chunk_2.len() as u32,
             },
         ],
-    };
+    )
+    .expect("签署正常文件暂存请求失败");
     let stage_resp = post_cbor(server.addr, PATH_FILES_STAGE, Some(&alice_tok), &stage_req).await;
     assert_eq!(stage_resp.status, 200);
     let staged: StageFileResponse = decode_test_cbor(&stage_resp.body);
@@ -1885,6 +1936,622 @@ async fn test_12_file_chunk_staging_access_control_limit_zero_plaintext_and_gc()
     assert_eq!(server.state.storage.blob_count().unwrap(), 0);
     assert!(!blob1_file.exists(), "过期孤儿密文分块文件应已从磁盘删除");
     assert!(!blob2_file.exists(), "过期孤儿密文分块文件应已从磁盘删除");
+}
+
+/// 测试 13：`POST /v1/files/stage` 强制验签、同 `event_id` 跨设备覆盖/累计超限拦截、组/事件配额与撤销同步回收。
+#[tokio::test]
+async fn test_13_files_stage_signature_cumulative_limit_quota_and_cancel_cleanup() {
+    let mut cfg = ServerConfig::for_test(TEST_INSTANCE_PASSWORD);
+    cfg.max_relay_file_bytes = 500;
+    cfg.max_groups = 1;
+    cfg.max_staged_events_per_group = 1;
+    let server = TestServer::spawn(cfg).await;
+
+    let alice = DeviceKeyMaterial::generate();
+    let bob = DeviceKeyMaterial::generate();
+    let mallory = DeviceKeyMaterial::generate();
+    let alice_tok = authenticate_device(server.addr, &alice).await;
+    let bob_tok = authenticate_device(server.addr, &bob).await;
+    let mallory_tok = authenticate_device(server.addr, &mallory).await;
+
+    let group_id = GroupId::random();
+    let alice_m = MembershipId::random();
+    let bob_m = MembershipId::random();
+    let m_bob = make_member(&bob, bob_m, "Bob");
+    let now = now_ms();
+
+    let chunk1 = vec![0x11u8; 300];
+    let chunk2 = vec![0x22u8; 250];
+    let d1 = Digest32(sha256(&chunk1));
+    let d2 = Digest32(sha256(&chunk2));
+
+    let env = make_envelope(
+        group_id,
+        alice_m,
+        &alice,
+        1,
+        &[&m_bob],
+        "file-manifest",
+        60_000,
+    );
+    let event_id = env.descriptor.event_id;
+
+    // 13.1 篡改签名的文件暂存请求必须返回 403 invalid_signature。
+    let mut bad_sig = StageFileRequest::sign(
+        event_id,
+        group_id,
+        &alice,
+        vec![bob_m],
+        now + 60_000,
+        vec![StageFileChunkSpec {
+            digest: d1,
+            length: chunk1.len() as u32,
+        }],
+    )
+    .unwrap();
+    bad_sig.source_signature.0[0] ^= 0xff;
+    let bad_sig_resp = post_cbor(server.addr, PATH_FILES_STAGE, Some(&alice_tok), &bad_sig).await;
+    assert_eq!(bad_sig_resp.status, 403);
+    let err: RelayErrorEnvelope = decode_test_cbor(&bad_sig_resp.body);
+    assert_eq!(err.code, "invalid_signature");
+
+    // 13.2 用 Mallory 的签名伪装 Alice 提交同样返回 403 invalid_signature。
+    let forged_req = StageFileRequest::sign(
+        event_id,
+        group_id,
+        &mallory,
+        vec![bob_m],
+        now + 60_000,
+        vec![StageFileChunkSpec {
+            digest: d1,
+            length: chunk1.len() as u32,
+        }],
+    )
+    .unwrap();
+    let forged_resp = post_cbor(server.addr, PATH_FILES_STAGE, Some(&alice_tok), &forged_req).await;
+    assert_eq!(forged_resp.status, 403);
+    let err: RelayErrorEnvelope = decode_test_cbor(&forged_resp.body);
+    assert_eq!(err.code, "invalid_signature");
+
+    // 13.3 Alice 合法暂存第 1 块（300B <= 500B）并上传密文。
+    let req1 = StageFileRequest::sign(
+        event_id,
+        group_id,
+        &alice,
+        vec![bob_m],
+        now + 60_000,
+        vec![StageFileChunkSpec {
+            digest: d1,
+            length: chunk1.len() as u32,
+        }],
+    )
+    .unwrap();
+    let resp1 = post_cbor(server.addr, PATH_FILES_STAGE, Some(&alice_tok), &req1).await;
+    assert_eq!(resp1.status, 200);
+    let staged1: StageFileResponse = decode_test_cbor(&resp1.body);
+    let put1 = send_http(
+        server.addr,
+        "PUT",
+        &blob_path(&d1),
+        &[(HEADER_UPLOAD_TOKEN, &staged1.tickets[0].upload_token)],
+        &chunk1,
+    )
+    .await;
+    assert_eq!(put1.status, 204);
+
+    // 13.4 Mallory 试图用自己的合法签名向同一 event_id 越权追加或续期 -> 403 access_denied。
+    let hijack_event_req = StageFileRequest::sign(
+        event_id,
+        group_id,
+        &mallory,
+        vec![bob_m],
+        now + 120_000,
+        vec![StageFileChunkSpec {
+            digest: d1,
+            length: chunk1.len() as u32,
+        }],
+    )
+    .unwrap();
+    let hijack_resp = post_cbor(
+        server.addr,
+        PATH_FILES_STAGE,
+        Some(&mallory_tok),
+        &hijack_event_req,
+    )
+    .await;
+    assert_eq!(hijack_resp.status, 403);
+    let err: RelayErrorEnvelope = decode_test_cbor(&hijack_resp.body);
+    assert_eq!(err.code, "access_denied");
+
+    // 13.5 Alice 拆分第二次请求向同一 event_id 追加 250B，累计 550B > 500B -> 413 file_too_large。
+    let req2 = StageFileRequest::sign(
+        event_id,
+        group_id,
+        &alice,
+        vec![bob_m],
+        now + 60_000,
+        vec![StageFileChunkSpec {
+            digest: d2,
+            length: chunk2.len() as u32,
+        }],
+    )
+    .unwrap();
+    let resp2 = post_cbor(server.addr, PATH_FILES_STAGE, Some(&alice_tok), &req2).await;
+    assert_eq!(resp2.status, 413);
+    let err: RelayErrorEnvelope = decode_test_cbor(&resp2.body);
+    assert_eq!(err.code, "file_too_large");
+
+    // 13.6 建第二个假组触发 max_groups=1 -> 507 quota_full。
+    let fake_group_req = StageFileRequest::sign(
+        EventId::random(),
+        GroupId::random(),
+        &alice,
+        vec![bob_m],
+        now + 60_000,
+        vec![StageFileChunkSpec {
+            digest: Digest32::random(),
+            length: 16,
+        }],
+    )
+    .unwrap();
+    let fake_group_resp = post_cbor(
+        server.addr,
+        PATH_FILES_STAGE,
+        Some(&alice_tok),
+        &fake_group_req,
+    )
+    .await;
+    assert_eq!(fake_group_resp.status, 507);
+
+    // 13.7 Alice 登记同 event_id 的事件描述符（与文件分块共用 event_id 不重复占用事件数），再撤销 Bob。
+    let stage_ev = post_cbor(
+        server.addr,
+        PATH_EVENTS_STAGE,
+        Some(&alice_tok),
+        &StageEventRequest {
+            descriptor: env.descriptor.clone(),
+            stage_targets: vec![bob_m],
+        },
+    )
+    .await;
+    assert_eq!(stage_ev.status, 200);
+    let stage_ev_body: StageEventResponse = decode_test_cbor(&stage_ev.body);
+
+    // 撤销 Bob 任务后，Bob 立即失去文件分块下载权限，且孤儿分块 Blob 已同步回收；
+    // 此前签发给该已取消任务的 upload_token 也必须被拒绝（410），绝不写入孤儿 Blob。
+    let cancel = SignedCancel::sign(
+        &env.descriptor,
+        bob_m,
+        CancelReason::SourceCancel,
+        &alice,
+        now_ms(),
+    )
+    .unwrap();
+    let cancel_resp = post_cbor(server.addr, PATH_CANCEL, Some(&alice_tok), &cancel).await;
+    assert_eq!(cancel_resp.status, 200);
+
+    let dl_after_cancel = send_http(
+        server.addr,
+        "GET",
+        &blob_path(&d1),
+        &[
+            (HEADER_SESSION_TOKEN, &bob_tok),
+            (HEADER_TARGET_MEMBERSHIP, &bob_m.to_hex()),
+            (HEADER_EVENT_ID, &event_id.to_hex()),
+        ],
+        &[],
+    )
+    .await;
+    assert_eq!(dl_after_cancel.status, 403);
+    assert_eq!(server.state.storage.blob_count().unwrap(), 0);
+
+    let stale_put = send_http(
+        server.addr,
+        "PUT",
+        &blob_path(&env.descriptor.ciphertext_digest),
+        &[(HEADER_UPLOAD_TOKEN, &stage_ev_body.upload_token)],
+        &env.ciphertext_body,
+    )
+    .await;
+    assert_eq!(stale_put.status, 410);
+    assert_eq!(server.state.storage.blob_count().unwrap(), 0);
+}
+
+/// 测试 14：`membership_id` 设备归属绑定，彻底封堵 WS 路由劫持、越权补收/下载及第三者伪造回执/取消。
+#[tokio::test]
+async fn test_14_membership_ownership_blocks_route_hijack_and_unauthorized_actions() {
+    let server = TestServer::spawn(ServerConfig::for_test(TEST_INSTANCE_PASSWORD)).await;
+    let alice = DeviceKeyMaterial::generate();
+    let bob = DeviceKeyMaterial::generate();
+    let mallory = DeviceKeyMaterial::generate();
+    let alice_tok = authenticate_device(server.addr, &alice).await;
+    let bob_tok = authenticate_device(server.addr, &bob).await;
+    let mallory_tok = authenticate_device(server.addr, &mallory).await;
+
+    let group_id = GroupId::random();
+    let alice_m = MembershipId::random();
+    let bob_m = MembershipId::random();
+    let m_bob = make_member(&bob, bob_m, "Bob");
+
+    // 14.1 Bob 合法绑定 bob_m 到自己的设备归属。
+    let mut ws_bob =
+        TestWsClient::connect(server.addr, PATH_WS, &[(HEADER_SESSION_TOKEN, &bob_tok)])
+            .await
+            .expect("Bob 连接 WS 失败");
+    ws_bob
+        .send_frame(&RelayWsFrame::BindRoute {
+            group_id,
+            membership_id: bob_m,
+        })
+        .await;
+    assert_eq!(
+        ws_bob.recv_frame().await,
+        RelayWsFrame::RouteBound {
+            membership_id: bob_m
+        }
+    );
+
+    // 14.2 Mallory 尝试劫持绑定 bob_m 必须收到 membership_hijack_denied。
+    let mut ws_mallory = TestWsClient::connect(
+        server.addr,
+        PATH_WS,
+        &[(HEADER_SESSION_TOKEN, &mallory_tok)],
+    )
+    .await
+    .expect("Mallory 连接 WS 失败");
+    ws_mallory
+        .send_frame(&RelayWsFrame::BindRoute {
+            group_id,
+            membership_id: bob_m,
+        })
+        .await;
+    match ws_mallory.recv_frame().await {
+        RelayWsFrame::Error(err) => assert_eq!(err.code, "membership_hijack_denied"),
+        other => panic!("预期 membership_hijack_denied，实际收到: {other:?}"),
+    }
+
+    // Bob 断连后用同一设备重连续绑必须成功。
+    ws_bob.close().await;
+    let mut ws_bob_reconn =
+        TestWsClient::connect(server.addr, PATH_WS, &[(HEADER_SESSION_TOKEN, &bob_tok)])
+            .await
+            .expect("Bob 重连 WS 失败");
+    ws_bob_reconn
+        .send_frame(&RelayWsFrame::BindRoute {
+            group_id,
+            membership_id: bob_m,
+        })
+        .await;
+    assert_eq!(
+        ws_bob_reconn.recv_frame().await,
+        RelayWsFrame::RouteBound {
+            membership_id: bob_m
+        }
+    );
+    ws_bob_reconn.close().await;
+    ws_mallory.close().await;
+
+    // 14.3 Alice 为 bob_m 暂存一条离线事件并上传密文。
+    let env = make_envelope(
+        group_id,
+        alice_m,
+        &alice,
+        1,
+        &[&m_bob],
+        "bob-private-offline",
+        60_000,
+    );
+    let stage: StageEventResponse = decode_test_cbor(
+        &post_cbor(
+            server.addr,
+            PATH_EVENTS_STAGE,
+            Some(&alice_tok),
+            &StageEventRequest {
+                descriptor: env.descriptor.clone(),
+                stage_targets: vec![bob_m],
+            },
+        )
+        .await
+        .body,
+    );
+    let put = send_http(
+        server.addr,
+        "PUT",
+        &blob_path(&env.descriptor.ciphertext_digest),
+        &[(HEADER_UPLOAD_TOKEN, &stage.upload_token)],
+        &env.ciphertext_body,
+    )
+    .await;
+    assert_eq!(put.status, 204);
+
+    // 14.4 Mallory 越权枚举 bob_m 的 backfill 必须返回 403 membership_hijack_denied。
+    let hijack_backfill = post_cbor(
+        server.addr,
+        PATH_BACKFILL_LIST,
+        Some(&mallory_tok),
+        &BackfillQueryRequest {
+            target_membership_id: bob_m,
+            after_seq: 0,
+            limit: 10,
+        },
+    )
+    .await;
+    assert_eq!(hijack_backfill.status, 403);
+    let err: RelayErrorEnvelope = decode_test_cbor(&hijack_backfill.body);
+    assert_eq!(err.code, "membership_hijack_denied");
+
+    // 14.5 Mallory 越权下载 bob_m 的密文必须返回 403 membership_hijack_denied。
+    let hijack_blob = send_http(
+        server.addr,
+        "GET",
+        &blob_path(&env.descriptor.ciphertext_digest),
+        &[
+            (HEADER_SESSION_TOKEN, &mallory_tok),
+            (HEADER_TARGET_MEMBERSHIP, &bob_m.to_hex()),
+            (HEADER_EVENT_ID, &env.descriptor.event_id.to_hex()),
+        ],
+        &[],
+    )
+    .await;
+    assert_eq!(hijack_blob.status, 403);
+    let err: RelayErrorEnvelope = decode_test_cbor(&hijack_blob.body);
+    assert_eq!(err.code, "membership_hijack_denied");
+
+    // 14.6 Mallory 伪造目标回执企图删除 Bob 的离线任务必须返回 403 membership_hijack_denied。
+    let forged_receipt = SignedReceipt::sign_for_descriptor(
+        &env.descriptor,
+        bob_m,
+        &mallory,
+        ReceiptPhase::Saved,
+        now_ms(),
+    )
+    .unwrap();
+    let hijack_receipt = post_cbor(
+        server.addr,
+        PATH_RECEIPTS,
+        Some(&mallory_tok),
+        &forged_receipt,
+    )
+    .await;
+    assert_eq!(hijack_receipt.status, 403);
+    let err: RelayErrorEnvelope = decode_test_cbor(&hijack_receipt.body);
+    assert_eq!(err.code, "membership_hijack_denied");
+
+    // 14.7 Mallory 冒充接收方发起 RecipientReject 取消 Bob 任务必须返回 403 membership_hijack_denied。
+    let forged_reject = SignedCancel::sign(
+        &env.descriptor,
+        bob_m,
+        CancelReason::RecipientReject,
+        &mallory,
+        now_ms(),
+    )
+    .unwrap();
+    let hijack_cancel =
+        post_cbor(server.addr, PATH_CANCEL, Some(&mallory_tok), &forged_reject).await;
+    assert_eq!(hijack_cancel.status, 403);
+    let err: RelayErrorEnvelope = decode_test_cbor(&hijack_cancel.body);
+    assert_eq!(err.code, "membership_hijack_denied");
+
+    // 14.8 Bob 本人的离线任务完好无损，且可正常拉取并确认完成。
+    let bob_backfill = post_cbor(
+        server.addr,
+        PATH_BACKFILL_LIST,
+        Some(&bob_tok),
+        &BackfillQueryRequest {
+            target_membership_id: bob_m,
+            after_seq: 0,
+            limit: 10,
+        },
+    )
+    .await;
+    assert_eq!(bob_backfill.status, 200);
+    let list: BackfillQueryResponse = decode_test_cbor(&bob_backfill.body);
+    assert_eq!(list.items.len(), 1);
+    assert_eq!(list.items[0].descriptor.event_id, env.descriptor.event_id);
+}
+
+/// 测试 15：未认证 `PUT /v1/blobs` 零体读取立即拒收（防 32 MiB OOM）、流式超长中断 413 与去重免发令牌。
+#[tokio::test]
+async fn test_15_blob_put_zero_body_auth_streaming_limit_and_dedup_no_token() {
+    let server = TestServer::spawn(ServerConfig::for_test(TEST_INSTANCE_PASSWORD)).await;
+    let fake_digest = Digest32([0x42; 32]);
+
+    // 15.1 仅发 HTTP 头声明 32 MiB Content-Length 但完全不发任何请求体字节：
+    // 若服务端先缓存 body 必然死等超时；零体读取鉴权则会在毫秒级立刻回 401！
+    let mut stream = TcpStream::connect(server.addr).await.unwrap();
+    let req_head = format!(
+        "PUT {} HTTP/1.1\r\nHost: {}\r\nContent-Length: 33554432\r\nConnection: close\r\n\r\n",
+        blob_path(&fake_digest),
+        server.addr
+    );
+    stream.write_all(req_head.as_bytes()).await.unwrap();
+
+    let mut resp_buf = Vec::new();
+    timeout(Duration::from_secs(2), stream.read_to_end(&mut resp_buf))
+        .await
+        .expect("未认证 PUT 应零字节读取请求体并立即返回 401，不应等待 32 MiB 请求体")
+        .expect("读取 401 响应失败");
+    let status_line = String::from_utf8_lossy(&resp_buf);
+    assert!(
+        status_line.starts_with("HTTP/1.1 401"),
+        "预期 401 Unauthorized，实际: {status_line}"
+    );
+
+    // 15.2 合法令牌上传超出 expected_length 的流应立刻返回 413 payload_too_large。
+    let alice = DeviceKeyMaterial::generate();
+    let bob = DeviceKeyMaterial::generate();
+    let alice_tok = authenticate_device(server.addr, &alice).await;
+    let group_id = GroupId::random();
+    let alice_m = MembershipId::random();
+    let bob_m = MembershipId::random();
+    let m_bob = make_member(&bob, bob_m, "Bob");
+
+    let env = make_envelope(
+        group_id,
+        alice_m,
+        &alice,
+        1,
+        &[&m_bob],
+        "hello-stream",
+        60_000,
+    );
+    let stage1: StageEventResponse = decode_test_cbor(
+        &post_cbor(
+            server.addr,
+            PATH_EVENTS_STAGE,
+            Some(&alice_tok),
+            &StageEventRequest {
+                descriptor: env.descriptor.clone(),
+                stage_targets: vec![bob_m],
+            },
+        )
+        .await
+        .body,
+    );
+    let mut oversized_body = env.ciphertext_body.clone();
+    oversized_body.extend_from_slice(&[0u8; 64]);
+    let put_oversized = send_http(
+        server.addr,
+        "PUT",
+        &blob_path(&env.descriptor.ciphertext_digest),
+        &[(HEADER_UPLOAD_TOKEN, &stage1.upload_token)],
+        &oversized_body,
+    )
+    .await;
+    assert_eq!(put_oversized.status, 413);
+    let err: RelayErrorEnvelope = decode_test_cbor(&put_oversized.body);
+    assert_eq!(err.code, "payload_too_large");
+
+    // 15.3 正常上传成功后，再次调用 events_stage 命中去重时不再签发无用 upload_token。
+    let stage2: StageEventResponse = decode_test_cbor(
+        &post_cbor(
+            server.addr,
+            PATH_EVENTS_STAGE,
+            Some(&alice_tok),
+            &StageEventRequest {
+                descriptor: env.descriptor.clone(),
+                stage_targets: vec![bob_m],
+            },
+        )
+        .await
+        .body,
+    );
+    let put_ok = send_http(
+        server.addr,
+        "PUT",
+        &blob_path(&env.descriptor.ciphertext_digest),
+        &[(HEADER_UPLOAD_TOKEN, &stage2.upload_token)],
+        &env.ciphertext_body,
+    )
+    .await;
+    assert_eq!(put_ok.status, 204);
+
+    let stage3: StageEventResponse = decode_test_cbor(
+        &post_cbor(
+            server.addr,
+            PATH_EVENTS_STAGE,
+            Some(&alice_tok),
+            &StageEventRequest {
+                descriptor: env.descriptor.clone(),
+                stage_targets: vec![bob_m],
+            },
+        )
+        .await
+        .body,
+    );
+    assert!(stage3.blob_already_present);
+    assert!(
+        stage3.upload_token.is_empty(),
+        "blob_already_present=true 时不应再签发无用 upload_token"
+    );
+}
+
+/// 测试 16：认证暴力破解限流 429、公网 STUN 宣告地址、WS `Error` 不互打与活跃连接下秒级优雅停机。
+#[tokio::test]
+async fn test_16_auth_rate_limit_public_stun_ws_error_and_graceful_shutdown() {
+    let mut cfg = ServerConfig::for_test(TEST_INSTANCE_PASSWORD);
+    cfg.public_stun_addr = Some("relay.example.com:8787".to_string());
+    let server = TestServer::spawn(cfg).await;
+
+    // 16.1 /healthz 返回配置的公网 STUN 地址。
+    let health_resp = send_http(server.addr, "GET", PATH_HEALTHZ, &[], &[]).await;
+    assert_eq!(health_resp.status, 200);
+    let health: HealthResponse = serde_json::from_slice(&health_resp.body).unwrap();
+    assert!(health.udp_stun_enabled);
+    assert_eq!(
+        health.udp_stun_addr.as_deref(),
+        Some("relay.example.com:8787")
+    );
+
+    // 16.2 同一来源连续 20 次密码错误后，第 21 次立即返回 429 rate_limited；其他来源不受影响。
+    let attacker = DeviceKeyMaterial::generate();
+    let bad_req = AuthBeginRequest {
+        protocol: PROTOCOL_VERSION.to_string(),
+        identity: attacker.public_identity(),
+        client_nonce: random_bytes::<16>(),
+        instance_password: "wrong-password".to_string(),
+    };
+    let encoded_bad = encode_test_cbor(&bad_req);
+    for _ in 0..20 {
+        let r = send_http(
+            server.addr,
+            "POST",
+            PATH_AUTH_BEGIN,
+            &[
+                ("content-type", CONTENT_TYPE_CBOR),
+                ("x-real-ip", "203.0.113.88"),
+            ],
+            &encoded_bad,
+        )
+        .await;
+        assert_eq!(r.status, 401);
+    }
+    let blocked = send_http(
+        server.addr,
+        "POST",
+        PATH_AUTH_BEGIN,
+        &[
+            ("content-type", CONTENT_TYPE_CBOR),
+            ("x-real-ip", "203.0.113.88"),
+        ],
+        &encoded_bad,
+    )
+    .await;
+    assert_eq!(blocked.status, 429);
+    let err: RelayErrorEnvelope = decode_test_cbor(&blocked.body);
+    assert_eq!(err.code, "rate_limited");
+
+    // 其他来源仍可正常完成认证。
+    let alice = DeviceKeyMaterial::generate();
+    let alice_tok = authenticate_device(server.addr, &alice).await;
+
+    // 16.3 客户端向 WS 发送 RelayWsFrame::Error 时服务端仅静默记录，绝不回发 unexpected_frame 互打。
+    let mut ws_alice =
+        TestWsClient::connect(server.addr, PATH_WS, &[(HEADER_SESSION_TOKEN, &alice_tok)])
+            .await
+            .expect("Alice 连接 WS 失败");
+    ws_alice
+        .send_frame(&RelayWsFrame::Error(RelayErrorEnvelope {
+            code: "client_notice".to_string(),
+            retryable: false,
+            message: "ignored".to_string(),
+        }))
+        .await;
+    ws_alice
+        .send_frame(&RelayWsFrame::Ping { ts_ms: 999 })
+        .await;
+    // 紧接发出的 Ping 应直接收到 Pong，中间绝无 Error 帧互打。
+    assert_eq!(
+        ws_alice.recv_frame().await,
+        RelayWsFrame::Pong { ts_ms: 999 }
+    );
+
+    // 16.4 保持活跃 WS 连接未关闭的状态下触发服务端优雅停机，服务端应立刻下发 Close 并秒级退出不卡死。
+    let shutdown_task = tokio::spawn(async move {
+        server.shutdown_and_wait().await;
+    });
+    ws_alice.wait_for_server_close().await;
+    shutdown_task.await.expect("服务端优雅停机任务失败");
 }
 
 /// 递归扫描目录下全部文件字节，断言不包含任何禁止明文子串。
