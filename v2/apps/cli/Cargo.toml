@@ -23,3 +23,6 @@ zclip-crypto.workspace = true
 zclip-net.workspace = true
 zclip-protocol.workspace = true
 zclip-storage.workspace = true
+
+[dev-dependencies]
+ciborium.workspace = true

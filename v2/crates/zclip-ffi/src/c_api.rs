@@ -3,17 +3,17 @@
 //! 安全与内存契约：
 //! - 全部 `extern "C"` 函数统一使用 [`std::panic::catch_unwind`] 拦截 panic，严禁跨 FFI 边界展开导致 UB；
 //! - 所有指针入参均先做空指针与 UTF-8 合法性校验，异常时返回结构化 JSON 错误信封 `{"ok":false,"error":"..."}`；
-//! - 错误信封严禁泄露剪贴板明文、私钥或配对凭据；
+//! - 错误信封严禁泄露剪贴板明文、私钥、中转密码或配对凭据；
 //! - 任何返回 `*mut c_char` 的函数均由 Rust 堆分配，调用方必须使用 [`zclip_string_free`] 释放；
 //! - 任何非空的 `*mut ZClipMobileHandle` 必须使用 [`zclip_mobile_free`] 释放。
 
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use zclip_protocol::delivery::ContentKind;
-use zclip_protocol::types::EventId;
+use zclip_protocol::types::{EventId, MembershipId, MAX_CIPHERTEXT_BYTES};
 use zclip_storage::{HistoryCursor, HistoryPage, HistorySummary};
 
 use crate::mobile_core::{mask_device_id, MobileCore, MobilePlatform};
@@ -35,7 +35,7 @@ struct JsonOkEnvelope<T: Serialize> {
     data: T,
 }
 
-/// 统一失败 JSON 响应信封（严禁包含任何剪贴板明文或私钥）。
+/// 统一失败 JSON 响应信封（严禁包含任何剪贴板明文、私钥或中转密码）。
 #[derive(Serialize)]
 struct JsonErrEnvelope<'a> {
     /// 固定为 `false`。
@@ -44,22 +44,68 @@ struct JsonErrEnvelope<'a> {
     error: &'a str,
 }
 
-/// 发送文本成功返回的轻量载荷。
+/// 发送单条内容成功返回的轻量载荷。
 #[derive(Serialize)]
 struct SendEventData {
     /// 新生成事件的十六进制标识。
     event_id_hex: String,
 }
 
+/// 单项布尔状态变更结果。
+#[derive(Serialize)]
+struct UpdatedBoolData {
+    /// 是否更新成功或当前生效值。
+    updated: bool,
+}
+
+/// 暂停态更新结果。
+#[derive(Serialize)]
+struct PausedStateData {
+    /// 当前是否处于暂停态。
+    paused: bool,
+}
+
+/// 远程中转配置更新结果。
+#[derive(Serialize)]
+struct RelayConfiguredData {
+    /// 当前是否已配置远程中转。
+    relay_configured: bool,
+}
+
+/// 清空历史返回结构。
+#[derive(Serialize)]
+struct ClearHistoryData {
+    /// 实际删除的历史记录数。
+    cleared_count: usize,
+    /// 是否保留了收藏置顶项。
+    kept_pinned: bool,
+}
+
+/// 退组重置返回结构。
+#[derive(Serialize)]
+struct ExitGroupData {
+    /// 重置后的全新单机创世组标识（十六进制）。
+    current_group_id_hex: String,
+    /// 重置后的本机新入组标识（十六进制）。
+    self_membership_id_hex: String,
+    /// 联动终止的旧组活跃出站任务数。
+    revoked_outbox_tasks: usize,
+    /// 是否重置为单机创世组。
+    self_reset_to_standalone: bool,
+}
+
 /// C ABI 历史查询 JSON 入参 DTO。
 #[derive(Debug, Default, Deserialize)]
 struct QueryHistoryRequestDto {
-    /// 可选内容类型过滤（`"text"` / `"link"` / `"image_png"`）。
+    /// 可选内容类型过滤（`"text"` / `"link"` / `"image_png"` / `"file"`）。
     #[serde(default)]
     kind: Option<ContentKind>,
     /// 可选关键字过滤（不区分大小写）。
     #[serde(default)]
     keyword: Option<String>,
+    /// 是否仅显示已收藏置顶条目。
+    #[serde(default)]
+    pinned_only: bool,
     /// 可选分页续扫游标。
     #[serde(default)]
     cursor: Option<HistoryCursorDto>,
@@ -106,6 +152,8 @@ struct HistorySummaryDto {
     created_at_ms: u64,
     /// 内容类型。
     kind: ContentKind,
+    /// 是否已收藏置顶。
+    pinned: bool,
     /// 截断后的展示摘要。
     preview_summary: String,
     /// 脱敏后的来源设备标识。
@@ -122,15 +170,25 @@ struct HistorySummaryDto {
     image_width: Option<u32>,
     /// 图片高度（若为图片）。
     image_height: Option<u32>,
+    /// 文件条目数（非文件为 0）。
+    file_count: usize,
+    /// 文件总字节数（非文件为 0）。
+    total_file_bytes: u64,
+    /// 首个共享文件展示名称（非文件为 `null`）。
+    primary_file_name: Option<String>,
+    /// 文件分块是否已全部在本地密文仓就绪（非文件恒为 `true`）。
+    files_ready_locally: bool,
 }
 
 impl HistorySummaryDto {
-    /// 由存储层轻量摘要构造 JSON DTO。
-    fn from_domain(item: HistorySummary) -> Self {
+    /// 由存储层轻量摘要与本地文件仓就绪态构造 JSON DTO（零 N+1 查库）。
+    fn from_domain(item: HistorySummary, core: &MobileCore) -> Self {
+        let files_ready_locally = core.is_summary_files_ready(&item);
         Self {
             event_id_hex: item.event_id.to_hex(),
             created_at_ms: item.created_at_ms,
             kind: item.kind,
+            pinned: item.pinned,
             preview_summary: item.preview_summary,
             source_device_id_masked: mask_device_id(&item.source_device_id),
             source_membership_id_hex: item.source_membership_id.to_hex(),
@@ -139,6 +197,10 @@ impl HistorySummaryDto {
             is_backfill: item.is_backfill,
             image_width: item.image_width,
             image_height: item.image_height,
+            file_count: item.file_count,
+            total_file_bytes: item.total_file_bytes,
+            primary_file_name: item.primary_file_name,
+            files_ready_locally,
         }
     }
 }
@@ -154,12 +216,12 @@ struct HistoryPageDto {
 
 impl HistoryPageDto {
     /// 由存储层分页结果构造 JSON DTO。
-    fn from_domain(page: HistoryPage) -> Self {
+    fn from_domain(page: HistoryPage, core: &MobileCore) -> Self {
         Self {
             items: page
                 .items
                 .into_iter()
-                .map(HistorySummaryDto::from_domain)
+                .map(|item| HistorySummaryDto::from_domain(item, core))
                 .collect(),
             next_cursor: page.next_cursor.map(HistoryCursorDto::from_domain),
         }
@@ -241,9 +303,100 @@ pub unsafe extern "C" fn zclip_mobile_send_text_json(
     })
 }
 
-/// 分页查询移动端加密历史摘要列表 JSON（必须通过 [`zclip_string_free`] 释放返回值）。
+/// 移动端主动发送链接并返回事件标识 JSON（必须通过 [`zclip_string_free`] 释放返回值）。
 ///
-/// `query_json_utf8` 为空指针或空串时使用默认条件（不过滤类型与关键字、`limit = 50`）。
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄；`url_utf8` 必须为空指针或合法的以 NUL 结尾的 UTF-8 字符串。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_send_link_json(
+    handle: *mut ZClipMobileHandle,
+    url_utf8: *const c_char,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let url = read_required_utf8(url_utf8, "url_utf8")?;
+        let event_id = core.send_link(url)?;
+        Ok(SendEventData {
+            event_id_hex: event_id.to_hex(),
+        })
+    })
+}
+
+/// 移动端主动发送 PNG 图片字节并返回事件标识 JSON（必须通过 [`zclip_string_free`] 释放返回值）。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄；
+/// - 当 `png_len > 0` 时，`png_bytes` 必须指向至少 `png_len` 字节可读内存。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_send_image_png_json(
+    handle: *mut ZClipMobileHandle,
+    png_bytes: *const u8,
+    png_len: usize,
+    width: u32,
+    height: u32,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        if png_bytes.is_null() || png_len == 0 {
+            return Err(FfiError::InvalidArgument(
+                "png_bytes 不能为空且 png_len 必须大于 0".to_string(),
+            ));
+        }
+        if png_len > MAX_CIPHERTEXT_BYTES {
+            return Err(FfiError::InvalidArgument(format!(
+                "PNG 图片大小超出上限（最大 {MAX_CIPHERTEXT_BYTES} 字节）"
+            )));
+        }
+        // SAFETY: 已校验非空与上限，且调用方保证缓冲有效长度为 png_len。
+        let bytes = unsafe { std::slice::from_raw_parts(png_bytes, png_len) }.to_vec();
+        let event_id = core.send_image_png(bytes, width, height)?;
+        Ok(SendEventData {
+            event_id_hex: event_id.to_hex(),
+        })
+    })
+}
+
+/// 移动端流式分块加密发送文件列表并返回报告 JSON（`paths_json_utf8` 为 JSON 字符串数组 `["/path/a", ...]`）。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄；`paths_json_utf8` 必须为空指针或合法 UTF-8 JSON 字符串。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_send_files_json(
+    handle: *mut ZClipMobileHandle,
+    paths_json_utf8: *const c_char,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let raw = read_required_utf8(paths_json_utf8, "paths_json_utf8")?;
+        let paths: Vec<PathBuf> = serde_json::from_str::<Vec<String>>(&raw)?
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        core.send_files(&paths)
+    })
+}
+
+/// 按需校验并还原指定文件事件到 `out_dir_utf8`（本地缺失分块时自动从中转按需下载后还原）。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄；字符串指针必须为空指针或合法 UTF-8 C 字符串。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_materialize_file_json(
+    handle: *mut ZClipMobileHandle,
+    event_id_hex_utf8: *const c_char,
+    out_dir_utf8: *const c_char,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let event_id = parse_event_id_ptr(event_id_hex_utf8, "event_id_hex_utf8")?;
+        let out_dir = read_required_utf8(out_dir_utf8, "out_dir_utf8")?;
+        core.materialize_file(event_id, Path::new(&out_dir))
+    })
+}
+
+/// 分页查询移动端加密历史摘要列表 JSON（支持 `pinned_only` 过滤，完整暴露文件字段与本地就绪态）。
+///
+/// `query_json_utf8` 为空指针或空串时使用默认条件（不过滤类型、关键字与收藏态、`limit = 50`）。
 ///
 /// # Safety
 /// - `handle` 必须为空指针或由 [`zclip_mobile_open`] 返回的有效句柄指针；
@@ -266,8 +419,9 @@ pub unsafe extern "C" fn zclip_mobile_query_history_json(
             None => None,
         };
         let limit = req.limit.unwrap_or(50);
-        let page = core.query_history(req.kind, req.keyword, cursor, limit)?;
-        Ok(HistoryPageDto::from_domain(page))
+        let page =
+            core.query_history_with_options(req.kind, req.keyword, req.pinned_only, cursor, limit)?;
+        Ok(HistoryPageDto::from_domain(page, core))
     })
 }
 
@@ -283,10 +437,256 @@ pub unsafe extern "C" fn zclip_mobile_get_detail_json(
 ) -> *mut c_char {
     run_json_ffi(|| {
         let core = borrow_handle(handle)?;
-        let event_id_hex = read_required_utf8(event_id_hex_utf8, "event_id_hex_utf8")?;
-        let event_id = EventId::from_hex(event_id_hex.trim())
-            .ok_or_else(|| FfiError::InvalidArgument("event_id_hex 格式非法".to_string()))?;
+        let event_id = parse_event_id_ptr(event_id_hex_utf8, "event_id_hex_utf8")?;
         core.get_history_detail(event_id)
+    })
+}
+
+/// 设置或取消单条历史的收藏置顶状态（`pinned != 0` 为收藏）。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄；`event_id_hex_utf8` 为合法 UTF-8 C 字符串或空指针。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_set_history_pinned_json(
+    handle: *mut ZClipMobileHandle,
+    event_id_hex_utf8: *const c_char,
+    pinned: i32,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let event_id = parse_event_id_ptr(event_id_hex_utf8, "event_id_hex_utf8")?;
+        let updated = core.set_history_pinned(event_id, pinned != 0)?;
+        Ok(UpdatedBoolData { updated })
+    })
+}
+
+/// 删除单条本地历史记录并同步回收孤立加密文件分块。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄；`event_id_hex_utf8` 为合法 UTF-8 C 字符串或空指针。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_delete_history_json(
+    handle: *mut ZClipMobileHandle,
+    event_id_hex_utf8: *const c_char,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let event_id = parse_event_id_ptr(event_id_hex_utf8, "event_id_hex_utf8")?;
+        let updated = core.delete_history(event_id)?;
+        Ok(UpdatedBoolData { updated })
+    })
+}
+
+/// 清空本地历史记录（`keep_pinned != 0` 保留收藏项）并同步回收孤立分块。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_clear_history_json(
+    handle: *mut ZClipMobileHandle,
+    keep_pinned: i32,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let keep = keep_pinned != 0;
+        let cleared_count = core.clear_history_with_options(keep)?;
+        Ok(ClearHistoryData {
+            cleared_count,
+            kept_pinned: keep,
+        })
+    })
+}
+
+/// 清理超限或过期未收藏历史并执行 `gc_storage` 与密文仓 GC（`max_items < 0` 或 `max_days < 0` 表示不限制对应维度）。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_prune_history_json(
+    handle: *mut ZClipMobileHandle,
+    max_items: i64,
+    max_days: i64,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let max_items_opt = if max_items >= 0 {
+            Some(usize::try_from(max_items).unwrap_or(usize::MAX))
+        } else {
+            None
+        };
+        let max_age_ms = if max_days >= 0 {
+            Some((max_days as u64).saturating_mul(24 * 60 * 60 * 1000))
+        } else {
+            None
+        };
+        core.prune_history(max_items_opt, max_age_ms)
+    })
+}
+
+/// 切换同步暂停或恢复状态（`paused != 0` 为暂停）。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_set_paused_json(
+    handle: *mut ZClipMobileHandle,
+    paused: i32,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let now_paused = core.set_paused(paused != 0)?;
+        Ok(PausedStateData { paused: now_paused })
+    })
+}
+
+/// 列出当前同步组全部活跃成员与待审批隔离成员。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_list_members_json(
+    handle: *mut ZClipMobileHandle,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        core.list_members()
+    })
+}
+
+/// 审批通过处于隔离态的待确认成员。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄；`membership_id_hex_utf8` 为 32 位十六进制 C 字符串或空指针。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_approve_member_json(
+    handle: *mut ZClipMobileHandle,
+    membership_id_hex_utf8: *const c_char,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let mid = parse_membership_id_ptr(membership_id_hex_utf8, "membership_id_hex_utf8")?;
+        core.approve_member(mid)
+    })
+}
+
+/// 移除同步组内指定成员并终止其活跃出站任务。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄；`membership_id_hex_utf8` 为 32 位十六进制 C 字符串或空指针。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_remove_member_json(
+    handle: *mut ZClipMobileHandle,
+    membership_id_hex_utf8: *const c_char,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let mid = parse_membership_id_ptr(membership_id_hex_utf8, "membership_id_hex_utf8")?;
+        core.remove_member(mid)
+    })
+}
+
+/// 主动退出当前同步组并重置为全新单机创世组（保留全部本地历史）。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_exit_group_json(
+    handle: *mut ZClipMobileHandle,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let outcome = core.exit_group()?;
+        Ok(ExitGroupData {
+            current_group_id_hex: outcome.current_group_id.to_hex(),
+            self_membership_id_hex: outcome.self_membership_id.to_hex(),
+            revoked_outbox_tasks: outcome.revoked_outbox_tasks,
+            self_reset_to_standalone: outcome.self_reset_to_standalone,
+        })
+    })
+}
+
+/// 配置或清空远程密文中转地址与密码（两者均传空指针或空串表示清空配置）。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄；`relay_url_utf8` 与 `relay_password_utf8` 可为空指针或合法 UTF-8 C 字符串。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_configure_relay_json(
+    handle: *mut ZClipMobileHandle,
+    relay_url_utf8: *const c_char,
+    relay_password_utf8: *const c_char,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let url = read_optional_utf8(relay_url_utf8, "relay_url_utf8")?;
+        let password = read_optional_utf8(relay_password_utf8, "relay_password_utf8")?;
+        let relay_configured = core.configure_relay(url, password)?;
+        Ok(RelayConfiguredData { relay_configured })
+    })
+}
+
+/// 自动识别 `zclip-lan://` 与 `zclip-relay://` 邀请码并完成双签配对入组。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄；`code_utf8` 为必填 UTF-8 C 字符串，`relay_password_utf8` 可为空指针。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_join_pairing_code_json(
+    handle: *mut ZClipMobileHandle,
+    code_utf8: *const c_char,
+    relay_password_utf8: *const c_char,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let code = read_required_utf8(code_utf8, "code_utf8")?;
+        let relay_password = read_optional_utf8(relay_password_utf8, "relay_password_utf8")?;
+        core.join_pairing_code(&code, relay_password)
+    })
+}
+
+/// 申请一次性跨网 `zclip-relay://` 配对邀请码并立即返回供界面展示（`ttl_secs == 0` 使用默认 300 秒）。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_create_relay_pairing_invite_json(
+    handle: *mut ZClipMobileHandle,
+    ttl_secs: u64,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let ttl = if ttl_secs == 0 { None } else { Some(ttl_secs) };
+        core.create_relay_pairing_invite(ttl)
+    })
+}
+
+/// 完成最近一次申请的跨网 `zclip-relay://` 配对邀请握手（`timeout_secs == 0` 使用默认 300 秒）。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_complete_relay_pairing_invite_json(
+    handle: *mut ZClipMobileHandle,
+    timeout_secs: u64,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let timeout = if timeout_secs == 0 {
+            None
+        } else {
+            Some(timeout_secs)
+        };
+        core.complete_relay_pairing_invite(timeout)
+    })
+}
+
+/// 执行一次按需跨设备同步（刷新出站队列 + 分页离线补收 + 提交目标签名回执，永久禁止自动覆写剪贴板）。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_sync_now_json(handle: *mut ZClipMobileHandle) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        core.sync_now()
     })
 }
 
@@ -311,6 +711,31 @@ pub unsafe extern "C" fn zclip_share_enqueue_text_json(
             platform,
             &display_name,
             text,
+        )
+    })
+}
+
+/// 极低内存分享扩展链接加密入队入口（专为 iOS `UTType.url` 与 Android 浏览器链接分享打造）。
+///
+/// # Safety
+/// - 全部字符串指针可为空指针（安全返回错误 JSON），非空时必须指向合法的以 NUL 结尾的 UTF-8 字符串。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_share_enqueue_link_json(
+    shared_dir_utf8: *const c_char,
+    platform_code: i32,
+    display_name_utf8: *const c_char,
+    url_utf8: *const c_char,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let shared_dir = read_required_utf8(shared_dir_utf8, "shared_dir_utf8")?;
+        let display_name = read_required_utf8(display_name_utf8, "display_name_utf8")?;
+        let url = read_required_utf8(url_utf8, "url_utf8")?;
+        let platform = MobilePlatform::from_code(platform_code)?;
+        ShareExtensionBridge::enqueue_shared_link(
+            Path::new(&shared_dir),
+            platform,
+            &display_name,
+            url,
         )
     })
 }
@@ -364,6 +789,20 @@ fn borrow_handle<'a>(handle: *mut ZClipMobileHandle) -> FfiResult<&'a MobileCore
     Ok(&wrapper.inner)
 }
 
+/// 从 C 字符串指针解析 32 位十六进制 [`EventId`]。
+fn parse_event_id_ptr(ptr: *const c_char, field_name: &str) -> FfiResult<EventId> {
+    let hex_str = read_required_utf8(ptr, field_name)?;
+    EventId::from_hex(hex_str.trim())
+        .ok_or_else(|| FfiError::InvalidArgument(format!("{field_name} 格式非法")))
+}
+
+/// 从 C 字符串指针解析 32 位十六进制 [`MembershipId`]。
+fn parse_membership_id_ptr(ptr: *const c_char, field_name: &str) -> FfiResult<MembershipId> {
+    let hex_str = read_required_utf8(ptr, field_name)?;
+    MembershipId::from_hex(hex_str.trim())
+        .ok_or_else(|| FfiError::InvalidArgument(format!("{field_name} 格式非法")))
+}
+
 /// 读取必需的以 NUL 结尾的 UTF-8 C 字符串，空指针或非法编码均返回明确错误。
 fn read_required_utf8(ptr: *const c_char, field_name: &str) -> FfiResult<String> {
     if ptr.is_null() {
@@ -397,7 +836,7 @@ fn into_raw_c_string(s: String) -> *mut c_char {
     }
 }
 
-/// 对错误文案做脱敏与长度收敛，确保绝不透出敏感明文或超长底层信息。
+/// 对错误文案做脱敏与长度收敛，确保绝不透出敏感明文、中转密码或超长底层信息。
 fn sanitize_error_message(err: &FfiError) -> String {
     let raw = match err {
         // 针对外部反序列化错误只返回精简说明，避免 serde_json 片段意外回显输入正文。
