@@ -5517,6 +5517,7 @@ dependencies = [
 name = "zclip-cli"
 version = "0.2.0-alpha.1"
 dependencies = [
+ "ciborium",
  "dirs 5.0.1",
  "hex",
  "serde",
@@ -5611,12 +5612,15 @@ name = "zclip-ffi"
 version = "0.2.0-alpha.1"
 dependencies = [
  "base64 0.22.1",
+ "ciborium",
  "hex",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
+ "tokio",
  "zclip-core",
  "zclip-crypto",
+ "zclip-net",
  "zclip-protocol",
  "zclip-storage",
 ]

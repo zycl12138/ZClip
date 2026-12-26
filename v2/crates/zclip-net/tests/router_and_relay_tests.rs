@@ -478,6 +478,7 @@ async fn start_mock_relay_server(
                         && stream.write_all(&resp_body).await.is_ok()
                     {
                         let _ = stream.flush().await;
+                        let _ = stream.shutdown().await;
                     }
                 }
             });
@@ -1049,10 +1050,13 @@ async fn relay_single_flight_auth_401_retry_ws_reconnect_and_error_non_collatera
                 {
                     // 第 1 次 WS 握手故意返回 HTTP 401，验证 connect_ws 自动刷新令牌并重试！
                     if ws_401.fetch_add(1, Ordering::AcqRel) == 0 {
+                        // Windows Winsock 在接收缓冲区存在未读字节时关闭套接字会发出 TCP RST (10054)，先消费已窥视请求头再回 401。
+                        let _ = stream.read(&mut peek[..n]).await;
                         let _ = stream
                             .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                             .await;
                         let _ = stream.flush().await;
+                        let _ = stream.shutdown().await;
                         return;
                     }
 
@@ -1187,6 +1191,7 @@ async fn relay_single_flight_auth_401_retry_ws_reconnect_and_error_non_collatera
                     let _ = stream.write_all(header.as_bytes()).await;
                     let _ = stream.write_all(&resp_body).await;
                     let _ = stream.flush().await;
+                    let _ = stream.shutdown().await;
                 }
             });
         }

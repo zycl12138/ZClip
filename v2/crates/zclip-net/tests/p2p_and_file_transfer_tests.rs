@@ -725,6 +725,14 @@ async fn start_extended_mock_relay(
                         && stream.write_all(&resp_body).await.is_ok()
                     {
                         let _ = stream.flush().await;
+                        let _ = stream.shutdown().await;
+                        // 等待对端读完响应关闭连接后再释放句柄，避免 Windows 环回提前发送 TCP RST。
+                        let mut drain = [0u8; 64];
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(200),
+                            stream.read(&mut drain),
+                        )
+                        .await;
                     }
                 }
             });
@@ -1637,6 +1645,7 @@ async fn relay_pairing_invitee_immediate_reply_race_and_transient_503_recovery()
             let _ = stream.write_all(header.as_bytes()).await;
             let _ = stream.write_all(&resp_body).await;
             let _ = stream.flush().await;
+            let _ = stream.shutdown().await;
         }
     });
 

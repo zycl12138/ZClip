@@ -2130,7 +2130,35 @@ async fn test_13_files_stage_signature_cumulative_limit_quota_and_cancel_cleanup
     assert_eq!(stage_ev.status, 200);
     let stage_ev_body: StageEventResponse = decode_test_cbor(&stage_ev.body);
 
-    // 撤销 Bob 任务后，Bob 立即失去文件分块下载权限，且孤儿分块 Blob 已同步回收；
+    // 13.7a 模拟 Bob 收到清单后先提交 Saved 回执（不撤销）：文件分块必须仍保留供 Bob 稍后按需下载（200 OK）！
+    let saved_receipt = SignedReceipt::sign_for_descriptor(
+        &env.descriptor,
+        bob_m,
+        &bob,
+        ReceiptPhase::Saved,
+        now_ms(),
+    )
+    .unwrap();
+    let rec_resp = post_cbor(server.addr, PATH_RECEIPTS, Some(&bob_tok), &saved_receipt).await;
+    assert_eq!(rec_resp.status, 200);
+    let dl_after_receipt = send_http(
+        server.addr,
+        "GET",
+        &blob_path(&d1),
+        &[
+            (HEADER_SESSION_TOKEN, &bob_tok),
+            (HEADER_TARGET_MEMBERSHIP, &bob_m.to_hex()),
+            (HEADER_EVENT_ID, &event_id.to_hex()),
+        ],
+        &[],
+    )
+    .await;
+    assert_eq!(
+        dl_after_receipt.status, 200,
+        "签收文件清单回执后必须保留文件分块供用户按需下载"
+    );
+
+    // 13.7b 撤销 Bob 任务后，Bob 立即失去文件分块下载权限，且孤儿分块 Blob 已同步回收；
     // 此前签发给该已取消任务的 upload_token 也必须被拒绝（410），绝不写入孤儿 Blob。
     let cancel = SignedCancel::sign(
         &env.descriptor,

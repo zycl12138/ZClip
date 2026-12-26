@@ -867,13 +867,14 @@ impl RelayStorage {
         }
     }
 
-    /// 将对应目标的暂存任务标记为已完成，同步撤销其文件分块授权并回收孤儿密文。
+    /// 将对应目标的暂存事件任务标记为已完成并回收事件密文孤儿；
+    /// 保留关联的 `staged_file_chunks` 授权，确保接收端收到文件清单回执后仍可按需点击下载大文件分块（直至取消或过期）。
     pub fn complete_staged_task(
         &self,
         event_id: EventId,
         target_membership_id: MembershipId,
     ) -> Result<usize, StorageError> {
-        self.transition_task_status(event_id, target_membership_id, TASK_STATUS_COMPLETED)
+        self.transition_task_status(event_id, target_membership_id, TASK_STATUS_COMPLETED, false)
     }
 
     /// 精确终止指定 `(event_id, target_membership_id)` 的暂存任务，同步撤销其文件分块授权并回收孤儿密文。
@@ -882,15 +883,16 @@ impl RelayStorage {
         event_id: EventId,
         target_membership_id: MembershipId,
     ) -> Result<usize, StorageError> {
-        self.transition_task_status(event_id, target_membership_id, TASK_STATUS_CANCELED)
+        self.transition_task_status(event_id, target_membership_id, TASK_STATUS_CANCELED, true)
     }
 
-    /// 更新单条待补收任务状态、同步删除对应 `staged_file_chunks` 授权，并在持锁期间回收孤儿密文。
+    /// 更新单条待补收任务状态；仅在显式取消/撤销时删除对应 `staged_file_chunks` 授权，并在持锁期间回收孤儿密文。
     fn transition_task_status(
         &self,
         event_id: EventId,
         target_membership_id: MembershipId,
         new_status: i64,
+        revoke_file_chunks: bool,
     ) -> Result<usize, StorageError> {
         let mut conn = lock_unpoisoned(&self.conn);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -920,33 +922,39 @@ impl RelayStorage {
             0
         };
 
-        // 同步收集并删除该目标关联的全部文件分块授权记录，防止被撤销/已完成目标继续下载文件分块。
-        let chunk_digests: Vec<Digest32> = {
-            let mut stmt = tx.prepare(
-                "SELECT digest FROM staged_file_chunks
-                 WHERE target_membership_id = ?1 AND event_id = ?2",
-            )?;
-            let rows = stmt.query_map(params![target_bytes, event_bytes], |row| {
-                let raw: Vec<u8> = row.get(0)?;
-                Ok(raw)
-            })?;
-            let mut out = Vec::new();
-            for row_res in rows {
-                if let Ok(arr) = row_res?.try_into() {
-                    out.push(Digest32(arr));
+        // 仅在取消/撤销成员（revoke_file_chunks == true）时同步删除文件分块授权；
+        // 正常回执仅代表对端已签收元数据清单，不得误删用户稍后按需点击下载的大文件分块。
+        let (chunk_digests, deleted_chunks) = if revoke_file_chunks {
+            let digests: Vec<Digest32> = {
+                let mut stmt = tx.prepare(
+                    "SELECT digest FROM staged_file_chunks
+                     WHERE target_membership_id = ?1 AND event_id = ?2",
+                )?;
+                let rows = stmt.query_map(params![target_bytes, event_bytes], |row| {
+                    let raw: Vec<u8> = row.get(0)?;
+                    Ok(raw)
+                })?;
+                let mut out = Vec::new();
+                for row_res in rows {
+                    if let Ok(arr) = row_res?.try_into() {
+                        out.push(Digest32(arr));
+                    }
                 }
-            }
-            out
-        };
+                out
+            };
 
-        let deleted_chunks = if !chunk_digests.is_empty() {
-            tx.execute(
-                "DELETE FROM staged_file_chunks
-                 WHERE target_membership_id = ?1 AND event_id = ?2",
-                params![target_bytes, event_bytes],
-            )?
+            let deleted = if !digests.is_empty() {
+                tx.execute(
+                    "DELETE FROM staged_file_chunks
+                     WHERE target_membership_id = ?1 AND event_id = ?2",
+                    params![target_bytes, event_bytes],
+                )?
+            } else {
+                0
+            };
+            (digests, deleted)
         } else {
-            0
+            (Vec::new(), 0)
         };
 
         if updated_tasks == 0 && deleted_chunks == 0 {

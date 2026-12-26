@@ -402,14 +402,17 @@ async fn watcher_fast_change_count_skips_read_snapshot_when_unchanged() {
         .expect("事件通道不应提前关闭");
     assert_eq!(first.change_count, 1);
 
-    // 2. 清零计数后在多个空闲周期内等待：fast_change_count 持续探测，但 read_snapshot 必须严格为 0 次。
+    // 2. 清零计数后等待至少 2 次空闲周期快路径探测：fast_change_count 持续探测，但 read_snapshot 必须严格为 0 次。
     mock.reset_read_count();
     mock.reset_fast_check_count();
-    tokio::time::sleep(Duration::from_millis(140)).await;
-    assert!(
-        mock.fast_check_count() >= 2,
-        "空闲周期应调用 fast_change_count 快路径探测"
-    );
+    let fast_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while mock.fast_check_count() < 2 {
+        assert!(
+            tokio::time::Instant::now() < fast_deadline,
+            "空闲周期应调用 fast_change_count 快路径探测"
+        );
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
     assert_eq!(
         mock.read_count(),
         0,
@@ -553,7 +556,15 @@ async fn watcher_file_capture_and_write_files_roundtrip() {
     };
 
     let (watcher, mut rx) = ClipboardWatcher::start(Arc::clone(&mock), config);
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    // 等待监听器完成首次启动基线采集（避免 Windows 15.6ms 定时器粒度下 40ms 尚未完成首轮采集）。
+    let init_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while mock.read_count() < 1 {
+        assert!(
+            tokio::time::Instant::now() < init_deadline,
+            "等待监听器完成启动基线读取超时"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 
     // 2. 模拟用户复制多个文件，验证监听器携带 file_paths 上报且不标记为不支持。
     mock.simulate_copy_files(expected_paths.clone());
@@ -815,7 +826,15 @@ async fn watcher_blocks_self_write_loopback_for_text_image_and_files_then_captur
         };
 
         let (watcher, mut rx) = ClipboardWatcher::start(Arc::clone(&mock), config);
-        tokio::time::sleep(Duration::from_millis(40)).await;
+        // 等待监听器完成首次启动基线采集后再清零 read_count，避免启动轮询竞态计入自写阶段。
+        let init_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while mock.read_count() < 1 {
+            assert!(
+                tokio::time::Instant::now() < init_deadline,
+                "等待监听器完成启动基线读取超时"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         mock.reset_read_count();
 
         // 1. 连续写回文本、图片与文件：监听器必须零误采集回环；快路径下更应保持 read_count == 0。
@@ -885,28 +904,33 @@ async fn watcher_resume_wakes_immediately_during_long_backoff_and_does_not_swall
         active_interval_ms: 25,
         max_idle_interval_ms: 1_500,
         idle_step_ms: 1_475,
-        idle_ticks_before_backoff: 3,
+        idle_ticks_before_backoff: 5,
         channel_capacity: 16,
         emit_startup_snapshot: false,
         ..Default::default()
     };
 
     let (watcher, mut rx) = ClipboardWatcher::start(Arc::clone(&mock), config);
-    // 等待连续 3 次活跃空闲拍后进入 1500ms 长退避周期。
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    // 先等待首轮启动基线完成，再等待连续 5 次空闲拍进入 1500ms 长退避周期。
+    let init_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while mock.read_count() < 1 {
+        assert!(tokio::time::Instant::now() < init_deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
 
     // 暂停期间复制一条隐私内容。
     watcher.pause();
     mock.simulate_copy_text("暂停期间的私密密码");
     tokio::time::sleep(Duration::from_millis(20)).await;
 
-    // 调用 resume() 立即唤醒循环刷新基线；30ms 后用户执行新复制（远小于 1500ms 退避周期）。
+    // 调用 resume() 立即唤醒循环刷新基线；40ms 后用户执行新复制（落在 125ms 活跃窗口内，远小于 1500ms 退避周期）。
     watcher.resume();
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
     mock.simulate_copy_text("恢复后立刻复制的新文本");
 
     // 应在短时间内直接收到新文本，且绝不收到暂停期密码、绝不把新文本当成暂停基线吞掉。
-    let evt = timeout(Duration::from_millis(400), rx.recv())
+    let evt = timeout(Duration::from_millis(600), rx.recv())
         .await
         .expect("resume() 应立即唤醒刷新基线，恢复后的新复制不能被 1.5s 退避吞掉")
         .expect("事件通道不应提前关闭");
@@ -937,16 +961,30 @@ async fn watcher_keeps_paused_guard_when_resume_baseline_refresh_fails() {
     };
 
     let (watcher, mut rx) = ClipboardWatcher::start(Arc::clone(&mock), config);
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let init_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while mock.read_count() < 1 {
+        assert!(tokio::time::Instant::now() < init_deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 
     watcher.pause();
     tokio::time::sleep(Duration::from_millis(40)).await;
     mock.simulate_copy_text("暂停期间复制的敏感口令绝不能漏放");
 
     // 注入一次读取失败：第一次恢复刷新基线将失败，必须保持 was_paused = true 到下周期重新只刷新基线。
+    let reads_before_resume = mock.read_count();
     mock.fail_next_read_once("剪贴板短暂被占用");
     watcher.resume();
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    // 等待“首次失败 + 下一周期基线刷新成功”共完成至少 2 次 read_snapshot 调用，消除 Windows 定时器粒度竞态。
+    let settle_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while mock.read_count() < reads_before_resume + 2 {
+        assert!(
+            tokio::time::Instant::now() < settle_deadline,
+            "等待恢复基线重试完成超时"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(30)).await;
 
     assert!(
         rx.try_recv().is_err(),
