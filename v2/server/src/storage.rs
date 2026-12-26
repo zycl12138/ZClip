@@ -1,25 +1,28 @@
 //! 服务端元数据 SQLite 与密文 Blob 引用存储模块。
 //!
-//! 仅建立业务必需的三张表：`blobs`、`staged_tasks` 与 `staged_file_chunks`：
+//! 仅建立业务必需的四张表：`blobs`、`staged_tasks`、`staged_file_chunks` 与 `membership_owners`：
 //! - 内存模式（`data_dir == None`）：使用内存 SQLite，密文字节直接存入 `blobs.data`；
 //! - 磁盘模式（`data_dir == Some(dir)`）：SQLite 位于 `dir/zclip-server.db`，
 //!   密文字节原子落盘至 `dir/blobs/<digest_hex>.bin`，`blobs.data` 列恒为空；
 //! - 严格按唯一密文 `digest` 计费，不按投递目标数量重复计费；
-//! - 超配额时明确返回 `StorageError::QuotaFull`，绝不静默删除任何未过期任务。
+//! - 超配额时明确返回 `StorageError::QuotaFull`，绝不静默删除任何未过期任务；
+//! - 磁盘 `.bin` 文件的写入、完整性自愈与孤儿删除均在持锁临界区内完成，消除并发竞态。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{
+    params, params_from_iter, Connection, OptionalExtension, ToSql, TransactionBehavior,
+};
 use thiserror::Error;
 use zclip_crypto::canonical::from_canonical_cbor;
-use zclip_crypto::random_bytes;
+use zclip_crypto::{random_bytes, sha256};
 use zclip_protocol::delivery::DeliveryDescriptor;
 use zclip_protocol::relay::{BackfillEventItem, StageFileChunkSpec};
-use zclip_protocol::types::{Digest32, EventId, GroupId, MembershipId};
+use zclip_protocol::types::{DeviceId, Digest32, EventId, GroupId, MembershipId};
 
 use crate::config::ServerConfig;
 
@@ -29,6 +32,8 @@ const TASK_STATUS_PENDING: i64 = 0;
 const TASK_STATUS_COMPLETED: i64 = 1;
 /// 暂存任务状态：已被精确取消。
 const TASK_STATUS_CANCELED: i64 = 2;
+/// SQLite `IN (...)` 批量查询单批最大参数数（安全低于 SQLite 默认上限，彻底消除 N+1 查询）。
+const SQL_IN_BATCH_SIZE: usize = 400;
 
 /// 存储层错误类型。
 #[derive(Debug, Error)]
@@ -36,6 +41,23 @@ pub enum StorageError {
     /// 超过组数、单组事件数或密文容量配额（对应 HTTP 507）。
     #[error("服务端暂存配额已满: {0}")]
     QuotaFull(String),
+
+    /// 同 `event_id` 累计文件加密分块总大小超过服务端单文件上限（对应 HTTP 413）。
+    #[error("文件分块累计大小 {total_bytes} 字节超出服务端上限 {max_bytes} 字节")]
+    FileTooLarge {
+        /// 累计加密分块总大小（字节）。
+        total_bytes: u64,
+        /// 服务端配置上限（字节）。
+        max_bytes: u64,
+    },
+
+    /// 同 `event_id` 跨不同来源设备或不同同步组的非法覆盖/越权追加（对应 HTTP 403）。
+    #[error("事件归属冲突: {0}")]
+    EventOwnershipConflict(String),
+
+    /// 对应暂存任务已被取消或过期清理，拒绝写入孤儿密文（对应 HTTP 410）。
+    #[error("关联暂存任务已取消或过期，拒绝写入孤儿密文")]
+    TaskNotActive,
 
     /// 密文体不存在或尚未上传。
     #[error("密文 Blob 不存在")]
@@ -92,8 +114,10 @@ pub struct StorageCleanupStats {
 struct QuotaLimits {
     max_groups: usize,
     max_staged_events_per_group: usize,
+    staging_retention_ms: u64,
     max_group_blob_bytes: u64,
     max_instance_blob_bytes: u64,
+    max_relay_file_bytes: u64,
 }
 
 /// 服务端 SQLite 与密文 Blob 存储句柄。
@@ -133,10 +157,95 @@ impl RelayStorage {
             quotas: QuotaLimits {
                 max_groups: config.max_groups,
                 max_staged_events_per_group: config.max_staged_events_per_group,
+                staging_retention_ms: config.staging_retention_ms,
                 max_group_blob_bytes: config.max_group_blob_bytes,
                 max_instance_blob_bytes: config.max_instance_blob_bytes,
+                max_relay_file_bytes: config.max_relay_file_bytes,
             },
         })
+    }
+
+    /// 登记或查询 `(group_id, membership_id) -> owner_device_id` 持久化归属绑定。
+    ///
+    /// 首次出现时写入绑定关系并返回传入值；已存在时返回持久化记录中的真实 `(group_id, owner_device_id)`。
+    pub fn claim_or_verify_membership_owner(
+        &self,
+        group_id: GroupId,
+        membership_id: MembershipId,
+        device_id: DeviceId,
+        now_ms: u64,
+    ) -> Result<(GroupId, DeviceId), StorageError> {
+        let mut conn = lock_unpoisoned(&self.conn);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mid_bytes = membership_id.as_bytes().as_slice();
+        let now_i64 = clamp_i64(now_ms);
+
+        let existing: Option<(Vec<u8>, Vec<u8>)> = tx
+            .query_row(
+                "SELECT group_id, owner_device_id FROM membership_owners WHERE membership_id = ?1",
+                params![mid_bytes],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+
+        if let Some((gid_raw, owner_raw)) = existing {
+            let stored_group = <[u8; 16]>::try_from(gid_raw)
+                .map(GroupId)
+                .map_err(|_| StorageError::CorruptDescriptor("损坏的 group_id 归属记录".into()))?;
+            let stored_owner = <[u8; 32]>::try_from(owner_raw).map(DeviceId).map_err(|_| {
+                StorageError::CorruptDescriptor("损坏的 owner_device_id 归属记录".into())
+            })?;
+
+            if stored_group == group_id && stored_owner == device_id {
+                tx.execute(
+                    "UPDATE membership_owners SET updated_at_ms = ?1 WHERE membership_id = ?2",
+                    params![now_i64, mid_bytes],
+                )?;
+            }
+            tx.commit()?;
+            return Ok((stored_group, stored_owner));
+        }
+
+        tx.execute(
+            "INSERT INTO membership_owners (membership_id, group_id, owner_device_id, updated_at_ms)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                mid_bytes,
+                group_id.as_bytes().as_slice(),
+                device_id.as_bytes().as_slice(),
+                now_i64,
+            ],
+        )?;
+        tx.commit()?;
+        Ok((group_id, device_id))
+    }
+
+    /// 查询指定 `membership_id` 的持久化设备归属（未绑定时返回 `Ok(None)`）。
+    pub fn find_membership_owner(
+        &self,
+        membership_id: MembershipId,
+    ) -> Result<Option<(GroupId, DeviceId)>, StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
+        let row: Option<(Vec<u8>, Vec<u8>)> = conn
+            .query_row(
+                "SELECT group_id, owner_device_id FROM membership_owners WHERE membership_id = ?1",
+                params![membership_id.as_bytes().as_slice()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+
+        match row {
+            None => Ok(None),
+            Some((gid_raw, owner_raw)) => {
+                let stored_group = <[u8; 16]>::try_from(gid_raw).map(GroupId).map_err(|_| {
+                    StorageError::CorruptDescriptor("损坏的 group_id 归属记录".into())
+                })?;
+                let stored_owner = <[u8; 32]>::try_from(owner_raw).map(DeviceId).map_err(|_| {
+                    StorageError::CorruptDescriptor("损坏的 owner_device_id 归属记录".into())
+                })?;
+                Ok(Some((stored_group, stored_owner)))
+            }
+        }
     }
 
     /// 登记离线密文暂存任务并严格执行四项配额检查。
@@ -151,62 +260,20 @@ impl RelayStorage {
         staging_expires_at_ms: u64,
         now_ms: u64,
     ) -> Result<StageOutcome, StorageError> {
-        let mut conn = self.conn.lock().expect("SQLite 连接互斥锁被污染");
+        let mut conn = lock_unpoisoned(&self.conn);
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         let group_bytes = descriptor.origin_group_id.as_bytes().as_slice();
         let event_bytes = descriptor.event_id.as_bytes().as_slice();
         let source_bytes = descriptor.source_membership_id.as_bytes().as_slice();
         let digest_bytes = descriptor.ciphertext_digest.as_bytes().as_slice();
-        let now_i64 = now_ms as i64;
+        let now_i64 = clamp_i64(now_ms);
+        let capped_expires_ms =
+            staging_expires_at_ms.min(now_ms.saturating_add(self.quotas.staging_retention_ms));
+        let expires_i64 = clamp_i64(capped_expires_ms);
 
-        // 1. 核对活跃同步组数量上限（仅统计未过期且待补收的组）。
-        let group_already_active: bool = tx.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM staged_tasks
-                WHERE group_id = ?1 AND status = ?2 AND staging_expires_at_ms > ?3
-            )",
-            params![group_bytes, TASK_STATUS_PENDING, now_i64],
-            |row| row.get(0),
-        )?;
-        if !group_already_active {
-            let active_groups: i64 = tx.query_row(
-                "SELECT COUNT(DISTINCT group_id) FROM staged_tasks
-                 WHERE status = ?1 AND staging_expires_at_ms > ?2",
-                params![TASK_STATUS_PENDING, now_i64],
-                |row| row.get(0),
-            )?;
-            if active_groups as usize >= self.quotas.max_groups {
-                return Err(StorageError::QuotaFull(format!(
-                    "活跃同步组数已达上限 {}",
-                    self.quotas.max_groups
-                )));
-            }
-        }
-
-        // 2. 核对单组活跃暂存事件数上限（按唯一 event_id 统计）。
-        let event_already_staged: bool = tx.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM staged_tasks
-                WHERE group_id = ?1 AND event_id = ?2 AND status = ?3 AND staging_expires_at_ms > ?4
-            )",
-            params![group_bytes, event_bytes, TASK_STATUS_PENDING, now_i64],
-            |row| row.get(0),
-        )?;
-        if !event_already_staged {
-            let staged_events: i64 = tx.query_row(
-                "SELECT COUNT(DISTINCT event_id) FROM staged_tasks
-                 WHERE group_id = ?1 AND status = ?2 AND staging_expires_at_ms > ?3",
-                params![group_bytes, TASK_STATUS_PENDING, now_i64],
-                |row| row.get(0),
-            )?;
-            if staged_events as usize >= self.quotas.max_staged_events_per_group {
-                return Err(StorageError::QuotaFull(format!(
-                    "单组暂存事件数已达上限 {}",
-                    self.quotas.max_staged_events_per_group
-                )));
-            }
-        }
+        // 1 & 2. 核对活跃同步组数与单组暂存事件数上限（统一统计 staged_tasks 与 staged_file_chunks）。
+        check_group_and_event_quotas(&tx, &self.quotas, group_bytes, event_bytes, now_i64)?;
 
         // 3. 核对单组与实例唯一密文容量配额（按唯一 digest 计费，多目标不重复计费）。
         let existing_blob_meta: Option<(i64, bool)> = tx
@@ -278,7 +345,7 @@ impl RelayStorage {
              VALUES (?1, ?2, ?3, NULL)",
             params![
                 digest_bytes,
-                descriptor.ciphertext_length as i64,
+                clamp_i64(descriptor.ciphertext_length),
                 group_bytes
             ],
         )?;
@@ -305,7 +372,7 @@ impl RelayStorage {
                     target.as_bytes().as_slice(),
                     descriptor_cbor,
                     digest_bytes,
-                    staging_expires_at_ms as i64,
+                    expires_i64,
                     TASK_STATUS_PENDING,
                 ])?;
             }
@@ -322,17 +389,19 @@ impl RelayStorage {
 
         Ok(StageOutcome {
             blob_already_present,
-            staging_expires_at_ms,
+            staging_expires_at_ms: capped_expires_ms,
         })
     }
 
-    /// 批量登记跨网文件加密分块的授权暂存记录并严格校验单组与实例唯一密文配额。
+    /// 批量登记跨网文件加密分块的授权暂存记录并严格执行归属、累计上限与四项存储配额校验。
     ///
-    /// 事务内仅执行元数据校验与索引登记，不持有锁执行任何磁盘文件 IO。
+    /// 使用分批 `IN (...)` 预查询替代 N+1 查询，并确保同 `event_id` 不可被其他设备/组覆盖或绕过 50 MiB 上限。
+    #[allow(clippy::too_many_arguments)]
     pub fn stage_file_chunks(
         &self,
         event_id: EventId,
         group_id: GroupId,
+        source_device_id: DeviceId,
         targets: &[MembershipId],
         chunks: &[StageFileChunkSpec],
         staging_expires_at_ms: u64,
@@ -352,98 +421,138 @@ impl RelayStorage {
             }
         }
 
+        let retention_cap_ms = now_ms.saturating_add(self.quotas.staging_retention_ms);
+        let capped_expires_ms = staging_expires_at_ms.min(retention_cap_ms);
+
         let mem_present: HashMap<Digest32, bool> = {
-            let mut conn = self.conn.lock().expect("SQLite 连接互斥锁被污染");
+            let mut conn = lock_unpoisoned(&self.conn);
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
             let group_bytes = group_id.as_bytes().as_slice();
             let event_bytes = event_id.as_bytes().as_slice();
-            let now_i64 = now_ms as i64;
+            let source_dev_bytes = source_device_id.as_bytes().as_slice();
+            let now_i64 = clamp_i64(now_ms);
+            let expires_i64 = clamp_i64(capped_expires_ms);
+            let retention_cap_i64 = clamp_i64(retention_cap_ms);
 
-            let group_used_bytes = query_group_active_blob_bytes(&tx, group_bytes, now_i64)?;
-            let instance_used_bytes = query_instance_active_blob_bytes(&tx, now_i64)?;
+            // 1. 校验同 event_id 归属一致性：禁止跨 source_device_id 或跨 group_id 越权覆盖/追加/续期。
+            let existing_owner: Option<(Vec<u8>, Vec<u8>)> = tx
+                .query_row(
+                    "SELECT group_id, source_device_id FROM staged_file_chunks
+                     WHERE event_id = ?1 LIMIT 1",
+                    params![event_bytes],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            if let Some((existing_group, existing_source)) = existing_owner {
+                if existing_group.as_slice() != group_bytes
+                    || existing_source.as_slice() != source_dev_bytes
+                {
+                    return Err(StorageError::EventOwnershipConflict(
+                        "该 event_id 已归属其他来源设备或同步组，拒绝覆盖或追加".to_string(),
+                    ));
+                }
+            }
+
+            // 若 staged_tasks 中已有该 event_id 的待补收任务，同样校验其 group_id 一致。
+            let existing_task_group: Option<Vec<u8>> = tx
+                .query_row(
+                    "SELECT group_id FROM staged_tasks
+                     WHERE event_id = ?1 AND status = ?2 AND staging_expires_at_ms > ?3
+                     LIMIT 1",
+                    params![event_bytes, TASK_STATUS_PENDING, now_i64],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(task_group) = existing_task_group {
+                if task_group.as_slice() != group_bytes {
+                    return Err(StorageError::EventOwnershipConflict(
+                        "该 event_id 所属同步组与已有暂存任务不一致".to_string(),
+                    ));
+                }
+            }
+
+            // 2. 校验同 event_id 累计加密分块总大小（已有活跃分块 + 本次新增去重后）不得超过 max_relay_file_bytes。
+            let existing_event_chunks = query_existing_event_chunks(&tx, event_bytes, now_i64)?;
+            let mut cumulative_bytes: u64 = 0;
+            for (&digest, &len) in &existing_event_chunks {
+                if let Some(&req_len) = seen_lengths.get(&digest) {
+                    if u64::from(req_len) != len {
+                        return Err(StorageError::DigestLengthConflict);
+                    }
+                }
+                cumulative_bytes = cumulative_bytes.saturating_add(len);
+            }
+            for &(digest, length) in &unique_chunks {
+                if !existing_event_chunks.contains_key(&digest) {
+                    cumulative_bytes = cumulative_bytes.saturating_add(u64::from(length));
+                }
+            }
+            if cumulative_bytes > self.quotas.max_relay_file_bytes {
+                return Err(StorageError::FileTooLarge {
+                    total_bytes: cumulative_bytes,
+                    max_bytes: self.quotas.max_relay_file_bytes,
+                });
+            }
+
+            // 3. 核对活跃同步组数与单组活跃暂存事件数配额（堵住通过 /v1/files/stage 无限建假组/假事件）。
+            check_group_and_event_quotas(&tx, &self.quotas, group_bytes, event_bytes, now_i64)?;
+
+            // 4. 批量查询已存在 blobs 及组/实例活跃引用集合，彻底避免 N+1 SELECT。
+            let existing_blobs = batch_query_blobs(&tx, &unique_chunks)?;
+            let in_group_digests =
+                batch_query_active_group_digests(&tx, group_bytes, now_i64, &unique_chunks)?;
+            let in_instance_digests =
+                batch_query_active_instance_digests(&tx, now_i64, &unique_chunks)?;
 
             let mut additional_group_bytes: u64 = 0;
             let mut additional_instance_bytes: u64 = 0;
             let mut mem_present = HashMap::with_capacity(unique_chunks.len());
 
-            {
-                let mut blob_meta_stmt =
-                    tx.prepare("SELECT length, data IS NOT NULL FROM blobs WHERE digest = ?1")?;
-                let mut in_group_stmt = tx.prepare(
-                    "SELECT EXISTS(
-                        SELECT 1 FROM staged_tasks
-                        WHERE group_id = ?1 AND ciphertext_digest = ?2
-                          AND status = ?3 AND staging_expires_at_ms > ?4
-                    ) OR EXISTS(
-                        SELECT 1 FROM staged_file_chunks
-                        WHERE group_id = ?1 AND digest = ?2
-                          AND expires_at_ms > ?4
-                    )",
-                )?;
-                let mut in_instance_stmt = tx.prepare(
-                    "SELECT EXISTS(
-                        SELECT 1 FROM staged_tasks
-                        WHERE ciphertext_digest = ?1 AND status = ?2 AND staging_expires_at_ms > ?3
-                    ) OR EXISTS(
-                        SELECT 1 FROM staged_file_chunks
-                        WHERE digest = ?1 AND expires_at_ms > ?3
-                    )",
-                )?;
-
-                for &(digest, length) in &unique_chunks {
-                    let digest_bytes = digest.as_bytes().as_slice();
-                    let existing: Option<(i64, bool)> = blob_meta_stmt
-                        .query_row(params![digest_bytes], |row| Ok((row.get(0)?, row.get(1)?)))
-                        .optional()?;
-
-                    if let Some((existing_len, has_data)) = existing {
-                        if existing_len as u64 != u64::from(length) {
-                            return Err(StorageError::DigestLengthConflict);
-                        }
-                        mem_present.insert(digest, has_data);
-                    } else {
-                        mem_present.insert(digest, false);
+            for &(digest, length) in &unique_chunks {
+                if let Some(&(existing_len, has_data)) = existing_blobs.get(&digest) {
+                    if existing_len != u64::from(length) {
+                        return Err(StorageError::DigestLengthConflict);
                     }
+                    mem_present.insert(digest, has_data);
+                } else {
+                    mem_present.insert(digest, false);
+                }
 
-                    let counted_group: bool = in_group_stmt.query_row(
-                        params![group_bytes, digest_bytes, TASK_STATUS_PENDING, now_i64],
-                        |row| row.get(0),
-                    )?;
-                    if !counted_group {
-                        additional_group_bytes =
-                            additional_group_bytes.saturating_add(u64::from(length));
-                    }
-
-                    let counted_instance: bool = in_instance_stmt
-                        .query_row(params![digest_bytes, TASK_STATUS_PENDING, now_i64], |row| {
-                            row.get(0)
-                        })?;
-                    if !counted_instance {
-                        additional_instance_bytes =
-                            additional_instance_bytes.saturating_add(u64::from(length));
-                    }
+                if !in_group_digests.contains(&digest) {
+                    additional_group_bytes =
+                        additional_group_bytes.saturating_add(u64::from(length));
+                }
+                if !in_instance_digests.contains(&digest) {
+                    additional_instance_bytes =
+                        additional_instance_bytes.saturating_add(u64::from(length));
                 }
             }
 
-            if group_used_bytes.saturating_add(additional_group_bytes)
-                > self.quotas.max_group_blob_bytes
-            {
-                return Err(StorageError::QuotaFull(format!(
-                    "单组密文容量超过上限 {} 字节",
-                    self.quotas.max_group_blob_bytes
-                )));
+            if additional_group_bytes > 0 {
+                let group_used_bytes = query_group_active_blob_bytes(&tx, group_bytes, now_i64)?;
+                if group_used_bytes.saturating_add(additional_group_bytes)
+                    > self.quotas.max_group_blob_bytes
+                {
+                    return Err(StorageError::QuotaFull(format!(
+                        "单组密文容量超过上限 {} 字节",
+                        self.quotas.max_group_blob_bytes
+                    )));
+                }
             }
-            if instance_used_bytes.saturating_add(additional_instance_bytes)
-                > self.quotas.max_instance_blob_bytes
-            {
-                return Err(StorageError::QuotaFull(format!(
-                    "实例总密文容量超过上限 {} 字节",
-                    self.quotas.max_instance_blob_bytes
-                )));
+            if additional_instance_bytes > 0 {
+                let instance_used_bytes = query_instance_active_blob_bytes(&tx, now_i64)?;
+                if instance_used_bytes.saturating_add(additional_instance_bytes)
+                    > self.quotas.max_instance_blob_bytes
+                {
+                    return Err(StorageError::QuotaFull(format!(
+                        "实例总密文容量超过上限 {} 字节",
+                        self.quotas.max_instance_blob_bytes
+                    )));
+                }
             }
 
-            // 1. 登记所有唯一分块的密文元数据记录（保留已有密文不覆盖）。
+            // 5. 批量登记所有唯一分块的密文元数据记录（保留已有密文不覆盖）。
             {
                 let mut blob_stmt = tx.prepare(
                     "INSERT OR IGNORE INTO blobs (digest, length, group_id, data)
@@ -458,7 +567,7 @@ impl RelayStorage {
                 }
             }
 
-            // 2. 逐目标 × 逐分块幂等写入下载授权记录。
+            // 6. 逐目标 × 逐分块幂等写入下载授权记录；仅允许原 source_device_id 续期且受 staging_retention_ms 封顶。
             {
                 let mut chunk_stmt = tx.prepare(
                     "INSERT INTO staged_file_chunks (
@@ -466,13 +575,15 @@ impl RelayStorage {
                         event_id,
                         digest,
                         group_id,
+                        source_device_id,
                         chunk_length,
                         expires_at_ms
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                     ON CONFLICT(target_membership_id, event_id, digest)
-                    DO UPDATE SET expires_at_ms = MAX(expires_at_ms, excluded.expires_at_ms)",
+                    DO UPDATE SET expires_at_ms = MIN(?8, MAX(expires_at_ms, excluded.expires_at_ms))
+                    WHERE source_device_id = excluded.source_device_id
+                      AND group_id = excluded.group_id",
                 )?;
-                let expires_i64 = staging_expires_at_ms as i64;
                 for target in targets {
                     let target_bytes = target.as_bytes().as_slice();
                     for &(digest, length) in &unique_chunks {
@@ -481,8 +592,10 @@ impl RelayStorage {
                             event_bytes,
                             digest.as_bytes().as_slice(),
                             group_bytes,
+                            source_dev_bytes,
                             i64::from(length),
                             expires_i64,
+                            retention_cap_i64,
                         ])?;
                     }
                 }
@@ -492,7 +605,7 @@ impl RelayStorage {
             mem_present
         };
 
-        // 在释放数据库锁后再检查磁盘密文文件存在性，避免持锁执行文件元数据 IO。
+        // 磁盘存在性探测（调用方已运行在 spawn_blocking 线程池内）。
         let chunk_already_present = match &self.blob_dir {
             None => chunks
                 .iter()
@@ -516,55 +629,50 @@ impl RelayStorage {
 
         Ok(StageFileOutcome {
             chunk_already_present,
-            staging_expires_at_ms,
+            staging_expires_at_ms: capped_expires_ms,
         })
     }
 
-    /// 写入已通过摘要与长度校验的密文 Blob。
+    /// 检查指定摘要在 `staged_tasks` 或 `staged_file_chunks` 中是否仍有未过期的活跃引用。
+    pub fn has_active_blob_reference(
+        &self,
+        digest: &Digest32,
+        now_ms: u64,
+    ) -> Result<bool, StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
+        has_active_blob_reference_conn(&conn, digest, clamp_i64(now_ms))
+    }
+
+    /// 原子核验该密文摘要仍有活跃引用后再落盘写入（防止任务取消后残留孤儿密文）。
+    pub fn put_blob_if_referenced(
+        &self,
+        digest: &Digest32,
+        group_id: GroupId,
+        body: &[u8],
+        now_ms: u64,
+    ) -> Result<(), StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
+        if !has_active_blob_reference_conn(&conn, digest, clamp_i64(now_ms))? {
+            return Err(StorageError::TaskNotActive);
+        }
+        write_blob_locked(&conn, self.blob_dir.as_deref(), digest, group_id, body)
+    }
+
+    /// 写入已通过摘要与长度校验的密文 Blob（磁盘模式下持锁自检已有文件完整性，损坏则覆盖重写）。
     pub fn put_blob(
         &self,
         digest: &Digest32,
         group_id: GroupId,
         body: &[u8],
     ) -> Result<(), StorageError> {
-        // 磁盘模式下先原子写文件，再短事务更新元数据，避免持锁期间执行文件 IO。
-        if let Some(dir) = &self.blob_dir {
-            let final_path = blob_file_path(dir, digest);
-            if !final_path.is_file() {
-                write_blob_file_atomic(dir, &final_path, body)?;
-            }
-            let conn = self.conn.lock().expect("SQLite 连接互斥锁被污染");
-            conn.execute(
-                "INSERT INTO blobs (digest, length, group_id, data)
-                 VALUES (?1, ?2, ?3, NULL)
-                 ON CONFLICT(digest) DO UPDATE SET length = excluded.length",
-                params![
-                    digest.as_bytes().as_slice(),
-                    body.len() as i64,
-                    group_id.as_bytes().as_slice(),
-                ],
-            )?;
-            return Ok(());
-        }
-
-        let conn = self.conn.lock().expect("SQLite 连接互斥锁被污染");
-        conn.execute(
-            "INSERT INTO blobs (digest, length, group_id, data)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(digest) DO UPDATE SET data = excluded.data, length = excluded.length",
-            params![
-                digest.as_bytes().as_slice(),
-                body.len() as i64,
-                group_id.as_bytes().as_slice(),
-                body,
-            ],
-        )?;
-        Ok(())
+        let conn = lock_unpoisoned(&self.conn);
+        write_blob_locked(&conn, self.blob_dir.as_deref(), digest, group_id, body)
     }
 
     /// 按精确 `target_membership_id` 与游标 `after_seq` 分页查询待补收任务。
     ///
-    /// 严格隔离不同入组 ID（新入组 `c2` 绝不可见旧 ID `c1` 的任何任务）。
+    /// 严格隔离不同入组 ID（新入组 `c2` 绝不可见旧 ID `c1` 的任何任务）；
+    /// 当 `after_seq > i64::MAX` 时直接返回空页，杜绝整型回绕。
     pub fn query_backfill(
         &self,
         target_membership_id: MembershipId,
@@ -572,8 +680,12 @@ impl RelayStorage {
         limit: usize,
         now_ms: u64,
     ) -> Result<(Vec<BackfillEventItem>, bool), StorageError> {
-        let conn = self.conn.lock().expect("SQLite 连接互斥锁被污染");
-        let fetch_limit = (limit.saturating_add(1)) as i64;
+        if after_seq > i64::MAX as u64 {
+            return Ok((Vec::new(), false));
+        }
+
+        let conn = lock_unpoisoned(&self.conn);
+        let fetch_limit = clamp_i64((limit.saturating_add(1)) as u64);
         let mut stmt = conn.prepare(
             "SELECT server_seq, descriptor_cbor, staging_expires_at_ms
              FROM staged_tasks
@@ -590,7 +702,7 @@ impl RelayStorage {
                 target_membership_id.as_bytes().as_slice(),
                 after_seq as i64,
                 TASK_STATUS_PENDING,
-                now_ms as i64,
+                clamp_i64(now_ms),
                 fetch_limit,
             ],
             |row| {
@@ -598,9 +710,9 @@ impl RelayStorage {
                 let descriptor_cbor: Vec<u8> = row.get(1)?;
                 let staging_expires_at_ms: i64 = row.get(2)?;
                 Ok((
-                    server_seq as u64,
+                    server_seq.max(0) as u64,
                     descriptor_cbor,
-                    staging_expires_at_ms as u64,
+                    staging_expires_at_ms.max(0) as u64,
                 ))
             },
         )?;
@@ -636,7 +748,7 @@ impl RelayStorage {
         digest: Digest32,
         now_ms: u64,
     ) -> Result<bool, StorageError> {
-        let conn = self.conn.lock().expect("SQLite 连接互斥锁被污染");
+        let conn = lock_unpoisoned(&self.conn);
         let allowed: bool = conn.query_row(
             "SELECT EXISTS(
                 SELECT 1 FROM staged_tasks
@@ -657,7 +769,7 @@ impl RelayStorage {
                 target_membership_id.as_bytes().as_slice(),
                 digest.as_bytes().as_slice(),
                 TASK_STATUS_PENDING,
-                now_ms as i64,
+                clamp_i64(now_ms),
             ],
             |row| row.get(0),
         )?;
@@ -666,6 +778,7 @@ impl RelayStorage {
 
     /// 读取已落盘或内存中的密文 Blob 原始字节。
     pub fn get_blob(&self, digest: &Digest32) -> Result<Vec<u8>, StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
         if let Some(dir) = &self.blob_dir {
             let path = blob_file_path(dir, digest);
             match fs::read(&path) {
@@ -677,7 +790,6 @@ impl RelayStorage {
             }
         }
 
-        let conn = self.conn.lock().expect("SQLite 连接互斥锁被污染");
         let data: Option<Option<Vec<u8>>> = conn
             .query_row(
                 "SELECT data FROM blobs WHERE digest = ?1",
@@ -698,7 +810,7 @@ impl RelayStorage {
         event_id: EventId,
         target_membership_id: MembershipId,
     ) -> Result<Option<DeliveryDescriptor>, StorageError> {
-        let conn = self.conn.lock().expect("SQLite 连接互斥锁被污染");
+        let conn = lock_unpoisoned(&self.conn);
         let raw: Option<Vec<u8>> = conn
             .query_row(
                 "SELECT descriptor_cbor FROM staged_tasks
@@ -722,7 +834,40 @@ impl RelayStorage {
         }
     }
 
-    /// 将对应目标的暂存任务标记为已完成，并在无剩余待补收引用时立即回收孤儿密文。
+    /// 查找指定 `(event_id, target_membership_id)` 在 `staged_file_chunks` 中的归属组与来源设备。
+    pub fn find_staged_file_owner(
+        &self,
+        event_id: EventId,
+        target_membership_id: MembershipId,
+    ) -> Result<Option<(GroupId, DeviceId)>, StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
+        let row: Option<(Vec<u8>, Vec<u8>)> = conn
+            .query_row(
+                "SELECT group_id, source_device_id FROM staged_file_chunks
+                 WHERE event_id = ?1 AND target_membership_id = ?2 LIMIT 1",
+                params![
+                    event_id.as_bytes().as_slice(),
+                    target_membership_id.as_bytes().as_slice(),
+                ],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+
+        match row {
+            None => Ok(None),
+            Some((gid_raw, dev_raw)) => {
+                let Ok(gid) = <[u8; 16]>::try_from(gid_raw).map(GroupId) else {
+                    return Ok(None);
+                };
+                let Ok(dev) = <[u8; 32]>::try_from(dev_raw).map(DeviceId) else {
+                    return Ok(None);
+                };
+                Ok(Some((gid, dev)))
+            }
+        }
+    }
+
+    /// 将对应目标的暂存任务标记为已完成，同步撤销其文件分块授权并回收孤儿密文。
     pub fn complete_staged_task(
         &self,
         event_id: EventId,
@@ -731,7 +876,7 @@ impl RelayStorage {
         self.transition_task_status(event_id, target_membership_id, TASK_STATUS_COMPLETED)
     }
 
-    /// 精确终止指定 `(event_id, target_membership_id)` 的暂存任务并尝试回收无引用密文。
+    /// 精确终止指定 `(event_id, target_membership_id)` 的暂存任务，同步撤销其文件分块授权并回收孤儿密文。
     pub fn cancel_staged_task(
         &self,
         event_id: EventId,
@@ -740,48 +885,87 @@ impl RelayStorage {
         self.transition_task_status(event_id, target_membership_id, TASK_STATUS_CANCELED)
     }
 
-    /// 更新单条待补收任务状态并按需清理孤儿密文。
+    /// 更新单条待补收任务状态、同步删除对应 `staged_file_chunks` 授权，并在持锁期间回收孤儿密文。
     fn transition_task_status(
         &self,
         event_id: EventId,
         target_membership_id: MembershipId,
         new_status: i64,
     ) -> Result<usize, StorageError> {
-        let orphan_digest = {
-            let mut conn = self.conn.lock().expect("SQLite 连接互斥锁被污染");
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut conn = lock_unpoisoned(&self.conn);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let event_bytes = event_id.as_bytes().as_slice();
+        let target_bytes = target_membership_id.as_bytes().as_slice();
 
-            let digest_bytes: Option<Vec<u8>> = tx
-                .query_row(
-                    "SELECT ciphertext_digest FROM staged_tasks
-                     WHERE event_id = ?1 AND target_membership_id = ?2 AND status = ?3",
-                    params![
-                        event_id.as_bytes().as_slice(),
-                        target_membership_id.as_bytes().as_slice(),
-                        TASK_STATUS_PENDING,
-                    ],
-                    |row| row.get(0),
-                )
-                .optional()?;
+        let task_digest: Option<Digest32> = tx
+            .query_row(
+                "SELECT ciphertext_digest FROM staged_tasks
+                 WHERE event_id = ?1 AND target_membership_id = ?2 AND status = ?3",
+                params![event_bytes, target_bytes, TASK_STATUS_PENDING],
+                |row| {
+                    let raw: Vec<u8> = row.get(0)?;
+                    Ok(raw)
+                },
+            )
+            .optional()?
+            .and_then(|raw| <[u8; 32]>::try_from(raw).ok().map(Digest32));
 
-            let Some(digest_bytes) = digest_bytes else {
-                tx.commit()?;
-                return Ok(0);
-            };
-
-            let updated = tx.execute(
+        let updated_tasks = if task_digest.is_some() {
+            tx.execute(
                 "UPDATE staged_tasks SET status = ?1
                  WHERE event_id = ?2 AND target_membership_id = ?3 AND status = ?4",
-                params![
-                    new_status,
-                    event_id.as_bytes().as_slice(),
-                    target_membership_id.as_bytes().as_slice(),
-                    TASK_STATUS_PENDING,
-                ],
-            )?;
+                params![new_status, event_bytes, target_bytes, TASK_STATUS_PENDING],
+            )?
+        } else {
+            0
+        };
 
-            // 检查是否仍有其他待补收任务或跨网文件分块授权引用该密文，若无则直接移除孤儿元数据。
-            let still_referenced: bool = tx.query_row(
+        // 同步收集并删除该目标关联的全部文件分块授权记录，防止被撤销/已完成目标继续下载文件分块。
+        let chunk_digests: Vec<Digest32> = {
+            let mut stmt = tx.prepare(
+                "SELECT digest FROM staged_file_chunks
+                 WHERE target_membership_id = ?1 AND event_id = ?2",
+            )?;
+            let rows = stmt.query_map(params![target_bytes, event_bytes], |row| {
+                let raw: Vec<u8> = row.get(0)?;
+                Ok(raw)
+            })?;
+            let mut out = Vec::new();
+            for row_res in rows {
+                if let Ok(arr) = row_res?.try_into() {
+                    out.push(Digest32(arr));
+                }
+            }
+            out
+        };
+
+        let deleted_chunks = if !chunk_digests.is_empty() {
+            tx.execute(
+                "DELETE FROM staged_file_chunks
+                 WHERE target_membership_id = ?1 AND event_id = ?2",
+                params![target_bytes, event_bytes],
+            )?
+        } else {
+            0
+        };
+
+        if updated_tasks == 0 && deleted_chunks == 0 {
+            tx.commit()?;
+            return Ok(0);
+        }
+
+        // 汇总所有受影响密文摘要，检查是否已无任何活跃表引用，若是则立即删除 blobs 记录与磁盘文件。
+        let mut candidate_digests = HashSet::with_capacity(chunk_digests.len() + 1);
+        if let Some(d) = task_digest {
+            candidate_digests.insert(d);
+        }
+        for d in chunk_digests {
+            candidate_digests.insert(d);
+        }
+
+        let mut orphan_digests = Vec::new();
+        {
+            let mut ref_stmt = tx.prepare(
                 "SELECT EXISTS(
                     SELECT 1 FROM staged_tasks
                     WHERE ciphertext_digest = ?1 AND status = ?2
@@ -789,92 +973,95 @@ impl RelayStorage {
                     SELECT 1 FROM staged_file_chunks
                     WHERE digest = ?1
                 )",
-                params![&digest_bytes, TASK_STATUS_PENDING],
-                |row| row.get(0),
             )?;
+            let mut del_stmt = tx.prepare("DELETE FROM blobs WHERE digest = ?1")?;
 
-            let orphan = if !still_referenced {
-                tx.execute(
-                    "DELETE FROM blobs WHERE digest = ?1",
-                    params![&digest_bytes],
-                )?;
-                digest_bytes.try_into().ok().map(Digest32)
-            } else {
-                None
-            };
-
-            tx.commit()?;
-            (updated, orphan)
-        };
-
-        if let (Some(dir), Some(digest)) = (&self.blob_dir, orphan_digest.1) {
-            remove_blob_file_if_exists(dir, &digest);
+            for digest in candidate_digests {
+                let digest_bytes = digest.as_bytes().as_slice();
+                let still_referenced: bool = ref_stmt
+                    .query_row(params![digest_bytes, TASK_STATUS_PENDING], |row| row.get(0))?;
+                if !still_referenced {
+                    del_stmt.execute(params![digest_bytes])?;
+                    orphan_digests.push(digest);
+                }
+            }
         }
 
-        Ok(orphan_digest.0)
+        tx.commit()?;
+
+        // 必须在持有 self.conn 互斥锁期间删除磁盘 .bin 文件，防止与并发 put_blob 竞态误删新密文。
+        if let Some(dir) = &self.blob_dir {
+            for digest in &orphan_digests {
+                remove_blob_file_if_exists(dir, digest);
+            }
+        }
+
+        Ok(if updated_tasks > 0 {
+            updated_tasks
+        } else {
+            usize::from(deleted_chunks > 0)
+        })
     }
 
-    /// 清理所有已过期或已终结的暂存任务与过期文件分块授权，并回收无引用的孤儿密文 Blob。
+    /// 清理所有已过期或已终结的暂存任务与过期文件分块授权，并在持锁期间回收孤儿密文 Blob。
     pub fn cleanup_expired(&self, now_ms: u64) -> Result<StorageCleanupStats, StorageError> {
-        let (removed_tasks, removed_file_chunks, orphan_digests) = {
-            let mut conn = self.conn.lock().expect("SQLite 连接互斥锁被污染");
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let now_i64 = now_ms as i64;
+        let mut conn = lock_unpoisoned(&self.conn);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now_i64 = clamp_i64(now_ms);
 
-            let removed_tasks = tx.execute(
-                "DELETE FROM staged_tasks
-                 WHERE staging_expires_at_ms <= ?1 OR status != ?2",
-                params![now_i64, TASK_STATUS_PENDING],
+        let removed_tasks = tx.execute(
+            "DELETE FROM staged_tasks
+             WHERE staging_expires_at_ms <= ?1 OR status != ?2",
+            params![now_i64, TASK_STATUS_PENDING],
+        )?;
+
+        let removed_file_chunks = tx.execute(
+            "DELETE FROM staged_file_chunks
+             WHERE expires_at_ms <= ?1",
+            params![now_i64],
+        )?;
+
+        let orphan_digests: Vec<Digest32> = {
+            let mut stmt = tx.prepare(
+                "SELECT digest FROM blobs
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM staged_tasks t
+                     WHERE t.ciphertext_digest = blobs.digest AND t.status = ?1
+                 ) AND NOT EXISTS (
+                     SELECT 1 FROM staged_file_chunks f
+                     WHERE f.digest = blobs.digest
+                 )",
             )?;
-
-            let removed_file_chunks = tx.execute(
-                "DELETE FROM staged_file_chunks
-                 WHERE expires_at_ms <= ?1",
-                params![now_i64],
-            )?;
-
-            let orphan_digests: Vec<Digest32> = {
-                let mut stmt = tx.prepare(
-                    "SELECT digest FROM blobs
-                     WHERE NOT EXISTS (
-                         SELECT 1 FROM staged_tasks t
-                         WHERE t.ciphertext_digest = blobs.digest AND t.status = ?1
-                     ) AND NOT EXISTS (
-                         SELECT 1 FROM staged_file_chunks f
-                         WHERE f.digest = blobs.digest
-                     )",
-                )?;
-                let rows = stmt.query_map(params![TASK_STATUS_PENDING], |row| {
-                    let raw: Vec<u8> = row.get(0)?;
-                    Ok(raw)
-                })?;
-                let mut out = Vec::new();
-                for r in rows {
-                    if let Ok(arr) = r?.try_into() {
-                        out.push(Digest32(arr));
-                    }
+            let rows = stmt.query_map(params![TASK_STATUS_PENDING], |row| {
+                let raw: Vec<u8> = row.get(0)?;
+                Ok(raw)
+            })?;
+            let mut out = Vec::new();
+            for r in rows {
+                if let Ok(arr) = r?.try_into() {
+                    out.push(Digest32(arr));
                 }
-                out
-            };
-
-            if !orphan_digests.is_empty() {
-                tx.execute(
-                    "DELETE FROM blobs
-                     WHERE NOT EXISTS (
-                         SELECT 1 FROM staged_tasks t
-                         WHERE t.ciphertext_digest = blobs.digest AND t.status = ?1
-                     ) AND NOT EXISTS (
-                         SELECT 1 FROM staged_file_chunks f
-                         WHERE f.digest = blobs.digest
-                     )",
-                    params![TASK_STATUS_PENDING],
-                )?;
             }
-
-            tx.commit()?;
-            (removed_tasks, removed_file_chunks, orphan_digests)
+            out
         };
 
+        if !orphan_digests.is_empty() {
+            tx.execute(
+                "DELETE FROM blobs
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM staged_tasks t
+                     WHERE t.ciphertext_digest = blobs.digest AND t.status = ?1
+                 ) AND NOT EXISTS (
+                     SELECT 1 FROM staged_file_chunks f
+                     WHERE f.digest = blobs.digest
+                 )",
+                params![TASK_STATUS_PENDING],
+            )?;
+        }
+
+        tx.commit()?;
+
+        // 持锁期间删除孤儿磁盘文件，杜绝与并发 put_blob 竞态误删活跃密文。
         if let Some(dir) = &self.blob_dir {
             for digest in &orphan_digests {
                 remove_blob_file_if_exists(dir, digest);
@@ -890,11 +1077,11 @@ impl RelayStorage {
 
     /// 统计当前有效的待补收暂存任务总数（用于 `/healthz` 健康指标）。
     pub fn pending_task_count(&self, now_ms: u64) -> Result<usize, StorageError> {
-        let conn = self.conn.lock().expect("SQLite 连接互斥锁被污染");
+        let conn = lock_unpoisoned(&self.conn);
         let count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM staged_tasks
              WHERE status = ?1 AND staging_expires_at_ms > ?2",
-            params![TASK_STATUS_PENDING, now_ms as i64],
+            params![TASK_STATUS_PENDING, clamp_i64(now_ms)],
             |row| row.get(0),
         )?;
         Ok(count.max(0) as usize)
@@ -902,10 +1089,302 @@ impl RelayStorage {
 
     /// 统计当前 `blobs` 表记录数（用于单元测试核验孤儿清理）。
     pub fn blob_count(&self) -> Result<usize, StorageError> {
-        let conn = self.conn.lock().expect("SQLite 连接互斥锁被污染");
+        let conn = lock_unpoisoned(&self.conn);
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM blobs", [], |row| row.get(0))?;
         Ok(count.max(0) as usize)
     }
+}
+
+/// 统一校验活跃同步组数量上限与单组活跃暂存事件数上限（同时覆盖 `staged_tasks` 与 `staged_file_chunks`）。
+fn check_group_and_event_quotas(
+    tx: &rusqlite::Transaction<'_>,
+    quotas: &QuotaLimits,
+    group_bytes: &[u8],
+    event_bytes: &[u8],
+    now_i64: i64,
+) -> Result<(), StorageError> {
+    let group_already_active: bool = tx.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM staged_tasks
+            WHERE group_id = ?1 AND status = ?2 AND staging_expires_at_ms > ?3
+        ) OR EXISTS(
+            SELECT 1 FROM staged_file_chunks
+            WHERE group_id = ?1 AND expires_at_ms > ?3
+        )",
+        params![group_bytes, TASK_STATUS_PENDING, now_i64],
+        |row| row.get(0),
+    )?;
+    if !group_already_active {
+        let active_groups: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM (
+                SELECT group_id FROM staged_tasks
+                WHERE status = ?1 AND staging_expires_at_ms > ?2
+                UNION
+                SELECT group_id FROM staged_file_chunks
+                WHERE expires_at_ms > ?2
+            )",
+            params![TASK_STATUS_PENDING, now_i64],
+            |row| row.get(0),
+        )?;
+        if active_groups as usize >= quotas.max_groups {
+            return Err(StorageError::QuotaFull(format!(
+                "活跃同步组数已达上限 {}",
+                quotas.max_groups
+            )));
+        }
+    }
+
+    let event_already_staged: bool = tx.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM staged_tasks
+            WHERE group_id = ?1 AND event_id = ?2 AND status = ?3 AND staging_expires_at_ms > ?4
+        ) OR EXISTS(
+            SELECT 1 FROM staged_file_chunks
+            WHERE group_id = ?1 AND event_id = ?2 AND expires_at_ms > ?4
+        )",
+        params![group_bytes, event_bytes, TASK_STATUS_PENDING, now_i64],
+        |row| row.get(0),
+    )?;
+    if !event_already_staged {
+        let staged_events: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM (
+                SELECT event_id FROM staged_tasks
+                WHERE group_id = ?1 AND status = ?2 AND staging_expires_at_ms > ?3
+                UNION
+                SELECT event_id FROM staged_file_chunks
+                WHERE group_id = ?1 AND expires_at_ms > ?3
+            )",
+            params![group_bytes, TASK_STATUS_PENDING, now_i64],
+            |row| row.get(0),
+        )?;
+        if staged_events as usize >= quotas.max_staged_events_per_group {
+            return Err(StorageError::QuotaFull(format!(
+                "单组暂存事件数已达上限 {}",
+                quotas.max_staged_events_per_group
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+/// 查询指定 `event_id` 当前全部未过期的唯一分块及其声明长度（用于累计单文件大小校验）。
+fn query_existing_event_chunks(
+    tx: &rusqlite::Transaction<'_>,
+    event_bytes: &[u8],
+    now_i64: i64,
+) -> Result<HashMap<Digest32, u64>, rusqlite::Error> {
+    let mut stmt = tx.prepare(
+        "SELECT DISTINCT digest, chunk_length FROM staged_file_chunks
+         WHERE event_id = ?1 AND expires_at_ms > ?2",
+    )?;
+    let rows = stmt.query_map(params![event_bytes, now_i64], |row| {
+        let raw: Vec<u8> = row.get(0)?;
+        let len: i64 = row.get(1)?;
+        Ok((raw, len))
+    })?;
+    let mut map = HashMap::new();
+    for row_res in rows {
+        let (raw, len) = row_res?;
+        if let Ok(arr) = <[u8; 32]>::try_from(raw) {
+            map.insert(Digest32(arr), len.max(0) as u64);
+        }
+    }
+    Ok(map)
+}
+
+/// 分批查询 `blobs` 表中已存在的密文长度与内存字节标志，避免 N+1 查询。
+fn batch_query_blobs(
+    tx: &rusqlite::Transaction<'_>,
+    unique_chunks: &[(Digest32, u32)],
+) -> Result<HashMap<Digest32, (u64, bool)>, rusqlite::Error> {
+    let mut result = HashMap::with_capacity(unique_chunks.len());
+    for batch in unique_chunks.chunks(SQL_IN_BATCH_SIZE) {
+        let placeholders = sql_placeholders(1, batch.len());
+        let sql = format!(
+            "SELECT digest, length, data IS NOT NULL FROM blobs WHERE digest IN ({placeholders})"
+        );
+        let mut stmt = tx.prepare(&sql)?;
+        let param_refs: Vec<&dyn ToSql> = batch
+            .iter()
+            .map(|(d, _)| d.as_bytes() as &dyn ToSql)
+            .collect();
+        let rows = stmt.query_map(params_from_iter(param_refs), |row| {
+            let raw: Vec<u8> = row.get(0)?;
+            let len: i64 = row.get(1)?;
+            let has_data: bool = row.get(2)?;
+            Ok((raw, len, has_data))
+        })?;
+        for row_res in rows {
+            let (raw, len, has_data) = row_res?;
+            if let Ok(arr) = <[u8; 32]>::try_from(raw) {
+                result.insert(Digest32(arr), (len.max(0) as u64, has_data));
+            }
+        }
+    }
+    Ok(result)
+}
+
+/// 分批查询给定摘要集合中已计入当前同步组活跃容量的摘要集合。
+fn batch_query_active_group_digests(
+    tx: &rusqlite::Transaction<'_>,
+    group_bytes: &[u8],
+    now_i64: i64,
+    unique_chunks: &[(Digest32, u32)],
+) -> Result<HashSet<Digest32>, rusqlite::Error> {
+    let mut result = HashSet::new();
+    for batch in unique_chunks.chunks(SQL_IN_BATCH_SIZE) {
+        let placeholders = sql_placeholders(4, batch.len());
+        let sql = format!(
+            "SELECT ciphertext_digest FROM staged_tasks
+             WHERE group_id = ?1 AND status = ?2 AND staging_expires_at_ms > ?3
+               AND ciphertext_digest IN ({placeholders})
+             UNION
+             SELECT digest FROM staged_file_chunks
+             WHERE group_id = ?1 AND expires_at_ms > ?3
+               AND digest IN ({placeholders})"
+        );
+        let mut stmt = tx.prepare(&sql)?;
+        let mut param_refs: Vec<&dyn ToSql> = Vec::with_capacity(3 + batch.len());
+        param_refs.push(&group_bytes);
+        param_refs.push(&TASK_STATUS_PENDING);
+        param_refs.push(&now_i64);
+        for (d, _) in batch {
+            param_refs.push(d.as_bytes());
+        }
+        let rows = stmt.query_map(params_from_iter(param_refs), |row| {
+            let raw: Vec<u8> = row.get(0)?;
+            Ok(raw)
+        })?;
+        for row_res in rows {
+            if let Ok(arr) = <[u8; 32]>::try_from(row_res?) {
+                result.insert(Digest32(arr));
+            }
+        }
+    }
+    Ok(result)
+}
+
+/// 分批查询给定摘要集合中已计入全实例活跃容量的摘要集合。
+fn batch_query_active_instance_digests(
+    tx: &rusqlite::Transaction<'_>,
+    now_i64: i64,
+    unique_chunks: &[(Digest32, u32)],
+) -> Result<HashSet<Digest32>, rusqlite::Error> {
+    let mut result = HashSet::new();
+    for batch in unique_chunks.chunks(SQL_IN_BATCH_SIZE) {
+        let placeholders = sql_placeholders(3, batch.len());
+        let sql = format!(
+            "SELECT ciphertext_digest FROM staged_tasks
+             WHERE status = ?1 AND staging_expires_at_ms > ?2
+               AND ciphertext_digest IN ({placeholders})
+             UNION
+             SELECT digest FROM staged_file_chunks
+             WHERE expires_at_ms > ?2
+               AND digest IN ({placeholders})"
+        );
+        let mut stmt = tx.prepare(&sql)?;
+        let mut param_refs: Vec<&dyn ToSql> = Vec::with_capacity(2 + batch.len());
+        param_refs.push(&TASK_STATUS_PENDING);
+        param_refs.push(&now_i64);
+        for (d, _) in batch {
+            param_refs.push(d.as_bytes());
+        }
+        let rows = stmt.query_map(params_from_iter(param_refs), |row| {
+            let raw: Vec<u8> = row.get(0)?;
+            Ok(raw)
+        })?;
+        for row_res in rows {
+            if let Ok(arr) = <[u8; 32]>::try_from(row_res?) {
+                result.insert(Digest32(arr));
+            }
+        }
+    }
+    Ok(result)
+}
+
+/// 生成编号 SQL 参数占位符列表（例如 `?4,?5,?6`）。
+fn sql_placeholders(start_index: usize, count: usize) -> String {
+    let mut out = String::with_capacity(count * 4);
+    for i in 0..count {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('?');
+        out.push_str(&(start_index + i).to_string());
+    }
+    out
+}
+
+/// 在持锁连接上检查指定密文摘要是否仍被未过期任务或文件分块引用。
+fn has_active_blob_reference_conn(
+    conn: &Connection,
+    digest: &Digest32,
+    now_i64: i64,
+) -> Result<bool, StorageError> {
+    let active: bool = conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM staged_tasks
+            WHERE ciphertext_digest = ?1
+              AND status = ?2
+              AND staging_expires_at_ms > ?3
+        ) OR EXISTS(
+            SELECT 1 FROM staged_file_chunks
+            WHERE digest = ?1
+              AND expires_at_ms > ?3
+        )",
+        params![digest.as_bytes().as_slice(), TASK_STATUS_PENDING, now_i64],
+        |row| row.get(0),
+    )?;
+    Ok(active)
+}
+
+/// 在持锁临界区内落盘或写入内存密文；若磁盘已存在同名 `.bin` 文件，校验长度与 SHA-256 完整性，损坏则覆盖重写。
+fn write_blob_locked(
+    conn: &Connection,
+    blob_dir: Option<&Path>,
+    digest: &Digest32,
+    group_id: GroupId,
+    body: &[u8],
+) -> Result<(), StorageError> {
+    if let Some(dir) = blob_dir {
+        let final_path = blob_file_path(dir, digest);
+        let intact_on_disk = if final_path.is_file() {
+            match fs::read(&final_path) {
+                Ok(existing) => existing.len() == body.len() && sha256(&existing) == digest.0,
+                Err(_) => false,
+            }
+        } else {
+            false
+        };
+        if !intact_on_disk {
+            write_blob_file_atomic(dir, &final_path, body)?;
+        }
+        conn.execute(
+            "INSERT INTO blobs (digest, length, group_id, data)
+             VALUES (?1, ?2, ?3, NULL)
+             ON CONFLICT(digest) DO UPDATE SET length = excluded.length",
+            params![
+                digest.as_bytes().as_slice(),
+                clamp_i64(body.len() as u64),
+                group_id.as_bytes().as_slice(),
+            ],
+        )?;
+        return Ok(());
+    }
+
+    conn.execute(
+        "INSERT INTO blobs (digest, length, group_id, data)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(digest) DO UPDATE SET data = excluded.data, length = excluded.length",
+        params![
+            digest.as_bytes().as_slice(),
+            clamp_i64(body.len() as u64),
+            group_id.as_bytes().as_slice(),
+            body,
+        ],
+    )?;
+    Ok(())
 }
 
 /// 统计指定同步组当前活跃引用的唯一密文总字节数（合并 `staged_tasks` 与 `staged_file_chunks` 去重）。
@@ -959,7 +1438,7 @@ fn query_instance_active_blob_bytes(
     Ok(used.max(0) as u64)
 }
 
-/// 初始化业务必需的 `blobs`、`staged_tasks` 与 `staged_file_chunks` 表结构及高频查询索引。
+/// 初始化业务必需的表结构、索引及存量库兼容迁移。
 fn init_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS blobs (
@@ -996,6 +1475,7 @@ fn init_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
             event_id BLOB NOT NULL,
             digest BLOB NOT NULL,
             group_id BLOB NOT NULL,
+            source_device_id BLOB NOT NULL DEFAULT X'',
             chunk_length INTEGER NOT NULL,
             expires_at_ms INTEGER NOT NULL,
             PRIMARY KEY (target_membership_id, event_id, digest)
@@ -1005,8 +1485,53 @@ fn init_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
         CREATE INDEX IF NOT EXISTS idx_staged_file_chunks_digest
             ON staged_file_chunks(digest);
         CREATE INDEX IF NOT EXISTS idx_staged_file_chunks_group
-            ON staged_file_chunks(group_id, expires_at_ms);",
-    )
+            ON staged_file_chunks(group_id, expires_at_ms);
+        CREATE INDEX IF NOT EXISTS idx_staged_file_chunks_event
+            ON staged_file_chunks(event_id);
+        CREATE INDEX IF NOT EXISTS idx_staged_file_chunks_group_event
+            ON staged_file_chunks(group_id, event_id, expires_at_ms);
+
+        CREATE TABLE IF NOT EXISTS membership_owners (
+            membership_id BLOB PRIMARY KEY,
+            group_id BLOB NOT NULL,
+            owner_device_id BLOB NOT NULL,
+            updated_at_ms INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_membership_owners_group
+            ON membership_owners(group_id, membership_id);",
+    )?;
+
+    // 兼容旧版本已落盘数据库：若 staged_file_chunks 缺少 source_device_id 列则安全补齐。
+    let has_source_device_col: bool = {
+        let mut stmt = conn.prepare("PRAGMA table_info(staged_file_chunks)")?;
+        let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        let mut found = false;
+        for name_res in names {
+            if name_res? == "source_device_id" {
+                found = true;
+                break;
+            }
+        }
+        found
+    };
+    if !has_source_device_col {
+        conn.execute(
+            "ALTER TABLE staged_file_chunks ADD COLUMN source_device_id BLOB NOT NULL DEFAULT X''",
+            [],
+        )?;
+    }
+
+    Ok(())
+}
+
+/// 安全获取互斥锁（锁中毒时自动恢复内部连接句柄，避免级联崩溃）。
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 将无符号 64 位整数安全钳位为 SQLite `i64`，防止高位溢出回绕为负数。
+fn clamp_i64(value: u64) -> i64 {
+    value.min(i64::MAX as u64) as i64
 }
 
 /// 计算密文文件在磁盘目录中的路径：`blobs/<digest_hex>.bin`。
@@ -1134,6 +1659,13 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert!(!has_more);
         assert_eq!(items[0].descriptor.event_id, env1.descriptor.event_id);
+
+        // after_seq 超过 i64::MAX 时直接返回空页，绝不回绕返回旧记录。
+        let (overflow_items, overflow_more) = storage
+            .query_backfill(t1_m, (i64::MAX as u64) + 1, 10, 10_200)
+            .unwrap();
+        assert!(overflow_items.is_empty());
+        assert!(!overflow_more);
     }
 
     #[test]
@@ -1187,20 +1719,26 @@ mod tests {
     }
 
     #[test]
-    fn staged_file_chunks_access_control_quota_and_cleanup() {
+    fn staged_file_chunks_access_control_quota_ownership_and_cancel_cleanup() {
         let mut cfg = ServerConfig::for_test("pwd");
+        cfg.max_groups = 1;
+        cfg.max_staged_events_per_group = 1;
         cfg.max_group_blob_bytes = 256;
         cfg.max_instance_blob_bytes = 512;
+        cfg.max_relay_file_bytes = 230;
         let storage = RelayStorage::open(&cfg).unwrap();
 
         let group_id = GroupId::random();
+        let other_group = GroupId::random();
         let event_id = EventId::random();
+        let src_dev = DeviceId([0x01; 32]);
+        let other_dev = DeviceId([0x02; 32]);
         let bob = MembershipId::random();
         let eve = MembershipId::random();
         let c1_bytes = vec![0x11u8; 100];
         let c2_bytes = vec![0x22u8; 120];
-        let d1 = Digest32(zclip_crypto::sha256(&c1_bytes));
-        let d2 = Digest32(zclip_crypto::sha256(&c2_bytes));
+        let d1 = Digest32(sha256(&c1_bytes));
+        let d2 = Digest32(sha256(&c2_bytes));
 
         let chunks = vec![
             StageFileChunkSpec {
@@ -1213,9 +1751,9 @@ mod tests {
             },
         ];
 
-        // 首次登记两个分块（共 220B <= 256B），均尚未上传。
+        // 首次登记两个分块（共 220B <= 230B 且 <= 256B），均尚未上传。
         let out = storage
-            .stage_file_chunks(event_id, group_id, &[bob], &chunks, 5_000, 1_000)
+            .stage_file_chunks(event_id, group_id, src_dev, &[bob], &chunks, 5_000, 1_000)
             .unwrap();
         assert_eq!(out.chunk_already_present, vec![false, false]);
 
@@ -1230,33 +1768,98 @@ mod tests {
             .verify_blob_download_access(eve, event_id, d1, 2_000)
             .unwrap());
 
-        // 重复登记已有分块时 already_present 应为 true 且不重复扣减配额。
-        let out2 = storage
-            .stage_file_chunks(event_id, group_id, &[bob], &chunks, 5_000, 2_000)
-            .unwrap();
-        assert_eq!(out2.chunk_already_present, vec![true, true]);
+        // 非原来源设备尝试向同一 event_id 覆盖/续期必须被拒绝。
+        let conflict = storage
+            .stage_file_chunks(event_id, group_id, other_dev, &[bob], &chunks, 9_000, 2_000)
+            .unwrap_err();
+        assert!(matches!(conflict, StorageError::EventOwnershipConflict(_)));
 
-        // 再登记额外 60B 新分块将超出 256B 单组配额，返回 QuotaFull。
+        // 同一 event_id 拆分二次请求追加新分块导致累计 220 + 20 = 240 > 230 必须返回 FileTooLarge。
         let d3 = Digest32([0x33u8; 32]);
-        let err = storage
+        let too_large = storage
             .stage_file_chunks(
-                EventId::random(),
+                event_id,
                 group_id,
+                src_dev,
                 &[bob],
                 &[StageFileChunkSpec {
                     digest: d3,
-                    length: 60,
+                    length: 20,
                 }],
                 5_000,
                 2_000,
             )
             .unwrap_err();
-        assert!(matches!(err, StorageError::QuotaFull(_)));
+        assert!(matches!(too_large, StorageError::FileTooLarge { .. }));
 
-        // 过期后清理应回收文件分块授权记录与孤儿密文 Blob。
-        let stats = storage.cleanup_expired(6_000).unwrap();
-        assert_eq!(stats.removed_staged_file_chunks, 2);
-        assert_eq!(stats.removed_orphan_blobs, 2);
+        // 通过 /v1/files/stage 建第二个假组触发 max_groups=1 配额拦截。
+        let group_full = storage
+            .stage_file_chunks(
+                EventId::random(),
+                other_group,
+                src_dev,
+                &[bob],
+                &[StageFileChunkSpec {
+                    digest: Digest32([0x44; 32]),
+                    length: 10,
+                }],
+                5_000,
+                2_000,
+            )
+            .unwrap_err();
+        assert!(matches!(group_full, StorageError::QuotaFull(_)));
+
+        // 同组登记第二个新事件触发 max_staged_events_per_group=1 配额拦截。
+        let event_full = storage
+            .stage_file_chunks(
+                EventId::random(),
+                group_id,
+                src_dev,
+                &[bob],
+                &[StageFileChunkSpec {
+                    digest: Digest32([0x55; 32]),
+                    length: 10,
+                }],
+                5_000,
+                2_000,
+            )
+            .unwrap_err();
+        assert!(matches!(event_full, StorageError::QuotaFull(_)));
+
+        // 取消 bob 的任务后，staged_file_chunks 同步删除且孤儿密文立即回收。
+        let canceled = storage.cancel_staged_task(event_id, bob).unwrap();
+        assert_eq!(canceled, 1);
+        assert!(!storage
+            .verify_blob_download_access(bob, event_id, d1, 2_000)
+            .unwrap());
         assert_eq!(storage.blob_count().unwrap(), 0);
+        assert!(matches!(
+            storage.put_blob_if_referenced(&d1, group_id, &c1_bytes, 2_000),
+            Err(StorageError::TaskNotActive)
+        ));
+    }
+
+    #[test]
+    fn put_blob_repairs_corrupted_disk_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "zclip-blob-integrity-{}",
+            hex::encode(random_bytes::<6>())
+        ));
+        let mut cfg = ServerConfig::for_test("pwd");
+        cfg.data_dir = Some(dir.clone());
+        let storage = RelayStorage::open(&cfg).unwrap();
+
+        let body = b"valid-encrypted-blob-payload".to_vec();
+        let digest = Digest32(sha256(&body));
+        let gid = GroupId::random();
+
+        // 预先在磁盘写入一个同路径损坏文件，再调用 put_blob，应检测到校验不通过并覆盖重写。
+        let path = dir.join("blobs").join(format!("{}.bin", digest.to_hex()));
+        fs::write(&path, b"corrupted-garbage-bytes-0000").unwrap();
+
+        storage.put_blob(&digest, gid, &body).unwrap();
+        assert_eq!(storage.get_blob(&digest).unwrap(), body);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

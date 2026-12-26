@@ -16,6 +16,6 @@ pub mod ws;
 pub use cleanup::{run_cleanup_once, spawn_cleanup_task, CleanupReport};
 pub use config::{ConfigError, ServerConfig};
 pub use routes::{build_router, HealthResponse};
-pub use state::{ServerInitError, ServerState};
+pub use state::{BindRouteError, MembershipOwnerError, ServerInitError, ServerState};
 pub use storage::{RelayStorage, StageFileOutcome, StorageCleanupStats, StorageError};
 pub use stun::UdpStunHandle;
