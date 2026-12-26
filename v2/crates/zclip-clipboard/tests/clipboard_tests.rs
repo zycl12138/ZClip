@@ -566,18 +566,30 @@ async fn watcher_file_capture_and_write_files_roundtrip() {
     assert!(captured.payload.is_none());
     assert_eq!(captured.file_paths, expected_paths);
 
-    // 3. 验证通过 write_files 写回文件列表会记录历史、递增序号并可被重新读取。
+    // 3. 验证通过 write_files 写回文件列表会记录历史、递增序号并可被后端读取，
+    //    同时监听器因命中共享自写序号而零回环采集，随后的用户新复制恢复正常采集。
     let restored_paths = vec![PathBuf::from("/tmp/restored-archive.zip")];
     mock.write_files(&restored_paths)
         .expect("write_files 应成功写入文件列表");
     assert_eq!(mock.written_files(), vec![restored_paths.clone()]);
 
-    let written_evt = timeout(Duration::from_secs(2), rx.recv())
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert!(
+        rx.try_recv().is_err(),
+        "write_files 自写后监听器绝不应产生回环采集事件"
+    );
+
+    let snap = mock.read_snapshot().expect("后端快照应可正常读取");
+    assert_eq!(snap.file_paths, restored_paths);
+
+    let user_new_files = vec![PathBuf::from("/tmp/user-copied-next.txt")];
+    mock.simulate_copy_files(user_new_files.clone());
+    let next_evt = timeout(Duration::from_secs(2), rx.recv())
         .await
-        .expect("等待 write_files 后变更事件超时")
+        .expect("等待用户新文件复制事件超时")
         .expect("事件通道不应提前关闭");
-    assert_eq!(written_evt.file_paths, restored_paths);
-    assert!(!written_evt.is_hidden_or_unsupported);
+    assert_eq!(next_evt.file_paths, user_new_files);
+    assert!(!next_evt.is_hidden_or_unsupported);
 
     watcher.stop().await;
 }
@@ -688,5 +700,301 @@ async fn watcher_started_paused_performs_zero_reads() {
         ClipboardWatcher::start_with_pause_flag(Arc::clone(&mock), config, Arc::clone(&paused));
     tokio::time::sleep(Duration::from_millis(120)).await;
     assert_eq!(mock.read_count(), 0, "以暂停态启动期间读取次数必须为 0");
+    watcher.stop().await;
+}
+
+/// 构造带有合法 IHDR 但宣称指定宽高的最小 PNG 字节（用于验证 `decode_png_to_rgba` 尺寸/内存限额）。
+fn forged_png_with_dimensions(width: u32, height: u32) -> Vec<u8> {
+    let valid_1x1 = encode_sample_image(1, 1, ImageFormat::Png);
+    let mut forged = valid_1x1;
+    // PNG IHDR 数据段起点位于字节偏移 16..24（8 字节签名 + 4 字节长度 + 4 字节 "IHDR"）。
+    forged[16..20].copy_from_slice(&width.to_be_bytes());
+    forged[20..24].copy_from_slice(&height.to_be_bytes());
+    // 重新计算 IHDR CRC32（覆盖 "IHDR" 类型码 + 13 字节数据，即偏移 12..29）。
+    let crc = crc32_ieee(&forged[12..29]);
+    forged[29..33].copy_from_slice(&crc.to_be_bytes());
+    forged
+}
+
+/// 计算标准 IEEE 802.3 CRC32（仅用于测试构造合法 IHDR 校验和）。
+fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in bytes {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            if (crc & 1) != 0 {
+                crc = (crc >> 1) ^ 0xEDB8_8320;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    !crc
+}
+
+#[test]
+fn app_blacklist_normalizes_separators_exe_and_avoids_false_positives() {
+    let defaults: Vec<String> = DEFAULT_EXCLUDED_APPS
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+
+    // "proton pass" 规范化后应精准命中无空格/连字符/下划线及带 .exe 后缀的变体。
+    assert!(is_app_excluded(Some("ProtonPass.exe"), &defaults));
+    assert!(is_app_excluded(Some("proton-pass.exe"), &defaults));
+    assert!(is_app_excluded(Some("proton_pass"), &defaults));
+    assert!(is_app_excluded(
+        Some("Proton Pass (me.proton.pass.electron)"),
+        &defaults
+    ));
+    assert!(is_app_excluded(Some("keepassxc.exe"), &defaults));
+    assert!(is_app_excluded(Some("1Password-7.exe"), &defaults));
+
+    // 黑名单模式本身带 `.exe` 或大小写混写时也应规范化匹配。
+    let custom = vec![
+        "1Password.exe".to_string(),
+        "pass".to_string(),
+        "code".to_string(),
+        "keychain".to_string(),
+    ];
+    assert!(is_app_excluded(
+        Some("1Password (com.1password.1password)"),
+        &custom
+    ));
+    assert!(is_app_excluded(Some("Pass.exe"), &custom));
+    assert!(is_app_excluded(Some("pass-cli"), &custom));
+
+    // 降低误杀：短词/子串出现在普通工具词内部不应误判。
+    assert!(!is_app_excluded(Some("compass.exe"), &custom));
+    assert!(!is_app_excluded(Some("bypass-tool.exe"), &custom));
+    assert!(!is_app_excluded(Some("passport.exe"), &custom));
+    assert!(!is_app_excluded(Some("unicode-viewer.exe"), &custom));
+    assert!(!is_app_excluded(Some("monkeychain.exe"), &custom));
+}
+
+#[test]
+fn image_decode_enforces_16384_dimension_and_64mib_alloc_limits() {
+    // 1. 单边超 16384（但未超 32768 与 1 亿总像素）的 BMP 必须被解码限额拦截。
+    let wide_bmp = forged_oversized_bmp_header(17_000, 2);
+    assert!(
+        encode_image_bytes_to_png(&wide_bmp).is_err(),
+        "宽超 16384 的图像必须被解码限额拒绝"
+    );
+
+    // 2. 总展开内存超 64 MiB（5000x5000 RGBA8 约 100 MiB）的 BMP 必须被 max_alloc 拒绝。
+    let over_alloc_bmp = forged_oversized_bmp_header(5_000, 5_000);
+    assert!(
+        encode_image_bytes_to_png(&over_alloc_bmp).is_err(),
+        "展开内存超 64 MiB 的图像必须被 max_alloc 拒绝"
+    );
+
+    // 3. 单边超 16384 的 PNG 同样必须被 decode_png_to_rgba 拒绝。
+    let wide_png = forged_png_with_dimensions(17_000, 2);
+    assert!(
+        decode_png_to_rgba(&wide_png).is_err(),
+        "宽超 16384 的 PNG 必须被 decode_png_to_rgba 拒绝"
+    );
+}
+
+#[tokio::test]
+async fn watcher_blocks_self_write_loopback_for_text_image_and_files_then_captures_user_copy() {
+    for fast_enabled in [true, false] {
+        let mock = Arc::new(MockClipboardBackend::new(format!(
+            "boot-self-write-{fast_enabled}"
+        )));
+        mock.set_fast_sequence_enabled(fast_enabled);
+
+        let config = WatcherConfig {
+            active_interval_ms: 15,
+            max_idle_interval_ms: 45,
+            idle_step_ms: 15,
+            idle_ticks_before_backoff: 2,
+            channel_capacity: 16,
+            emit_startup_snapshot: false,
+            ..Default::default()
+        };
+
+        let (watcher, mut rx) = ClipboardWatcher::start(Arc::clone(&mock), config);
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        mock.reset_read_count();
+
+        // 1. 连续写回文本、图片与文件：监听器必须零误采集回环；快路径下更应保持 read_count == 0。
+        mock.write_text("远端同步写回文本")
+            .expect("write_text 应成功");
+        tokio::time::sleep(Duration::from_millis(45)).await;
+
+        mock.write_image_rgba(&sample_rgba(4, 4))
+            .expect("write_image_rgba 应成功");
+        tokio::time::sleep(Duration::from_millis(45)).await;
+
+        mock.write_files(&[PathBuf::from("/tmp/synced-file.bin")])
+            .expect("write_files 应成功");
+        tokio::time::sleep(Duration::from_millis(60)).await;
+
+        assert!(
+            rx.try_recv().is_err(),
+            "fast_enabled={fast_enabled}: 自写文本/图片/文件绝不允许触发回环事件"
+        );
+        if fast_enabled {
+            assert_eq!(
+                mock.read_count(),
+                0,
+                "快路径命中自写序号时绝不允许调用 read_snapshot"
+            );
+        }
+
+        // 2. 随后的用户新复制（文本、图片、文件）必须全部正常采集。
+        mock.simulate_copy_text("用户新复制文本");
+        let text_evt = timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("等待用户文本复制超时")
+            .expect("通道不应关闭");
+        assert_eq!(
+            text_evt.payload.as_ref().and_then(|p| p.text.as_deref()),
+            Some("用户新复制文本")
+        );
+
+        mock.simulate_copy_image(sample_rgba(6, 5));
+        let img_evt = timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("等待用户图片复制超时")
+            .expect("通道不应关闭");
+        assert_eq!(
+            img_evt.payload.as_ref().map(|p| p.kind),
+            Some(ContentKind::ImagePng)
+        );
+
+        let user_files = vec![PathBuf::from("/tmp/user-new-doc.pdf")];
+        mock.simulate_copy_files(user_files.clone());
+        let file_evt = timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("等待用户文件复制超时")
+            .expect("通道不应关闭");
+        assert_eq!(file_evt.file_paths, user_files);
+
+        watcher.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn watcher_resume_wakes_immediately_during_long_backoff_and_does_not_swallow_new_copy() {
+    let mock = Arc::new(MockClipboardBackend::new("boot-resume-notify"));
+    mock.simulate_copy_text("初始内容");
+
+    let config = WatcherConfig {
+        active_interval_ms: 25,
+        max_idle_interval_ms: 1_500,
+        idle_step_ms: 1_475,
+        idle_ticks_before_backoff: 3,
+        channel_capacity: 16,
+        emit_startup_snapshot: false,
+        ..Default::default()
+    };
+
+    let (watcher, mut rx) = ClipboardWatcher::start(Arc::clone(&mock), config);
+    // 等待连续 3 次活跃空闲拍后进入 1500ms 长退避周期。
+    tokio::time::sleep(Duration::from_millis(120)).await;
+
+    // 暂停期间复制一条隐私内容。
+    watcher.pause();
+    mock.simulate_copy_text("暂停期间的私密密码");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    // 调用 resume() 立即唤醒循环刷新基线；30ms 后用户执行新复制（远小于 1500ms 退避周期）。
+    watcher.resume();
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    mock.simulate_copy_text("恢复后立刻复制的新文本");
+
+    // 应在短时间内直接收到新文本，且绝不收到暂停期密码、绝不把新文本当成暂停基线吞掉。
+    let evt = timeout(Duration::from_millis(400), rx.recv())
+        .await
+        .expect("resume() 应立即唤醒刷新基线，恢复后的新复制不能被 1.5s 退避吞掉")
+        .expect("事件通道不应提前关闭");
+    assert_eq!(
+        evt.payload.as_ref().and_then(|p| p.text.as_deref()),
+        Some("恢复后立刻复制的新文本")
+    );
+    assert!(rx.try_recv().is_err());
+
+    watcher.stop().await;
+}
+
+#[tokio::test]
+async fn watcher_keeps_paused_guard_when_resume_baseline_refresh_fails() {
+    let mock = Arc::new(MockClipboardBackend::new("boot-resume-fail-closed"));
+    // 关闭原生快路径，迫使 resume 基线刷新调用 read_snapshot()。
+    mock.set_fast_sequence_enabled(false);
+    mock.simulate_copy_text("初始内容");
+
+    let config = WatcherConfig {
+        active_interval_ms: 20,
+        max_idle_interval_ms: 60,
+        idle_step_ms: 20,
+        idle_ticks_before_backoff: 2,
+        channel_capacity: 16,
+        emit_startup_snapshot: false,
+        ..Default::default()
+    };
+
+    let (watcher, mut rx) = ClipboardWatcher::start(Arc::clone(&mock), config);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    watcher.pause();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    mock.simulate_copy_text("暂停期间复制的敏感口令绝不能漏放");
+
+    // 注入一次读取失败：第一次恢复刷新基线将失败，必须保持 was_paused = true 到下周期重新只刷新基线。
+    mock.fail_next_read_once("剪贴板短暂被占用");
+    watcher.resume();
+    tokio::time::sleep(Duration::from_millis(120)).await;
+
+    assert!(
+        rx.try_recv().is_err(),
+        "基线刷新失败后绝不允许在下个周期漏放暂停期间的隐私内容"
+    );
+
+    // 基线成功刷新后，用户的新复制应恢复正常采集。
+    mock.simulate_copy_text("恢复稳态后的正常复制");
+    let evt = timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("等待稳态后新复制事件超时")
+        .expect("事件通道不应提前关闭");
+    assert_eq!(
+        evt.payload.as_ref().and_then(|p| p.text.as_deref()),
+        Some("恢复稳态后的正常复制")
+    );
+
+    watcher.stop().await;
+}
+
+#[tokio::test]
+async fn watcher_retries_after_occupied_error_without_dropping_copy() {
+    let mock = Arc::new(MockClipboardBackend::new("boot-occupied-retry"));
+    let config = WatcherConfig {
+        active_interval_ms: 20,
+        max_idle_interval_ms: 80,
+        idle_step_ms: 20,
+        idle_ticks_before_backoff: 2,
+        channel_capacity: 16,
+        emit_startup_snapshot: false,
+        ..Default::default()
+    };
+
+    let (watcher, mut rx) = ClipboardWatcher::start(Arc::clone(&mock), config);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    // 注入一次 Occupied 占用错误，然后模拟新复制：首次读取应返回 Occupied 不推进基线，下一拍立即重采成功。
+    mock.fail_next_read_occupied();
+    mock.simulate_copy_text("占用结束后应成功采集的内容");
+
+    let evt = timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("Occupied 重试后应尽快采集到新内容")
+        .expect("事件通道不应提前关闭");
+    assert_eq!(
+        evt.payload.as_ref().and_then(|p| p.text.as_deref()),
+        Some("占用结束后应成功采集的内容")
+    );
+
     watcher.stop().await;
 }
