@@ -340,14 +340,27 @@ async fn send_http(
     head.push_str("\r\n");
     stream.write_all(head.as_bytes()).await.unwrap();
     if !body.is_empty() {
-        stream.write_all(body).await.unwrap();
+        // 服务端在鉴权失败或超限时可能不读请求体即直接回 401/413 并关闭连接，忽略写端复位错误以便继续读取响应。
+        if let Err(err) = stream.write_all(body).await {
+            if err.kind() != std::io::ErrorKind::BrokenPipe
+                && err.kind() != std::io::ErrorKind::ConnectionReset
+            {
+                panic!("写入 HTTP 请求体失败: {err}");
+            }
+        }
     }
 
     let mut raw = Vec::new();
-    timeout(Duration::from_secs(5), stream.read_to_end(&mut raw))
+    match timeout(Duration::from_secs(5), stream.read_to_end(&mut raw))
         .await
         .expect("读取 HTTP 响应超时")
-        .expect("读取 HTTP 响应失败");
+    {
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset && !raw.is_empty() => {
+            // macOS/Windows 在服务端未消费完大请求体即关闭连接时会发送 TCP RST，但响应字节已完整到达缓冲。
+        }
+        Err(err) => panic!("读取 HTTP 响应失败: {err}"),
+    }
 
     let split_pos = raw
         .windows(4)
