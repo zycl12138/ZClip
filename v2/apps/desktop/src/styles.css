@@ -1063,23 +1063,41 @@ html[data-glass='true'] .quick-footer {
 }
 
 .progress-bar {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
   width: 100%;
   height: 6px;
+  border: none;
   border-radius: 999px;
   background: var(--bg-muted);
   overflow: hidden;
 }
 
-.progress-fill {
-  height: 100%;
+.progress-bar::-webkit-progress-bar {
+  background: var(--bg-muted);
   border-radius: 999px;
+}
+
+.progress-bar::-webkit-progress-value {
   background: var(--accent);
+  border-radius: 999px;
   transition: width 160ms ease;
+}
+
+.progress-bar::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: 999px;
 }
 
 .progress-label {
   font-size: 11.5px;
   color: var(--text-tertiary);
+}
+
+.progress-label-error {
+  color: var(--danger);
+  font-weight: 500;
 }
 
 .pairing-invite-box {
@@ -1198,5 +1216,124 @@ html[data-glass='true'] .quick-footer {
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
   margin-bottom: 12px;
+}
+
+.form-grid-quota {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+/* ==================== 独立提示条层、SAS 确认弹窗与零内联辅助类 ==================== */
+
+.hidden {
+  display: none !important;
+}
+
+.m-0 {
+  margin: 0;
+}
+
+.mb-0 {
+  margin-bottom: 0;
+}
+
+.mb-8 {
+  margin-bottom: 8px;
+}
+
+.mb-12 {
+  margin-bottom: 12px;
+}
+
+.mt-8 {
+  margin-top: 8px;
+}
+
+.mt-12 {
+  margin-top: 12px;
+}
+
+.flex-wrap {
+  flex-wrap: wrap;
+}
+
+.input-compact {
+  max-width: 160px;
+}
+
+.info-value-sm {
+  font-size: 12px;
+}
+
+.modal-card-sm {
+  max-width: 440px;
+}
+
+.modal-backdrop-priority {
+  z-index: 140;
+}
+
+.notice-host {
+  padding: 10px 20px 0;
+  flex-shrink: 0;
+}
+
+.notice-host:empty {
+  display: none;
+}
+
+.notice-banner {
+  margin-bottom: 0;
+}
+
+.quick-empty {
+  padding: 32px 14px;
+}
+
+.quick-item-copied-label {
+  color: var(--success);
+  font-weight: 600;
+}
+
+.list-cap-hint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.invite-countdown {
+  font-variant-numeric: tabular-nums;
+}
+
+.pairing-confirm-peer {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 12px;
+}
+
+.sas-confirm-box {
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid rgba(37, 99, 235, 0.25);
+  text-align: center;
+}
+
+.sas-confirm-code {
+  margin: 6px 0;
+  font-family: var(--font-mono);
+  font-size: 32px;
+  font-weight: 750;
+  letter-spacing: 0.22em;
+  color: var(--accent);
+}
+
+.sas-confirm-countdown {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 

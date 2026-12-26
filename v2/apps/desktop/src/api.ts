@@ -278,6 +278,16 @@ export interface NetworkDiagnosticsDto {
   cacheUsage: CacheUsageDto;
 }
 
+/** 6 位核对码（SAS）人工入组确认请求事件 DTO。 */
+export interface PairingConfirmRequestDto {
+  sessionId: string;
+  mode: 'lan' | 'relay';
+  peerName: string;
+  peerDeviceShortId: string;
+  verificationCode: string;
+  expiresAtMs: number;
+}
+
 /** 判断当前页面是否运行在 Tauri 2 桌面宿主内。 */
 export function isTauriRuntime(): boolean {
   return (
@@ -475,6 +485,17 @@ export async function joinByPairingCode(
   });
 }
 
+/** 提交配对 6 位核对码（SAS）人工确认决定（允许或拒绝）。 */
+export async function respondPairingConfirmation(
+  sessionId: string,
+  approved: boolean,
+): Promise<void> {
+  return callTauri<void>('respond_pairing_confirmation', {
+    sessionId,
+    approved,
+  });
+}
+
 /** 手动立即触发出站投递与远程离线补收。 */
 export async function triggerSyncNow(): Promise<SyncNowResultDto> {
   return callTauri<SyncNowResultDto>('trigger_sync_now');
@@ -548,6 +569,18 @@ export async function subscribeFilesDropped(
     return () => {};
   }
   return listen<string[]>('zclip://files-dropped', (event) => handler(event.payload));
+}
+
+/** 订阅后端发起的 6 位核对码（SAS）人工入组确认请求事件。 */
+export async function subscribePairingConfirmRequest(
+  handler: (req: PairingConfirmRequestDto) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<PairingConfirmRequestDto>('zclip://pairing-confirm-request', (event) =>
+    handler(event.payload),
+  );
 }
 
 /** 将内容类型格式化为简洁中文标签。 */

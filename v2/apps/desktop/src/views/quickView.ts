@@ -3,10 +3,13 @@
  *
  * 交互与低内存要点：
  * - 顶部自动聚焦搜索框（200ms 防抖）+ 仅看收藏切换 + 固定图钉切换 + 关闭按钮；
- * - 支持键盘上下方向键移动选中项、`Enter` 复制、以及 `1`–`9` 数字键（搜索框为空时直按，或任意时刻 `Alt/Ctrl/Cmd + 1..9`）瞬时复制；
+ * - 焦点在搜索框内时纯按 `1`–`9` 正常输入数字（便于搜索 IP、端口、验证码与年份），
+ *   仅按住修饰键（`Alt/Ctrl/Cmd + 1..9`）或焦点不在输入框内时触发速选复制；
+ * - 后台静默刷新不先清屏闪「正在检索…」，并尽量按当前选中项的 `eventId` 保留高亮游标；
  * - 严格尊重中文输入法组词态（`event.isComposing || event.keyCode === 229`），按 `Esc` 优先取消候选词绝不误关窗；
- * - 每次复制请求携带最新 `windowGeneration`，彻底杜绝慢复制回调误关新唤出的浮窗。
+ * - 每次复制请求携带最新 `windowGeneration`，并在卸载时通过返回的 `teardown()` 彻底释放监听与定时器。
  */
+import type { UnlistenFn } from '@tauri-apps/api/event';
 import {
   copyHistoryItem,
   formatContentKindLabel,
@@ -26,11 +29,25 @@ import {
   type ThemeMode,
 } from '../api';
 
-/** 挂载快捷浮窗视图到目标容器。 */
+const DEFAULT_QUICK_HINT = '↑↓ 选择 · Enter / Alt+1-9 复制 · Esc 关闭';
+
+/** 从键盘事件解析 1-9 速选数字键（兼容 macOS Option+数字 输出符号的场景）。 */
+function parseQuickDigitIndex(event: KeyboardEvent, withModifier: boolean): number | null {
+  if (event.key >= '1' && event.key <= '9') {
+    return Number(event.key) - 1;
+  }
+  if (withModifier && /^Digit[1-9]$/.test(event.code)) {
+    return Number(event.code.slice(5)) - 1;
+  }
+  return null;
+}
+
+/** 挂载快捷浮窗视图到目标容器，并返回完整清理函数。 */
 export function mountQuickView(
   container: HTMLElement,
   applyAppearance: (theme: ThemeMode, glassEnabled: boolean) => void,
-): void {
+): () => void {
+  let disposed = false;
   let items: HistorySummaryDto[] = [];
   let selectedIndex = 0;
   let keyword = '';
@@ -38,11 +55,27 @@ export function mountQuickView(
   let pinned = false;
   let windowGeneration = 1;
   let copiedEventId: string | null = null;
-  let statusHint = '↑↓ 选择 · 1-9/Enter 复制 · Esc 关闭';
+  let statusHint = DEFAULT_QUICK_HINT;
   let loading = false;
   let searchTimer: number | null = null;
   let copyHideTimer: number | null = null;
   let querySeq = 0;
+  const unlisteners: UnlistenFn[] = [];
+
+  /** 安全注册后端事件监听，若组件已卸载则立即反注册。 */
+  function registerUnlisten(promise: Promise<UnlistenFn>): void {
+    void promise
+      .then((unlisten) => {
+        if (disposed) {
+          unlisten();
+        } else {
+          unlisteners.push(unlisten);
+        }
+      })
+      .catch(() => {
+        // 忽略非宿主环境或窗口已销毁时的注册异常。
+      });
+  }
 
   // 创建稳定骨架 DOM，避免搜索输入过程中重建输入框导致中文输入法组词中断。
   container.replaceChildren();
@@ -56,7 +89,7 @@ export function mountQuickView(
   const searchInput = document.createElement('input');
   searchInput.type = 'search';
   searchInput.className = 'quick-search';
-  searchInput.placeholder = '快速搜索历史（支持 1-9 速选）…';
+  searchInput.placeholder = '快速搜索历史（支持 Alt+1-9 速选）…';
   searchInput.autocomplete = 'off';
 
   const favBtn = document.createElement('button');
@@ -106,8 +139,7 @@ export function mountQuickView(
 
     if (items.length === 0) {
       const empty = document.createElement('div');
-      empty.className = 'empty-state';
-      empty.style.padding = '32px 14px';
+      empty.className = 'empty-state quick-empty';
       empty.textContent = loading
         ? '正在检索…'
         : !isTauriRuntime()
@@ -158,8 +190,7 @@ export function mountQuickView(
         isCopied ? `${kindLabel} · 已复制` : kindLabel
       }`;
       if (isCopied) {
-        labelNode.style.color = 'var(--success)';
-        labelNode.style.fontWeight = '600';
+        labelNode.className = 'quick-item-copied-label';
       }
       leftMeta.append(labelNode);
 
@@ -199,32 +230,56 @@ export function mountQuickView(
     });
   }
 
-  /** 刷新快捷浮窗历史列表（限制首屏 30 条保持低内存）。 */
-  async function loadQuickHistory(): Promise<void> {
+  /**
+   * 刷新快捷浮窗历史列表（限制首屏 30 条保持低内存）。
+   *
+   * 静默刷新或已有列表时不先清屏闪「正在检索…」，并尽量按当前选中条目的 `eventId` 保持光标位置。
+   */
+  async function loadQuickHistory(options?: {
+    silent?: boolean;
+    preserveSelection?: boolean;
+  }): Promise<void> {
     if (!isTauriRuntime()) {
       renderList();
       return;
     }
+    const silent = options?.silent ?? true;
+    const preserveSelection = options?.preserveSelection ?? true;
+    const prevSelectedEventId = preserveSelection ? (items[selectedIndex]?.eventId ?? null) : null;
     const seq = ++querySeq;
-    loading = true;
-    renderList();
+
+    // 仅在首次空列表且非静默场景展示加载态，避免已有内容被清屏闪烁。
+    if (!silent && items.length === 0) {
+      loading = true;
+      renderList();
+    }
+
     try {
       const page = await queryHistory({
         keyword: keyword.trim() || null,
         pinnedOnly,
         limit: 30,
       });
-      if (seq !== querySeq) {
+      if (disposed || seq !== querySeq) {
         return;
       }
       items = page.items;
-      selectedIndex = 0;
+      if (prevSelectedEventId && items.length > 0) {
+        const matchedIdx = items.findIndex((item) => item.eventId === prevSelectedEventId);
+        if (matchedIdx >= 0) {
+          selectedIndex = matchedIdx;
+        } else {
+          selectedIndex = Math.min(Math.max(selectedIndex, 0), items.length - 1);
+        }
+      } else {
+        selectedIndex = 0;
+      }
     } catch (err) {
-      if (seq === querySeq) {
+      if (!disposed && seq === querySeq) {
         statusHint = toErrorMessage(err);
       }
     } finally {
-      if (seq === querySeq) {
+      if (!disposed && seq === querySeq) {
         loading = false;
         renderList();
       }
@@ -233,7 +288,7 @@ export function mountQuickView(
 
   /** 同步最新运行态（窗口展示代次、固定态与主题外观）。 */
   async function syncMetaAndAppearance(): Promise<void> {
-    if (!isTauriRuntime()) {
+    if (!isTauriRuntime() || disposed) {
       renderChrome();
       return;
     }
@@ -242,6 +297,9 @@ export function mountQuickView(
         getRuntimeSummary(),
         getDesktopSettings(),
       ]);
+      if (disposed) {
+        return;
+      }
       pinned = summary.windowState.quickPinned;
       windowGeneration = Math.max(1, summary.windowState.quickGeneration);
       applyAppearance(settings.theme, settings.glassEnabled);
@@ -254,12 +312,15 @@ export function mountQuickView(
   /** 串行复制指定下标条目；非固定态展示短暂“已复制”反馈后按展示代次请求隐藏。 */
   async function triggerCopyAtIndex(index: number): Promise<void> {
     const target = items[index];
-    if (!target || !isTauriRuntime()) {
+    if (!target || !isTauriRuntime() || disposed) {
       return;
     }
     const requestGen = windowGeneration;
     try {
       const res = await copyHistoryItem(target.eventId, requestGen);
+      if (disposed) {
+        return;
+      }
       if (!res.ok) {
         statusHint = res.error ?? '复制失败';
         renderChrome();
@@ -273,16 +334,22 @@ export function mountQuickView(
         window.clearTimeout(copyHideTimer);
       }
       copyHideTimer = window.setTimeout(() => {
+        copyHideTimer = null;
+        if (disposed) {
+          return;
+        }
         copiedEventId = null;
-        statusHint = '↑↓ 选择 · 1-9/Enter 复制 · Esc 关闭';
+        statusHint = DEFAULT_QUICK_HINT;
         renderList();
         if (!pinned && requestGen === windowGeneration) {
           void hideQuickAfterCopy(requestGen);
         }
       }, 180);
     } catch (err) {
-      statusHint = toErrorMessage(err);
-      renderChrome();
+      if (!disposed) {
+        statusHint = toErrorMessage(err);
+        renderChrome();
+      }
     }
   }
 
@@ -293,14 +360,15 @@ export function mountQuickView(
       window.clearTimeout(searchTimer);
     }
     searchTimer = window.setTimeout(() => {
-      void loadQuickHistory();
+      searchTimer = null;
+      void loadQuickHistory({ silent: true, preserveSelection: false });
     }, 200);
   });
 
   // 仅看收藏切换
   favBtn.addEventListener('click', () => {
     pinnedOnly = !pinnedOnly;
-    void loadQuickHistory();
+    void loadQuickHistory({ silent: true, preserveSelection: false });
   });
 
   // 切换固定图钉状态
@@ -313,10 +381,16 @@ export function mountQuickView(
     }
     void setQuickPinned(nextPinned)
       .then((ws) => {
+        if (disposed) {
+          return;
+        }
         pinned = ws.quickPinned;
         renderChrome();
       })
       .catch((err) => {
+        if (disposed) {
+          return;
+        }
         pinned = !nextPinned;
         statusHint = toErrorMessage(err);
         renderChrome();
@@ -330,8 +404,8 @@ export function mountQuickView(
     }
   });
 
-  // 键盘导航、1-9 速选与 Esc 保护（严格兼容中文输入法组词态，不误关窗）
-  window.addEventListener('keydown', (event: KeyboardEvent) => {
+  /** 键盘导航、速选与 Esc 保护（严格兼容中文输入法组词态，不劫持搜索框数字输入）。 */
+  const onKeyDown = (event: KeyboardEvent): void => {
     if (event.isComposing || event.keyCode === 229) {
       return;
     }
@@ -344,19 +418,23 @@ export function mountQuickView(
       return;
     }
 
-    // 数字键 1-9 速选复制：搜索框为空时直接按 1-9，或任意时刻 Alt/Ctrl/Cmd + 1..9 均可触发。
-    if (event.key >= '1' && event.key <= '9') {
-      const withModifier = event.altKey || event.ctrlKey || event.metaKey;
-      const searchEmpty = searchInput.value.length === 0;
-      if (withModifier || searchEmpty) {
-        const idx = Number(event.key) - 1;
-        if (idx < items.length) {
-          event.preventDefault();
-          selectedIndex = idx;
-          syncSelectionClass();
-          void triggerCopyAtIndex(idx);
-          return;
-        }
+    // 焦点位于搜索框或其他输入控件内时，纯按 1-9 必须正常输入数字；
+    // 仅按住 Alt/Ctrl/Meta 修饰键，或焦点不在输入框内时触发 1-9 速选复制。
+    const withModifier = event.altKey || event.ctrlKey || event.metaKey;
+    const activeEl = document.activeElement;
+    const focusInInput =
+      activeEl === searchInput ||
+      activeEl instanceof HTMLInputElement ||
+      activeEl instanceof HTMLTextAreaElement ||
+      (activeEl instanceof HTMLElement && activeEl.isContentEditable);
+    const digitIndex = parseQuickDigitIndex(event, withModifier);
+    if (digitIndex !== null && (withModifier || !focusInInput)) {
+      if (digitIndex < items.length) {
+        event.preventDefault();
+        selectedIndex = digitIndex;
+        syncSelectionClass();
+        void triggerCopyAtIndex(digitIndex);
+        return;
       }
     }
 
@@ -382,27 +460,60 @@ export function mountQuickView(
       event.preventDefault();
       void triggerCopyAtIndex(selectedIndex);
     }
-  });
+  };
+  window.addEventListener('keydown', onKeyDown);
 
-  // 每次浮窗从隐藏热态重新唤出时：更新展示代次、聚焦搜索框并拉取最新历史。
-  void subscribeQuickShown((payload) => {
-    windowGeneration = payload.generation;
-    pinned = payload.pinned;
-    copiedEventId = null;
-    statusHint = '↑↓ 选择 · 1-9/Enter 复制 · Esc 关闭';
-    renderChrome();
-    searchInput.focus();
-    searchInput.select();
-    void loadQuickHistory();
-  });
+  // 每次浮窗从隐藏热态重新唤出时：更新展示代次、聚焦搜索框并静默拉取最新历史。
+  registerUnlisten(
+    subscribeQuickShown((payload) => {
+      if (disposed) {
+        return;
+      }
+      windowGeneration = payload.generation;
+      pinned = payload.pinned;
+      copiedEventId = null;
+      statusHint = DEFAULT_QUICK_HINT;
+      renderChrome();
+      searchInput.focus();
+      searchInput.select();
+      void loadQuickHistory({ silent: true, preserveSelection: true });
+    }),
+  );
 
   // 仅当浮窗可见时才会收到后端状态刷新事件（隐藏态后端停止推送）。
-  void subscribeStateChanged(() => {
-    void syncMetaAndAppearance().then(() => loadQuickHistory());
-  });
+  registerUnlisten(
+    subscribeStateChanged(() => {
+      if (disposed) {
+        return;
+      }
+      void syncMetaAndAppearance().then(() =>
+        loadQuickHistory({ silent: true, preserveSelection: true }),
+      );
+    }),
+  );
 
   // 首次创建自动聚焦搜索框并加载首屏记录。
   renderChrome();
   searchInput.focus();
-  void syncMetaAndAppearance().then(() => loadQuickHistory());
+  void syncMetaAndAppearance().then(() =>
+    loadQuickHistory({ silent: false, preserveSelection: false }),
+  );
+
+  /** 清理所有全局键盘事件、Tauri 事件监听与定时器。 */
+  return (): void => {
+    disposed = true;
+    window.removeEventListener('keydown', onKeyDown);
+    if (searchTimer !== null) {
+      window.clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    if (copyHideTimer !== null) {
+      window.clearTimeout(copyHideTimer);
+      copyHideTimer = null;
+    }
+    while (unlisteners.length > 0) {
+      const fn = unlisteners.pop();
+      fn?.();
+    }
+  };
 }
