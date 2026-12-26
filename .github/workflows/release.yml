@@ -136,7 +136,7 @@ jobs:
           CI: 'true'
         run: |
           $ErrorActionPreference = 'Stop'
-          tauri build --target "${{ matrix.target }}" --bundles nsis,msi
+          tauri build --target "${{ matrix.target }}" --bundles nsis msi
 
       - name: 构建 CLI 与中转服务端发布二进制
         shell: bash
