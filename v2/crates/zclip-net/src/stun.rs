@@ -7,6 +7,7 @@
 //! - 轻量 `ZCP1` 地址反射探针（`b"ZCP1\x03" || nonce16`）编解码，对接自建 `zclip-server` UDP 反射端口；
 //! - 对比多组探测端点返回的外部映射地址，自动分类 `Open` / `FullCone` / `RestrictedCone` / `Symmetric` / `Unknown`。
 
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
@@ -55,8 +56,15 @@ pub const ZCP1_TYPE_REFLECT_REQ: u8 = 0x03;
 /// `ZCP1` 探针类型：自建中转服务端返回的 UDP 地址反射响应。
 pub const ZCP1_TYPE_REFLECT_RESP: u8 = 0x04;
 
+/// `ZCP1` 打洞探针报文固定长度（`4B magic + 1B type + 16B session_id + 16B punch_nonce = 37 字节`）。
+pub const ZCP1_PUNCH_PACKET_LEN: usize = 37;
+
 /// `ZCP1` 地址反射请求报文长度（`4B magic + 1B type + 16B nonce = 21 字节`）。
 pub const ZCP1_REFLECT_REQ_LEN: usize = 21;
+
+/// `ZCP1` 地址反射响应报文最小与最大允许长度（严格约束以降低与 QUIC Short Header 碰撞概率）。
+const ZCP1_REFLECT_RESP_MIN_LEN: usize = 22;
+const ZCP1_REFLECT_RESP_MAX_LEN: usize = 128;
 
 /// 单次 STUN / 反射探测默认超时时间。
 pub const DEFAULT_STUN_PROBE_TIMEOUT: Duration = Duration::from_millis(1_500);
@@ -79,9 +87,49 @@ pub fn is_stun_packet(buf: &[u8]) -> bool {
         && buf[4..8] == STUN_MAGIC_COOKIE.to_be_bytes()
 }
 
-/// 判断给定 UDP 报文是否为 `ZCP1` 协议包（前缀为 `b"ZCP1"` 且至少含 1 字节类型位）。
+/// 判断 UDP 接收错误是否属于可忽略的瞬时网络/ICMP 错误（如 `WSAECONNRESET`、`WSAEMSGSIZE` 等）。
+///
+/// 在 Windows 与部分 POSIX 系统上，对端端口不可达触发的 ICMP 错误会在下一次 `recv` 上抛出
+/// `ConnectionReset` / `HostUnreachable` 等瞬时错误，必须忽略并继续接收，绝不能中止驱动循环。
+pub(crate) fn is_transient_udp_recv_error(err: &io::Error) -> bool {
+    if matches!(
+        err.kind(),
+        io::ErrorKind::WouldBlock
+            | io::ErrorKind::Interrupted
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::HostUnreachable
+            | io::ErrorKind::NetworkUnreachable
+    ) {
+        return true;
+    }
+
+    // 兼容 Windows 常见瞬时 Winsock 错误码（WSAEMSGSIZE/WSAENETUNREACH/WSAENETRESET/WSAECONNABORTED/WSAECONNRESET/WSAEHOSTDOWN/WSAEHOSTUNREACH）。
+    matches!(
+        err.raw_os_error(),
+        Some(10040 | 10051 | 10052 | 10053 | 10054 | 10064 | 10065)
+    )
+}
+
+/// 判断给定 UDP 报文是否为 `ZCP1` 协议包（严格校验魔数、合法类型字节与精确/有界报文长度）。
+///
+/// 长度规则：
+/// - `0x01`（Ping）/ `0x02`（Pong）：精确 37 字节；
+/// - `0x03`（ReflectReq）：精确 21 字节；
+/// - `0x04`（ReflectResp）：22..=128 字节。
 pub fn is_zcp1_packet(buf: &[u8]) -> bool {
-    buf.len() >= 5 && &buf[..4] == ZCP1_MAGIC
+    if buf.len() < 5 || &buf[..4] != ZCP1_MAGIC {
+        return false;
+    }
+    match buf[4] {
+        ZCP1_TYPE_PING | ZCP1_TYPE_PONG => buf.len() == ZCP1_PUNCH_PACKET_LEN,
+        ZCP1_TYPE_REFLECT_REQ => buf.len() == ZCP1_REFLECT_REQ_LEN,
+        ZCP1_TYPE_REFLECT_RESP => {
+            (ZCP1_REFLECT_RESP_MIN_LEN..=ZCP1_REFLECT_RESP_MAX_LEN).contains(&buf.len())
+        }
+        _ => false,
+    }
 }
 
 /// 编码标准 RFC 5389 STUN Binding Request（固定 20 字节）。
@@ -360,15 +408,29 @@ pub fn decode_zcp1_reflect_response(
         .map_err(|e| NetError::Codec(format!("ZCP1 反射地址解析失败: {e}")))
 }
 
-/// 根据本机绑定地址与多组探测端点返回的外部映射地址列表推断 [`NatKind`]。
-pub fn classify_nat(local_addr: Option<SocketAddr>, mapped_addrs: &[SocketAddr]) -> NatKind {
+/// 根据本机绑定地址、本地候选 IP 与多组探测端点返回的外部映射地址列表推断 [`NatKind`]。
+///
+/// 当本机套接字绑定到通配地址（`0.0.0.0` / `::`）时，会对比 `local_candidate_ips` 与外网映射 IP
+/// 及本地端口，正确识别直连公网的 `Open` 场景。
+pub fn classify_nat_with_candidates(
+    local_addr: Option<SocketAddr>,
+    local_candidate_ips: &[IpAddr],
+    mapped_addrs: &[SocketAddr],
+) -> NatKind {
     let Some(&first) = mapped_addrs.first() else {
         return NatKind::Unknown;
     };
 
-    // 若本机绑定了明确的非通配 IP，且所有外部映射地址均与本机地址端口完全一致，则判定为 Open。
     if let Some(local) = local_addr {
-        if !local.ip().is_unspecified() && mapped_addrs.iter().all(|&m| m == local) {
+        if !local.ip().is_unspecified() {
+            if mapped_addrs.iter().all(|&m| m == local) {
+                return NatKind::Open;
+            }
+        } else if !local_candidate_ips.is_empty()
+            && mapped_addrs
+                .iter()
+                .all(|&m| m.port() == local.port() && local_candidate_ips.contains(&m.ip()))
+        {
             return NatKind::Open;
         }
     }
@@ -384,6 +446,19 @@ pub fn classify_nat(local_addr: Option<SocketAddr>, mapped_addrs: &[SocketAddr])
 
     // 仅有单个探测端点成功响应时，已获得外部映射但尚不足以证明全锥形，归类为 RestrictedCone 以允许尝试同时打洞。
     NatKind::RestrictedCone
+}
+
+/// 根据本机绑定地址与多组探测端点返回的外部映射地址列表推断 [`NatKind`]。
+pub fn classify_nat(local_addr: Option<SocketAddr>, mapped_addrs: &[SocketAddr]) -> NatKind {
+    if local_addr.is_some_and(|local| local.ip().is_unspecified()) {
+        let local_ips: Vec<IpAddr> = crate::lan::detect_local_lan_ipv4_addrs()
+            .into_iter()
+            .map(IpAddr::V4)
+            .collect();
+        classify_nat_with_candidates(local_addr, &local_ips, mapped_addrs)
+    } else {
+        classify_nat_with_candidates(local_addr, &[], mapped_addrs)
+    }
 }
 
 /// 在已绑定的 [`UdpSocket`] 上向多个 STUN / `ZCP1` 反射端点发起探测，返回聚合后的 [`NatProbeResult`]。
@@ -460,6 +535,7 @@ async fn probe_single_endpoint(
                     }
                 }
             }
+            Ok(Err(err)) if is_transient_udp_recv_error(&err) => continue,
             Ok(Err(_)) => return None,
             Err(_) => {
                 if !zcp_sent {
@@ -557,5 +633,96 @@ mod tests {
             classify_nat(Some(local), &[mapped, mapped_diff_port]),
             NatKind::Symmetric
         );
+
+        // 通配绑定（0.0.0.0:port）配合本地公网候选 IP 必须正确识别为 Open。
+        let wildcard: SocketAddr = "0.0.0.0:55123".parse().unwrap();
+        assert_eq!(
+            classify_nat_with_candidates(Some(wildcard), &[mapped.ip()], &[mapped, mapped]),
+            NatKind::Open
+        );
+    }
+
+    #[test]
+    fn zcp1_packet_length_and_type_validation_and_transient_errors() {
+        // 合法长度的各类型报文应通过识别。
+        let ping = [
+            b'Z',
+            b'C',
+            b'P',
+            b'1',
+            ZCP1_TYPE_PING,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ];
+        assert_eq!(ping.len(), ZCP1_PUNCH_PACKET_LEN);
+        assert!(is_zcp1_packet(&ping));
+
+        let mut bad_ping = ping.to_vec();
+        bad_ping.push(0);
+        assert!(!is_zcp1_packet(&bad_ping), "非 37B 的 Ping 必须被拒绝");
+
+        let mut unknown_type = ping;
+        unknown_type[4] = 0x7F;
+        assert!(!is_zcp1_packet(&unknown_type), "未知 ZCP1 类型必须被拒绝");
+
+        let reflect_req = encode_zcp1_reflect_request(&[0x11; 16]);
+        assert!(is_zcp1_packet(&reflect_req));
+        assert!(!is_zcp1_packet(&reflect_req[..20]));
+
+        let reflect_resp =
+            encode_zcp1_reflect_response(&[0x11; 16], "1.2.3.4:5678".parse().unwrap());
+        assert!(is_zcp1_packet(&reflect_resp));
+        let mut oversized_resp = vec![b'Z', b'C', b'P', b'1', ZCP1_TYPE_REFLECT_RESP];
+        oversized_resp.resize(129, 0xAA);
+        assert!(
+            !is_zcp1_packet(&oversized_resp),
+            "超 128B 的反射响应必须被拒绝"
+        );
+
+        // 瞬时 UDP/ICMP 错误（含 Windows WSAEMSGSIZE / WSAECONNRESET）应被识别为可忽略。
+        assert!(is_transient_udp_recv_error(&io::Error::new(
+            io::ErrorKind::ConnectionReset,
+            "icmp"
+        )));
+        assert!(is_transient_udp_recv_error(&io::Error::from_raw_os_error(
+            10040
+        )));
+        assert!(is_transient_udp_recv_error(&io::Error::from_raw_os_error(
+            10052
+        )));
+        assert!(!is_transient_udp_recv_error(&io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "fatal"
+        )));
     }
 }

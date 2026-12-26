@@ -975,7 +975,7 @@ async fn relay_invite_code_e2ee_pairing_file_staging_and_ws_p2p_signal() {
     let client_a = Arc::new(RelayClient::new(cfg.clone(), Arc::clone(&keys_a)).unwrap());
     let client_b = Arc::new(RelayClient::new(cfg, Arc::clone(&keys_b)).unwrap());
 
-    // 1) 生成跨网配对邀请码并验证编解码往返及 Debug 严格脱敏。
+    // 1) 生成跨网配对邀请码并验证编解码往返及 Debug 严格脱敏（含 pairing_secret 与 e2ee_key）。
     let invite =
         open_relay_pairing_invite(&client_a, gid, mid_a, &keys_a, DEFAULT_RELAY_PAIRING_TTL_MS)
             .await
@@ -983,6 +983,7 @@ async fn relay_invite_code_e2ee_pairing_file_staging_and_ws_p2p_signal() {
     let debug_str = format!("{invite:?}");
     assert!(debug_str.contains("[REDACTED]"));
     assert!(!debug_str.contains(&hex::encode(invite.pairing_secret)));
+    assert!(!debug_str.contains(&hex::encode(invite.e2ee_key)));
 
     let encoded = invite.encode_string().unwrap();
     assert!(encoded.starts_with("zclip-relay://"));
@@ -1046,17 +1047,18 @@ async fn relay_invite_code_e2ee_pairing_file_staging_and_ws_p2p_signal() {
     let chunk_data = b"encrypted-file-chunk-payload-bytes".to_vec();
     let chunk_digest = Digest32(sha256(&chunk_data));
     let event_id = EventId::random();
-    let stage_req = StageFileRequest {
+    let stage_req = StageFileRequest::sign(
         event_id,
-        origin_group_id: gid,
-        source_device_id: DeviceId(keys_a.device_id()),
-        targets: vec![invitee_out.assigned_membership_id],
-        expires_at_ms: now_unix_ms() + 60_000,
-        chunks: vec![StageFileChunkSpec {
+        gid,
+        &keys_a,
+        vec![invitee_out.assigned_membership_id],
+        now_unix_ms() + 60_000,
+        vec![StageFileChunkSpec {
             digest: chunk_digest,
             length: chunk_data.len() as u32,
         }],
-    };
+    )
+    .unwrap();
     let stage_resp1 = client_a.stage_file_chunks(&stage_req).await.unwrap();
     assert!(!stage_resp1.tickets[0].already_present);
     assert!(client_a
@@ -1349,4 +1351,566 @@ fn hybrid_transport_three_tier_fallback_independent_p2p_backoff_recovery_and_sec
         SendOutcome::SecurityBlocked("p2p_auth_tampered".to_string())
     );
     assert_eq!(relay.calls(), relay_before, "P2P 安全阻断绝不能回退 Relay");
+}
+
+/// 6. 跨网配对 SAS 人工确认拒绝、Confirm 随行返回 Accepted 竞态、瞬时 503 重试与损坏帧跳过测试。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relay_pairing_sas_reject_immediate_accepted_race_and_transient_retry() {
+    use zclip_net::{inviter_run_relay_pairing_with_confirm, PairingSasConfirmCallback};
+
+    let state = Arc::new(Mutex::new(ExtendedMockRelayState {
+        password: "relay-test-password".to_string(),
+        ..Default::default()
+    }));
+    let (addr, server_task) = start_extended_mock_relay(Arc::clone(&state)).await;
+
+    let keys_a = Arc::new(DeviceKeyMaterial::generate());
+    let keys_b = Arc::new(DeviceKeyMaterial::generate());
+    let now_ms = now_unix_ms();
+
+    let g_a = MembershipRecord::create_genesis(&keys_a, "Inviter-A", now_ms).unwrap();
+    let s0 = evaluate_group_records(std::slice::from_ref(&g_a)).unwrap();
+    let gid = s0.group_id;
+    let mid_a = *s0.active_members.keys().next().unwrap();
+
+    let cfg = RelayClientConfig {
+        base_url: format!("http://{addr}"),
+        instance_password: "relay-test-password".to_string(),
+        request_timeout_ms: 5_000,
+    };
+    let client_a = Arc::new(RelayClient::new(cfg.clone(), Arc::clone(&keys_a)).unwrap());
+    let client_b = Arc::new(RelayClient::new(cfg, Arc::clone(&keys_b)).unwrap());
+
+    // 1) SAS 人工确认返回 false：邀请方发送加密 Rejected，被邀请方收到安全拒绝且绝不入组。
+    let invite_rej =
+        open_relay_pairing_invite(&client_a, gid, mid_a, &keys_a, DEFAULT_RELAY_PAIRING_TTL_MS)
+            .await
+            .unwrap();
+    let on_accepted_calls = Arc::new(AtomicUsize::new(0));
+    let on_accepted_flag = Arc::clone(&on_accepted_calls);
+    let deny_cb: PairingSasConfirmCallback = Arc::new(|prompt| {
+        assert_eq!(prompt.verification_code.len(), 6);
+        assert_eq!(prompt.peer_name, "Invitee-B");
+        Box::pin(async { false })
+    });
+
+    let inviter_res = inviter_run_relay_pairing_with_confirm(
+        &client_a,
+        &invite_rej,
+        gid,
+        mid_a,
+        &keys_a,
+        "Inviter-A",
+        s0.next_deps(),
+        Some(deny_cb),
+        Arc::new(move |_, _| {
+            on_accepted_flag.fetch_add(1, Ordering::AcqRel);
+            Ok(vec![])
+        }),
+        Duration::from_millis(20),
+        Duration::from_secs(5),
+    );
+    let invitee_res = invitee_run_relay_pairing(
+        &client_b,
+        &invite_rej,
+        &keys_b,
+        "Invitee-B",
+        Duration::from_millis(20),
+        Duration::from_secs(5),
+    );
+    let (ra, rb) = tokio::join!(inviter_res, invitee_res);
+    assert!(ra.is_err(), "用户拒绝 SAS 确认时邀请方必须返回错误");
+    let rb_err = rb.unwrap_err();
+    assert!(
+        rb_err.is_security_blocked(),
+        "被邀请方收到加密 Rejected 必须返回 SecurityBlocked，实际: {rb_err:?}"
+    );
+    assert_eq!(on_accepted_calls.load(Ordering::Acquire), 0);
+
+    // 2) 信箱注入损坏/伪造密文帧（恶意中转试图注入假包）必须被安全跳过而不影响正常双签完成。
+    let invite_ok =
+        open_relay_pairing_invite(&client_a, gid, mid_a, &keys_a, DEFAULT_RELAY_PAIRING_TTL_MS)
+            .await
+            .unwrap();
+    // 提前在信箱中注入一条无法用客户端带外 e2ee_key 解密的垃圾包。
+    {
+        let mut guard = state.lock().unwrap();
+        let list = guard.pairing_items.entry(invite_ok.pairing_id).or_default();
+        list.push(PairingRelayItem {
+            seq: 1,
+            sender_device_id: DeviceId([0xEE; 32]),
+            payload: b"malicious-relay-forged-payload".to_vec(),
+        });
+    }
+
+    let a_records = Arc::new(Mutex::new(vec![g_a]));
+    let a_records_cb = Arc::clone(&a_records);
+    let approve_cb: PairingSasConfirmCallback = Arc::new(|_prompt| Box::pin(async { true }));
+    let (ok_a, ok_b) = tokio::try_join!(
+        inviter_run_relay_pairing_with_confirm(
+            &client_a,
+            &invite_ok,
+            gid,
+            mid_a,
+            &keys_a,
+            "Inviter-A",
+            s0.next_deps(),
+            Some(approve_cb),
+            Arc::new(move |add_rec, _| {
+                let mut g = a_records_cb.lock().unwrap();
+                g.push(add_rec);
+                Ok(g.clone())
+            }),
+            Duration::from_millis(20),
+            Duration::from_secs(5),
+        ),
+        invitee_run_relay_pairing(
+            &client_b,
+            &invite_ok,
+            &keys_b,
+            "Invitee-B",
+            Duration::from_millis(20),
+            Duration::from_secs(5),
+        )
+    )
+    .expect("信箱存在单条坏包时应安全跳过并完成跨网双签配对");
+    assert_eq!(ok_a.verification_code, ok_b.verification_code);
+
+    // 3) 校验全零 e2ee_key 的非法邀请码在解码阶段即被安全拦截。
+    let mut zero_key_invite = invite_ok.clone();
+    zero_key_invite.e2ee_key = [0u8; 32];
+    let zero_encoded = zero_key_invite.encode_string().unwrap();
+    let zero_err = RelayInviteCode::decode_string(&zero_encoded).unwrap_err();
+    assert!(zero_err.is_security_blocked());
+
+    server_task.abort();
+}
+
+/// 7. 测试 `invitee_run_relay_pairing` 竞态修复：发 `Confirm` 随行返回 `Accepted` 必须立即接纳，
+///    且轮询遇瞬时 503 网络错误时通过退避重试成功恢复。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relay_pairing_invitee_immediate_reply_race_and_transient_503_recovery() {
+    use zclip_net::{
+        create_pairing_hello, inviter_finalize_membership_add, inviter_verify_confirm_code,
+    };
+
+    let keys_a = Arc::new(DeviceKeyMaterial::generate());
+    let keys_b = Arc::new(DeviceKeyMaterial::generate());
+    let now_ms = now_unix_ms();
+
+    let g_a = MembershipRecord::create_genesis(&keys_a, "Fast-Inviter", now_ms).unwrap();
+    let s0 = evaluate_group_records(std::slice::from_ref(&g_a)).unwrap();
+    let gid = s0.group_id;
+    let mid_a = *s0.active_members.keys().next().unwrap();
+
+    let pairing_id = random_bytes::<16>();
+    let pairing_secret = random_bytes::<16>();
+    let e2ee_key = random_bytes::<32>();
+
+    // 用与客户端完全一致的派生算法预加密 Hello，并在 Confirm POST 时当场把 Accepted 塞进 reply_items 返回。
+    let mut seed_input = Vec::new();
+    seed_input.extend_from_slice(b"zclip/v2/relay-pairing-seed-e2ee\0");
+    seed_input.extend_from_slice(&e2ee_key);
+    seed_input.extend_from_slice(&pairing_id);
+    seed_input.extend_from_slice(&pairing_secret);
+    let seed = sha256(&seed_input);
+    let cipher =
+        zclip_crypto::e2ee::LocalStorageCipher::derive(&seed, "relay-pairing-channel").unwrap();
+    let mut aad = Vec::new();
+    aad.extend_from_slice(b"zclip/v2/relay-pairing-aad\0");
+    aad.extend_from_slice(&pairing_id);
+    aad.extend_from_slice(&keys_a.device_id());
+
+    let hello = create_pairing_hello(gid, mid_a, &keys_a, "Fast-Inviter", s0.next_deps()).unwrap();
+    let mut hello_plain = Vec::new();
+    ciborium::into_writer(&hello, &mut hello_plain).unwrap();
+    let hello_ct = cipher.encrypt(&hello_plain, &aad).unwrap();
+
+    // 启动定制模拟服务：第 1 次 exchange 返回 503（验证瞬时退避重试），第 2 次返回 Hello，
+    // 第 3 次收到 Confirm 时立刻签发 Accepted 并作为本次 Confirm 的 reply_items 随行返回（后续轮询不再返回）！
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let exchange_calls = Arc::new(AtomicUsize::new(0));
+    let exchange_calls_srv = Arc::clone(&exchange_calls);
+    let keys_a_srv = Arc::clone(&keys_a);
+    let hello_srv = hello.clone();
+    let g_a_srv = g_a.clone();
+    let aad_srv = aad.clone();
+
+    let srv_task = tokio::spawn(async move {
+        let mut sessions = HashMap::<String, DeviceId>::new();
+        let mut challenges = HashMap::<[u8; 16], MockChallengeRecord>::new();
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let Some((method, path, _headers, body)) = read_http(&mut stream).await else {
+                continue;
+            };
+            let mut out = Vec::new();
+            let (status, resp_body) = if method == "POST" && path == PATH_AUTH_BEGIN {
+                let req: AuthBeginRequest = ciborium::from_reader(body.as_slice()).unwrap();
+                let resp = AuthBeginResponse {
+                    challenge_id: random_bytes::<16>(),
+                    server_nonce: random_bytes::<32>(),
+                    issued_at_ms: now_unix_ms(),
+                    expires_at_ms: now_unix_ms() + 60_000,
+                };
+                challenges.insert(
+                    resp.challenge_id,
+                    MockChallengeRecord {
+                        begin: resp.clone(),
+                        device_id: DeviceId(req.identity.device_id),
+                        signing_public_key: req.identity.signing_public_key,
+                        client_nonce: req.client_nonce,
+                    },
+                );
+                ciborium::into_writer(&resp, &mut out).unwrap();
+                ("200 OK", out)
+            } else if method == "POST" && path == PATH_AUTH_FINISH {
+                let req: AuthFinishRequest = ciborium::from_reader(body.as_slice()).unwrap();
+                let _rec = challenges.remove(&req.challenge_id).unwrap();
+                let tok = random_bytes::<16>();
+                sessions.insert(hex::encode(tok), req.device_id);
+                ciborium::into_writer(
+                    &AuthFinishResponse {
+                        session_token: tok,
+                        expires_at_ms: now_unix_ms() + 3_600_000,
+                    },
+                    &mut out,
+                )
+                .unwrap();
+                ("200 OK", out)
+            } else if method == "POST" && path == PATH_PAIRING_EXCHANGE {
+                let req: PairingExchangeRequest = ciborium::from_reader(body.as_slice()).unwrap();
+                let n = exchange_calls_srv.fetch_add(1, Ordering::AcqRel);
+                if n == 0 {
+                    // 模拟首次轮询遭遇瞬时 503 抖动。
+                    ("503 Service Unavailable", Vec::new())
+                } else if req.outbound_payload.is_none() && req.after_seq == 0 {
+                    let resp = PairingExchangeResponse {
+                        items: vec![PairingRelayItem {
+                            seq: 1,
+                            sender_device_id: DeviceId(keys_a_srv.device_id()),
+                            payload: hello_ct.clone(),
+                        }],
+                    };
+                    ciborium::into_writer(&resp, &mut out).unwrap();
+                    ("200 OK", out)
+                } else if let Some(confirm_ct) = req.outbound_payload {
+                    // 收到被邀请方 Confirm 时，立刻解密、双签并把 Accepted 直接塞进本次 reply_items！
+                    let plain = cipher.decrypt(&confirm_ct, &aad_srv).unwrap();
+                    let confirm: zclip_net::PairingMessage =
+                        ciborium::from_reader(plain.as_slice()).unwrap();
+                    let _ = inviter_verify_confirm_code(&hello_srv, &confirm).unwrap();
+                    let accepted = inviter_finalize_membership_add(
+                        &hello_srv,
+                        &confirm,
+                        &keys_a_srv,
+                        std::slice::from_ref(&g_a_srv),
+                    )
+                    .unwrap();
+                    let mut acc_plain = Vec::new();
+                    ciborium::into_writer(&accepted, &mut acc_plain).unwrap();
+                    let acc_ct = cipher.encrypt(&acc_plain, &aad_srv).unwrap();
+
+                    let resp = PairingExchangeResponse {
+                        items: vec![PairingRelayItem {
+                            seq: 3,
+                            sender_device_id: DeviceId(keys_a_srv.device_id()),
+                            payload: acc_ct,
+                        }],
+                    };
+                    ciborium::into_writer(&resp, &mut out).unwrap();
+                    ("200 OK", out)
+                } else {
+                    // 后续轮询故意返回空：若客户端未处理 reply_items 就会卡死超时！
+                    ciborium::into_writer(&PairingExchangeResponse { items: vec![] }, &mut out)
+                        .unwrap();
+                    ("200 OK", out)
+                }
+            } else {
+                ("404 Not Found", Vec::new())
+            };
+
+            let header = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                resp_body.len()
+            );
+            let _ = stream.write_all(header.as_bytes()).await;
+            let _ = stream.write_all(&resp_body).await;
+            let _ = stream.flush().await;
+        }
+    });
+
+    let client_b = RelayClient::new(
+        RelayClientConfig {
+            base_url: format!("http://{addr}"),
+            instance_password: "pass".to_string(),
+            request_timeout_ms: 5_000,
+        },
+        Arc::clone(&keys_b),
+    )
+    .unwrap();
+    let invite = RelayInviteCode {
+        protocol: PROTOCOL_VERSION.to_string(),
+        relay_url: format!("http://{addr}"),
+        pairing_id,
+        pairing_secret,
+        e2ee_key,
+        inviter_device_id: DeviceId(keys_a.device_id()),
+        short_code: "123456".to_string(),
+        expires_at_ms: now_unix_ms() + 60_000,
+    };
+
+    let completed = invitee_run_relay_pairing(
+        &client_b,
+        &invite,
+        &keys_b,
+        "Invitee-Race",
+        Duration::from_millis(20),
+        Duration::from_secs(3),
+    )
+    .await
+    .expect("瞬时 503 重试与 Confirm 随行返回 Accepted 竞态场景均必须成功");
+    let st = evaluate_group_records(&completed.group_records).unwrap();
+    assert!(st.is_active(&completed.assigned_membership_id));
+    assert!(exchange_calls.load(Ordering::Acquire) >= 3);
+
+    srv_task.abort();
+}
+
+/// 8. 测试 `P2pNode::refresh_nat_if_stale`、对称 NAT 打洞失败冷却退避与双边重连替换旧连接无泄漏。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn p2p_refresh_nat_if_stale_symmetric_cooldown_and_connection_replacement() {
+    let now_ms = now_unix_ms();
+    let f = build_two_peer_fixture(now_ms);
+    let member_a = f.state.active_members[&f.mid_a].clone();
+    let member_b = f.state.active_members[&f.mid_b].clone();
+
+    // 启动两个返回不同外网端口的模拟 STUN 端点，使节点 A 识别为 Symmetric NAT。
+    let stun1 = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let stun1_addr = stun1.local_addr().unwrap();
+    let stun2 = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let stun2_addr = stun2.local_addr().unwrap();
+
+    let s1 = tokio::spawn(async move {
+        let mut buf = [0u8; 512];
+        while let Ok((n, src)) = stun1.recv_from(&mut buf).await {
+            if is_stun_packet(&buf[..n]) {
+                let mut tid = [0u8; 12];
+                tid.copy_from_slice(&buf[8..20]);
+                let resp = encode_stun_binding_response(&tid, "203.0.113.1:50001".parse().unwrap());
+                let _ = stun1.send_to(&resp, src).await;
+            }
+        }
+    });
+    let s2 = tokio::spawn(async move {
+        let mut buf = [0u8; 512];
+        while let Ok((n, src)) = stun2.recv_from(&mut buf).await {
+            if is_stun_packet(&buf[..n]) {
+                let mut tid = [0u8; 12];
+                tid.copy_from_slice(&buf[8..20]);
+                let resp = encode_stun_binding_response(&tid, "203.0.113.1:50002".parse().unwrap());
+                let _ = stun2.send_to(&resp, src).await;
+            }
+        }
+    });
+
+    let a_keys_cb = Arc::clone(&f.keys_a);
+    let a_mid = f.mid_a;
+    let b_pub_key = member_b.identity.signing_public_key;
+    let node_a = Arc::new(
+        P2pNode::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            Arc::clone(&f.keys_a),
+            f.mid_a,
+            P2pHandlers {
+                on_envelope: Arc::new(move |env, _| {
+                    let _ =
+                        open_clipboard_envelope(env, &b_pub_key, a_mid, &a_keys_cb, now_unix_ms())
+                            .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))?;
+                    SignedReceipt::sign_for_descriptor(
+                        &env.descriptor,
+                        a_mid,
+                        &a_keys_cb,
+                        ReceiptPhase::Saved,
+                        now_unix_ms(),
+                    )
+                    .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap(),
+    );
+
+    let b_keys_cb = Arc::clone(&f.keys_b);
+    let b_mid = f.mid_b;
+    let a_pub_key = member_a.identity.signing_public_key;
+    let node_b = Arc::new(
+        P2pNode::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            Arc::clone(&f.keys_b),
+            f.mid_b,
+            P2pHandlers {
+                on_envelope: Arc::new(move |env, _| {
+                    let _ =
+                        open_clipboard_envelope(env, &a_pub_key, b_mid, &b_keys_cb, now_unix_ms())
+                            .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))?;
+                    SignedReceipt::sign_for_descriptor(
+                        &env.descriptor,
+                        b_mid,
+                        &b_keys_cb,
+                        ReceiptPhase::Saved,
+                        now_unix_ms(),
+                    )
+                    .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap(),
+    );
+
+    // 1) refresh_nat_if_stale：首次执行探测 -> 60s 内再次调用跳过返回 None -> max_age=0 强制刷新。
+    let probe1 = node_a
+        .refresh_nat_if_stale(&[stun1_addr, stun2_addr], Duration::from_secs(60))
+        .await
+        .expect("首次应触发 NAT 探测");
+    assert_eq!(probe1.nat_kind, NatKind::Symmetric);
+
+    assert!(
+        node_a
+            .refresh_nat_if_stale(&[stun1_addr, stun2_addr], Duration::from_secs(60))
+            .await
+            .is_none(),
+        "未超过 max_age 不应重复探测"
+    );
+    assert!(
+        node_a
+            .refresh_nat_if_stale(&[stun1_addr, stun2_addr], Duration::ZERO)
+            .await
+            .is_some(),
+        "max_age=0 时应立即刷新 NAT"
+    );
+
+    // 2) 对称 NAT 打洞超时后立即进入冷却退避，二次调用立刻返回 p2p_symmetric_nat_cooldown 而不盲打。
+    node_a.upsert_authorized_peer(member_b.clone(), Some(node_b.local_addr()));
+    node_b.upsert_authorized_peer(member_a.clone(), Some(node_a.local_addr()));
+    node_a.set_signal_sender(Some(Arc::new(|_, _, _| true)));
+
+    let err1 = node_a
+        .initiate_hole_punch(f.mid_b, Duration::from_millis(80))
+        .await
+        .unwrap_err();
+    assert!(err1.to_string().contains("p2p_hole_punch_timeout"));
+
+    let t0 = tokio::time::Instant::now();
+    let err2 = node_a
+        .initiate_hole_punch(f.mid_b, Duration::from_secs(3))
+        .await
+        .unwrap_err();
+    assert!(
+        err2.to_string().contains("p2p_symmetric_nat_cooldown"),
+        "对称 NAT 冷却期内应立即返回冷却错误，实际: {err2}"
+    );
+    assert!(
+        t0.elapsed() < Duration::from_millis(200),
+        "冷却命中应瞬时返回，绝不盲打等待"
+    );
+
+    // 3) 双向同时建链覆盖缓存连接测试：A->B 建链后 B->A 反向也主动建链替换，双方通信正常且无泄漏。
+    let env_ab = seal_clipboard_envelope(
+        EventId::random(),
+        f.group_id,
+        f.mid_a,
+        &f.keys_a,
+        1,
+        &[&member_b],
+        &ClipboardPayload::text("连接 1", true),
+        now_unix_ms(),
+        60_000,
+    )
+    .unwrap();
+    assert!(matches!(
+        node_a.send_envelope(f.mid_b, &env_ab).await,
+        SendOutcome::AcceptedByPeer {
+            route: DeliveryRoute::P2pDirect,
+            ..
+        }
+    ));
+
+    // 启动第二个 B2 节点模拟对端重启换端口后重新主动连入 A，替换 A 上缓存的旧 B 连接。
+    let node_b2 = Arc::new(
+        P2pNode::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            Arc::clone(&f.keys_b),
+            f.mid_b,
+            P2pHandlers {
+                on_envelope: Arc::new({
+                    let bk = Arc::clone(&f.keys_b);
+                    let bm = f.mid_b;
+                    let ap = member_a.identity.signing_public_key;
+                    move |env, _| {
+                        let _ = open_clipboard_envelope(env, &ap, bm, &bk, now_unix_ms())
+                            .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))?;
+                        SignedReceipt::sign_for_descriptor(
+                            &env.descriptor,
+                            bm,
+                            &bk,
+                            ReceiptPhase::Saved,
+                            now_unix_ms(),
+                        )
+                        .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))
+                    }
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap(),
+    );
+    node_b2.upsert_authorized_peer(member_a.clone(), Some(node_a.local_addr()));
+
+    let env_b2_a = seal_clipboard_envelope(
+        EventId::random(),
+        f.group_id,
+        f.mid_b,
+        &f.keys_b,
+        2,
+        &[&member_a],
+        &ClipboardPayload::text("新连接替换旧连接", true),
+        now_unix_ms(),
+        60_000,
+    )
+    .unwrap();
+    assert!(matches!(
+        node_b2.send_envelope(f.mid_a, &env_b2_a).await,
+        SendOutcome::AcceptedByPeer {
+            route: DeliveryRoute::P2pDirect,
+            ..
+        }
+    ));
+
+    // 给异步 CONNECTION_CLOSE 帧传递留出短暂时间后，旧节点 node_b 的 connected_peers 应已感知关闭并清空！
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(
+        node_b.diagnostics().connected_peers.is_empty(),
+        "被新连接覆盖替换的旧 QUIC 连接必须已被立即关闭，而非永久泄漏"
+    );
+
+    // 且 A 可通过新替换的双向连接正常给 B2 发消息。
+    assert!(matches!(
+        node_a.send_envelope(f.mid_b, &env_ab).await,
+        SendOutcome::AcceptedByPeer {
+            route: DeliveryRoute::P2pDirect,
+            ..
+        }
+    ));
+
+    node_a.shutdown().await;
+    node_b.shutdown().await;
+    node_b2.shutdown().await;
+    s1.abort();
+    s2.abort();
 }

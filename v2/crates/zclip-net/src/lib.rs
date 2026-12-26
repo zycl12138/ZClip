@@ -21,11 +21,12 @@ pub mod stun;
 
 pub use error::{NetError, NetResult};
 pub use lan::{
-    detect_local_lan_ipv4_addrs, file_chunk_handler_from_vault, read_cbor_frame, write_cbor_frame,
-    DiscoveredPeer, FileChunkRequestHandler, LanDiscovery, LanHandlers, LanInviteCode, LanNode,
+    detect_local_lan_ipv4_addrs, file_chunk_handler_from_vault, filter_and_sort_lan_addrs,
+    read_cbor_frame, read_cbor_frame_with_limit, write_cbor_frame, DiscoveredPeer,
+    FileChunkRequestHandler, LanDiscovery, LanHandlers, LanInviteCode, LanNode,
     LanPairingAcceptCallback, LanPairingCompleted, LanTlsConfig, LanTransport,
-    DEFAULT_LAN_IO_TIMEOUT, DEFAULT_PAIRING_INVITE_TTL_MS, LAN_INVITE_PREFIX, MAX_LAN_FRAME_BYTES,
-    MDNS_SERVICE_TYPE,
+    DEFAULT_LAN_IO_TIMEOUT, DEFAULT_PAIRING_INVITE_TTL_MS, LAN_INVITE_PREFIX,
+    MAX_INBOUND_CONNECTIONS, MAX_LAN_FRAME_BYTES, MAX_PRE_AUTH_FRAME_BYTES, MDNS_SERVICE_TYPE,
 };
 pub use p2p::{
     decode_zcp1_punch, encode_zcp1_punch, MuxUdpSocket, P2pDiagnostics, P2pHandlers, P2pNode,
@@ -35,16 +36,19 @@ pub use p2p::{
 pub use pairing::{
     compute_verification_code, create_pairing_hello, derive_session_nonce, invitee_prepare_confirm,
     invitee_verify_accepted, inviter_finalize_membership_add, inviter_verify_confirm_code,
-    PairingMessage,
+    PairingConfirmPrompt, PairingMessage, PairingSasConfirmCallback,
 };
 pub use relay_client::{
-    P2pSignalHandler, RelayClient, RelayClientConfig, RelayInboundHandlers, RelaySession,
-    RelayTransport, RelayWsConnection, DEFAULT_RELAY_TIMEOUT_MS, DEFAULT_WS_RECEIPT_WAIT_MS,
+    P2pSignalHandler, RelayClient, RelayClientConfig, RelayInboundHandlers, RelayReconnectCallback,
+    RelaySession, RelayTransport, RelayWsConnection, DEFAULT_RELAY_TIMEOUT_MS,
+    DEFAULT_WS_PING_INTERVAL, DEFAULT_WS_READ_TIMEOUT, DEFAULT_WS_RECEIPT_WAIT_MS,
+    DEFAULT_WS_RECONNECT_INITIAL_BACKOFF, DEFAULT_WS_RECONNECT_MAX_BACKOFF,
 };
 pub use relay_pairing::{
-    invitee_run_relay_pairing, inviter_run_relay_pairing, open_relay_pairing_invite,
-    RelayInviteCode, RelayPairingAcceptCallback, RelayPairingCompleted, RelayPairingInviterOutcome,
-    DEFAULT_RELAY_PAIRING_POLL_INTERVAL, DEFAULT_RELAY_PAIRING_TTL_MS, RELAY_INVITE_PREFIX,
+    invitee_run_relay_pairing, inviter_run_relay_pairing, inviter_run_relay_pairing_with_confirm,
+    open_relay_pairing_invite, RelayInviteCode, RelayPairingAcceptCallback, RelayPairingCompleted,
+    RelayPairingInviterOutcome, DEFAULT_RELAY_PAIRING_POLL_INTERVAL, DEFAULT_RELAY_PAIRING_TTL_MS,
+    RELAY_INVITE_PREFIX,
 };
 pub use router::{
     HybridRouterConfig, HybridTransport, TargetRouteState, DEFAULT_INITIAL_LAN_PROBE_BACKOFF_MS,
@@ -52,10 +56,10 @@ pub use router::{
     DEFAULT_MAX_P2P_PROBE_BACKOFF_MS,
 };
 pub use stun::{
-    classify_nat, decode_stun_binding_response, decode_zcp1_reflect_response,
-    encode_stun_binding_request, encode_stun_binding_response, encode_zcp1_reflect_request,
-    encode_zcp1_reflect_response, is_stun_packet, is_zcp1_packet, probe_nat_on_socket,
-    NatProbeResult, DEFAULT_STUN_PROBE_TIMEOUT, STUN_ATTR_MAPPED_ADDRESS,
+    classify_nat, classify_nat_with_candidates, decode_stun_binding_response,
+    decode_zcp1_reflect_response, encode_stun_binding_request, encode_stun_binding_response,
+    encode_zcp1_reflect_request, encode_zcp1_reflect_response, is_stun_packet, is_zcp1_packet,
+    probe_nat_on_socket, NatProbeResult, DEFAULT_STUN_PROBE_TIMEOUT, STUN_ATTR_MAPPED_ADDRESS,
     STUN_ATTR_XOR_MAPPED_ADDRESS, STUN_HEADER_LEN, STUN_MAGIC_COOKIE, STUN_MSG_BINDING_REQUEST,
     STUN_MSG_BINDING_RESPONSE, ZCP1_MAGIC, ZCP1_REFLECT_REQ_LEN, ZCP1_TYPE_PING, ZCP1_TYPE_PONG,
     ZCP1_TYPE_REFLECT_REQ, ZCP1_TYPE_REFLECT_RESP,

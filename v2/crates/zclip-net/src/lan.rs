@@ -25,7 +25,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::{Handle, RuntimeFlavor};
-use tokio::sync::watch;
+use tokio::sync::{watch, Semaphore};
 use tokio::task::JoinHandle;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 use tracing::{debug, info, warn};
@@ -46,8 +46,9 @@ use zclip_storage::EncryptedFileVault;
 
 use crate::error::{NetError, NetResult};
 use crate::pairing::{
-    create_pairing_hello, invitee_prepare_confirm, invitee_verify_accepted,
-    inviter_finalize_membership_add, inviter_verify_confirm_code, PairingMessage,
+    build_pairing_confirm_prompt, create_pairing_hello, invitee_prepare_confirm,
+    invitee_verify_accepted, inviter_finalize_membership_add, inviter_verify_confirm_code,
+    PairingMessage, PairingSasConfirmCallback,
 };
 
 /// 局域网配对邀请码字符串前缀。
@@ -141,24 +142,105 @@ struct ActiveLanInvite {
     inviter_display_name: String,
     deps: Vec<Digest32>,
     expires_at_ms: u64,
+    /// 原子预占标记，防止多个并发入站配对请求在 TOCTOU 窗口内同时复用同一一次性邀请。
+    in_use: bool,
+    on_confirm: Option<PairingSasConfirmCallback>,
     on_accepted: LanPairingAcceptCallback,
 }
 
+/// 判断给定 IP 是否属于 mDNS / 局域网探测应过滤的不可用或虚拟接口地址。
+///
+/// 过滤链路本地（`169.254.0.0/16`、`fe80::/10`）、回环、未指定、组播、广播以及常见虚拟 TUN/代理网段
+/// （如 `198.18.0.0/15`、`100.64.0.0/10`）。
+pub(crate) fn is_filtered_lan_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            let is_benchmark_or_tun = octets[0] == 198 && (octets[1] & 0xfe) == 18;
+            let is_cgnat_overlay = octets[0] == 100 && (octets[1] & 0xc0) == 64;
+            v4.is_unspecified()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || is_benchmark_or_tun
+                || is_cgnat_overlay
+        }
+        IpAddr::V6(v6) => {
+            let seg0 = v6.segments()[0];
+            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            v6.is_unspecified() || v6.is_loopback() || v6.is_multicast() || is_link_local
+        }
+    }
+}
+
+/// 计算局域网候选 IP 的优先级权重（数值越小优先级越高）。
+///
+/// 优先顺序：`192.168.x.x` > `10.x.x.x` > `172.16-31.x.x`（非默认 Docker 桥 `172.17.x.x`）>
+/// `172.17.x.x` > 其他可用 IPv4 > 可用 IPv6。
+fn lan_ip_priority(ip: IpAddr) -> u8 {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            if o[0] == 192 && o[1] == 168 {
+                0
+            } else if o[0] == 10 {
+                1
+            } else if o[0] == 172 && (16..=31).contains(&o[1]) {
+                if o[1] == 17 {
+                    3
+                } else {
+                    2
+                }
+            } else {
+                4
+            }
+        }
+        IpAddr::V6(_) => 5,
+    }
+}
+
+/// 过滤并按局域网私网 IPv4 优先规则排序去重候选地址列表（供 mDNS 发现与多网卡回退复用）。
+pub fn filter_and_sort_lan_addrs(addrs: &[SocketAddr]) -> Vec<SocketAddr> {
+    let mut filtered: Vec<SocketAddr> = addrs
+        .iter()
+        .copied()
+        .filter(|addr| addr.port() > 0 && !is_filtered_lan_ip(addr.ip()))
+        .collect();
+    filtered.sort_by(|a, b| {
+        lan_ip_priority(a.ip())
+            .cmp(&lan_ip_priority(b.ip()))
+            .then_with(|| a.to_string().cmp(&b.to_string()))
+    });
+    filtered.dedup();
+    filtered
+}
+
 /// 探测本机优先局域网 IPv4 地址（零外部依赖，跨 macOS/Windows/Linux 通用）。
+///
+/// 覆盖 `192.0.2.1`、`10.255.255.1`、`172.16.0.1` 与 `192.168.1.1` 路由探测，
+/// 过滤回环/链路本地/虚拟 TUN 地址并按私网局域网优先级排序；仅在完全无非回环地址时回退 `127.0.0.1`。
 pub fn detect_local_lan_ipv4_addrs() -> Vec<Ipv4Addr> {
     let mut addrs = Vec::new();
-    for target in ["192.0.2.1:80", "10.255.255.1:80", "192.168.1.1:80"] {
+    for target in [
+        "192.0.2.1:80",
+        "10.255.255.1:80",
+        "172.16.0.1:80",
+        "192.168.1.1:80",
+    ] {
         if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
             if sock.connect(target).is_ok() {
                 if let Ok(SocketAddr::V4(v4)) = sock.local_addr() {
                     let ip = *v4.ip();
-                    if !ip.is_unspecified() && !ip.is_loopback() && !addrs.contains(&ip) {
+                    if !is_filtered_lan_ip(IpAddr::V4(ip)) && !addrs.contains(&ip) {
                         addrs.push(ip);
                     }
                 }
             }
         }
     }
+    addrs.sort_by_key(|ip| lan_ip_priority(IpAddr::V4(*ip)));
     if addrs.is_empty() {
         addrs.push(Ipv4Addr::LOCALHOST);
     }
@@ -170,6 +252,18 @@ pub const MDNS_SERVICE_TYPE: &str = "_zclip._tcp.local.";
 
 /// 局域网帧协议单帧硬上限（34 MiB，涵盖 32 MiB 密文与 CBOR 描述符开销，防范畸形大包 OOM）。
 pub const MAX_LAN_FRAME_BYTES: usize = 34 * 1024 * 1024;
+
+/// 认证完成前与配对握手期间的严格单帧长度上限（64 KiB），防止未认证攻击者发 4 字节触发大内存预分配 DoS。
+pub const MAX_PRE_AUTH_FRAME_BYTES: usize = 64 * 1024;
+
+/// 入站并发连接信号量上限，防止连接洪泛导致内存与文件描述符耗尽。
+pub const MAX_INBOUND_CONNECTIONS: usize = 64;
+
+/// 单对端在局域网路由表中保留的最多候选地址数量。
+const MAX_LAN_PEER_ADDRS: usize = 4;
+
+/// 多候选局域网地址逐一尝试连接时的单地址短超时（3 秒）。
+const LAN_CANDIDATE_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// 局域网单次连接/握手/读写默认超时（10 秒）。
 pub const DEFAULT_LAN_IO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -247,8 +341,23 @@ impl LanDiscovery {
         Ok(fullname)
     }
 
-    /// 开始浏览局域网内 `_zclip._tcp.local.` 候选节点并实时更新候选表。
+    /// 开始浏览局域网内 `_zclip._tcp.local.` 候选节点并实时更新候选表（幂等复用，杜绝重复启动泄漏线程）。
     pub fn start_browsing(&self) -> NetResult<()> {
+        let mut thread_guard = self
+            .browse_thread
+            .write()
+            .map_err(|_| NetError::Mdns("mDNS 线程句柄写锁异常".to_string()))?;
+
+        // 若已有活跃浏览线程则幂等复用；若旧线程已退出则先回收句柄再重启。
+        if let Some(existing) = thread_guard.as_ref() {
+            if !existing.is_finished() {
+                return Ok(());
+            }
+        }
+        if let Some(finished) = thread_guard.take() {
+            let _ = finished.join();
+        }
+
         let receiver = self
             .daemon
             .browse(MDNS_SERVICE_TYPE)
@@ -274,11 +383,16 @@ impl LanDiscovery {
                                 .unwrap_or_default()
                                 .to_string();
                             let port = info.get_port();
-                            let addresses: Vec<SocketAddr> = info
+                            let raw_addrs: Vec<SocketAddr> = info
                                 .get_addresses()
                                 .iter()
                                 .map(|ip| SocketAddr::new(*ip, port))
                                 .collect();
+                            let addresses = filter_and_sort_lan_addrs(&raw_addrs);
+                            if addresses.is_empty() {
+                                debug!(fullname = %info.get_fullname(), "过滤后无可用局域网地址，忽略该 mDNS 节点");
+                                continue;
+                            }
                             let fullname = info.get_fullname().to_string();
                             let peer = DiscoveredPeer {
                                 fullname: fullname.clone(),
@@ -302,7 +416,7 @@ impl LanDiscovery {
             })
             .map_err(|e| NetError::Mdns(format!("启动 mDNS 浏览线程失败: {e}")))?;
 
-        *self.browse_thread.write().expect("mDNS 线程句柄写锁异常") = Some(handle);
+        *thread_guard = Some(handle);
         Ok(())
     }
 
@@ -550,20 +664,36 @@ where
     Ok(())
 }
 
-/// 从异步流按 `[len: u32 BE][cbor(value)]` 读取单帧，分配前严格校验 34 MiB 硬上限防范 OOM。
-pub async fn read_cbor_frame<R, T>(reader: &mut R) -> NetResult<T>
+/// 带超时保护地写入单个 CBOR 帧，防止慢读/零窗口攻击永久挂起入站协程。
+pub(crate) async fn write_cbor_frame_with_timeout<W, T>(
+    writer: &mut W,
+    value: &T,
+    timeout: Duration,
+) -> NetResult<()>
+where
+    W: AsyncWrite + Unpin,
+    T: Serialize,
+{
+    tokio::time::timeout(timeout, write_cbor_frame(writer, value))
+        .await
+        .map_err(|_| NetError::NetworkRetryable("cbor_write_timeout".to_string()))?
+}
+
+/// 从异步流按 `[len: u32 BE][cbor(value)]` 读取单帧，在内存分配前严格校验给定上限 `max_len`（最高不超过 34 MiB）。
+pub async fn read_cbor_frame_with_limit<R, T>(reader: &mut R, max_len: usize) -> NetResult<T>
 where
     R: AsyncRead + Unpin,
     T: DeserializeOwned,
 {
+    let effective_max = max_len.min(MAX_LAN_FRAME_BYTES);
     let mut len_buf = [0u8; 4];
     reader.read_exact(&mut len_buf).await?;
     let frame_len = u32::from_be_bytes(len_buf) as usize;
 
-    if frame_len == 0 || frame_len > MAX_LAN_FRAME_BYTES {
+    if frame_len == 0 || frame_len > effective_max {
         return Err(NetError::FrameTooLarge {
             actual: frame_len,
-            max: MAX_LAN_FRAME_BYTES,
+            max: effective_max,
         });
     }
 
@@ -573,6 +703,15 @@ where
     let decoded: T = ciborium::from_reader(payload.as_slice())
         .map_err(|e| NetError::Codec(format!("CBOR 帧解码失败: {e}")))?;
     Ok(decoded)
+}
+
+/// 从异步流按 `[len: u32 BE][cbor(value)]` 读取单帧，分配前严格校验 34 MiB 硬上限防范 OOM。
+pub async fn read_cbor_frame<R, T>(reader: &mut R) -> NetResult<T>
+where
+    R: AsyncRead + Unpin,
+    T: DeserializeOwned,
+{
+    read_cbor_frame_with_limit(reader, MAX_LAN_FRAME_BYTES).await
 }
 
 /// 流式文件分块拉取处理回调：给定 `(event_id, file_index, chunk_index, expected_digest)` 返回加密分块密文。
@@ -627,11 +766,11 @@ impl Default for LanHandlers {
     }
 }
 
-/// 本地已授权组成员的局域网路由记录。
+/// 本地已授权组成员的局域网路由记录（最多保留 4 个候选地址以支持多网卡快速回退）。
 #[derive(Debug, Clone)]
 struct AuthorizedPeer {
     member: MemberInfo,
-    addr: Option<SocketAddr>,
+    addrs: Vec<SocketAddr>,
 }
 
 /// 局域网节点内部共享上下文。
@@ -643,6 +782,7 @@ struct LanNodeInner {
     tls: Arc<LanTlsConfig>,
     handlers: Arc<LanHandlers>,
     io_timeout: Duration,
+    inbound_semaphore: Arc<Semaphore>,
 }
 
 /// 局域网 TLS 1.3 + 双向 Ed25519 认证节点。
@@ -675,6 +815,7 @@ impl LanNode {
             tls,
             handlers: Arc::new(handlers),
             io_timeout: DEFAULT_LAN_IO_TIMEOUT,
+            inbound_semaphore: Arc::new(Semaphore::new(MAX_INBOUND_CONNECTIONS)),
         });
 
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
@@ -693,8 +834,14 @@ impl LanNode {
                     accepted = listener.accept() => {
                         match accepted {
                             Ok((stream, peer_addr)) => {
+                                let Ok(permit) = worker_inner.inbound_semaphore.clone().try_acquire_owned() else {
+                                    warn!(peer = %peer_addr, limit = MAX_INBOUND_CONNECTIONS, "局域网入站并发连接数达到上限，立即拒绝新连接");
+                                    drop(stream);
+                                    continue;
+                                };
                                 let conn_inner = Arc::clone(&worker_inner);
                                 tokio::spawn(async move {
+                                    let _permit = permit;
                                     if let Err(err) = handle_inbound_connection(conn_inner, stream, peer_addr).await {
                                         if err.is_security_blocked() {
                                             warn!(peer = %peer_addr, error = %err, "局域网入站连接被安全阻断");
@@ -737,23 +884,54 @@ impl LanNode {
     /// 登记或更新已授权组成员信息及可选局域网直连地址。
     pub fn upsert_authorized_peer(&self, member: MemberInfo, addr: Option<SocketAddr>) {
         if let Ok(mut guard) = self.inner.authorized_peers.write() {
-            let merged_addr =
-                addr.or_else(|| guard.get(&member.membership_id).and_then(|p| p.addr));
+            let mut merged_addrs = guard
+                .get(&member.membership_id)
+                .map(|p| p.addrs.clone())
+                .unwrap_or_default();
+            if let Some(new_addr) = addr {
+                if new_addr.port() > 0 {
+                    merged_addrs.retain(|a| *a != new_addr);
+                    merged_addrs.insert(0, new_addr);
+                    merged_addrs.truncate(MAX_LAN_PEER_ADDRS);
+                }
+            }
             guard.insert(
                 member.membership_id,
                 AuthorizedPeer {
                     member,
-                    addr: merged_addr,
+                    addrs: merged_addrs,
                 },
             );
         }
     }
 
-    /// 更新已授权成员的局域网候选地址（若该成员未授权则忽略）。
+    /// 更新已授权成员的单一局域网候选地址（替换原有列表；若该成员未授权则忽略）。
     pub fn update_peer_addr(&self, membership_id: MembershipId, addr: SocketAddr) {
         if let Ok(mut guard) = self.inner.authorized_peers.write() {
             if let Some(entry) = guard.get_mut(&membership_id) {
-                entry.addr = Some(addr);
+                if addr.port() > 0 {
+                    entry.addrs = vec![addr];
+                } else {
+                    entry.addrs.clear();
+                }
+            }
+        }
+    }
+
+    /// 批量更新已授权成员的局域网候选地址列表（最多保留 4 个去重候选，直连失败时依次短超时回退）。
+    pub fn update_peer_addrs(&self, membership_id: MembershipId, addrs: Vec<SocketAddr>) {
+        if let Ok(mut guard) = self.inner.authorized_peers.write() {
+            if let Some(entry) = guard.get_mut(&membership_id) {
+                let mut deduped = Vec::with_capacity(MAX_LAN_PEER_ADDRS);
+                for addr in addrs {
+                    if addr.port() > 0 && !deduped.contains(&addr) {
+                        deduped.push(addr);
+                        if deduped.len() >= MAX_LAN_PEER_ADDRS {
+                            break;
+                        }
+                    }
+                }
+                entry.addrs = deduped;
             }
         }
     }
@@ -933,7 +1111,7 @@ impl LanNode {
         }
     }
 
-    /// 开启限时一次性局域网配对邀请窗口，返回可分享给新设备的 [`LanInviteCode`]。
+    /// 开启限时一次性局域网配对邀请窗口（兼容入口，不挂载 SAS 人工确认回调），返回可分享给新设备的 [`LanInviteCode`]。
     #[allow(clippy::too_many_arguments)]
     pub fn open_pairing_invite(
         &self,
@@ -942,6 +1120,29 @@ impl LanNode {
         deps: Vec<Digest32>,
         advertised_addrs: Option<Vec<SocketAddr>>,
         ttl_ms: u64,
+        on_accepted: LanPairingAcceptCallback,
+    ) -> NetResult<LanInviteCode> {
+        self.open_pairing_invite_with_confirm(
+            group_id,
+            inviter_display_name,
+            deps,
+            advertised_addrs,
+            ttl_ms,
+            None,
+            on_accepted,
+        )
+    }
+
+    /// 开启限时一次性局域网配对邀请窗口（支持 6 位 SAS 核对码异步人工确认回调），返回 [`LanInviteCode`]。
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_pairing_invite_with_confirm(
+        &self,
+        group_id: GroupId,
+        inviter_display_name: impl Into<String>,
+        deps: Vec<Digest32>,
+        advertised_addrs: Option<Vec<SocketAddr>>,
+        ttl_ms: u64,
+        on_confirm: Option<PairingSasConfirmCallback>,
         on_accepted: LanPairingAcceptCallback,
     ) -> NetResult<LanInviteCode> {
         let now_ms = current_unix_ms();
@@ -978,6 +1179,8 @@ impl LanNode {
             inviter_display_name: inviter_display_name.into(),
             deps,
             expires_at_ms,
+            in_use: false,
+            on_confirm,
             on_accepted,
         };
         *self
@@ -1020,20 +1223,25 @@ impl LanNode {
             return Err(NetError::Pairing("局域网配对邀请码已过期".to_string()));
         }
 
-        // 依次尝试候选局域网地址建立 TCP + TLS 1.3 连接。
+        // 依次尝试候选局域网地址建立 TCP + TLS 1.3 连接（多候选缩短单地址连接超时至 3 秒快速回退）。
+        let per_addr_timeout = if invite.addrs.len() > 1 {
+            self.inner.io_timeout.min(LAN_CANDIDATE_CONNECT_TIMEOUT)
+        } else {
+            self.inner.io_timeout
+        };
         let mut last_err = NetError::NetworkRetryable("lan_invite_no_reachable_addr".to_string());
         let mut connected: Option<(tokio_rustls::client::TlsStream<TcpStream>, SocketAddr)> = None;
         for raw_addr in &invite.addrs {
             let Ok(addr) = raw_addr.parse::<SocketAddr>() else {
                 continue;
             };
-            match tokio::time::timeout(self.inner.io_timeout, TcpStream::connect(addr)).await {
+            match tokio::time::timeout(per_addr_timeout, TcpStream::connect(addr)).await {
                 Ok(Ok(tcp)) => {
                     let server_name = ServerName::try_from("zclip.local")
                         .map_err(|e| NetError::Tls(format!("构造 SNI 失败: {e}")))?
                         .to_owned();
                     match tokio::time::timeout(
-                        self.inner.io_timeout,
+                        per_addr_timeout,
                         self.inner.tls.connector.connect(server_name, tcp),
                     )
                     .await
@@ -1060,7 +1268,7 @@ impl LanNode {
 
         let (mut tls_stream, inviter_addr) = connected.ok_or(last_err)?;
 
-        // 1. 发送 PairBegin 并接收邀请方的 PairingMessage::Hello。
+        // 1. 发送 PairBegin 并接收邀请方的 PairingMessage::Hello（配对阶段严格 64 KiB 帧上限）。
         let first_reply: LanWirePacket = tokio::time::timeout(self.inner.io_timeout, async {
             write_cbor_frame(
                 &mut tls_stream,
@@ -1072,7 +1280,7 @@ impl LanNode {
                 },
             )
             .await?;
-            read_cbor_frame(&mut tls_stream).await
+            read_cbor_frame_with_limit(&mut tls_stream, MAX_PRE_AUTH_FRAME_BYTES).await
         })
         .await
         .map_err(|_| NetError::NetworkRetryable("lan_pairing_hello_timeout".to_string()))??;
@@ -1122,9 +1330,21 @@ impl LanNode {
             _ => unreachable!(),
         };
 
-        let final_reply: LanWirePacket = tokio::time::timeout(self.inner.io_timeout, async {
-            write_cbor_frame(&mut tls_stream, &LanWirePacket::PairFrame(confirm_msg)).await?;
-            read_cbor_frame(&mut tls_stream).await
+        // 等待邀请方人工核对 SAS 核对码并返回 Accepted（按邀请剩余 TTL 宽限，上限 60 秒）。
+        let remaining_ttl =
+            Duration::from_millis(invite.expires_at_ms.saturating_sub(current_unix_ms()));
+        let accept_wait_timeout = remaining_ttl
+            .min(Duration::from_secs(60))
+            .max(self.inner.io_timeout);
+
+        let final_reply: LanWirePacket = tokio::time::timeout(accept_wait_timeout, async {
+            write_cbor_frame_with_timeout(
+                &mut tls_stream,
+                &LanWirePacket::PairFrame(confirm_msg),
+                self.inner.io_timeout,
+            )
+            .await?;
+            read_cbor_frame_with_limit(&mut tls_stream, MAX_PRE_AUTH_FRAME_BYTES).await
         })
         .await
         .map_err(|_| NetError::NetworkRetryable("lan_pairing_accept_timeout".to_string()))??;
@@ -1177,12 +1397,12 @@ impl LanNode {
         }
     }
 
-    /// 发起 TCP + TLS 1.3 连接，并立刻执行绑定证书指纹的双向 Ed25519 身份认证。
+    /// 发起 TCP + TLS 1.3 连接（支持多候选地址 3 秒短超时依次回退），并立刻执行绑定证书指纹的双向 Ed25519 身份认证。
     async fn connect_and_authenticate(
         &self,
         target_membership_id: MembershipId,
     ) -> NetResult<tokio_rustls::client::TlsStream<TcpStream>> {
-        let (expected_peer, peer_addr) = {
+        let (expected_peer, peer_addrs) = {
             let guard = self
                 .inner
                 .authorized_peers
@@ -1191,28 +1411,73 @@ impl LanNode {
             let entry = guard.get(&target_membership_id).ok_or_else(|| {
                 NetError::SecurityBlocked("target_not_in_authorized_group".to_string())
             })?;
-            let addr = entry
-                .addr
-                .ok_or_else(|| NetError::NetworkRetryable("lan_peer_addr_unknown".to_string()))?;
-            (entry.member.clone(), addr)
+            if entry.addrs.is_empty() {
+                return Err(NetError::NetworkRetryable(
+                    "lan_peer_addr_unknown".to_string(),
+                ));
+            }
+            (entry.member.clone(), entry.addrs.clone())
         };
 
-        let tcp = tokio::time::timeout(self.inner.io_timeout, TcpStream::connect(peer_addr))
+        let connect_timeout = if peer_addrs.len() > 1 {
+            self.inner.io_timeout.min(LAN_CANDIDATE_CONNECT_TIMEOUT)
+        } else {
+            self.inner.io_timeout
+        };
+        let mut last_err = NetError::NetworkRetryable("lan_peer_addr_unknown".to_string());
+        let mut connected: Option<(tokio_rustls::client::TlsStream<TcpStream>, SocketAddr)> = None;
+
+        for peer_addr in &peer_addrs {
+            let tcp = match tokio::time::timeout(connect_timeout, TcpStream::connect(*peer_addr))
+                .await
+            {
+                Ok(Ok(stream)) => stream,
+                Ok(Err(e)) => {
+                    last_err = NetError::NetworkRetryable(format!("lan_tcp_connect:{}", e.kind()));
+                    continue;
+                }
+                Err(_) => {
+                    last_err = NetError::NetworkRetryable("lan_tcp_connect_timeout".to_string());
+                    continue;
+                }
+            };
+
+            let server_name = ServerName::try_from("zclip.local")
+                .map_err(|e| NetError::Tls(format!("构造 SNI 失败: {e}")))?
+                .to_owned();
+
+            match tokio::time::timeout(
+                connect_timeout,
+                self.inner.tls.connector.connect(server_name, tcp),
+            )
             .await
-            .map_err(|_| NetError::NetworkRetryable("lan_tcp_connect_timeout".to_string()))?
-            .map_err(|e| NetError::NetworkRetryable(format!("lan_tcp_connect:{}", e.kind())))?;
+            {
+                Ok(Ok(tls_stream)) => {
+                    connected = Some((tls_stream, *peer_addr));
+                    break;
+                }
+                Ok(Err(e)) => {
+                    last_err = NetError::Tls(format!("TLS 1.3 客户端握手失败: {e}"));
+                }
+                Err(_) => {
+                    last_err = NetError::NetworkRetryable("lan_tls_handshake_timeout".to_string());
+                }
+            }
+        }
 
-        let server_name = ServerName::try_from("zclip.local")
-            .map_err(|e| NetError::Tls(format!("构造 SNI 失败: {e}")))?
-            .to_owned();
+        let (mut tls_stream, winning_addr) = connected.ok_or(last_err)?;
 
-        let mut tls_stream = tokio::time::timeout(
-            self.inner.io_timeout,
-            self.inner.tls.connector.connect(server_name, tcp),
-        )
-        .await
-        .map_err(|_| NetError::NetworkRetryable("lan_tls_handshake_timeout".to_string()))?
-        .map_err(|e| NetError::Tls(format!("TLS 1.3 客户端握手失败: {e}")))?;
+        // 将本次成功连通的地址提升到首位，后续请求无需再撞失效网卡地址。
+        if peer_addrs.first() != Some(&winning_addr) {
+            if let Ok(mut guard) = self.inner.authorized_peers.write() {
+                if let Some(entry) = guard.get_mut(&target_membership_id) {
+                    if let Some(pos) = entry.addrs.iter().position(|a| *a == winning_addr) {
+                        entry.addrs.remove(pos);
+                        entry.addrs.insert(0, winning_addr);
+                    }
+                }
+            }
+        }
 
         // 提取对端 TLS 叶子证书 SHA-256 指纹，与后续双向 Ed25519 签名抄本强绑定。
         let server_cert_digest = {
@@ -1241,10 +1506,10 @@ impl LanNode {
             nonce: client_nonce,
         };
 
-        // 1. 发送客户端认证问候并接收服务端证明。
+        // 1. 发送客户端认证问候并接收服务端证明（认证阶段严格 64 KiB 帧上限）。
         let server_reply: LanWirePacket = tokio::time::timeout(self.inner.io_timeout, async {
             write_cbor_frame(&mut tls_stream, &LanWirePacket::AuthHello(client_hello)).await?;
-            read_cbor_frame(&mut tls_stream).await
+            read_cbor_frame_with_limit(&mut tls_stream, MAX_PRE_AUTH_FRAME_BYTES).await
         })
         .await
         .map_err(|_| NetError::NetworkRetryable("lan_auth_timeout".to_string()))??;
@@ -1320,7 +1585,7 @@ impl LanNode {
                 }),
             )
             .await?;
-            read_cbor_frame(&mut tls_stream).await
+            read_cbor_frame_with_limit(&mut tls_stream, MAX_PRE_AUTH_FRAME_BYTES).await
         })
         .await
         .map_err(|_| NetError::NetworkRetryable("lan_auth_ack_timeout".to_string()))??;
@@ -1352,16 +1617,19 @@ async fn handle_inbound_connection(
     tcp: TcpStream,
     peer_addr: SocketAddr,
 ) -> NetResult<()> {
+    let reject_timeout = inner.io_timeout.min(Duration::from_secs(2));
     let mut tls_stream = tokio::time::timeout(inner.io_timeout, inner.tls.acceptor.accept(tcp))
         .await
         .map_err(|_| NetError::NetworkRetryable("lan_inbound_tls_timeout".to_string()))?
         .map_err(|e| NetError::Tls(format!("TLS 1.3 服务端握手失败: {e}")))?;
 
-    // 1. 读取客户端认证问候。
-    let first_packet: LanWirePacket =
-        tokio::time::timeout(inner.io_timeout, read_cbor_frame(&mut tls_stream))
-            .await
-            .map_err(|_| NetError::NetworkRetryable("lan_inbound_auth_timeout".to_string()))??;
+    // 1. 读取客户端认证问候（认证前严格限制 64 KiB 帧上限，防范未认证 OOM DoS）。
+    let first_packet: LanWirePacket = tokio::time::timeout(
+        inner.io_timeout,
+        read_cbor_frame_with_limit(&mut tls_stream, MAX_PRE_AUTH_FRAME_BYTES),
+    )
+    .await
+    .map_err(|_| NetError::NetworkRetryable("lan_inbound_auth_timeout".to_string()))??;
 
     let client_hello = match first_packet {
         LanWirePacket::AuthHello(hello) => hello,
@@ -1383,11 +1651,12 @@ async fn handle_inbound_connection(
             .await;
         }
         _ => {
-            let _ = write_cbor_frame(
+            let _ = write_cbor_frame_with_timeout(
                 &mut tls_stream,
                 &LanWirePacket::AuthReject {
                     code: "expected_auth_hello".to_string(),
                 },
+                reject_timeout,
             )
             .await;
             return Err(NetError::SecurityBlocked(
@@ -1397,11 +1666,12 @@ async fn handle_inbound_connection(
     };
 
     if client_hello.protocol != PROTOCOL_VERSION {
-        let _ = write_cbor_frame(
+        let _ = write_cbor_frame_with_timeout(
             &mut tls_stream,
             &LanWirePacket::AuthReject {
                 code: "protocol_incompatible".to_string(),
             },
+            reject_timeout,
         )
         .await;
         return Err(NetError::SecurityBlocked(
@@ -1420,11 +1690,12 @@ async fn handle_inbound_connection(
             .map(|p| p.member.clone())
     };
     let Some(client_member) = client_member else {
-        let _ = write_cbor_frame(
+        let _ = write_cbor_frame_with_timeout(
             &mut tls_stream,
             &LanWirePacket::AuthReject {
                 code: "unauthorized_peer".to_string(),
             },
+            reject_timeout,
         )
         .await;
         return Err(NetError::SecurityBlocked(format!(
@@ -1437,11 +1708,12 @@ async fn handle_inbound_connection(
     ));
     if client_hello.device_id != derived_client_id || client_member.device_id() != derived_client_id
     {
-        let _ = write_cbor_frame(
+        let _ = write_cbor_frame_with_timeout(
             &mut tls_stream,
             &LanWirePacket::AuthReject {
                 code: "device_id_mismatch".to_string(),
             },
+            reject_timeout,
         )
         .await;
         return Err(NetError::SecurityBlocked(
@@ -1475,7 +1747,7 @@ async fn handle_inbound_connection(
     };
 
     let server_sig = sign_canonical(&inner.keys.signing_key(), "lan-auth", "server", &transcript)?;
-    write_cbor_frame(
+    write_cbor_frame_with_timeout(
         &mut tls_stream,
         &LanWirePacket::AuthServerProof {
             hello: server_hello,
@@ -1483,23 +1755,27 @@ async fn handle_inbound_connection(
                 signature: Signature64(server_sig),
             },
         },
+        inner.io_timeout,
     )
     .await?;
 
-    // 4. 读取并严格验证客户端 Ed25519 签名证明。
-    let client_proof_pkt: LanWirePacket =
-        tokio::time::timeout(inner.io_timeout, read_cbor_frame(&mut tls_stream))
-            .await
-            .map_err(|_| NetError::NetworkRetryable("lan_client_proof_timeout".to_string()))??;
+    // 4. 读取并严格验证客户端 Ed25519 签名证明（认证前严格限制 64 KiB 帧上限）。
+    let client_proof_pkt: LanWirePacket = tokio::time::timeout(
+        inner.io_timeout,
+        read_cbor_frame_with_limit(&mut tls_stream, MAX_PRE_AUTH_FRAME_BYTES),
+    )
+    .await
+    .map_err(|_| NetError::NetworkRetryable("lan_client_proof_timeout".to_string()))??;
 
     let client_proof = match client_proof_pkt {
         LanWirePacket::AuthClientProof(proof) => proof,
         _ => {
-            let _ = write_cbor_frame(
+            let _ = write_cbor_frame_with_timeout(
                 &mut tls_stream,
                 &LanWirePacket::AuthReject {
                     code: "expected_client_proof".to_string(),
                 },
+                reject_timeout,
             )
             .await;
             return Err(NetError::SecurityBlocked(
@@ -1517,11 +1793,12 @@ async fn handle_inbound_connection(
     )
     .is_err()
     {
-        let _ = write_cbor_frame(
+        let _ = write_cbor_frame_with_timeout(
             &mut tls_stream,
             &LanWirePacket::AuthReject {
                 code: "invalid_client_signature".to_string(),
             },
+            reject_timeout,
         )
         .await;
         return Err(NetError::SecurityBlocked(
@@ -1529,9 +1806,10 @@ async fn handle_inbound_connection(
         ));
     }
 
-    write_cbor_frame(&mut tls_stream, &LanWirePacket::AuthOk).await?;
+    write_cbor_frame_with_timeout(&mut tls_stream, &LanWirePacket::AuthOk, inner.io_timeout)
+        .await?;
 
-    // 5. 双向认证通过后，读取正式业务帧并派发给注册的同步核心回调。
+    // 5. 双向认证通过后，读取正式业务帧（允许最高 34 MiB 密文帧）并派发给注册的同步核心回调。
     let business_pkt: LanWirePacket =
         tokio::time::timeout(inner.io_timeout, read_cbor_frame(&mut tls_stream))
             .await
@@ -1558,7 +1836,8 @@ async fn handle_inbound_connection(
                     event_id: Some(descriptor.event_id),
                     target_membership_id: Some(self_membership_id),
                 });
-                let _ = write_cbor_frame(&mut tls_stream, &reply).await;
+                let _ =
+                    write_cbor_frame_with_timeout(&mut tls_stream, &reply, reject_timeout).await;
                 return Err(NetError::SecurityBlocked(
                     "delivery_source_identity_mismatch".to_string(),
                 ));
@@ -1587,7 +1866,7 @@ async fn handle_inbound_connection(
                     })
                 }
             };
-            write_cbor_frame(&mut tls_stream, &reply).await?;
+            write_cbor_frame_with_timeout(&mut tls_stream, &reply, inner.io_timeout).await?;
         }
         WireMessage::MembershipSync { group_id, records } => {
             let ok = inner
@@ -1595,7 +1874,12 @@ async fn handle_inbound_connection(
                 .on_membership
                 .as_ref()
                 .is_some_and(|cb| cb(group_id, &records));
-            write_cbor_frame(&mut tls_stream, &LanWirePacket::ControlAck { ok }).await?;
+            write_cbor_frame_with_timeout(
+                &mut tls_stream,
+                &LanWirePacket::ControlAck { ok },
+                inner.io_timeout,
+            )
+            .await?;
         }
         WireMessage::Cancel(cancel) => {
             let ok = inner
@@ -1603,7 +1887,12 @@ async fn handle_inbound_connection(
                 .on_cancel
                 .as_ref()
                 .is_some_and(|cb| cb(&cancel));
-            write_cbor_frame(&mut tls_stream, &LanWirePacket::ControlAck { ok }).await?;
+            write_cbor_frame_with_timeout(
+                &mut tls_stream,
+                &LanWirePacket::ControlAck { ok },
+                inner.io_timeout,
+            )
+            .await?;
         }
         WireMessage::FileChunkRequest {
             event_id,
@@ -1632,13 +1921,18 @@ async fn handle_inbound_connection(
                     message: "文件分块处理器尚未挂载".to_string(),
                 }),
             };
-            write_cbor_frame(&mut tls_stream, &reply).await?;
+            write_cbor_frame_with_timeout(&mut tls_stream, &reply, inner.io_timeout).await?;
         }
         WireMessage::FileChunkResponse { .. }
         | WireMessage::FileChunkError { .. }
         | WireMessage::Receipt(_)
         | WireMessage::Error { .. } => {
-            write_cbor_frame(&mut tls_stream, &LanWirePacket::ControlAck { ok: true }).await?;
+            write_cbor_frame_with_timeout(
+                &mut tls_stream,
+                &LanWirePacket::ControlAck { ok: true },
+                inner.io_timeout,
+            )
+            .await?;
         }
     }
 
@@ -1701,20 +1995,86 @@ impl Transport for LanTransport {
     }
 }
 
-/// 安全地将同步 trait 方法桥接到给定的 Tokio 运行时句柄（避免在多线程 worker 上直接嵌套 `block_on` 崩溃）。
+/// 安全地将同步 trait 方法桥接到给定的 Tokio 运行时句柄。
+///
+/// 兼容多线程运行时（使用 `block_in_place`）、非 Tokio 线程（直接 `block_on`）以及
+/// 单线程 `CurrentThread` 运行时（借用 `std::thread::scope` 避免嵌套 `block_on` panic）。
 pub(crate) fn block_on_runtime<F>(runtime: &Handle, fut: F) -> F::Output
 where
-    F: Future,
+    F: Future + Send,
+    F::Output: Send,
 {
     match Handle::try_current() {
         Ok(current) if current.runtime_flavor() == RuntimeFlavor::MultiThread => {
             tokio::task::block_in_place(|| runtime.block_on(fut))
         }
-        _ => runtime.block_on(fut),
+        Ok(current) => {
+            // CurrentThread 运行时内严禁直接嵌套 block_on，也无法使用 block_in_place。
+            // 若目标句柄为不同运行时（例如后台 MultiThread），在 scoped 线程内直接驱动；
+            // 若目标句柄即当前同一 CurrentThread 运行时，则建立临时单线程运行时避免死锁与 panic。
+            let same_current_thread = current.id() == runtime.id();
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(move || {
+                        if same_current_thread {
+                            let tmp_rt = tokio::runtime::Builder::new_current_thread()
+                                .enable_all()
+                                .build()
+                                .expect("创建临时 Tokio CurrentThread 桥接运行时失败");
+                            tmp_rt.block_on(fut)
+                        } else {
+                            runtime.block_on(fut)
+                        }
+                    })
+                    .join()
+                    .expect("block_on_runtime 桥接线程发生 panic")
+            })
+        }
+        Err(_) => runtime.block_on(fut),
     }
 }
 
-/// 邀请方处理局域网入站配对请求：校验限时口令与短码后完成双签 `MembershipAdd` 并回传完整成员记录。
+/// 一次性局域网配对邀请预占 Drop Guard，确保异常/取消/拒绝时绝不会让 `in_use` 永久卡死。
+struct InviteReservationGuard {
+    inner: Arc<LanNodeInner>,
+    invite_token: [u8; 16],
+    consume_on_drop: bool,
+}
+
+impl InviteReservationGuard {
+    /// 标记为消耗该一次性邀请（在配对成功或用户/安全拒绝后立即清除邀请窗口）。
+    fn consume(&mut self) {
+        self.consume_on_drop = true;
+        if let Ok(mut guard) = self.inner.active_invite.write() {
+            if guard
+                .as_ref()
+                .is_some_and(|a| ct_eq_bytes(&a.invite_token, &self.invite_token))
+            {
+                *guard = None;
+            }
+        }
+    }
+}
+
+impl Drop for InviteReservationGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.inner.active_invite.write() {
+            let Some(active) = guard.as_mut() else {
+                return;
+            };
+            if !ct_eq_bytes(&active.invite_token, &self.invite_token) {
+                return;
+            }
+            if self.consume_on_drop || current_unix_ms() > active.expires_at_ms {
+                *guard = None;
+            } else {
+                active.in_use = false;
+            }
+        }
+    }
+}
+
+/// 邀请方处理局域网入站配对请求：校验限时口令与短码后原子预占防 TOCTOU，完成 SAS 人工确认与双签 `MembershipAdd`。
 async fn handle_inbound_pairing(
     inner: Arc<LanNodeInner>,
     mut tls_stream: tokio_rustls::server::TlsStream<TcpStream>,
@@ -1724,12 +2084,14 @@ async fn handle_inbound_pairing(
     short_code: String,
     peer_listen_port: u16,
 ) -> NetResult<()> {
+    let reject_timeout = inner.io_timeout.min(Duration::from_secs(2));
     if protocol != PROTOCOL_VERSION {
-        let _ = write_cbor_frame(
+        let _ = write_cbor_frame_with_timeout(
             &mut tls_stream,
             &LanWirePacket::AuthReject {
                 code: "protocol_incompatible".to_string(),
             },
+            reject_timeout,
         )
         .await;
         return Err(NetError::SecurityBlocked(
@@ -1737,44 +2099,103 @@ async fn handle_inbound_pairing(
         ));
     }
 
+    // 原子检查口令、短码、有效期并立刻预占 `in_use = true`，根除双并发入站复用同一邀请的 TOCTOU 竞争。
     let now_ms = current_unix_ms();
-    let invite_snapshot = {
+    enum InviteMatch {
+        Reserved {
+            group_id: GroupId,
+            inviter_display_name: String,
+            deps: Vec<Digest32>,
+            expires_at_ms: u64,
+            on_confirm: Option<PairingSasConfirmCallback>,
+            on_accepted: LanPairingAcceptCallback,
+        },
+        AlreadyInUse,
+        InvalidOrExpired,
+    }
+
+    let match_result = {
         let mut guard = inner
             .active_invite
             .write()
             .map_err(|_| NetError::NetworkRetryable("invite_lock_poisoned".to_string()))?;
-        match guard.as_ref() {
-            None => None,
+        match guard.as_mut() {
+            None => InviteMatch::InvalidOrExpired,
             Some(active) if now_ms > active.expires_at_ms => {
                 *guard = None;
-                None
+                InviteMatch::InvalidOrExpired
             }
             Some(active)
                 if ct_eq_bytes(&active.invite_token, &invite_token)
                     && ct_eq_bytes(active.short_code.as_bytes(), short_code.as_bytes()) =>
             {
-                Some((
-                    active.group_id,
-                    active.inviter_display_name.clone(),
-                    active.deps.clone(),
-                    Arc::clone(&active.on_accepted),
-                ))
+                if active.in_use {
+                    InviteMatch::AlreadyInUse
+                } else {
+                    active.in_use = true;
+                    InviteMatch::Reserved {
+                        group_id: active.group_id,
+                        inviter_display_name: active.inviter_display_name.clone(),
+                        deps: active.deps.clone(),
+                        expires_at_ms: active.expires_at_ms,
+                        on_confirm: active.on_confirm.clone(),
+                        on_accepted: Arc::clone(&active.on_accepted),
+                    }
+                }
             }
-            Some(_) => None,
+            Some(_) => InviteMatch::InvalidOrExpired,
         }
     };
 
-    let Some((group_id, inviter_display_name, deps, on_accepted)) = invite_snapshot else {
-        let _ = write_cbor_frame(
-            &mut tls_stream,
-            &LanWirePacket::AuthReject {
-                code: "invalid_or_expired_invite".to_string(),
-            },
-        )
-        .await;
-        return Err(NetError::SecurityBlocked(
-            "invalid_or_expired_lan_invite".to_string(),
-        ));
+    let (group_id, inviter_display_name, deps, expires_at_ms, on_confirm, on_accepted) =
+        match match_result {
+            InviteMatch::Reserved {
+                group_id,
+                inviter_display_name,
+                deps,
+                expires_at_ms,
+                on_confirm,
+                on_accepted,
+            } => (
+                group_id,
+                inviter_display_name,
+                deps,
+                expires_at_ms,
+                on_confirm,
+                on_accepted,
+            ),
+            InviteMatch::AlreadyInUse => {
+                let _ = write_cbor_frame_with_timeout(
+                    &mut tls_stream,
+                    &LanWirePacket::AuthReject {
+                        code: "invite_already_in_use".to_string(),
+                    },
+                    reject_timeout,
+                )
+                .await;
+                return Err(NetError::SecurityBlocked(
+                    "lan_invite_already_in_use".to_string(),
+                ));
+            }
+            InviteMatch::InvalidOrExpired => {
+                let _ = write_cbor_frame_with_timeout(
+                    &mut tls_stream,
+                    &LanWirePacket::AuthReject {
+                        code: "invalid_or_expired_invite".to_string(),
+                    },
+                    reject_timeout,
+                )
+                .await;
+                return Err(NetError::SecurityBlocked(
+                    "invalid_or_expired_lan_invite".to_string(),
+                ));
+            }
+        };
+
+    let mut reservation_guard = InviteReservationGuard {
+        inner: Arc::clone(&inner),
+        invite_token,
+        consume_on_drop: false,
     };
 
     let self_membership_id = *inner
@@ -1790,10 +2211,10 @@ async fn handle_inbound_pairing(
         deps,
     )?;
 
-    // 1. 发送 Hello 并接收被邀请方签名后的 Confirm。
+    // 1. 发送 Hello 并接收被邀请方签名后的 Confirm（配对握手严格限制 64 KiB 帧上限）。
     let confirm_pkt: LanWirePacket = tokio::time::timeout(inner.io_timeout, async {
         write_cbor_frame(&mut tls_stream, &LanWirePacket::PairFrame(hello.clone())).await?;
-        read_cbor_frame(&mut tls_stream).await
+        read_cbor_frame_with_limit(&mut tls_stream, MAX_PRE_AUTH_FRAME_BYTES).await
     })
     .await
     .map_err(|_| NetError::NetworkRetryable("lan_pairing_confirm_timeout".to_string()))??;
@@ -1801,11 +2222,12 @@ async fn handle_inbound_pairing(
     let confirm_msg = match confirm_pkt {
         LanWirePacket::PairFrame(msg @ PairingMessage::Confirm { .. }) => msg,
         _ => {
-            let _ = write_cbor_frame(
+            let _ = write_cbor_frame_with_timeout(
                 &mut tls_stream,
                 &LanWirePacket::AuthReject {
                     code: "expected_pairing_confirm".to_string(),
                 },
+                reject_timeout,
             )
             .await;
             return Err(NetError::SecurityBlocked(
@@ -1814,8 +2236,42 @@ async fn handle_inbound_pairing(
         }
     };
 
-    // 2. 验证被邀请方自签名并补签双签 MembershipAdd。
-    let _sas = inviter_verify_confirm_code(&hello, &confirm_msg)?;
+    // 2. 验证被邀请方自签名并计算 6 位 SAS 核对码。
+    let verification_code = inviter_verify_confirm_code(&hello, &confirm_msg)?;
+    let confirm_session_id = match &confirm_msg {
+        PairingMessage::Confirm { session_id, .. } => *session_id,
+        _ => unreachable!(),
+    };
+
+    // 若注册了 6 位 SAS 人工确认回调，必须经用户明确确认后才签发双签 MembershipAdd。
+    if let Some(confirm_cb) = on_confirm {
+        let prompt = build_pairing_confirm_prompt(&confirm_msg, verification_code)?;
+        let remaining = Duration::from_millis(expires_at_ms.saturating_sub(current_unix_ms()));
+        let approved = if remaining.is_zero() {
+            false
+        } else {
+            tokio::time::timeout(remaining, confirm_cb(prompt))
+                .await
+                .unwrap_or(false)
+        };
+        if !approved {
+            reservation_guard.consume();
+            let _ = write_cbor_frame_with_timeout(
+                &mut tls_stream,
+                &LanWirePacket::PairFrame(PairingMessage::Rejected {
+                    session_id: confirm_session_id,
+                    reason: "user_rejected_sas".to_string(),
+                }),
+                reject_timeout,
+            )
+            .await;
+            return Err(NetError::Pairing(
+                "邀请方用户拒绝了局域网配对 6 位核对码确认".to_string(),
+            ));
+        }
+    }
+
+    // 3. 补签双签 MembershipAdd。
     let empty_base: Vec<MembershipRecord> = Vec::new();
     let accepted_template =
         inviter_finalize_membership_add(&hello, &confirm_msg, &inner.keys, &empty_base)?;
@@ -1841,7 +2297,7 @@ async fn handle_inbound_pairing(
     let peer_callback_addr =
         (peer_listen_port > 0).then(|| SocketAddr::new(peer_addr.ip(), peer_listen_port));
 
-    // 3. 交给上层运行时原子落盘并取回完整组记录列表，同步更新本节点白名单与地址。
+    // 4. 交给上层运行时原子落盘并取回完整组记录列表，同步更新本节点白名单与地址。
     let full_records = match on_accepted(
         add_member_record,
         new_member_info.clone(),
@@ -1849,9 +2305,11 @@ async fn handle_inbound_pairing(
     ) {
         Ok(records) => records,
         Err(reason) => {
-            let _ = write_cbor_frame(
+            reservation_guard.consume();
+            let _ = write_cbor_frame_with_timeout(
                 &mut tls_stream,
                 &LanWirePacket::PairFrame(PairingMessage::Rejected { session_id, reason }),
+                reject_timeout,
             )
             .await;
             return Err(NetError::Pairing("邀请方持久化新成员失败".to_string()));
@@ -1859,15 +2317,13 @@ async fn handle_inbound_pairing(
     };
 
     // 消费一次性邀请并更新本节点授权成员路由表。
-    if let Ok(mut guard) = inner.active_invite.write() {
-        *guard = None;
-    }
+    reservation_guard.consume();
     if let Ok(mut peers) = inner.authorized_peers.write() {
         peers.insert(
             new_member_info.membership_id,
             AuthorizedPeer {
                 member: new_member_info,
-                addr: peer_callback_addr,
+                addrs: peer_callback_addr.into_iter().collect(),
             },
         );
     }
@@ -1877,7 +2333,12 @@ async fn handle_inbound_pairing(
         add_record,
         group_records: full_records,
     };
-    write_cbor_frame(&mut tls_stream, &LanWirePacket::PairFrame(accepted)).await?;
+    write_cbor_frame_with_timeout(
+        &mut tls_stream,
+        &LanWirePacket::PairFrame(accepted),
+        inner.io_timeout,
+    )
+    .await?;
     info!(peer_ip = %peer_addr.ip(), "局域网 TLS 1.3 双签配对完成");
     Ok(())
 }

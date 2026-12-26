@@ -79,15 +79,29 @@ pub type NetResult<T> = Result<T, NetError>;
 
 impl NetError {
     /// 判断该错误是否属于安全校验阻断（严禁回退中转或重试降级）。
+    ///
+    /// 与 [`Self::to_send_outcome`] 保持严格一致：返回 `true` 当且仅当转换为 [`SendOutcome::SecurityBlocked`]。
     pub fn is_security_blocked(&self) -> bool {
         match self {
-            Self::SecurityBlocked(_) | Self::Protocol(_) | Self::Crypto(_) => true,
+            Self::SecurityBlocked(_)
+            | Self::Protocol(_)
+            | Self::Crypto(_)
+            | Self::FrameTooLarge { .. } => true,
             Self::RelayRejected { retryable, .. } => !retryable,
-            _ => false,
+            Self::AuthFailed(_)
+            | Self::NetworkRetryable(_)
+            | Self::Codec(_)
+            | Self::Tls(_)
+            | Self::Mdns(_)
+            | Self::Pairing(_)
+            | Self::Io(_) => false,
         }
     }
 
     /// 将内部网络错误转换为同步核心层统一 [`SendOutcome`]。
+    ///
+    /// 注意：[`Self::AuthFailed`] 映射为 [`SendOutcome::NetworkRetryable`]，
+    /// 避免用户临时输错中转实例密码或令牌失效时永久锁死所有历史待发任务。
     pub fn to_send_outcome(&self) -> SendOutcome {
         match self {
             Self::SecurityBlocked(reason) => SendOutcome::SecurityBlocked(reason.clone()),
@@ -104,7 +118,7 @@ impl NetError {
                 ..
             } => SendOutcome::NetworkRetryable(format!("relay_retryable:{code}")),
             Self::AuthFailed(reason) => {
-                SendOutcome::SecurityBlocked(format!("relay_auth:{reason}"))
+                SendOutcome::NetworkRetryable(format!("relay_auth:{reason}"))
             }
             Self::FrameTooLarge { .. } => {
                 SendOutcome::SecurityBlocked("frame_too_large".to_string())
@@ -113,8 +127,60 @@ impl NetError {
             Self::Tls(reason) => SendOutcome::NetworkRetryable(format!("tls:{reason}")),
             Self::NetworkRetryable(reason) => SendOutcome::NetworkRetryable(reason.clone()),
             Self::Mdns(reason) => SendOutcome::NetworkRetryable(format!("mdns:{reason}")),
-            Self::Pairing(reason) => SendOutcome::SecurityBlocked(format!("pairing:{reason}")),
+            Self::Pairing(reason) => SendOutcome::NetworkRetryable(format!("pairing:{reason}")),
             Self::Io(err) => SendOutcome::NetworkRetryable(format!("io:{}", err.kind())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auth_failed_is_retryable_and_semantics_are_consistent() {
+        let cases: Vec<NetError> = vec![
+            NetError::SecurityBlocked("bad_sig".to_string()),
+            NetError::NetworkRetryable("timeout".to_string()),
+            NetError::FrameTooLarge {
+                actual: 100,
+                max: 64,
+            },
+            NetError::Codec("bad_cbor".to_string()),
+            NetError::Tls("handshake".to_string()),
+            NetError::Mdns("browse".to_string()),
+            NetError::RelayRejected {
+                code: "forbidden".to_string(),
+                retryable: false,
+                message: "denied".to_string(),
+            },
+            NetError::RelayRejected {
+                code: "busy".to_string(),
+                retryable: true,
+                message: "retry".to_string(),
+            },
+            NetError::AuthFailed("wrong_password".to_string()),
+            NetError::Pairing("timeout".to_string()),
+            NetError::Io(std::io::Error::new(
+                std::io::ErrorKind::ConnectionRefused,
+                "refused",
+            )),
+        ];
+
+        for err in cases {
+            let outcome = err.to_send_outcome();
+            assert_eq!(
+                err.is_security_blocked(),
+                matches!(outcome, SendOutcome::SecurityBlocked(_)),
+                "is_security_blocked 与 to_send_outcome 语义必须一致: {err:?}"
+            );
+        }
+
+        let auth_err = NetError::AuthFailed("wrong_password".to_string());
+        assert!(!auth_err.is_security_blocked());
+        assert!(matches!(
+            auth_err.to_send_outcome(),
+            SendOutcome::NetworkRetryable(ref msg) if msg.contains("relay_auth")
+        ));
     }
 }

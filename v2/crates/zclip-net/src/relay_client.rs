@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -17,7 +18,7 @@ use reqwest::StatusCode;
 use serde::{de::DeserializeOwned, Serialize};
 use tokio::net::TcpStream;
 use tokio::runtime::Handle;
-use tokio::sync::{mpsc, oneshot, RwLock};
+use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, RwLock};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderName;
@@ -39,8 +40,8 @@ use zclip_protocol::relay::{
     AuthFinishResponse, BackfillEventItem, BackfillQueryRequest, BackfillQueryResponse,
     CancelAckResponse, P2pSignalPayload, PairingCreateRequest, PairingCreateResponse,
     PairingExchangeRequest, PairingExchangeResponse, PairingRelayItem, ReceiptAckResponse,
-    RelayErrorEnvelope, RelayWsFrame, StageEventRequest, StageEventResponse, StageFileRequest,
-    StageFileResponse, StageFileUploadTicket, CONTENT_TYPE_CBOR, HEADER_EVENT_ID,
+    RelayErrorEnvelope, RelayWsFrame, StageEventRequest, StageEventResponse, StageFileChunkSpec,
+    StageFileRequest, StageFileResponse, StageFileUploadTicket, CONTENT_TYPE_CBOR, HEADER_EVENT_ID,
     HEADER_SESSION_TOKEN, HEADER_TARGET_MEMBERSHIP, HEADER_UPLOAD_TOKEN, PATH_AUTH_BEGIN,
     PATH_AUTH_FINISH, PATH_BACKFILL_LIST, PATH_CANCEL, PATH_EVENTS_STAGE, PATH_FILES_STAGE,
     PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE, PATH_RECEIPTS, PATH_WS,
@@ -61,6 +62,21 @@ pub const DEFAULT_RELAY_TIMEOUT_MS: u64 = 15_000;
 
 /// 默认在线 WS 投递等待目标签名回执超时（3 秒，超时后自动转离线暂存）。
 pub const DEFAULT_WS_RECEIPT_WAIT_MS: u64 = 3_000;
+
+/// 默认 WS 写协程主动发送协议层心跳 Ping 的周期（25 秒）。
+pub const DEFAULT_WS_PING_INTERVAL: Duration = Duration::from_secs(25);
+
+/// 默认 WS 读协程空闲超时（60 秒无任何帧或 Pong 即判定半开死链并触发重连）。
+pub const DEFAULT_WS_READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// 默认 WS 断线自动重连初始退避（1 秒）。
+pub const DEFAULT_WS_RECONNECT_INITIAL_BACKOFF: Duration = Duration::from_secs(1);
+
+/// 默认 WS 断线自动重连最大退避（30 秒）。
+pub const DEFAULT_WS_RECONNECT_MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+/// WS 单次写帧超时上限（15 秒）。
+const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// 远程密文中转客户端配置。
 ///
@@ -176,6 +192,8 @@ pub struct RelayClient {
     keys: Arc<DeviceKeyMaterial>,
     http: reqwest::Client,
     session: Arc<RwLock<Option<RelaySession>>>,
+    /// 单飞认证互斥锁，防止令牌过期瞬间多个并发请求惊群重复认证。
+    auth_lock: Arc<AsyncMutex<()>>,
 }
 
 impl RelayClient {
@@ -196,6 +214,7 @@ impl RelayClient {
             keys,
             http,
             session: Arc::new(RwLock::new(None)),
+            auth_lock: Arc::new(AsyncMutex::new(())),
         })
     }
 
@@ -256,11 +275,19 @@ impl RelayClient {
         Ok(session)
     }
 
-    /// 获取当前有效会话令牌；若不存在或即将过期则自动执行续期认证。
+    /// 获取当前有效会话令牌；若不存在或即将过期则单飞串行执行续期认证，防止并发惊群。
     pub async fn ensure_session(&self) -> NetResult<RelaySession> {
         let now_ms = current_unix_ms();
         if let Some(existing) = self.session.read().await.clone() {
             if existing.is_valid_at(now_ms) {
+                return Ok(existing);
+            }
+        }
+        let _guard = self.auth_lock.lock().await;
+        // 拿到单飞锁后二次检查，避免前一个协程已刷新完毕时重复认证。
+        let now_ms_after_lock = current_unix_ms();
+        if let Some(existing) = self.session.read().await.clone() {
+            if existing.is_valid_at(now_ms_after_lock) {
                 return Ok(existing);
             }
         }
@@ -270,6 +297,17 @@ impl RelayClient {
     /// 清除本地缓存会话（例如收到 401 时强制下次重新认证）。
     pub async fn invalidate_session(&self) {
         *self.session.write().await = None;
+    }
+
+    /// 仅当缓存会话仍等于给定旧令牌时清除缓存，防止并发 401 误删其他协程刚刷新出的新令牌。
+    async fn invalidate_session_if_matches(&self, stale_token: [u8; 16]) {
+        let mut guard = self.session.write().await;
+        if guard
+            .as_ref()
+            .is_some_and(|s| s.session_token == stale_token)
+        {
+            *guard = None;
+        }
     }
 
     /// 登记离线密文暂存事件（`POST /v1/events/stage`）并按需上传密文 Blob（`PUT /v1/blobs/{digest}`）。
@@ -297,7 +335,7 @@ impl RelayClient {
         Ok(resp)
     }
 
-    /// 上传密文体 Blob 至 `/v1/blobs/{digest_hex}`。
+    /// 上传密文体 Blob 至 `/v1/blobs/{digest_hex}`，遇 HTTP 401 自动刷新会话并重试一次。
     pub async fn upload_blob(
         &self,
         digest: &zclip_protocol::types::Digest32,
@@ -310,39 +348,50 @@ impl RelayClient {
             ));
         }
         let path = blob_path(digest);
-        let session = self.ensure_session().await?;
         let url = self.endpoint_url(&path);
 
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            HEADER_SESSION_TOKEN,
-            HeaderValue::from_str(&session.token_hex())
-                .map_err(|e| NetError::Codec(format!("无效会话头: {e}")))?,
-        );
-        headers.insert(
-            HEADER_UPLOAD_TOKEN,
-            HeaderValue::from_str(upload_token)
-                .map_err(|e| NetError::Codec(format!("无效上传令牌头: {e}")))?,
-        );
-        headers.insert(
-            CONTENT_TYPE,
-            HeaderValue::from_static("application/octet-stream"),
-        );
+        for attempt in 0..2 {
+            let session = self.ensure_session().await?;
 
-        let resp = self
-            .http
-            .put(&url)
-            .headers(headers)
-            .body(ciphertext_body.to_vec())
-            .send()
-            .await
-            .map_err(|e| NetError::NetworkRetryable(format!("upload_blob:{e}")))?;
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                HEADER_SESSION_TOKEN,
+                HeaderValue::from_str(&session.token_hex())
+                    .map_err(|e| NetError::Codec(format!("无效会话头: {e}")))?,
+            );
+            headers.insert(
+                HEADER_UPLOAD_TOKEN,
+                HeaderValue::from_str(upload_token)
+                    .map_err(|e| NetError::Codec(format!("无效上传令牌头: {e}")))?,
+            );
+            headers.insert(
+                CONTENT_TYPE,
+                HeaderValue::from_static("application/octet-stream"),
+            );
 
-        if resp.status().is_success() {
-            Ok(())
-        } else {
-            Err(parse_error_response(resp).await)
+            let resp = self
+                .http
+                .put(&url)
+                .headers(headers)
+                .body(ciphertext_body.to_vec())
+                .send()
+                .await
+                .map_err(|e| NetError::NetworkRetryable(format!("upload_blob:{e}")))?;
+
+            if resp.status() == StatusCode::UNAUTHORIZED && attempt == 0 {
+                self.invalidate_session_if_matches(session.session_token)
+                    .await;
+                continue;
+            }
+            if resp.status().is_success() {
+                return Ok(());
+            }
+            return Err(parse_error_response(resp).await);
         }
+
+        Err(NetError::AuthFailed(
+            "upload_blob_reauth_exhausted".to_string(),
+        ))
     }
 
     /// 按精确 `target_membership_id` 分页拉取离线补收描述符列表（`POST /v1/backfill`）。
@@ -360,61 +409,73 @@ impl RelayClient {
         self.post_cbor_authenticated(PATH_BACKFILL_LIST, &req).await
     }
 
-    /// 下载单条离线补收事件对应的密文 Blob（`GET /v1/blobs/{digest_hex}`），并立即核验长度与 SHA-256 摘要。
+    /// 下载单条离线补收事件对应的密文 Blob（`GET /v1/blobs/{digest_hex}`），遇 401 自动刷新重试并核验长度与 SHA-256 摘要。
     pub async fn download_blob(
         &self,
         item: &BackfillEventItem,
         target_membership_id: MembershipId,
     ) -> NetResult<Vec<u8>> {
         let path = blob_path(&item.descriptor.ciphertext_digest);
-        let session = self.ensure_session().await?;
         let url = self.endpoint_url(&path);
 
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            HEADER_SESSION_TOKEN,
-            HeaderValue::from_str(&session.token_hex())
-                .map_err(|e| NetError::Codec(format!("无效会话头: {e}")))?,
-        );
-        headers.insert(
-            HEADER_TARGET_MEMBERSHIP,
-            HeaderValue::from_str(&target_membership_id.to_hex())
-                .map_err(|e| NetError::Codec(format!("无效目标入组头: {e}")))?,
-        );
-        headers.insert(
-            HEADER_EVENT_ID,
-            HeaderValue::from_str(&item.descriptor.event_id.to_hex())
-                .map_err(|e| NetError::Codec(format!("无效事件头: {e}")))?,
-        );
+        for attempt in 0..2 {
+            let session = self.ensure_session().await?;
 
-        let resp = self
-            .http
-            .get(&url)
-            .headers(headers)
-            .send()
-            .await
-            .map_err(|e| NetError::NetworkRetryable(format!("download_blob:{e}")))?;
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                HEADER_SESSION_TOKEN,
+                HeaderValue::from_str(&session.token_hex())
+                    .map_err(|e| NetError::Codec(format!("无效会话头: {e}")))?,
+            );
+            headers.insert(
+                HEADER_TARGET_MEMBERSHIP,
+                HeaderValue::from_str(&target_membership_id.to_hex())
+                    .map_err(|e| NetError::Codec(format!("无效目标入组头: {e}")))?,
+            );
+            headers.insert(
+                HEADER_EVENT_ID,
+                HeaderValue::from_str(&item.descriptor.event_id.to_hex())
+                    .map_err(|e| NetError::Codec(format!("无效事件头: {e}")))?,
+            );
 
-        if !resp.status().is_success() {
-            return Err(parse_error_response(resp).await);
+            let resp = self
+                .http
+                .get(&url)
+                .headers(headers)
+                .send()
+                .await
+                .map_err(|e| NetError::NetworkRetryable(format!("download_blob:{e}")))?;
+
+            if resp.status() == StatusCode::UNAUTHORIZED && attempt == 0 {
+                self.invalidate_session_if_matches(session.session_token)
+                    .await;
+                continue;
+            }
+            if !resp.status().is_success() {
+                return Err(parse_error_response(resp).await);
+            }
+
+            let bytes = resp
+                .bytes()
+                .await
+                .map_err(|e| NetError::NetworkRetryable(format!("read_blob_body:{e}")))?
+                .to_vec();
+
+            // 安全红线：下载的密文体必须与源端签名描述符声明的长度和 SHA-256 摘要严格一致。
+            if bytes.len() > MAX_CIPHERTEXT_BYTES
+                || bytes.len() as u64 != item.descriptor.ciphertext_length
+                || sha256(&bytes) != item.descriptor.ciphertext_digest.0
+            {
+                return Err(NetError::SecurityBlocked(
+                    "relay_blob_digest_mismatch".to_string(),
+                ));
+            }
+            return Ok(bytes);
         }
 
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| NetError::NetworkRetryable(format!("read_blob_body:{e}")))?
-            .to_vec();
-
-        // 安全红线：下载的密文体必须与源端签名描述符声明的长度和 SHA-256 摘要严格一致。
-        if bytes.len() > MAX_CIPHERTEXT_BYTES
-            || bytes.len() as u64 != item.descriptor.ciphertext_length
-            || sha256(&bytes) != item.descriptor.ciphertext_digest.0
-        {
-            return Err(NetError::SecurityBlocked(
-                "relay_blob_digest_mismatch".to_string(),
-            ));
-        }
-        Ok(bytes)
+        Err(NetError::AuthFailed(
+            "download_blob_reauth_exhausted".to_string(),
+        ))
     }
 
     /// 一站式分页拉取离线补收事件并下载校验对应密文体，返回 `(server_seq, EncryptedEnvelope)` 列表及 `has_more`。
@@ -492,6 +553,26 @@ impl RelayClient {
         self.post_cbor_authenticated(PATH_FILES_STAGE, req).await
     }
 
+    /// 使用本机设备私钥自动签发 [`StageFileRequest::sign`] 并提交分块文件暂存登记（便捷方法）。
+    pub async fn stage_signed_file_chunks(
+        &self,
+        event_id: EventId,
+        origin_group_id: GroupId,
+        targets: Vec<MembershipId>,
+        expires_at_ms: u64,
+        chunks: Vec<StageFileChunkSpec>,
+    ) -> NetResult<StageFileResponse> {
+        let req = StageFileRequest::sign(
+            event_id,
+            origin_group_id,
+            &self.keys,
+            targets,
+            expires_at_ms,
+            chunks,
+        )?;
+        self.stage_file_chunks(&req).await
+    }
+
     /// 按服务端返回的上传凭证决定是否上传单个加密文件分块；若服务端已命中去重则跳过上传并返回 `Ok(false)`。
     pub async fn upload_file_chunk_if_needed(
         &self,
@@ -511,7 +592,7 @@ impl RelayClient {
         Ok(true)
     }
 
-    /// 复用 `GET /v1/blobs/{digest_hex}` 下载单个跨网加密文件分块，强制校验字节上限与 SHA-256 摘要。
+    /// 复用 `GET /v1/blobs/{digest_hex}` 下载单个跨网加密文件分块，遇 401 自动刷新重试并强制校验字节上限与 SHA-256 摘要。
     pub async fn download_file_chunk(
         &self,
         target_mid: MembershipId,
@@ -519,73 +600,109 @@ impl RelayClient {
         expected_digest: Digest32,
     ) -> NetResult<Vec<u8>> {
         let path = blob_path(&expected_digest);
-        let session = self.ensure_session().await?;
         let url = self.endpoint_url(&path);
 
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            HEADER_SESSION_TOKEN,
-            HeaderValue::from_str(&session.token_hex())
-                .map_err(|e| NetError::Codec(format!("无效会话头: {e}")))?,
-        );
-        headers.insert(
-            HEADER_TARGET_MEMBERSHIP,
-            HeaderValue::from_str(&target_mid.to_hex())
-                .map_err(|e| NetError::Codec(format!("无效目标入组头: {e}")))?,
-        );
-        headers.insert(
-            HEADER_EVENT_ID,
-            HeaderValue::from_str(&event_id.to_hex())
-                .map_err(|e| NetError::Codec(format!("无效事件头: {e}")))?,
-        );
+        for attempt in 0..2 {
+            let session = self.ensure_session().await?;
 
-        let resp = self
-            .http
-            .get(&url)
-            .headers(headers)
-            .send()
-            .await
-            .map_err(|e| NetError::NetworkRetryable(format!("download_file_chunk:{e}")))?;
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                HEADER_SESSION_TOKEN,
+                HeaderValue::from_str(&session.token_hex())
+                    .map_err(|e| NetError::Codec(format!("无效会话头: {e}")))?,
+            );
+            headers.insert(
+                HEADER_TARGET_MEMBERSHIP,
+                HeaderValue::from_str(&target_mid.to_hex())
+                    .map_err(|e| NetError::Codec(format!("无效目标入组头: {e}")))?,
+            );
+            headers.insert(
+                HEADER_EVENT_ID,
+                HeaderValue::from_str(&event_id.to_hex())
+                    .map_err(|e| NetError::Codec(format!("无效事件头: {e}")))?,
+            );
 
-        if !resp.status().is_success() {
-            return Err(parse_error_response(resp).await);
+            let resp = self
+                .http
+                .get(&url)
+                .headers(headers)
+                .send()
+                .await
+                .map_err(|e| NetError::NetworkRetryable(format!("download_file_chunk:{e}")))?;
+
+            if resp.status() == StatusCode::UNAUTHORIZED && attempt == 0 {
+                self.invalidate_session_if_matches(session.session_token)
+                    .await;
+                continue;
+            }
+            if !resp.status().is_success() {
+                return Err(parse_error_response(resp).await);
+            }
+
+            let bytes = resp
+                .bytes()
+                .await
+                .map_err(|e| NetError::NetworkRetryable(format!("read_file_chunk_body:{e}")))?
+                .to_vec();
+
+            // 安全红线：严禁信任服务端返回的任意字节，必须校验 SHA-256 与预期密文摘要完全一致。
+            if bytes.len() > MAX_CIPHERTEXT_BYTES || sha256(&bytes) != expected_digest.0 {
+                return Err(NetError::SecurityBlocked(
+                    "relay_file_chunk_digest_mismatch".to_string(),
+                ));
+            }
+            return Ok(bytes);
         }
 
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| NetError::NetworkRetryable(format!("read_file_chunk_body:{e}")))?
-            .to_vec();
-
-        // 安全红线：严禁信任服务端返回的任意字节，必须校验 SHA-256 与预期密文摘要完全一致。
-        if bytes.len() > MAX_CIPHERTEXT_BYTES || sha256(&bytes) != expected_digest.0 {
-            return Err(NetError::SecurityBlocked(
-                "relay_file_chunk_digest_mismatch".to_string(),
-            ));
-        }
-        Ok(bytes)
+        Err(NetError::AuthFailed(
+            "download_file_chunk_reauth_exhausted".to_string(),
+        ))
     }
 
-    /// 建立 WebSocket 长连接并立即发送 [`RelayWsFrame::BindRoute`] 绑定当前入组路由。
+    /// 建立 WebSocket 长连接并立即发送 [`RelayWsFrame::BindRoute`] 绑定当前入组路由（握手遇 HTTP 401 自动刷新会话重试一次）。
     pub async fn connect_ws(
         &self,
         group_id: GroupId,
         membership_id: MembershipId,
     ) -> NetResult<RelayWsConnection> {
-        let session = self.ensure_session().await?;
         let ws_url = self.ws_endpoint_url()?;
-        let mut req = ws_url
-            .into_client_request()
-            .map_err(|e| NetError::Codec(format!("构造 WS 请求失败: {e}")))?;
-        let header_name = HeaderName::from_static(HEADER_SESSION_TOKEN);
-        let header_val =
-            tokio_tungstenite::tungstenite::http::HeaderValue::from_str(&session.token_hex())
-                .map_err(|e| NetError::Codec(format!("构造 WS 会话头失败: {e}")))?;
-        req.headers_mut().insert(header_name, header_val);
+        let mut connected_stream = None;
 
-        let (stream, _) = connect_async(req)
-            .await
-            .map_err(|e| NetError::NetworkRetryable(format!("ws_connect:{e}")))?;
+        for attempt in 0..2 {
+            let session = self.ensure_session().await?;
+            let mut req = ws_url
+                .as_str()
+                .into_client_request()
+                .map_err(|e| NetError::Codec(format!("构造 WS 请求失败: {e}")))?;
+            let header_name = HeaderName::from_static(HEADER_SESSION_TOKEN);
+            let header_val =
+                tokio_tungstenite::tungstenite::http::HeaderValue::from_str(&session.token_hex())
+                    .map_err(|e| NetError::Codec(format!("构造 WS 会话头失败: {e}")))?;
+            req.headers_mut().insert(header_name, header_val);
+
+            match connect_async(req).await {
+                Ok((stream, _)) => {
+                    connected_stream = Some(stream);
+                    break;
+                }
+                Err(tokio_tungstenite::tungstenite::Error::Http(resp))
+                    if resp.status().as_u16() == StatusCode::UNAUTHORIZED.as_u16() =>
+                {
+                    if attempt == 0 {
+                        self.invalidate_session_if_matches(session.session_token)
+                            .await;
+                        continue;
+                    }
+                    return Err(NetError::AuthFailed("ws_connect_http_401".to_string()));
+                }
+                Err(e) => {
+                    return Err(NetError::NetworkRetryable(format!("ws_connect:{e}")));
+                }
+            }
+        }
+
+        let stream = connected_stream
+            .ok_or_else(|| NetError::AuthFailed("ws_connect_reauth_exhausted".to_string()))?;
 
         let mut conn = RelayWsConnection {
             stream,
@@ -671,7 +788,8 @@ impl RelayClient {
                 .map_err(|e| NetError::NetworkRetryable(format!("http_post:{e}")))?;
 
             if resp.status() == StatusCode::UNAUTHORIZED && attempt == 0 {
-                self.invalidate_session().await;
+                self.invalidate_session_if_matches(session.session_token)
+                    .await;
                 continue;
             }
             if !resp.status().is_success() {
@@ -689,8 +807,10 @@ impl RelayClient {
         format!("{base}{path}")
     }
 
-    /// 将 HTTP/HTTPS 基础地址转换为对应 WS/WSS 连接地址。
-    fn ws_endpoint_url(&self) -> NetResult<String> {
+    /// 将 HTTP/HTTPS 基础地址转换为对应 WS/WSS 连接地址，完整保留反向代理子路径前缀。
+    ///
+    /// 例如：`https://host/zclip` -> `wss://host/zclip/v1/ws`。
+    pub fn ws_endpoint_url(&self) -> NetResult<String> {
         let mut parsed = url::Url::parse(&self.config.base_url)
             .map_err(|e| NetError::Codec(format!("非法中转地址: {e}")))?;
         let new_scheme = match parsed.scheme() {
@@ -703,7 +823,9 @@ impl RelayClient {
         parsed
             .set_scheme(new_scheme)
             .map_err(|_| NetError::Codec("切换 WS 协议头失败".to_string()))?;
-        parsed.set_path(PATH_WS);
+        let base_path = parsed.path().trim_end_matches('/');
+        let joined_path = format!("{base_path}{PATH_WS}");
+        parsed.set_path(&joined_path);
         Ok(parsed.to_string())
     }
 }
@@ -712,15 +834,43 @@ impl RelayClient {
 enum WsDeliveryOutcome {
     Receipt(Box<SignedReceipt>),
     TargetOffline,
-    SecurityBlocked(String),
 }
 
-/// 飞行中在线 WS 投递回执等待表类型别名。
+/// WS 写协程内部出站消息项（统一封装业务帧与协议层 Pong 帧，大帧装箱降低通道内存占用）。
+enum WsOutboundItem {
+    Frame(Box<RelayWsFrame>),
+    Pong(Vec<u8>),
+}
+
+/// 飞行中在线 WS 投递回执等待表（按 `(EventId, MembershipId)` 存储多等待者列表，防同键覆盖）。
 type PendingReceiptMap =
-    Arc<StdMutex<HashMap<(EventId, MembershipId), oneshot::Sender<WsDeliveryOutcome>>>>;
+    Arc<StdMutex<HashMap<(EventId, MembershipId), Vec<(u64, oneshot::Sender<WsDeliveryOutcome>)>>>>;
+
+/// 在线 WS 投递等待者 Drop Guard，确保 Future 被取消或超时返回时自动移除自身等待者，绝不泄漏或误删同键其他等待者。
+struct PendingReceiptGuard {
+    map: PendingReceiptMap,
+    key: (EventId, MembershipId),
+    waiter_id: u64,
+}
+
+impl Drop for PendingReceiptGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.map.lock() {
+            if let Some(list) = guard.get_mut(&self.key) {
+                list.retain(|(id, _)| *id != self.waiter_id);
+                if list.is_empty() {
+                    guard.remove(&self.key);
+                }
+            }
+        }
+    }
+}
 
 /// 入站 P2P 打洞信令转发回调类型：`(from_membership_id, signed_signal)`。
 pub type P2pSignalHandler = Arc<dyn Fn(MembershipId, P2pSignalPayload) + Send + Sync>;
+
+/// 远程中转 WS 断线自动重连并重新 `BindRoute` 成功后的回调类型（可供上层触发离线补收）。
+pub type RelayReconnectCallback = Arc<dyn Fn() + Send + Sync>;
 
 /// 远程中转入站业务处理回调集合（供已连接 WS 后台协程派发使用）。
 #[derive(Clone)]
@@ -750,30 +900,45 @@ impl Default for RelayInboundHandlers {
     }
 }
 
-/// 活跃 WS 传输运行时句柄。
+/// 活跃 WS 传输监督运行时句柄（托管独立读/写双协程与断线指数退避自动重连循环）。
 struct ActiveWsHandle {
-    outbound_tx: mpsc::Sender<RelayWsFrame>,
+    connected: Arc<AtomicBool>,
+    outbound_tx: Arc<StdMutex<Option<mpsc::Sender<WsOutboundItem>>>>,
     pending_receipts: PendingReceiptMap,
-    task: JoinHandle<()>,
+    shutdown_tx: watch::Sender<bool>,
+    supervisor_task: JoinHandle<()>,
 }
 
 impl Drop for ActiveWsHandle {
     fn drop(&mut self) {
-        self.task.abort();
+        let _ = self.shutdown_tx.send(true);
+        self.connected.store(false, Ordering::Release);
+        if let Ok(mut tx_slot) = self.outbound_tx.lock() {
+            tx_slot.take();
+        }
+        self.supervisor_task.abort();
     }
 }
 
 /// 实现 [`zclip_core::Transport`] 的远程密文中转传输适配器。
 ///
-/// 投递策略：
-/// 1. 若已连接 WS 在线通道，优先通过 `RelayWsFrame::DeliverEnvelope` 投递并等待目标签名回执；
-/// 2. 若目标不在线（`TargetOffline`）、未连接 WS 或超时未收到目标签名回执，
+/// 投递与保活策略：
+/// 1. WS 写循环（出站帧 + 25s 主动 Ping）与 WS 读循环（入站帧 + 60s 读超时检测半开死链）彻底拆分为双独立协程，杜绝单协程 `select!` 自死锁；
+/// 2. 后台断线自动指数退避重连（1s→2s→4s→...→30s），重连成功后自动重新 `BindRoute` 并触发可选 `on_reconnected` 回调；
+/// 3. 若已连接 WS 在线通道，优先通过 `RelayWsFrame::DeliverEnvelope` 投递并等待目标签名回执；
+/// 4. 若目标不在线（`TargetOffline`）、未连接 WS 或超时未收到目标签名回执，
 ///    自动改走 `/v1/events/stage` 短期暂存密文并准确返回 [`SendOutcome::StagedOnServer`]，绝不冒充已送达。
 pub struct RelayTransport {
     client: Arc<RelayClient>,
     runtime: Handle,
     ws_handle: Arc<StdMutex<Option<ActiveWsHandle>>>,
+    on_reconnected: Arc<StdMutex<Option<RelayReconnectCallback>>>,
     ws_receipt_wait: Duration,
+    ws_ping_interval: Duration,
+    ws_read_timeout: Duration,
+    ws_reconnect_initial_backoff: Duration,
+    ws_reconnect_max_backoff: Duration,
+    next_waiter_id: AtomicU64,
 }
 
 impl RelayTransport {
@@ -783,7 +948,13 @@ impl RelayTransport {
             client,
             runtime,
             ws_handle: Arc::new(StdMutex::new(None)),
+            on_reconnected: Arc::new(StdMutex::new(None)),
             ws_receipt_wait: Duration::from_millis(DEFAULT_WS_RECEIPT_WAIT_MS),
+            ws_ping_interval: DEFAULT_WS_PING_INTERVAL,
+            ws_read_timeout: DEFAULT_WS_READ_TIMEOUT,
+            ws_reconnect_initial_backoff: DEFAULT_WS_RECONNECT_INITIAL_BACKOFF,
+            ws_reconnect_max_backoff: DEFAULT_WS_RECONNECT_MAX_BACKOFF,
+            next_waiter_id: AtomicU64::new(1),
         }
     }
 
@@ -793,81 +964,294 @@ impl RelayTransport {
         self
     }
 
+    /// 自定义 WS 主动心跳 Ping 周期与读空闲死链检测超时。
+    pub fn with_ws_heartbeat(mut self, ping_interval: Duration, read_timeout: Duration) -> Self {
+        self.ws_ping_interval = ping_interval.max(Duration::from_millis(20));
+        self.ws_read_timeout = read_timeout.max(Duration::from_millis(50));
+        self
+    }
+
+    /// 自定义 WS 断线自动重连指数退避的初始值与上限。
+    pub fn with_ws_reconnect_backoff(mut self, initial: Duration, max: Duration) -> Self {
+        self.ws_reconnect_initial_backoff = initial.max(Duration::from_millis(10));
+        self.ws_reconnect_max_backoff = max.max(self.ws_reconnect_initial_backoff);
+        self
+    }
+
+    /// 构造期注册 WS 断线重连成功后的回调（便于上层在重连后立即拉取离线补收）。
+    pub fn with_on_reconnected(self, callback: RelayReconnectCallback) -> Self {
+        self.set_on_reconnected(Some(callback));
+        self
+    }
+
+    /// 运行期设置或清除 WS 断线重连成功回调。
+    pub fn set_on_reconnected(&self, callback: Option<RelayReconnectCallback>) {
+        if let Ok(mut guard) = self.on_reconnected.lock() {
+            *guard = callback;
+        }
+    }
+
     /// 获取底层 [`RelayClient`] 引用。
     pub fn client(&self) -> &Arc<RelayClient> {
         &self.client
     }
 
-    /// 建立并挂载在线 WS 中转通道（自动收发实时密文、目标回执、成员广播与取消帧）。
+    /// 建立并挂载在线 WS 中转通道（拆分读写双独立协程 + 心跳保活 + 断线指数退避自动重连）。
     pub async fn connect_ws(
         &self,
         group_id: GroupId,
         membership_id: MembershipId,
         handlers: RelayInboundHandlers,
     ) -> NetResult<()> {
-        let conn = self.client.connect_ws(group_id, membership_id).await?;
-        let (mut ws_sink, mut ws_stream) = conn.into_inner().split();
-        let (outbound_tx, mut outbound_rx) = mpsc::channel::<RelayWsFrame>(128);
-        let outbound_tx_loop = outbound_tx.clone();
+        let initial_conn = self.client.connect_ws(group_id, membership_id).await?;
+        let connected = Arc::new(AtomicBool::new(true));
+        let outbound_tx_slot: Arc<StdMutex<Option<mpsc::Sender<WsOutboundItem>>>> =
+            Arc::new(StdMutex::new(None));
         let pending_receipts: PendingReceiptMap = Arc::new(StdMutex::new(HashMap::new()));
-        let pending_reader = Arc::clone(&pending_receipts);
+        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
 
-        let task = tokio::spawn(async move {
+        let client = Arc::clone(&self.client);
+        let connected_sup = Arc::clone(&connected);
+        let outbound_slot_sup = Arc::clone(&outbound_tx_slot);
+        let pending_sup = Arc::clone(&pending_receipts);
+        let on_reconnected_sup = Arc::clone(&self.on_reconnected);
+        let ping_interval = self.ws_ping_interval;
+        let read_timeout = self.ws_read_timeout;
+        let reconnect_initial = self.ws_reconnect_initial_backoff;
+        let reconnect_max = self.ws_reconnect_max_backoff;
+
+        // 预先创建首轮会话的出站通道并挂载，确保 connect_ws 返回时立即可发帧。
+        let (first_tx, first_rx) = mpsc::channel::<WsOutboundItem>(128);
+        *outbound_tx_slot.lock().expect("WS 出站通道锁异常") = Some(first_tx.clone());
+
+        let supervisor_task = tokio::spawn(async move {
+            let mut current_session = Some((initial_conn, first_tx, first_rx));
+            let mut backoff = reconnect_initial;
+
             loop {
-                tokio::select! {
-                    maybe_out = outbound_rx.recv() => {
-                        let Some(frame) = maybe_out else {
+                let (conn, session_tx, mut session_rx) = match current_session.take() {
+                    Some(s) => s,
+                    None => {
+                        if *shutdown_rx.borrow() {
                             break;
-                        };
-                        let mut buf = Vec::new();
-                        if ciborium::into_writer(&frame, &mut buf).is_err() {
-                            continue;
                         }
-                        if ws_sink.send(WsMessage::Binary(buf)).await.is_err() {
+                        // 等待指数退避后自动重连（显式 disconnect_ws 时立即中断）。
+                        tokio::select! {
+                            biased;
+                            changed = shutdown_rx.changed() => {
+                                if changed.is_err() || *shutdown_rx.borrow() {
+                                    break;
+                                }
+                            }
+                            _ = tokio::time::sleep(backoff) => {}
+                        }
+                        if *shutdown_rx.borrow() {
                             break;
+                        }
+
+                        match client.connect_ws(group_id, membership_id).await {
+                            Ok(new_conn) => {
+                                backoff = reconnect_initial;
+                                let (tx, rx) = mpsc::channel::<WsOutboundItem>(128);
+                                if let Ok(mut slot) = outbound_slot_sup.lock() {
+                                    *slot = Some(tx.clone());
+                                }
+                                connected_sup.store(true, Ordering::Release);
+                                info!(membership_id = %membership_id, "远程中转 WS 断线自动重连并重新绑定路由成功");
+                                if let Some(cb) =
+                                    on_reconnected_sup.lock().ok().and_then(|g| g.clone())
+                                {
+                                    cb();
+                                }
+                                (new_conn, tx, rx)
+                            }
+                            Err(err) => {
+                                warn!(
+                                    error = %err,
+                                    next_backoff_ms = backoff.as_millis() as u64,
+                                    "远程中转 WS 自动重连失败，指数退避后重试"
+                                );
+                                backoff = backoff.saturating_mul(2).min(reconnect_max);
+                                continue;
+                            }
                         }
                     }
-                    maybe_in = ws_stream.next() => {
-                        let Some(Ok(msg)) = maybe_in else {
-                            break;
+                };
+
+                let (mut ws_sink, mut ws_stream) = conn.into_inner().split();
+                let (session_stop_tx, mut writer_stop_rx) = watch::channel(false);
+                let mut reader_stop_rx = session_stop_tx.subscribe();
+                let mut writer_shutdown_rx = shutdown_rx.clone();
+                let mut reader_shutdown_rx = shutdown_rx.clone();
+
+                // 独立写协程：消费 outbound_rx 并按 25s 周期发送 WS Ping 保活，绝不与读协程共享单任务阻塞。
+                let writer_stop_notify = session_stop_tx.clone();
+                let writer_task = tokio::spawn(async move {
+                    let first_tick = tokio::time::Instant::now() + ping_interval;
+                    let mut ping_ticker = tokio::time::interval_at(first_tick, ping_interval);
+                    ping_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+                    loop {
+                        tokio::select! {
+                            biased;
+                            changed = writer_shutdown_rx.changed() => {
+                                if changed.is_err() || *writer_shutdown_rx.borrow() {
+                                    let _ = tokio::time::timeout(
+                                        Duration::from_secs(1),
+                                        ws_sink.send(WsMessage::Close(None)),
+                                    )
+                                    .await;
+                                    break;
+                                }
+                            }
+                            changed = writer_stop_rx.changed() => {
+                                if changed.is_err() || *writer_stop_rx.borrow() {
+                                    break;
+                                }
+                            }
+                            maybe_out = session_rx.recv() => {
+                                let Some(item) = maybe_out else {
+                                    break;
+                                };
+                                let ws_msg = match item {
+                                    WsOutboundItem::Frame(frame) => {
+                                        let mut buf = Vec::new();
+                                        if ciborium::into_writer(&*frame, &mut buf).is_err() {
+                                            continue;
+                                        }
+                                        WsMessage::Binary(buf)
+                                    }
+                                    WsOutboundItem::Pong(payload) => WsMessage::Pong(payload),
+                                };
+                                match tokio::time::timeout(WS_WRITE_TIMEOUT, ws_sink.send(ws_msg)).await {
+                                    Ok(Ok(())) => {}
+                                    _ => break,
+                                }
+                            }
+                            _ = ping_ticker.tick() => {
+                                match tokio::time::timeout(
+                                    WS_WRITE_TIMEOUT,
+                                    ws_sink.send(WsMessage::Ping(Vec::new())),
+                                )
+                                .await
+                                {
+                                    Ok(Ok(())) => {}
+                                    _ => break,
+                                }
+                            }
+                        }
+                    }
+                    let _ = writer_stop_notify.send(true);
+                });
+
+                // 独立读协程：带 60s 读超时检测半开死链，解析帧并通过异步通道交由写协程发送回执/Pong。
+                let reader_handlers = handlers.clone();
+                let reader_pending = Arc::clone(&pending_sup);
+                let reader_outbound_tx = session_tx.clone();
+                let reader_stop_notify = session_stop_tx.clone();
+                let reader_task = tokio::spawn(async move {
+                    loop {
+                        let next_item = tokio::select! {
+                            biased;
+                            changed = reader_shutdown_rx.changed() => {
+                                if changed.is_err() || *reader_shutdown_rx.borrow() {
+                                    break;
+                                }
+                                continue;
+                            }
+                            changed = reader_stop_rx.changed() => {
+                                if changed.is_err() || *reader_stop_rx.borrow() {
+                                    break;
+                                }
+                                continue;
+                            }
+                            res = tokio::time::timeout(read_timeout, ws_stream.next()) => res,
                         };
+
+                        let msg = match next_item {
+                            Ok(Some(Ok(msg))) => msg,
+                            Ok(Some(Err(err))) => {
+                                debug!(error = %err, "远程中转 WS 读协程连接错误，准备重连");
+                                break;
+                            }
+                            Ok(None) => {
+                                debug!("远程中转 WS 对端关闭连接");
+                                break;
+                            }
+                            Err(_) => {
+                                warn!(
+                                    timeout_secs = read_timeout.as_secs(),
+                                    "远程中转 WS 读空闲超时（疑似半开死链），触发断开重连"
+                                );
+                                break;
+                            }
+                        };
+
                         match msg {
                             WsMessage::Binary(bytes) => {
-                                let Ok(frame) = ciborium::from_reader::<RelayWsFrame, _>(bytes.as_slice()) else {
+                                let Ok(frame) =
+                                    ciborium::from_reader::<RelayWsFrame, _>(bytes.as_slice())
+                                else {
                                     warn!("忽略无法解析的 RelayWsFrame 二进制消息");
                                     continue;
                                 };
                                 handle_ws_inbound_frame(
                                     frame,
-                                    &handlers,
-                                    &pending_reader,
-                                    &outbound_tx_loop,
-                                ).await;
+                                    &reader_handlers,
+                                    &reader_pending,
+                                    &reader_outbound_tx,
+                                )
+                                .await;
                             }
-                            WsMessage::Ping(p) => {
-                                let _ = ws_sink.send(WsMessage::Pong(p)).await;
+                            WsMessage::Ping(payload) => {
+                                let _ = reader_outbound_tx.try_send(WsOutboundItem::Pong(payload));
                             }
+                            WsMessage::Pong(_) => {}
                             WsMessage::Close(_) => break,
-                            _ => {}
+                            WsMessage::Text(_) | WsMessage::Frame(_) => {}
                         }
                     }
+                    let _ = reader_stop_notify.send(true);
+                });
+
+                let _ = tokio::join!(writer_task, reader_task);
+
+                // 本轮连接已断开：立刻标记离线、清空出站通道并唤醒所有在途等待回执转入 HTTP 离线暂存。
+                connected_sup.store(false, Ordering::Release);
+                if let Ok(mut slot) = outbound_slot_sup.lock() {
+                    slot.take();
+                }
+                fail_all_pending_as_offline(&pending_sup);
+
+                if *shutdown_rx.borrow() {
+                    break;
                 }
             }
         });
 
         let mut guard = self.ws_handle.lock().expect("WS 句柄锁异常");
         *guard = Some(ActiveWsHandle {
-            outbound_tx,
+            connected,
+            outbound_tx: outbound_tx_slot,
             pending_receipts,
-            task,
+            shutdown_tx,
+            supervisor_task,
         });
         Ok(())
     }
 
-    /// 断开并释放当前活跃的 WS 在线通道。
+    /// 断开并释放当前活跃的 WS 在线通道，并停止后台自动重连循环。
     pub fn disconnect_ws(&self) {
         if let Ok(mut guard) = self.ws_handle.lock() {
-            guard.take();
+            if let Some(handle) = guard.take() {
+                let _ = handle.shutdown_tx.send(true);
+                handle.connected.store(false, Ordering::Release);
+                if let Ok(mut slot) = handle.outbound_tx.lock() {
+                    slot.take();
+                }
+                fail_all_pending_as_offline(&handle.pending_receipts);
+                drop(handle);
+            }
         }
     }
 
@@ -877,9 +1261,15 @@ impl RelayTransport {
             .lock()
             .ok()
             .and_then(|guard| {
-                guard
-                    .as_ref()
-                    .map(|h| !h.task.is_finished() && !h.outbound_tx.is_closed())
+                guard.as_ref().map(|h| {
+                    h.connected.load(Ordering::Acquire)
+                        && !h.supervisor_task.is_finished()
+                        && h.outbound_tx
+                            .lock()
+                            .ok()
+                            .and_then(|slot| slot.as_ref().map(|tx| !tx.is_closed()))
+                            .unwrap_or(false)
+                })
             })
             .unwrap_or(false)
     }
@@ -891,20 +1281,27 @@ impl RelayTransport {
         from_mid: MembershipId,
         signal: P2pSignalPayload,
     ) -> bool {
-        let sender = self
-            .ws_handle
-            .lock()
-            .ok()
-            .and_then(|g| g.as_ref().map(|h| h.outbound_tx.clone()));
+        let sender = self.active_outbound_sender();
         let Some(tx) = sender else {
             return false;
         };
-        tx.try_send(RelayWsFrame::P2pSignal {
+        tx.try_send(WsOutboundItem::Frame(Box::new(RelayWsFrame::P2pSignal {
             target_membership_id: target_mid,
             from_membership_id: from_mid,
             signal,
-        })
+        })))
         .is_ok()
+    }
+
+    /// 获取当前活跃在线 WS 写协程发送端（仅当连接在线且未关闭时返回 `Some`）。
+    fn active_outbound_sender(&self) -> Option<mpsc::Sender<WsOutboundItem>> {
+        let guard = self.ws_handle.lock().ok()?;
+        let handle = guard.as_ref()?;
+        if !handle.connected.load(Ordering::Acquire) || handle.supervisor_task.is_finished() {
+            return None;
+        }
+        let slot = handle.outbound_tx.lock().ok()?;
+        slot.as_ref().filter(|tx| !tx.is_closed()).cloned()
     }
 
     /// 异步执行在线优先、离线回退 `/v1/events/stage` 的密文投递流程。
@@ -914,25 +1311,44 @@ impl RelayTransport {
         envelope: &EncryptedEnvelope,
     ) -> SendOutcome {
         // 1. 若存在已连接的在线 WS 通道，优先尝试实时中转并等待目标签名回执。
+        let key = (envelope.descriptor.event_id, target_membership_id);
+        let waiter_id = self.next_waiter_id.fetch_add(1, Ordering::AcqRel);
         let ws_attempt = {
             let guard = self.ws_handle.lock().expect("WS 句柄锁异常");
-            guard.as_ref().map(|h| {
+            guard.as_ref().and_then(|h| {
+                if !h.connected.load(Ordering::Acquire) || h.supervisor_task.is_finished() {
+                    return None;
+                }
+                let tx_out = h
+                    .outbound_tx
+                    .lock()
+                    .ok()
+                    .and_then(|slot| slot.as_ref().filter(|t| !t.is_closed()).cloned())?;
                 let (tx, rx) = oneshot::channel();
                 if let Ok(mut pending) = h.pending_receipts.lock() {
-                    pending.insert((envelope.descriptor.event_id, target_membership_id), tx);
+                    pending.entry(key).or_default().push((waiter_id, tx));
                 }
-                (h.outbound_tx.clone(), Arc::clone(&h.pending_receipts), rx)
+                Some((tx_out, Arc::clone(&h.pending_receipts), rx))
             })
         };
 
         if let Some((outbound_tx, pending_map, rx)) = ws_attempt {
-            let key = (envelope.descriptor.event_id, target_membership_id);
+            // Drop Guard 确保 Future 被取消、超时或发送失败时自动精准移除本 waiter_id，不覆盖也不泄漏。
+            let _waiter_guard = PendingReceiptGuard {
+                map: pending_map,
+                key,
+                waiter_id,
+            };
             let frame = RelayWsFrame::DeliverEnvelope {
                 target_membership_id,
                 descriptor: envelope.descriptor.clone(),
                 ciphertext_body: envelope.ciphertext_body.clone(),
             };
-            if outbound_tx.send(frame).await.is_ok() {
+            if outbound_tx
+                .send(WsOutboundItem::Frame(Box::new(frame)))
+                .await
+                .is_ok()
+            {
                 match tokio::time::timeout(self.ws_receipt_wait, rx).await {
                     Ok(Ok(WsDeliveryOutcome::Receipt(receipt))) => {
                         return SendOutcome::AcceptedByPeer {
@@ -940,18 +1356,10 @@ impl RelayTransport {
                             receipt: *receipt,
                         };
                     }
-                    Ok(Ok(WsDeliveryOutcome::SecurityBlocked(reason))) => {
-                        return SendOutcome::SecurityBlocked(reason);
-                    }
                     Ok(Ok(WsDeliveryOutcome::TargetOffline)) | Ok(Err(_)) | Err(_) => {
-                        // 目标离线或未在窗口内收到目标回执：清理等待者并自动转入离线暂存。
-                        if let Ok(mut pending) = pending_map.lock() {
-                            pending.remove(&key);
-                        }
+                        // 目标离线或未在窗口内收到目标回执：退出作用域触发 Drop Guard 清理并转离线暂存。
                     }
                 }
-            } else if let Ok(mut pending) = pending_map.lock() {
-                pending.remove(&key);
             }
         }
 
@@ -967,22 +1375,39 @@ impl RelayTransport {
     }
 }
 
+/// 连接中断时将所有飞行中等待回执唤醒为 `TargetOffline`，促使调用方立即回退 HTTP 离线暂存。
+fn fail_all_pending_as_offline(pending_receipts: &PendingReceiptMap) {
+    let waiters: Vec<oneshot::Sender<WsDeliveryOutcome>> = pending_receipts
+        .lock()
+        .ok()
+        .map(|mut map| {
+            map.drain()
+                .flat_map(|(_, list)| list.into_iter().map(|(_, tx)| tx))
+                .collect()
+        })
+        .unwrap_or_default();
+    for tx in waiters {
+        let _ = tx.send(WsDeliveryOutcome::TargetOffline);
+    }
+}
+
 /// 分发处理中转 WS 收到的一条入站帧。
 async fn handle_ws_inbound_frame(
     frame: RelayWsFrame,
     handlers: &RelayInboundHandlers,
     pending_receipts: &PendingReceiptMap,
-    outbound_tx: &mpsc::Sender<RelayWsFrame>,
+    outbound_tx: &mpsc::Sender<WsOutboundItem>,
 ) {
     match frame {
         RelayWsFrame::Receipt { receipt, .. } => {
             let key = (receipt.event_id, receipt.target_membership_id);
-            let waiter = pending_receipts
+            let waiters = pending_receipts
                 .lock()
                 .ok()
-                .and_then(|mut map| map.remove(&key));
-            if let Some(tx) = waiter {
-                let _ = tx.send(WsDeliveryOutcome::Receipt(Box::new(receipt)));
+                .and_then(|mut map| map.remove(&key))
+                .unwrap_or_default();
+            for (_id, tx) in waiters {
+                let _ = tx.send(WsDeliveryOutcome::Receipt(Box::new(receipt.clone())));
             }
         }
         RelayWsFrame::TargetOffline {
@@ -990,11 +1415,12 @@ async fn handle_ws_inbound_frame(
             target_membership_id,
         } => {
             let key = (event_id, target_membership_id);
-            let waiter = pending_receipts
+            let waiters = pending_receipts
                 .lock()
                 .ok()
-                .and_then(|mut map| map.remove(&key));
-            if let Some(tx) = waiter {
+                .and_then(|mut map| map.remove(&key))
+                .unwrap_or_default();
+            for (_id, tx) in waiters {
                 let _ = tx.send(WsDeliveryOutcome::TargetOffline);
             }
         }
@@ -1011,19 +1437,21 @@ async fn handle_ws_inbound_frame(
             match (handlers.on_envelope)(&envelope, false) {
                 Ok(receipt) => {
                     let _ = outbound_tx
-                        .send(RelayWsFrame::Receipt {
+                        .send(WsOutboundItem::Frame(Box::new(RelayWsFrame::Receipt {
                             to_membership_id: source_mid,
                             receipt,
-                        })
+                        })))
                         .await;
                 }
                 Err(PeerDispatchError::SecurityBlocked(reason)) => {
                     let _ = outbound_tx
-                        .send(RelayWsFrame::Error(RelayErrorEnvelope {
-                            code: reason,
-                            retryable: false,
-                            message: "peer_security_blocked".to_string(),
-                        }))
+                        .send(WsOutboundItem::Frame(Box::new(RelayWsFrame::Error(
+                            RelayErrorEnvelope {
+                                code: reason,
+                                retryable: false,
+                                message: "peer_security_blocked".to_string(),
+                            },
+                        ))))
                         .await;
                 }
                 Err(PeerDispatchError::Retryable(reason)) => {
@@ -1044,20 +1472,21 @@ async fn handle_ws_inbound_frame(
             }
         }
         RelayWsFrame::Ping { ts_ms } => {
-            let _ = outbound_tx.send(RelayWsFrame::Pong { ts_ms }).await;
+            let _ = outbound_tx
+                .send(WsOutboundItem::Frame(Box::new(RelayWsFrame::Pong {
+                    ts_ms,
+                })))
+                .await;
         }
         RelayWsFrame::Error(err) => {
-            if !err.retryable {
-                // 收到不可重试安全错误时立即唤醒等待中的投递，防止错误降级。
-                let waiters: Vec<_> = pending_receipts
-                    .lock()
-                    .ok()
-                    .map(|mut map| map.drain().map(|(_, tx)| tx).collect())
-                    .unwrap_or_default();
-                for tx in waiters {
-                    let _ = tx.send(WsDeliveryOutcome::SecurityBlocked(err.code.clone()));
-                }
-            }
+            // 通用 Error 帧未携带 event_id / target_membership_id，仅记录告警，
+            // 严禁执行 pending_receipts.drain() 误杀其他无关在途投递任务！
+            warn!(
+                code = %err.code,
+                retryable = err.retryable,
+                message = %err.message,
+                "收到中转 WS 通用错误帧，仅记录告警而不连坐取消无关在途投递"
+            );
         }
         RelayWsFrame::P2pSignal {
             from_membership_id,
@@ -1092,15 +1521,10 @@ impl Transport for RelayTransport {
         targets: &[MembershipId],
         records: &[MembershipRecord],
     ) -> usize {
-        if targets.is_empty() {
+        if targets.is_empty() || !self.is_ws_connected() {
             return 0;
         }
-        let sender = self
-            .ws_handle
-            .lock()
-            .ok()
-            .and_then(|g| g.as_ref().map(|h| h.outbound_tx.clone()));
-        let Some(tx) = sender else {
+        let Some(tx) = self.active_outbound_sender() else {
             return 0;
         };
         let frame = RelayWsFrame::MembershipBroadcast {
@@ -1110,7 +1534,11 @@ impl Transport for RelayTransport {
         };
         let count = targets.len();
         block_on_runtime(&self.runtime, async move {
-            if tx.send(frame).await.is_ok() {
+            if tx
+                .send(WsOutboundItem::Frame(Box::new(frame)))
+                .await
+                .is_ok()
+            {
                 count
             } else {
                 0
@@ -1119,21 +1547,19 @@ impl Transport for RelayTransport {
     }
 
     fn send_cancel(&self, target_membership_id: MembershipId, cancel: &SignedCancel) -> bool {
-        let sender = self
-            .ws_handle
-            .lock()
-            .ok()
-            .and_then(|g| g.as_ref().map(|h| h.outbound_tx.clone()));
+        let sender = self.active_outbound_sender();
         let client = Arc::clone(&self.client);
         let cancel_owned = cancel.clone();
         block_on_runtime(&self.runtime, async move {
             let mut delivered = false;
             if let Some(tx) = sender {
                 if tx
-                    .send(RelayWsFrame::CancelForward {
-                        to_membership_id: target_membership_id,
-                        cancel: cancel_owned.clone(),
-                    })
+                    .send(WsOutboundItem::Frame(Box::new(
+                        RelayWsFrame::CancelForward {
+                            to_membership_id: target_membership_id,
+                            cancel: cancel_owned.clone(),
+                        },
+                    )))
                     .await
                     .is_ok()
                 {
@@ -1171,8 +1597,10 @@ async fn parse_error_response(resp: reqwest::Response) -> NetError {
     }
     if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
         NetError::NetworkRetryable(format!("relay_http_{}", status.as_u16()))
-    } else if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-        NetError::SecurityBlocked(format!("relay_http_{}", status.as_u16()))
+    } else if status == StatusCode::UNAUTHORIZED {
+        NetError::AuthFailed("relay_http_401".to_string())
+    } else if status == StatusCode::FORBIDDEN {
+        NetError::SecurityBlocked("relay_http_403".to_string())
     } else {
         NetError::RelayRejected {
             code: format!("http_{}", status.as_u16()),
@@ -1188,4 +1616,46 @@ fn current_unix_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ws_endpoint_url_preserves_subpath_prefix() {
+        let keys = Arc::new(DeviceKeyMaterial::generate());
+        let cases = [
+            ("https://relay.example.com", "wss://relay.example.com/v1/ws"),
+            (
+                "https://relay.example.com/",
+                "wss://relay.example.com/v1/ws",
+            ),
+            (
+                "https://relay.example.com/zclip",
+                "wss://relay.example.com/zclip/v1/ws",
+            ),
+            (
+                "https://relay.example.com/zclip/",
+                "wss://relay.example.com/zclip/v1/ws",
+            ),
+            (
+                "http://127.0.0.1:8080/api/relay",
+                "ws://127.0.0.1:8080/api/relay/v1/ws",
+            ),
+        ];
+
+        for (base_url, expected) in cases {
+            let client = RelayClient::new(
+                RelayClientConfig {
+                    base_url: base_url.to_string(),
+                    instance_password: "secret".to_string(),
+                    request_timeout_ms: 5_000,
+                },
+                Arc::clone(&keys),
+            )
+            .unwrap();
+            assert_eq!(client.ws_endpoint_url().unwrap(), expected);
+        }
+    }
 }

@@ -3,10 +3,13 @@
 //! 安全架构与信任边界：
 //! - 远程中转服务端仅提供有限时长的引导信箱（`/v1/pairing/session` 与 `/v1/pairing/exchange`），
 //!   **绝不审批成员、绝不持有组密钥、绝不获知成员明文名称或组记录**；
-//! - 邀请方与被邀请方基于 `pairing_id || pairing_secret` 通过 HKDF-SHA256 派生一次性通道密钥，
+//! - 邀请方在客户端本地生成独立 32 字节带外随机密钥 `e2ee_key` 并仅随 [`RelayInviteCode`]
+//!   经带外通道（二维码/口令复制）传递给被邀请方，**绝不发送给中转服务器**；
+//! - 邀请方与被邀请方基于 `e2ee_key || pairing_id || pairing_secret` 派生一次性 XChaCha20-Poly1305 通道密钥，
 //!   所有经中转交换的 [`PairingMessage`]（`Hello` / `Confirm` / `Accepted` / `Rejected`）
-//!   均使用 XChaCha20-Poly1305 + 绑定 `(pairing_id, inviter_device_id)` 的 AAD 端到端加密；
-//! - 严格复用 [`crate::pairing`] 的 6 位核对码与双签 `MembershipAdd` 校验，
+//!   均使用 XChaCha20-Poly1305 + 绑定 `(pairing_id, inviter_device_id)` 的 AAD 端到端加密，
+//!   确保恶意中转服务器既无法解密配对消息也无法伪造 `Confirm` 注入设备；
+//! - 严格复用 [`crate::pairing`] 的 6 位核对码、可选人工 SAS 确认回调与双签 `MembershipAdd` 校验，
 //!   并将邀请方 `inviter_device_id` 锚定在 [`RelayInviteCode`] 中防止中转服务端掉包身份。
 
 use std::fmt;
@@ -16,18 +19,20 @@ use std::time::Duration;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64_URL;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use tracing::info;
+use tracing::{info, warn};
 use zclip_crypto::e2ee::LocalStorageCipher;
 use zclip_crypto::identity::DeviceKeyMaterial;
-use zclip_crypto::sha256;
+use zclip_crypto::{random_bytes, sha256};
 use zclip_protocol::membership::{MemberInfo, MembershipAdd, MembershipRecord};
+use zclip_protocol::relay::PairingRelayItem;
 use zclip_protocol::types::{DeviceId, Digest32, GroupId, MembershipId, PROTOCOL_VERSION};
 
 use crate::error::{NetError, NetResult};
 use crate::lan::current_unix_ms;
 use crate::pairing::{
-    create_pairing_hello, invitee_prepare_confirm, invitee_verify_accepted,
-    inviter_finalize_membership_add, inviter_verify_confirm_code, PairingMessage,
+    build_pairing_confirm_prompt, create_pairing_hello, invitee_prepare_confirm,
+    invitee_verify_accepted, inviter_finalize_membership_add, inviter_verify_confirm_code,
+    PairingMessage, PairingSasConfirmCallback,
 };
 use crate::relay_client::RelayClient;
 
@@ -40,9 +45,15 @@ pub const DEFAULT_RELAY_PAIRING_TTL_MS: u64 = 5 * 60 * 1000;
 /// 跨网配对轮询中转信箱的默认间隔。
 pub const DEFAULT_RELAY_PAIRING_POLL_INTERVAL: Duration = Duration::from_millis(300);
 
+/// 跨网配对轮询遇到瞬时网络错误时的最大连续重试次数。
+const MAX_TRANSIENT_POLL_RETRIES: u32 = 8;
+
+/// 跨网配对瞬时网络错误退避等待上限。
+const MAX_TRANSIENT_RETRY_BACKOFF: Duration = Duration::from_secs(2);
+
 /// 跨网配对邀请码结构（序列化为紧凑可复制的 `zclip-relay://<base64url>`）。
 ///
-/// `Debug` 实现严格脱敏 `pairing_secret`，严禁在日志中暴露配对秘密。
+/// `Debug` 实现严格脱敏 `pairing_secret` 与 `e2ee_key`，严禁在日志中暴露配对秘密。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayInviteCode {
     /// 协议版本（必须为 `zclip/v2`）。
@@ -52,9 +63,12 @@ pub struct RelayInviteCode {
     /// 中转服务端签发的跨网配对引导会话 ID（16 字节）。
     #[serde(with = "serde_bytes")]
     pub pairing_id: [u8; 16],
-    /// 跨网配对引导口令（16 字节，同时用于端到端加密保护中转配对载荷）。
+    /// 中转服务端引导信箱访问口令（16 字节，仅用于服务端信箱准入鉴权）。
     #[serde(with = "serde_bytes")]
     pub pairing_secret: [u8; 16],
+    /// 客户端本地生成的 32 字节带外端到端加密密钥（绝不发送给中转服务器）。
+    #[serde(with = "serde_bytes")]
+    pub e2ee_key: [u8; 32],
     /// 邀请方设备标识（被邀请方强绑定校验，杜绝中转服务端掉包邀请方身份）。
     pub inviter_device_id: DeviceId,
     /// 6 位展示核对短码。
@@ -70,6 +84,7 @@ impl fmt::Debug for RelayInviteCode {
             .field("relay_url", &self.relay_url)
             .field("pairing_id", &hex::encode(self.pairing_id))
             .field("pairing_secret", &"[REDACTED]")
+            .field("e2ee_key", &"[REDACTED]")
             .field("inviter_device_id", &self.inviter_device_id)
             .field("short_code", &self.short_code)
             .field("expires_at_ms", &self.expires_at_ms)
@@ -108,6 +123,11 @@ impl RelayInviteCode {
                 "跨网邀请码缺少有效中转地址或 6 位短码".to_string(),
             ));
         }
+        if code.e2ee_key == [0u8; 32] {
+            return Err(NetError::SecurityBlocked(
+                "跨网邀请码缺少有效的带外 e2ee_key".to_string(),
+            ));
+        }
         Ok(code)
     }
 }
@@ -141,7 +161,7 @@ pub struct RelayPairingCompleted {
     pub verification_code: String,
 }
 
-/// 邀请方向自建中转申请跨网配对引导会话，生成带端到端加密秘密的 [`RelayInviteCode`]。
+/// 邀请方向自建中转申请跨网配对引导会话，并在客户端本地生成独立带外 `e2ee_key` 组装 [`RelayInviteCode`]。
 pub async fn open_relay_pairing_invite(
     client: &RelayClient,
     group_id: GroupId,
@@ -153,18 +173,21 @@ pub async fn open_relay_pairing_invite(
     let resp = client
         .create_pairing_session(group_id, inviter_mid, clamped_ttl)
         .await?;
+    // 客户端独立生成 32 字节带外加密密钥，绝不发送给中转服务器。
+    let e2ee_key = random_bytes::<32>();
     Ok(RelayInviteCode {
         protocol: PROTOCOL_VERSION.to_string(),
         relay_url: client.config().base_url.clone(),
         pairing_id: resp.pairing_id,
         pairing_secret: resp.pairing_secret,
+        e2ee_key,
         inviter_device_id: DeviceId(inviter_keys.device_id()),
         short_code: resp.short_code,
         expires_at_ms: resp.expires_at_ms,
     })
 }
 
-/// 邀请方执行端到端加密跨网双签配对全流程：发送加密 `Hello` -> 轮询等待 `Confirm` -> 验签补签并发送加密 `Accepted`。
+/// 邀请方执行端到端加密跨网双签配对全流程（兼容入口，不挂人工 SAS 确认回调）。
 #[allow(clippy::too_many_arguments)]
 pub async fn inviter_run_relay_pairing(
     client: &RelayClient,
@@ -178,9 +201,49 @@ pub async fn inviter_run_relay_pairing(
     poll_interval: Duration,
     timeout: Duration,
 ) -> NetResult<RelayPairingInviterOutcome> {
+    inviter_run_relay_pairing_with_confirm(
+        client,
+        invite,
+        group_id,
+        inviter_mid,
+        inviter_keys,
+        inviter_display_name,
+        deps,
+        None,
+        on_accepted,
+        poll_interval,
+        timeout,
+    )
+    .await
+}
+
+/// 邀请方执行端到端加密跨网双签配对全流程（支持 6 位 SAS 核对码人工确认回调）。
+///
+/// 流程：发送加密 `Hello` -> 轮询等待 `Confirm` -> 验签计算 6 位 SAS 核对码 ->
+/// 若提供 `on_confirm` 则等待用户确认（拒绝时发送加密 `Rejected` 并返回错误）->
+/// 补签并落盘发送加密 `Accepted`。
+#[allow(clippy::too_many_arguments)]
+pub async fn inviter_run_relay_pairing_with_confirm(
+    client: &RelayClient,
+    invite: &RelayInviteCode,
+    group_id: GroupId,
+    inviter_mid: MembershipId,
+    inviter_keys: &DeviceKeyMaterial,
+    inviter_display_name: impl Into<String>,
+    deps: Vec<Digest32>,
+    on_confirm: Option<PairingSasConfirmCallback>,
+    on_accepted: RelayPairingAcceptCallback,
+    poll_interval: Duration,
+    timeout: Duration,
+) -> NetResult<RelayPairingInviterOutcome> {
     if invite.protocol != PROTOCOL_VERSION {
         return Err(NetError::SecurityBlocked(
             "relay_invite_protocol_incompatible".to_string(),
+        ));
+    }
+    if invite.e2ee_key == [0u8; 32] {
+        return Err(NetError::SecurityBlocked(
+            "relay_invite_missing_e2ee_key".to_string(),
         ));
     }
     let self_device_id = DeviceId(inviter_keys.device_id());
@@ -190,7 +253,11 @@ pub async fn inviter_run_relay_pairing(
         ));
     }
 
-    let cipher = derive_pairing_channel_cipher(&invite.pairing_id, &invite.pairing_secret)?;
+    let cipher = derive_pairing_channel_cipher(
+        &invite.e2ee_key,
+        &invite.pairing_id,
+        &invite.pairing_secret,
+    )?;
     let aad = build_pairing_aad(&invite.pairing_id, &invite.inviter_device_id);
 
     // 1. 构造并端到端加密发送 Hello 载荷。
@@ -215,7 +282,7 @@ pub async fn inviter_run_relay_pairing(
         after_seq = after_seq.max(item.seq);
     }
 
-    // 2. 轮询等待被邀请方的端到端加密 Confirm 消息。
+    // 2. 轮询等待被邀请方的端到端加密 Confirm 消息（对瞬时网络抖动做有限退避重试，坏包安全跳过）。
     let deadline = tokio::time::Instant::now() + timeout;
     let sleep_step = if poll_interval.is_zero() {
         DEFAULT_RELAY_PAIRING_POLL_INTERVAL
@@ -223,14 +290,43 @@ pub async fn inviter_run_relay_pairing(
         poll_interval
     };
 
+    let mut consecutive_transient_errors = 0u32;
     let confirm_msg = loop {
         if current_unix_ms() > invite.expires_at_ms || tokio::time::Instant::now() >= deadline {
             return Err(NetError::Pairing("等待被邀请方跨网配对超时".to_string()));
         }
 
-        let items = client
+        let items = match client
             .exchange_pairing(invite.pairing_id, invite.pairing_secret, None, after_seq)
-            .await?;
+            .await
+        {
+            Ok(items) => {
+                consecutive_transient_errors = 0;
+                items
+            }
+            Err(err) if is_transient_pairing_poll_error(&err) => {
+                consecutive_transient_errors = consecutive_transient_errors.saturating_add(1);
+                if consecutive_transient_errors > MAX_TRANSIENT_POLL_RETRIES {
+                    return Err(err);
+                }
+                warn!(
+                    attempt = consecutive_transient_errors,
+                    error = %err,
+                    "邀请方跨网配对轮询遇到瞬时网络错误，退避后重试"
+                );
+                let backoff = compute_transient_retry_delay(
+                    sleep_step,
+                    consecutive_transient_errors,
+                    deadline,
+                );
+                if backoff.is_zero() {
+                    return Err(NetError::Pairing("等待被邀请方跨网配对超时".to_string()));
+                }
+                tokio::time::sleep(backoff).await;
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
 
         let mut found = None;
         for item in items {
@@ -238,7 +334,17 @@ pub async fn inviter_run_relay_pairing(
             if item.sender_device_id == self_device_id {
                 continue;
             }
-            let msg = open_pairing_message(&cipher, &aad, &item.payload)?;
+            let msg = match open_pairing_message(&cipher, &aad, &item.payload) {
+                Ok(m) => m,
+                Err(err) => {
+                    warn!(
+                        seq = item.seq,
+                        error = %err,
+                        "邀请方忽略无法解密或损坏的跨网配对信箱帧"
+                    );
+                    continue;
+                }
+            };
             match msg {
                 PairingMessage::Confirm { .. } => {
                     found = Some(msg);
@@ -258,8 +364,35 @@ pub async fn inviter_run_relay_pairing(
         tokio::time::sleep(sleep_step).await;
     };
 
-    // 3. 严校被邀请方自签名并计算 6 位核对码，随后补签生成完整双签 MembershipAdd。
+    // 3. 严校被邀请方自签名并计算 6 位核对码。
     let verification_code = inviter_verify_confirm_code(&hello, &confirm_msg)?;
+    let confirm_session_id = match &confirm_msg {
+        PairingMessage::Confirm { session_id, .. } => *session_id,
+        _ => unreachable!(),
+    };
+
+    // 若注册了 6 位 SAS 人工确认回调，必须先经用户明确确认；拒绝时发加密 Rejected 并中止。
+    if let Some(confirm_cb) = on_confirm {
+        let prompt = build_pairing_confirm_prompt(&confirm_msg, verification_code.clone())?;
+        let approved = confirm_cb(prompt).await;
+        if !approved {
+            send_encrypted_rejection(
+                client,
+                invite,
+                &cipher,
+                &aad,
+                confirm_session_id,
+                "user_rejected_sas",
+                after_seq,
+            )
+            .await;
+            return Err(NetError::Pairing(
+                "邀请方用户拒绝了跨网配对 6 位核对码确认".to_string(),
+            ));
+        }
+    }
+
+    // 4. 补签生成完整双签 MembershipAdd。
     let accepted_template =
         inviter_finalize_membership_add(&hello, &confirm_msg, inviter_keys, &[])?;
 
@@ -281,24 +414,14 @@ pub async fn inviter_run_relay_pairing(
         record_digest: add_digest,
     };
 
-    // 4. 交由上层落盘成员记录并取回最新全量组记录，端到端加密后发送给被邀请方。
+    // 5. 交由上层落盘成员记录并取回最新全量组记录，端到端加密后发送给被邀请方。
     let full_records = match on_accepted(add_member_record, added_member.clone()) {
         Ok(records) => records,
         Err(reason) => {
-            let rejected = PairingMessage::Rejected {
-                session_id,
-                reason: reason.clone(),
-            };
-            if let Ok(rej_ct) = seal_pairing_message(&cipher, &aad, &rejected) {
-                let _ = client
-                    .exchange_pairing(
-                        invite.pairing_id,
-                        invite.pairing_secret,
-                        Some(rej_ct),
-                        after_seq,
-                    )
-                    .await;
-            }
+            send_encrypted_rejection(
+                client, invite, &cipher, &aad, session_id, &reason, after_seq,
+            )
+            .await;
             return Err(NetError::Pairing(format!(
                 "邀请方落盘跨网新成员失败: {reason}"
             )));
@@ -329,7 +452,7 @@ pub async fn inviter_run_relay_pairing(
 }
 
 /// 被邀请方凭 [`RelayInviteCode`] 执行跨网端到端加密双签配对全流程：
-/// 拉取解密 `Hello` -> 强校验邀请方设备 ID -> 发送加密 `Confirm` -> 拉取并验签双签 `Accepted`。
+/// 拉取解密 `Hello` -> 强校验邀请方设备 ID -> 发送加密 `Confirm` -> 检查随行及轮询拉取双签 `Accepted`。
 pub async fn invitee_run_relay_pairing(
     client: &RelayClient,
     invite: &RelayInviteCode,
@@ -343,11 +466,20 @@ pub async fn invitee_run_relay_pairing(
             "relay_invite_protocol_incompatible".to_string(),
         ));
     }
+    if invite.e2ee_key == [0u8; 32] {
+        return Err(NetError::SecurityBlocked(
+            "relay_invite_missing_e2ee_key".to_string(),
+        ));
+    }
     if current_unix_ms() > invite.expires_at_ms {
         return Err(NetError::Pairing("跨网配对邀请码已过期".to_string()));
     }
 
-    let cipher = derive_pairing_channel_cipher(&invite.pairing_id, &invite.pairing_secret)?;
+    let cipher = derive_pairing_channel_cipher(
+        &invite.e2ee_key,
+        &invite.pairing_id,
+        &invite.pairing_secret,
+    )?;
     let aad = build_pairing_aad(&invite.pairing_id, &invite.inviter_device_id);
     let self_device_id = DeviceId(invitee_keys.device_id());
 
@@ -360,13 +492,42 @@ pub async fn invitee_run_relay_pairing(
 
     // 1. 轮询等待邀请方发出的端到端加密 Hello，并强绑定邀请方 device_id。
     let mut after_seq = 0u64;
+    let mut consecutive_transient_errors = 0u32;
     let hello_msg = loop {
         if current_unix_ms() > invite.expires_at_ms || tokio::time::Instant::now() >= deadline {
             return Err(NetError::Pairing("等待邀请方 Hello 超时".to_string()));
         }
-        let items = client
+        let items = match client
             .exchange_pairing(invite.pairing_id, invite.pairing_secret, None, after_seq)
-            .await?;
+            .await
+        {
+            Ok(items) => {
+                consecutive_transient_errors = 0;
+                items
+            }
+            Err(err) if is_transient_pairing_poll_error(&err) => {
+                consecutive_transient_errors = consecutive_transient_errors.saturating_add(1);
+                if consecutive_transient_errors > MAX_TRANSIENT_POLL_RETRIES {
+                    return Err(err);
+                }
+                warn!(
+                    attempt = consecutive_transient_errors,
+                    error = %err,
+                    "被邀请方等待 Hello 遇到瞬时网络错误，退避后重试"
+                );
+                let backoff = compute_transient_retry_delay(
+                    sleep_step,
+                    consecutive_transient_errors,
+                    deadline,
+                );
+                if backoff.is_zero() {
+                    return Err(NetError::Pairing("等待邀请方 Hello 超时".to_string()));
+                }
+                tokio::time::sleep(backoff).await;
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
 
         let mut found = None;
         for item in items {
@@ -374,7 +535,17 @@ pub async fn invitee_run_relay_pairing(
             if item.sender_device_id == self_device_id {
                 continue;
             }
-            let msg = open_pairing_message(&cipher, &aad, &item.payload)?;
+            let msg = match open_pairing_message(&cipher, &aad, &item.payload) {
+                Ok(m) => m,
+                Err(err) => {
+                    warn!(
+                        seq = item.seq,
+                        error = %err,
+                        "被邀请方等待 Hello 时忽略损坏或无法解密的信箱帧"
+                    );
+                    continue;
+                }
+            };
             if matches!(msg, PairingMessage::Hello { .. }) {
                 if item.sender_device_id != invite.inviter_device_id {
                     return Err(NetError::SecurityBlocked(
@@ -430,42 +601,60 @@ pub async fn invitee_run_relay_pairing(
             after_seq,
         )
         .await?;
-    for item in &reply_items {
-        after_seq = after_seq.max(item.seq);
-    }
 
-    // 3. 轮询等待邀请方发回的端到端加密双签 Accepted（或 Rejected）。
+    // 关键竞态修复：发 Confirm 返回的 reply_items 可能已包含邀请方火速回发的 Accepted/Rejected，
+    // 必须立刻解析，绝不能仅推进 after_seq 将其静默丢弃！
+    let mut immediate_outcome =
+        inspect_invitee_outcome_items(&reply_items, self_device_id, &cipher, &aad, &mut after_seq)?;
+
+    // 3. 若随行响应尚未包含 Accepted，则轮询等待邀请方发回端到端加密双签 Accepted（或 Rejected）。
+    consecutive_transient_errors = 0;
     let accepted_msg = loop {
+        if let Some(msg) = immediate_outcome.take() {
+            break msg;
+        }
         if current_unix_ms() > invite.expires_at_ms || tokio::time::Instant::now() >= deadline {
             return Err(NetError::Pairing(
                 "等待邀请方双签 Accepted 超时".to_string(),
             ));
         }
-        let items = client
+        let items = match client
             .exchange_pairing(invite.pairing_id, invite.pairing_secret, None, after_seq)
-            .await?;
-
-        let mut found = None;
-        for item in items {
-            after_seq = after_seq.max(item.seq);
-            if item.sender_device_id == self_device_id {
+            .await
+        {
+            Ok(items) => {
+                consecutive_transient_errors = 0;
+                items
+            }
+            Err(err) if is_transient_pairing_poll_error(&err) => {
+                consecutive_transient_errors = consecutive_transient_errors.saturating_add(1);
+                if consecutive_transient_errors > MAX_TRANSIENT_POLL_RETRIES {
+                    return Err(err);
+                }
+                warn!(
+                    attempt = consecutive_transient_errors,
+                    error = %err,
+                    "被邀请方等待 Accepted 遇到瞬时网络错误，退避后重试"
+                );
+                let backoff = compute_transient_retry_delay(
+                    sleep_step,
+                    consecutive_transient_errors,
+                    deadline,
+                );
+                if backoff.is_zero() {
+                    return Err(NetError::Pairing(
+                        "等待邀请方双签 Accepted 超时".to_string(),
+                    ));
+                }
+                tokio::time::sleep(backoff).await;
                 continue;
             }
-            let msg = open_pairing_message(&cipher, &aad, &item.payload)?;
-            match msg {
-                PairingMessage::Accepted { .. } => {
-                    found = Some(msg);
-                    break;
-                }
-                PairingMessage::Rejected { reason, .. } => {
-                    return Err(NetError::SecurityBlocked(format!(
-                        "relay_pairing_rejected:{reason}"
-                    )));
-                }
-                _ => {}
-            }
-        }
-        if let Some(msg) = found {
+            Err(err) => return Err(err),
+        };
+
+        if let Some(msg) =
+            inspect_invitee_outcome_items(&items, self_device_id, &cipher, &aad, &mut after_seq)?
+        {
             break msg;
         }
         tokio::time::sleep(sleep_step).await;
@@ -495,17 +684,121 @@ pub async fn invitee_run_relay_pairing(
     })
 }
 
-/// 由 `(pairing_id, pairing_secret)` 派生一次性 XChaCha20-Poly1305 通道加密器，释放时自动清零。
+/// 扫描一批中转信箱条目，推进 `after_seq` 并提取 `Accepted` 或遇到 `Rejected` 时立即返回安全错误；
+/// 单条损坏/解密失败的条目仅记录告警并安全跳过。
+fn inspect_invitee_outcome_items(
+    items: &[PairingRelayItem],
+    self_device_id: DeviceId,
+    cipher: &LocalStorageCipher,
+    aad: &[u8],
+    after_seq: &mut u64,
+) -> NetResult<Option<PairingMessage>> {
+    for item in items {
+        *after_seq = (*after_seq).max(item.seq);
+        if item.sender_device_id == self_device_id {
+            continue;
+        }
+        let msg = match open_pairing_message(cipher, aad, &item.payload) {
+            Ok(m) => m,
+            Err(err) => {
+                warn!(
+                    seq = item.seq,
+                    error = %err,
+                    "被邀请方忽略损坏或无法解密的跨网配对响应帧"
+                );
+                continue;
+            }
+        };
+        match msg {
+            PairingMessage::Accepted { .. } => return Ok(Some(msg)),
+            PairingMessage::Rejected { reason, .. } => {
+                return Err(NetError::SecurityBlocked(format!(
+                    "relay_pairing_rejected:{reason}"
+                )));
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// 尽力向对端发送端到端加密的 [`PairingMessage::Rejected`] 通知。
+async fn send_encrypted_rejection(
+    client: &RelayClient,
+    invite: &RelayInviteCode,
+    cipher: &LocalStorageCipher,
+    aad: &[u8],
+    session_id: [u8; 16],
+    reason: &str,
+    after_seq: u64,
+) {
+    let rejected = PairingMessage::Rejected {
+        session_id,
+        reason: reason.to_string(),
+    };
+    if let Ok(rej_ct) = seal_pairing_message(cipher, aad, &rejected) {
+        let _ = client
+            .exchange_pairing(
+                invite.pairing_id,
+                invite.pairing_secret,
+                Some(rej_ct),
+                after_seq,
+            )
+            .await;
+    }
+}
+
+/// 判断跨网配对轮询错误是否属于可有限退避重试的瞬时网络故障。
+fn is_transient_pairing_poll_error(err: &NetError) -> bool {
+    matches!(
+        err,
+        NetError::NetworkRetryable(_)
+            | NetError::Io(_)
+            | NetError::RelayRejected {
+                retryable: true,
+                ..
+            }
+    )
+}
+
+/// 计算跨网配对瞬时网络错误退避时长，不超过剩余截止时间与上限。
+fn compute_transient_retry_delay(
+    base_step: Duration,
+    attempt: u32,
+    deadline: tokio::time::Instant,
+) -> Duration {
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if remaining.is_zero() {
+        return Duration::ZERO;
+    }
+    let shift = attempt.saturating_sub(1).min(4);
+    let mult = 1u32 << shift;
+    let raw = base_step
+        .saturating_mul(mult)
+        .min(MAX_TRANSIENT_RETRY_BACKOFF);
+    raw.min(remaining)
+}
+
+/// 由客户端带外 `e2ee_key` 与 `(pairing_id, pairing_secret)` 派生一次性 XChaCha20-Poly1305 通道加密器。
+///
+/// 因 `e2ee_key` 仅通过带外邀请码传递而绝不上传至中转服务端，即使恶意中转服务端掌握
+/// `pairing_id` 与 `pairing_secret`，也绝对无法解密配对消息或伪造合法 `Confirm` 注入设备。
 fn derive_pairing_channel_cipher(
+    e2ee_key: &[u8; 32],
     pairing_id: &[u8; 16],
     pairing_secret: &[u8; 16],
 ) -> NetResult<LocalStorageCipher> {
-    let mut seed_input = Vec::with_capacity(64);
-    seed_input.extend_from_slice(b"zclip/v2/relay-pairing-seed\0");
+    let mut seed_input = Vec::with_capacity(96);
+    seed_input.extend_from_slice(b"zclip/v2/relay-pairing-seed-e2ee\0");
+    seed_input.extend_from_slice(e2ee_key);
     seed_input.extend_from_slice(pairing_id);
     seed_input.extend_from_slice(pairing_secret);
-    let seed = sha256(&seed_input);
-    Ok(LocalStorageCipher::derive(&seed, "relay-pairing-channel")?)
+    let mut seed = sha256(&seed_input);
+    let cipher = LocalStorageCipher::derive(&seed, "relay-pairing-channel")?;
+    // 清理栈/堆上的临时派生材料。
+    seed_input.fill(0);
+    seed.fill(0);
+    Ok(cipher)
 }
 
 /// 构造绑定会话与邀请方身份的 AEAD 关联认证数据（AAD）。
@@ -540,4 +833,34 @@ fn open_pairing_message(
         .map_err(|_| NetError::SecurityBlocked("relay_pairing_aead_decrypt_failed".to_string()))?;
     ciborium::from_reader(plain.as_slice())
         .map_err(|e| NetError::SecurityBlocked(format!("relay_pairing_decode_failed:{e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relay_pairing_cipher_depends_on_out_of_band_e2ee_key() {
+        let pairing_id = [0x11u8; 16];
+        let pairing_secret = [0x22u8; 16];
+        let key_real = [0xAAu8; 32];
+        let key_server_guess = [0xBBu8; 32];
+        let aad = build_pairing_aad(&pairing_id, &DeviceId([0x33u8; 32]));
+
+        let real_cipher =
+            derive_pairing_channel_cipher(&key_real, &pairing_id, &pairing_secret).unwrap();
+        let fake_cipher =
+            derive_pairing_channel_cipher(&key_server_guess, &pairing_id, &pairing_secret).unwrap();
+
+        let msg = PairingMessage::Rejected {
+            session_id: [0x44u8; 16],
+            reason: "secret".to_string(),
+        };
+        let ct = seal_pairing_message(&real_cipher, &aad, &msg).unwrap();
+        assert_eq!(open_pairing_message(&real_cipher, &aad, &ct).unwrap(), msg);
+        // 缺少带外 e2ee_key 的恶意中转服务端即使持有 pairing_id + pairing_secret 也无法解密。
+        assert!(open_pairing_message(&fake_cipher, &aad, &ct)
+            .unwrap_err()
+            .is_security_blocked());
+    }
 }

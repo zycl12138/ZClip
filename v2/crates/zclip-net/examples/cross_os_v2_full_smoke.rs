@@ -33,8 +33,8 @@ use zclip_net::{
 use zclip_protocol::delivery::{ClipboardPayload, ContentKind, FileTransferManifest};
 use zclip_protocol::relay::{StageFileChunkSpec, StageFileRequest};
 use zclip_protocol::types::{
-    DeviceId, Digest32, EventId, MembershipId, PlatformKind, DEFAULT_RELAY_MAX_FILE_BYTES,
-    FILE_CHUNK_SIZE, MAX_DIRECT_FILE_BYTES,
+    Digest32, EventId, MembershipId, PlatformKind, DEFAULT_RELAY_MAX_FILE_BYTES, FILE_CHUNK_SIZE,
+    MAX_DIRECT_FILE_BYTES,
 };
 use zclip_storage::{EncryptedFileVault, SqliteStore};
 
@@ -126,14 +126,14 @@ fn assert_dir_zero_plaintext(root: &Path, skip_dirs: &[&str], secrets: &[&[u8]])
     scanned
 }
 
-/// 辅助将文件事件中所有分块打包为中转暂存请求并逐块上传。
+/// 辅助将文件事件中所有分块打包为带源端 Ed25519 签名的中转暂存请求并逐块上传。
 #[allow(clippy::too_many_arguments)]
 async fn stage_manifest_to_relay(
     client: &RelayClient,
     vault: &EncryptedFileVault,
     event_id: EventId,
     group_id: zclip_protocol::types::GroupId,
-    source_device_id: DeviceId,
+    source_keys: &DeviceKeyMaterial,
     target_mid: MembershipId,
     expires_at_ms: u64,
     manifest: &FileTransferManifest,
@@ -147,14 +147,15 @@ async fn stage_manifest_to_relay(
             });
         }
     }
-    let req = StageFileRequest {
+    let req = StageFileRequest::sign(
         event_id,
-        origin_group_id: group_id,
-        source_device_id,
-        targets: vec![target_mid],
+        group_id,
+        source_keys,
+        vec![target_mid],
         expires_at_ms,
-        chunks: specs,
-    };
+        specs,
+    )
+    .expect("签发中转暂存文件请求失败");
     let resp = client
         .stage_file_chunks(&req)
         .await
@@ -578,7 +579,7 @@ async fn main() {
             &vault,
             relay_file_event_id,
             gid,
-            DeviceId(keys_net.device_id()),
+            &keys_net,
             win_mid,
             relay_entry.expires_at_ms,
             &sealed_relay.manifest,
@@ -613,14 +614,15 @@ async fn main() {
                 }
             })
             .collect();
-        let oversize_req = StageFileRequest {
-            event_id: EventId(zclip_crypto::random_bytes::<16>()),
-            origin_group_id: gid,
-            source_device_id: DeviceId(keys_net.device_id()),
-            targets: vec![win_mid],
-            expires_at_ms: relay_entry.expires_at_ms,
-            chunks: oversize_chunks,
-        };
+        let oversize_req = StageFileRequest::sign(
+            EventId(zclip_crypto::random_bytes::<16>()),
+            gid,
+            &keys_net,
+            vec![win_mid],
+            relay_entry.expires_at_ms,
+            oversize_chunks,
+        )
+        .expect("签发超限测试请求失败");
         let oversize_res = relay_client.stage_file_chunks(&oversize_req).await;
         assert!(
             oversize_res.is_err(),

@@ -64,6 +64,60 @@ pub struct TargetRouteState {
     pub next_p2p_probe_at_ms: u64,
 }
 
+/// 内部路由表条目（附带探测防惊群占用标记）。
+#[derive(Debug, Clone, Copy)]
+struct RouteEntry {
+    state: TargetRouteState,
+    lan_probing: bool,
+    p2p_probing: bool,
+}
+
+impl RouteEntry {
+    fn new(route: DeliveryRoute) -> Self {
+        Self {
+            state: TargetRouteState {
+                route,
+                consecutive_lan_failures: 0,
+                next_lan_probe_at_ms: 0,
+                consecutive_p2p_failures: 0,
+                next_p2p_probe_at_ms: 0,
+            },
+            lan_probing: false,
+            p2p_probing: false,
+        }
+    }
+}
+
+/// 探测通道类型（用于防惊群 Drop Guard 精准释放占用状态）。
+#[derive(Clone, Copy)]
+enum ProbeTier {
+    Lan,
+    P2p,
+}
+
+/// 退避恢复探测占用 Drop Guard：防止探测窗口到期瞬间并发线程惊群同时探测并叠加失败计数。
+struct ProbeClaimGuard<'a> {
+    routes: &'a RwLock<BTreeMap<MembershipId, RouteEntry>>,
+    target: MembershipId,
+    tier: Option<ProbeTier>,
+}
+
+impl Drop for ProbeClaimGuard<'_> {
+    fn drop(&mut self) {
+        let Some(tier) = self.tier else {
+            return;
+        };
+        if let Ok(mut guard) = self.routes.write() {
+            if let Some(entry) = guard.get_mut(&self.target) {
+                match tier {
+                    ProbeTier::Lan => entry.lan_probing = false,
+                    ProbeTier::P2p => entry.p2p_probing = false,
+                }
+            }
+        }
+    }
+}
+
 /// 组合局域网直连、QUIC P2P 直连与远程密文中转的三层逐目标自动择路器。
 pub struct HybridTransport {
     lan: Option<Arc<dyn Transport>>,
@@ -73,7 +127,7 @@ pub struct HybridTransport {
     config: HybridRouterConfig,
     initial_p2p_probe_backoff_ms: u64,
     max_p2p_probe_backoff_ms: u64,
-    routes: RwLock<BTreeMap<MembershipId, TargetRouteState>>,
+    routes: RwLock<BTreeMap<MembershipId, RouteEntry>>,
 }
 
 impl HybridTransport {
@@ -126,7 +180,7 @@ impl HybridTransport {
         self.routes
             .read()
             .ok()
-            .and_then(|map| map.get(target_membership_id).map(|s| s.route))
+            .and_then(|map| map.get(target_membership_id).map(|e| e.state.route))
     }
 
     /// 查询指定目标成员完整的三层路由与探测退避状态快照（便于诊断与测试断言）。
@@ -137,14 +191,14 @@ impl HybridTransport {
         self.routes
             .read()
             .ok()
-            .and_then(|map| map.get(target_membership_id).copied())
+            .and_then(|map| map.get(target_membership_id).map(|e| e.state))
     }
 
     /// 导出全部已追踪目标成员的当前路由状态快照（供桌面端逐设备展示实际传输通道）。
     pub fn all_route_states(&self) -> BTreeMap<MembershipId, TargetRouteState> {
         self.routes
             .read()
-            .map(|map| map.clone())
+            .map(|map| map.iter().map(|(k, v)| (*k, v.state)).collect())
             .unwrap_or_default()
     }
 
@@ -163,30 +217,122 @@ impl HybridTransport {
         base.saturating_mul(1u64 << shift).min(max)
     }
 
-    /// 判断当前时刻是否应当尝试（或低频探测）局域网直连。
-    fn should_try_lan(&self, target_membership_id: &MembershipId, now_ms: u64) -> bool {
-        if self.lan.is_none() {
-            return false;
+    /// 判断并原子认领是否允许尝试（或单飞低频探测）局域网直连。
+    ///
+    /// - 正常健康状态（`consecutive_lan_failures == 0`）：直接放行；
+    /// - 冷却退避期内（`now_ms < next_lan_probe_at_ms`）：严格返回 `None`（即使无中转或中转失败亦绝不硬撞超时）；
+    /// - 冷却到期且尚未有并发探测在途：原子标记 `lan_probing = true` 仅放行单个调用者探测，防并发惊群。
+    fn try_claim_lan_attempt(
+        &self,
+        target_membership_id: MembershipId,
+        now_ms: u64,
+    ) -> Option<ProbeClaimGuard<'_>> {
+        self.lan.as_ref()?;
+        // 快速读锁路径：健康态直接放行，冷却期内或已有探测在途直接跳过。
+        {
+            let guard = self.routes.read().expect("路由表读锁异常");
+            match guard.get(&target_membership_id) {
+                None => {
+                    return Some(ProbeClaimGuard {
+                        routes: &self.routes,
+                        target: target_membership_id,
+                        tier: None,
+                    });
+                }
+                Some(entry) if entry.state.consecutive_lan_failures == 0 => {
+                    return Some(ProbeClaimGuard {
+                        routes: &self.routes,
+                        target: target_membership_id,
+                        tier: None,
+                    });
+                }
+                Some(entry) if now_ms < entry.state.next_lan_probe_at_ms || entry.lan_probing => {
+                    return None;
+                }
+                Some(_) => {}
+            }
         }
-        let guard = self.routes.read().expect("路由表读锁异常");
-        match guard.get(target_membership_id) {
-            None => true,
-            Some(state) => {
-                state.route == DeliveryRoute::LanDirect || now_ms >= state.next_lan_probe_at_ms
+
+        // 冷却窗口已到期：获取写锁原子认领单飞探测权。
+        let mut guard = self.routes.write().expect("路由表写锁异常");
+        match guard.get_mut(&target_membership_id) {
+            None => Some(ProbeClaimGuard {
+                routes: &self.routes,
+                target: target_membership_id,
+                tier: None,
+            }),
+            Some(entry) if entry.state.consecutive_lan_failures == 0 => Some(ProbeClaimGuard {
+                routes: &self.routes,
+                target: target_membership_id,
+                tier: None,
+            }),
+            Some(entry) => {
+                if now_ms < entry.state.next_lan_probe_at_ms || entry.lan_probing {
+                    return None;
+                }
+                entry.lan_probing = true;
+                Some(ProbeClaimGuard {
+                    routes: &self.routes,
+                    target: target_membership_id,
+                    tier: Some(ProbeTier::Lan),
+                })
             }
         }
     }
 
-    /// 判断当前时刻是否应当尝试（或低频探测）P2P 直连。
-    fn should_try_p2p(&self, target_membership_id: &MembershipId, now_ms: u64) -> bool {
-        if self.p2p.is_none() {
-            return false;
+    /// 判断并原子认领是否允许尝试（或单飞低频探测）P2P 直连（遵守冷却窗口并防并发惊群）。
+    fn try_claim_p2p_attempt(
+        &self,
+        target_membership_id: MembershipId,
+        now_ms: u64,
+    ) -> Option<ProbeClaimGuard<'_>> {
+        self.p2p.as_ref()?;
+        {
+            let guard = self.routes.read().expect("路由表读锁异常");
+            match guard.get(&target_membership_id) {
+                None => {
+                    return Some(ProbeClaimGuard {
+                        routes: &self.routes,
+                        target: target_membership_id,
+                        tier: None,
+                    });
+                }
+                Some(entry) if entry.state.consecutive_p2p_failures == 0 => {
+                    return Some(ProbeClaimGuard {
+                        routes: &self.routes,
+                        target: target_membership_id,
+                        tier: None,
+                    });
+                }
+                Some(entry) if now_ms < entry.state.next_p2p_probe_at_ms || entry.p2p_probing => {
+                    return None;
+                }
+                Some(_) => {}
+            }
         }
-        let guard = self.routes.read().expect("路由表读锁异常");
-        match guard.get(target_membership_id) {
-            None => true,
-            Some(state) => {
-                state.route == DeliveryRoute::P2pDirect || now_ms >= state.next_p2p_probe_at_ms
+
+        let mut guard = self.routes.write().expect("路由表写锁异常");
+        match guard.get_mut(&target_membership_id) {
+            None => Some(ProbeClaimGuard {
+                routes: &self.routes,
+                target: target_membership_id,
+                tier: None,
+            }),
+            Some(entry) if entry.state.consecutive_p2p_failures == 0 => Some(ProbeClaimGuard {
+                routes: &self.routes,
+                target: target_membership_id,
+                tier: None,
+            }),
+            Some(entry) => {
+                if now_ms < entry.state.next_p2p_probe_at_ms || entry.p2p_probing {
+                    return None;
+                }
+                entry.p2p_probing = true;
+                Some(ProbeClaimGuard {
+                    routes: &self.routes,
+                    target: target_membership_id,
+                    tier: Some(ProbeTier::P2p),
+                })
             }
         }
     }
@@ -194,52 +340,55 @@ impl HybridTransport {
     /// 记录局域网直连成功，清零局域网退避状态并无感切换至 `LanDirect`。
     fn record_lan_success(&self, target_membership_id: MembershipId) {
         let mut guard = self.routes.write().expect("路由表写锁异常");
-        let prev = guard.get(&target_membership_id).copied();
-        if let Some(prev_state) = prev {
-            if prev_state.route != DeliveryRoute::LanDirect {
+        if let Some(prev) = guard.get(&target_membership_id) {
+            if prev.state.route != DeliveryRoute::LanDirect {
                 info!(
                     target = %target_membership_id,
-                    from = ?prev_state.route,
+                    from = ?prev.state.route,
                     "局域网探测恢复成功，自动回切至 LanDirect"
                 );
             }
         }
         let entry = guard
             .entry(target_membership_id)
-            .or_insert(TargetRouteState {
-                route: DeliveryRoute::LanDirect,
-                consecutive_lan_failures: 0,
-                next_lan_probe_at_ms: 0,
-                consecutive_p2p_failures: 0,
-                next_p2p_probe_at_ms: 0,
-            });
-        entry.route = DeliveryRoute::LanDirect;
-        entry.consecutive_lan_failures = 0;
-        entry.next_lan_probe_at_ms = 0;
+            .or_insert_with(|| RouteEntry::new(DeliveryRoute::LanDirect));
+        entry.state.route = DeliveryRoute::LanDirect;
+        entry.state.consecutive_lan_failures = 0;
+        entry.state.next_lan_probe_at_ms = 0;
     }
 
-    /// 记录局域网网络失败并推进局域网指数退避下一次探测时间戳。
+    /// 记录局域网网络失败，推进指数退避时间戳并将当前活跃路由降级至可用下层通道。
     fn record_lan_network_failure(&self, target_membership_id: MembershipId, now_ms: u64) {
         let mut guard = self.routes.write().expect("路由表写锁异常");
+        let fallback_route = if self.p2p.is_some() {
+            DeliveryRoute::P2pDirect
+        } else if self.relay.is_some() {
+            DeliveryRoute::RelayServer
+        } else {
+            DeliveryRoute::LanDirect
+        };
         let entry = guard
             .entry(target_membership_id)
-            .or_insert(TargetRouteState {
-                route: DeliveryRoute::LanDirect,
-                consecutive_lan_failures: 0,
-                next_lan_probe_at_ms: 0,
-                consecutive_p2p_failures: 0,
-                next_p2p_probe_at_ms: 0,
-            });
-        entry.consecutive_lan_failures = entry.consecutive_lan_failures.saturating_add(1);
+            .or_insert_with(|| RouteEntry::new(fallback_route));
+        entry.state.consecutive_lan_failures =
+            entry.state.consecutive_lan_failures.saturating_add(1);
         let backoff_ms = Self::compute_backoff_ms(
             self.config.initial_lan_probe_backoff_ms,
             self.config.max_lan_probe_backoff_ms,
-            entry.consecutive_lan_failures,
+            entry.state.consecutive_lan_failures,
         );
-        entry.next_lan_probe_at_ms = now_ms.saturating_add(backoff_ms);
+        entry.state.next_lan_probe_at_ms = now_ms.saturating_add(backoff_ms);
+        if entry.state.route == DeliveryRoute::LanDirect {
+            // 若存在下层路由则立即降级路由态（即使无中转，consecutive_lan_failures > 0 亦确保严格遵守退避冷却）。
+            if self.p2p.is_some() && entry.state.consecutive_p2p_failures == 0 {
+                entry.state.route = DeliveryRoute::P2pDirect;
+            } else if self.relay.is_some() {
+                entry.state.route = DeliveryRoute::RelayServer;
+            }
+        }
         debug!(
             target = %target_membership_id,
-            failures = entry.consecutive_lan_failures,
+            failures = entry.state.consecutive_lan_failures,
             backoff_ms,
             "局域网不可达，更新局域网指数退避探测时间"
         );
@@ -249,46 +398,43 @@ impl HybridTransport {
     fn record_p2p_success(&self, target_membership_id: MembershipId) {
         let mut guard = self.routes.write().expect("路由表写锁异常");
         if let Some(prev) = guard.get(&target_membership_id) {
-            if prev.route == DeliveryRoute::RelayServer {
+            if prev.state.route == DeliveryRoute::RelayServer {
                 info!(target = %target_membership_id, "P2P 探测恢复成功，自动回切至 P2pDirect");
             }
         }
         let entry = guard
             .entry(target_membership_id)
-            .or_insert(TargetRouteState {
-                route: DeliveryRoute::P2pDirect,
-                consecutive_lan_failures: 0,
-                next_lan_probe_at_ms: 0,
-                consecutive_p2p_failures: 0,
-                next_p2p_probe_at_ms: 0,
-            });
-        entry.route = DeliveryRoute::P2pDirect;
-        entry.consecutive_p2p_failures = 0;
-        entry.next_p2p_probe_at_ms = 0;
+            .or_insert_with(|| RouteEntry::new(DeliveryRoute::P2pDirect));
+        entry.state.route = DeliveryRoute::P2pDirect;
+        entry.state.consecutive_p2p_failures = 0;
+        entry.state.next_p2p_probe_at_ms = 0;
     }
 
-    /// 记录 P2P 网络失败并推进 P2P 独立指数退避下一次探测时间戳。
+    /// 记录 P2P 网络失败，推进 P2P 独立指数退避时间戳并在存在中转时降级至 `RelayServer`。
     fn record_p2p_network_failure(&self, target_membership_id: MembershipId, now_ms: u64) {
         let mut guard = self.routes.write().expect("路由表写锁异常");
+        let fallback_route = if self.relay.is_some() {
+            DeliveryRoute::RelayServer
+        } else {
+            DeliveryRoute::P2pDirect
+        };
         let entry = guard
             .entry(target_membership_id)
-            .or_insert(TargetRouteState {
-                route: DeliveryRoute::P2pDirect,
-                consecutive_lan_failures: 0,
-                next_lan_probe_at_ms: 0,
-                consecutive_p2p_failures: 0,
-                next_p2p_probe_at_ms: 0,
-            });
-        entry.consecutive_p2p_failures = entry.consecutive_p2p_failures.saturating_add(1);
+            .or_insert_with(|| RouteEntry::new(fallback_route));
+        entry.state.consecutive_p2p_failures =
+            entry.state.consecutive_p2p_failures.saturating_add(1);
         let backoff_ms = Self::compute_backoff_ms(
             self.initial_p2p_probe_backoff_ms,
             self.max_p2p_probe_backoff_ms,
-            entry.consecutive_p2p_failures,
+            entry.state.consecutive_p2p_failures,
         );
-        entry.next_p2p_probe_at_ms = now_ms.saturating_add(backoff_ms);
+        entry.state.next_p2p_probe_at_ms = now_ms.saturating_add(backoff_ms);
+        if entry.state.route == DeliveryRoute::P2pDirect && self.relay.is_some() {
+            entry.state.route = DeliveryRoute::RelayServer;
+        }
         debug!(
             target = %target_membership_id,
-            failures = entry.consecutive_p2p_failures,
+            failures = entry.state.consecutive_p2p_failures,
             backoff_ms,
             "P2P 不可达，更新 P2P 指数退避探测时间"
         );
@@ -299,14 +445,8 @@ impl HybridTransport {
         let mut guard = self.routes.write().expect("路由表写锁异常");
         let entry = guard
             .entry(target_membership_id)
-            .or_insert(TargetRouteState {
-                route: DeliveryRoute::RelayServer,
-                consecutive_lan_failures: 0,
-                next_lan_probe_at_ms: 0,
-                consecutive_p2p_failures: 0,
-                next_p2p_probe_at_ms: 0,
-            });
-        entry.route = DeliveryRoute::RelayServer;
+            .or_insert_with(|| RouteEntry::new(DeliveryRoute::RelayServer));
+        entry.state.route = DeliveryRoute::RelayServer;
     }
 }
 
@@ -319,8 +459,8 @@ impl Transport for HybridTransport {
         let now_ms = self.clock.now_ms();
         let mut last_retryable: Option<String> = None;
 
-        // 1. 第一层：局域网直连优先（含 P2P/中转期间退避到期后的低频自动探测回切）。
-        if self.should_try_lan(&target_membership_id, now_ms) {
+        // 1. 第一层：局域网直连优先（严格遵守冷却退避与探测防惊群）。
+        if let Some(_probe_guard) = self.try_claim_lan_attempt(target_membership_id, now_ms) {
             if let Some(lan) = self.lan.as_ref() {
                 match lan.send_envelope(target_membership_id, envelope) {
                     SendOutcome::AcceptedByPeer { route, receipt } => {
@@ -345,10 +485,12 @@ impl Transport for HybridTransport {
                     }
                 }
             }
+        } else if self.lan.is_some() {
+            last_retryable = Some("lan_cooldown_active".to_string());
         }
 
-        // 2. 第二层：QUIC P2P 直连（独立退避与自动恢复，同样严守安全失败绝不回退中转红线）。
-        if self.should_try_p2p(&target_membership_id, now_ms) {
+        // 2. 第二层：QUIC P2P 直连（独立退避、防惊群与安全失败绝不回退红线）。
+        if let Some(_probe_guard) = self.try_claim_p2p_attempt(target_membership_id, now_ms) {
             if let Some(p2p) = self.p2p.as_ref() {
                 match p2p.send_envelope(target_membership_id, envelope) {
                     SendOutcome::AcceptedByPeer { route, receipt } => {
@@ -372,6 +514,8 @@ impl Transport for HybridTransport {
                     }
                 }
             }
+        } else if self.p2p.is_some() && last_retryable.is_none() {
+            last_retryable = Some("p2p_cooldown_active".to_string());
         }
 
         // 3. 第三层：远程密文中转兜底（在线送达或暂存 StagedOnServer）。
@@ -408,31 +552,37 @@ impl Transport for HybridTransport {
         if targets.is_empty() {
             return 0;
         }
-        // 逐目标优先走局域网广播，未送达的目标依次通过 P2P 或中转补充投递，避免重复计数。
+        let now_ms = self.clock.now_ms();
+        // 逐目标遵守当前活跃路由与退避状态，避免对已知跨网目标串行硬等 LAN 超时。
         let mut delivered = 0usize;
         for &target in targets {
             let single = [target];
-            if self
-                .lan
-                .as_ref()
-                .is_some_and(|t| t.broadcast_membership(group_id, &single, records) > 0)
-            {
-                delivered += 1;
-                continue;
+            if let Some(_lan_guard) = self.try_claim_lan_attempt(target, now_ms) {
+                if let Some(lan) = self.lan.as_ref() {
+                    if lan.broadcast_membership(group_id, &single, records) > 0 {
+                        self.record_lan_success(target);
+                        delivered += 1;
+                        continue;
+                    }
+                    self.record_lan_network_failure(target, now_ms);
+                }
             }
-            if self
-                .p2p
-                .as_ref()
-                .is_some_and(|t| t.broadcast_membership(group_id, &single, records) > 0)
-            {
-                delivered += 1;
-                continue;
+            if let Some(_p2p_guard) = self.try_claim_p2p_attempt(target, now_ms) {
+                if let Some(p2p) = self.p2p.as_ref() {
+                    if p2p.broadcast_membership(group_id, &single, records) > 0 {
+                        self.record_p2p_success(target);
+                        delivered += 1;
+                        continue;
+                    }
+                    self.record_p2p_network_failure(target, now_ms);
+                }
             }
             if self
                 .relay
                 .as_ref()
                 .is_some_and(|t| t.broadcast_membership(group_id, &single, records) > 0)
             {
+                self.record_relay_route(target);
                 delivered += 1;
             }
         }
@@ -440,16 +590,28 @@ impl Transport for HybridTransport {
     }
 
     fn send_cancel(&self, target_membership_id: MembershipId, cancel: &SignedCancel) -> bool {
+        let now_ms = self.clock.now_ms();
         let mut ok = false;
-        if let Some(lan) = self.lan.as_ref() {
-            if lan.send_cancel(target_membership_id, cancel) {
-                ok = true;
+        // 遵守逐目标路由与冷却退避，避免已知跨网目标在取消时串行硬等 LAN 10 秒。
+        if let Some(_lan_guard) = self.try_claim_lan_attempt(target_membership_id, now_ms) {
+            if let Some(lan) = self.lan.as_ref() {
+                if lan.send_cancel(target_membership_id, cancel) {
+                    self.record_lan_success(target_membership_id);
+                    ok = true;
+                } else {
+                    self.record_lan_network_failure(target_membership_id, now_ms);
+                }
             }
         }
         if !ok {
-            if let Some(p2p) = self.p2p.as_ref() {
-                if p2p.send_cancel(target_membership_id, cancel) {
-                    ok = true;
+            if let Some(_p2p_guard) = self.try_claim_p2p_attempt(target_membership_id, now_ms) {
+                if let Some(p2p) = self.p2p.as_ref() {
+                    if p2p.send_cancel(target_membership_id, cancel) {
+                        self.record_p2p_success(target_membership_id);
+                        ok = true;
+                    } else {
+                        self.record_p2p_network_failure(target_membership_id, now_ms);
+                    }
                 }
             }
         }

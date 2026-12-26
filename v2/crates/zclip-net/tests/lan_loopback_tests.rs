@@ -583,3 +583,326 @@ async fn lan_tls_pairing_invite_join_rejects_bad_code_and_enables_sync() {
     node_a.shutdown().await;
     node_b.shutdown().await;
 }
+
+#[tokio::test]
+async fn pre_auth_frame_limit_rejects_oversized_before_allocation_and_on_tls_inbound() {
+    use rustls::pki_types::ServerName;
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpStream;
+    use zclip_net::{read_cbor_frame_with_limit, LanTlsConfig, MAX_PRE_AUTH_FRAME_BYTES};
+
+    // 1. 认证前帧读取器必须在内存分配前直接拒绝超过 64 KiB 的畸形帧头。
+    let over_pre_auth = (MAX_PRE_AUTH_FRAME_BYTES as u32) + 1;
+    let raw = over_pre_auth.to_be_bytes();
+    let mut cursor = std::io::Cursor::new(raw.as_slice());
+    let err = read_cbor_frame_with_limit::<_, zclip_protocol::wire::WireMessage>(
+        &mut cursor,
+        MAX_PRE_AUTH_FRAME_BYTES,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        NetError::FrameTooLarge {
+            actual,
+            max
+        } if actual == MAX_PRE_AUTH_FRAME_BYTES + 1 && max == MAX_PRE_AUTH_FRAME_BYTES
+    ));
+    assert!(err.is_security_blocked());
+
+    // 2. 真实 TLS 1.3 未认证客户端向 LanNode 发送 100 KiB 帧头（< 34 MiB 但 > 64 KiB），服务端必须立即断连拒绝。
+    let keys = Arc::new(DeviceKeyMaterial::generate());
+    let node = LanNode::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        keys,
+        MembershipId::random(),
+        LanHandlers::default(),
+    )
+    .await
+    .unwrap();
+
+    let tls = LanTlsConfig::generate_ephemeral().unwrap();
+    let tcp = TcpStream::connect(node.local_addr()).await.unwrap();
+    let server_name = ServerName::try_from("zclip.local").unwrap().to_owned();
+    let mut stream = tls.connector.connect(server_name, tcp).await.unwrap();
+
+    let attack_len: u32 = 100 * 1024;
+    stream.write_all(&attack_len.to_be_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+
+    // 服务端应在读完 4 字节帧头后立刻拒绝并关闭连接，客户端读下一帧必遇 EOF 或错误。
+    let read_res = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        read_cbor_frame::<_, zclip_protocol::wire::WireMessage>(&mut stream),
+    )
+    .await
+    .expect("服务端应立即拒绝超 64 KiB 未认证帧头而不是卡死");
+    assert!(read_res.is_err());
+
+    node.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lan_pairing_sas_confirm_callback_approve_reject_and_atomic_toctou_protection() {
+    use std::sync::Mutex;
+    use zclip_net::{
+        PairingConfirmPrompt, PairingSasConfirmCallback, DEFAULT_PAIRING_INVITE_TTL_MS,
+    };
+
+    let now_ms = current_unix_ms();
+    let keys_a = Arc::new(DeviceKeyMaterial::generate());
+    let keys_b = Arc::new(DeviceKeyMaterial::generate());
+    let keys_c = Arc::new(DeviceKeyMaterial::generate());
+
+    let g_a = MembershipRecord::create_genesis(&keys_a, "Mac-A", now_ms).unwrap();
+    let gid = g_a.group_id();
+    let mid_a = match &g_a {
+        MembershipRecord::Genesis(g) => g.membership_id,
+        _ => unreachable!(),
+    };
+    let a_records = Arc::new(Mutex::new(vec![g_a]));
+
+    let node_a = Arc::new(
+        LanNode::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            Arc::clone(&keys_a),
+            mid_a,
+            LanHandlers::default(),
+        )
+        .await
+        .unwrap(),
+    );
+    let node_b = Arc::new(
+        LanNode::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            Arc::clone(&keys_b),
+            MembershipId::random(),
+            LanHandlers::default(),
+        )
+        .await
+        .unwrap(),
+    );
+    let node_c = Arc::new(
+        LanNode::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            Arc::clone(&keys_c),
+            MembershipId::random(),
+            LanHandlers::default(),
+        )
+        .await
+        .unwrap(),
+    );
+
+    // 1. 人工 SAS 确认回调返回 false 时：必须拒绝配对、通知被邀请方 Rejected 且不触发 on_accepted。
+    let accept_called_when_rejected = Arc::new(AtomicUsize::new(0));
+    let accept_flag = Arc::clone(&accept_called_when_rejected);
+    let state0 = evaluate_group_records(&a_records.lock().unwrap()).unwrap();
+    let reject_cb: PairingSasConfirmCallback = Arc::new(|_prompt| Box::pin(async { false }));
+    let invite_reject = node_a
+        .open_pairing_invite_with_confirm(
+            gid,
+            "Mac-A",
+            state0.next_deps(),
+            Some(vec![node_a.local_addr()]),
+            DEFAULT_PAIRING_INVITE_TTL_MS,
+            Some(reject_cb),
+            Arc::new(move |_, _, _| {
+                accept_flag.fetch_add(1, Ordering::AcqRel);
+                Ok(vec![])
+            }),
+        )
+        .unwrap();
+
+    let reject_err = node_b
+        .pair_with_lan_invite(&invite_reject, "Win-B")
+        .await
+        .unwrap_err();
+    assert!(reject_err.is_security_blocked());
+    assert_eq!(accept_called_when_rejected.load(Ordering::Acquire), 0);
+
+    // 2. 并发 TOCTOU 防护：邀请方在 on_confirm 停留 150ms 模拟人工点击，两个被邀请方同时使用同一邀请码，
+    //    必须恰好只有 1 个成功，另一个被原子预占立刻以 invite_already_in_use 拒绝！
+    let seen_prompts: Arc<Mutex<Vec<PairingConfirmPrompt>>> = Arc::new(Mutex::new(Vec::new()));
+    let prompts_cb = Arc::clone(&seen_prompts);
+    let slow_approve_cb: PairingSasConfirmCallback = Arc::new(move |prompt| {
+        prompts_cb.lock().unwrap().push(prompt);
+        Box::pin(async {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            true
+        })
+    });
+    let a_records_cb = Arc::clone(&a_records);
+    let invite_race = node_a
+        .open_pairing_invite_with_confirm(
+            gid,
+            "Mac-A",
+            state0.next_deps(),
+            Some(vec![node_a.local_addr()]),
+            DEFAULT_PAIRING_INVITE_TTL_MS,
+            Some(slow_approve_cb),
+            Arc::new(move |add_rec, _, _| {
+                let mut guard = a_records_cb.lock().unwrap();
+                guard.push(add_rec);
+                Ok(guard.clone())
+            }),
+        )
+        .unwrap();
+
+    let (res_b, res_c) = tokio::join!(
+        node_b.pair_with_lan_invite(&invite_race, "Win-B"),
+        node_c.pair_with_lan_invite(&invite_race, "Linux-C")
+    );
+    let successes = [res_b.is_ok(), res_c.is_ok()]
+        .into_iter()
+        .filter(|ok| *ok)
+        .count();
+    assert_eq!(
+        successes, 1,
+        "同一一次性邀请并发竞争时必须恰好只有 1 台设备成功"
+    );
+    let failed_err = res_b.err().or_else(|| res_c.err()).unwrap();
+    assert!(
+        failed_err.is_security_blocked(),
+        "被并发预占拒绝的第二台设备必须收到安全阻断: {failed_err:?}"
+    );
+
+    {
+        let prompts = seen_prompts.lock().unwrap();
+        assert_eq!(prompts.len(), 1, "SAS 确认回调只能触发一次");
+        assert_eq!(prompts[0].verification_code.len(), 6);
+        assert!(prompts[0]
+            .verification_code
+            .chars()
+            .all(|c| c.is_ascii_digit()));
+        assert_eq!(prompts[0].peer_device_short_id.len(), 16);
+    }
+
+    node_a.shutdown().await;
+    node_b.shutdown().await;
+    node_c.shutdown().await;
+}
+
+#[test]
+fn lan_multi_nic_filter_sort_and_current_thread_bridge_and_multi_addr_fallback() {
+    use zclip_net::filter_and_sort_lan_addrs;
+
+    // 1. 验证多网卡过滤（剔除链路本地 169.254/fe80、回环、虚拟 TUN 198.18 / 100.64）与私网 IPv4 优先排序。
+    let raw: Vec<SocketAddr> = vec![
+        "169.254.10.2:5000".parse().unwrap(),
+        "[fe80::1]:5000".parse().unwrap(),
+        "127.0.0.1:5000".parse().unwrap(),
+        "198.18.0.1:5000".parse().unwrap(),
+        "100.64.0.5:5000".parse().unwrap(),
+        "172.16.8.20:5000".parse().unwrap(),
+        "10.0.0.9:5000".parse().unwrap(),
+        "192.168.1.88:5000".parse().unwrap(),
+        "192.168.1.88:5000".parse().unwrap(),
+    ];
+    let sorted = filter_and_sort_lan_addrs(&raw);
+    assert_eq!(
+        sorted,
+        vec![
+            "192.168.1.88:5000".parse().unwrap(),
+            "10.0.0.9:5000".parse().unwrap(),
+            "172.16.8.20:5000".parse().unwrap(),
+        ]
+    );
+
+    // 2. 验证多候选地址自动回退 + CurrentThread 运行时内调用同步 LanTransport 不 panic。
+    let bg_rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let now_ms = current_unix_ms();
+    let fixture = build_paired_two_nodes(now_ms);
+    let member_a = fixture.state.active_members[&fixture.mid_a].clone();
+    let member_b = fixture.state.active_members[&fixture.mid_b].clone();
+
+    let (node_a, node_b, dead_addr) = bg_rt.block_on(async {
+        // 预先占用并立刻释放一个本地端口作为必达 ConnectionRefused 的失效首候选地址。
+        let dead_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead_addr = dead_listener.local_addr().unwrap();
+        drop(dead_listener);
+
+        let b_keys = Arc::clone(&fixture.keys_b);
+        let b_mid = fixture.mid_b;
+        let a_pub = member_a.identity.signing_public_key;
+        let node_b = Arc::new(
+            LanNode::bind(
+                "127.0.0.1:0".parse().unwrap(),
+                Arc::clone(&fixture.keys_b),
+                fixture.mid_b,
+                LanHandlers {
+                    on_envelope: Arc::new(move |env, _| {
+                        let _ = open_clipboard_envelope(env, &a_pub, b_mid, &b_keys, now_ms + 10)
+                            .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))?;
+                        SignedReceipt::sign_for_descriptor(
+                            &env.descriptor,
+                            b_mid,
+                            &b_keys,
+                            ReceiptPhase::Saved,
+                            now_ms + 20,
+                        )
+                        .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        let node_a = Arc::new(
+            LanNode::bind(
+                "127.0.0.1:0".parse().unwrap(),
+                Arc::clone(&fixture.keys_a),
+                fixture.mid_a,
+                LanHandlers::default(),
+            )
+            .await
+            .unwrap(),
+        );
+        node_b.upsert_authorized_peer(member_a.clone(), Some(node_a.local_addr()));
+        node_a.upsert_authorized_peer(member_b.clone(), None);
+        // 首位放不可达候选，第二位放真实节点 B 地址，验证自动回退连通。
+        node_a.update_peer_addrs(fixture.mid_b, vec![dead_addr, node_b.local_addr()]);
+        (node_a, node_b, dead_addr)
+    });
+
+    assert_ne!(dead_addr, node_b.local_addr());
+    let transport_a = LanTransport::new(Arc::clone(&node_a), bg_rt.handle().clone());
+    let env = seal_clipboard_envelope(
+        EventId::random(),
+        fixture.group_id,
+        fixture.mid_a,
+        &fixture.keys_a,
+        1,
+        &[&member_b],
+        &ClipboardPayload::text("多地址回退与 CurrentThread 桥接测试", true),
+        now_ms,
+        60_000,
+    )
+    .unwrap();
+
+    // 在独立的 CurrentThread 运行时内部同步调用 LanTransport::send_envelope，必须成功且不 panic！
+    let ct_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let outcome = ct_rt.block_on(async { transport_a.send_envelope(fixture.mid_b, &env) });
+    assert!(
+        matches!(
+            outcome,
+            SendOutcome::AcceptedByPeer {
+                route: DeliveryRoute::LanDirect,
+                ..
+            }
+        ),
+        "多候选地址回退与 CurrentThread 桥接应成功投递，实际: {outcome:?}"
+    );
+
+    bg_rt.block_on(async {
+        node_a.shutdown().await;
+        node_b.shutdown().await;
+    });
+}

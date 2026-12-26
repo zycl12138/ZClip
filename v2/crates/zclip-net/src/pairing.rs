@@ -9,6 +9,10 @@
 //!    生成完整合法的双签 [`MembershipAdd`] 并返回 [`PairingMessage::Accepted`]；
 //!    任一方否认则返回 [`PairingMessage::Rejected`]，绝不将未确认设备加入同步组。
 
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use zclip_crypto::identity::{DeviceKeyMaterial, DevicePublicIdentity};
 use zclip_crypto::signing::{sign_canonical, verify_canonical};
@@ -20,6 +24,48 @@ use zclip_protocol::types::{
 };
 
 use crate::error::{NetError, NetResult};
+
+/// 6 位 SAS 核对码人工确认提示信息（供桌面端/CLI 弹窗展示给用户核对）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairingConfirmPrompt {
+    /// 配对会话唯一标识。
+    pub session_id: [u8; 16],
+    /// 对端设备展示名称。
+    pub peer_name: String,
+    /// 对端设备标识短指纹（前 8 字节十六进制，16 字符）。
+    pub peer_device_short_id: String,
+    /// 双方独立派生出的 6 位十进制 SAS 核对码。
+    pub verification_code: String,
+}
+
+/// 6 位 SAS 核对码异步人工确认回调类型。
+///
+/// 返回 `true` 表示用户确认 6 位核对码一致并同意授权入组；返回 `false` 表示拒绝并中止配对。
+pub type PairingSasConfirmCallback =
+    Arc<dyn Fn(PairingConfirmPrompt) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
+
+/// 根据被邀请方 `Confirm` 帧与计算出的 6 位核对码构造 [`PairingConfirmPrompt`]。
+pub(crate) fn build_pairing_confirm_prompt(
+    confirm: &PairingMessage,
+    verification_code: String,
+) -> NetResult<PairingConfirmPrompt> {
+    let PairingMessage::Confirm {
+        session_id,
+        invitee_identity,
+        invitee_display_name,
+        ..
+    } = confirm
+    else {
+        return Err(NetError::Pairing("期望收到 Confirm 消息".to_string()));
+    };
+
+    Ok(PairingConfirmPrompt {
+        session_id: *session_id,
+        peer_name: invitee_display_name.clone(),
+        peer_device_short_id: hex::encode(&invitee_identity.device_id[..8]),
+        verification_code,
+    })
+}
 
 /// 确定性计算 6 位十进制配对核对码（`"000000"..="999999"`）。
 ///
