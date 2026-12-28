@@ -26,12 +26,20 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
+window-vibrancy.workspace = true
 zclip-clipboard.workspace = true
 zclip-core.workspace = true
 zclip-crypto.workspace = true
 zclip-net.workspace = true
 zclip-protocol.workspace = true
 zclip-storage.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-core-graphics.workspace = true
+objc2-foundation.workspace = true
+objc2-quartz-core.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys.workspace = true

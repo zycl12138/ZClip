@@ -9,7 +9,10 @@
 pub mod autostart;
 pub mod bridge;
 pub mod commands;
+pub mod drawer;
+pub mod geometry;
 pub mod notify;
+pub mod platform;
 pub mod qrcode;
 pub mod runtime;
 pub mod settings;
@@ -19,7 +22,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 #[cfg(not(target_os = "macos"))]
@@ -55,9 +57,6 @@ const TRAY_MENU_QUIT: &str = "quit";
 /// 向前端发送状态变更通知的事件名（仅投递给当前可见窗口）。
 const EVENT_STATE_CHANGED: &str = "zclip://state-changed";
 
-/// 向快捷浮窗发送唤出代次与固定态的事件名。
-const EVENT_QUICK_SHOWN: &str = "zclip://quick-shown";
-
 /// 向主窗口发送系统原生文件拖拽落点路径的事件名。
 const EVENT_FILES_DROPPED: &str = "zclip://files-dropped";
 
@@ -66,6 +65,9 @@ const EVENT_FILES_DRAG_HOVER: &str = "zclip://files-drag-hover";
 
 /// 向主窗口通知拖拽中过滤了不支持的文件夹/非普通文件条目数量。
 const EVENT_FILES_DRAG_IGNORED: &str = "zclip://files-drag-ignored";
+
+/// 向主窗口通知切换指定功能标签页（如由快捷浮窗设置图标直接打开设置页）。
+const EVENT_NAVIGATE_TAB: &str = "zclip://navigate-tab";
 
 /// 托盘“暂停/恢复同步”菜单项句柄缓存，便于状态变更时原地更新文案。
 #[derive(Default)]
@@ -84,14 +86,6 @@ static EXPLICIT_EXIT: AtomicBool = AtomicBool::new(false);
 
 /// 进程级幂等清理标记：确保 `ExitRequested` 与 `Exit` 至多触发一次优雅清理。
 static SHUTDOWN_DONE: AtomicBool = AtomicBool::new(false);
-
-/// 快捷浮窗唤出事件载荷。
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct QuickShownPayload {
-    generation: u64,
-    pinned: bool,
-}
 
 /// 启动 ZClip v2 Tauri 2 桌面端应用。
 pub fn run() {
@@ -137,6 +131,9 @@ pub fn run() {
             let bridge = DesktopBridge::start(app_handle.clone(), Arc::clone(rt.inner()));
             app.manage(bridge);
 
+            // 若启用了桌面边缘磁吸模式，启动时无抢焦初始化贴边触发细条（休眠零广播占用）。
+            drawer::init_edge_dock_strip_on_startup(app_handle, rt.inner());
+
             // 默认首次启动打开一次主窗口方便立即可见；若设置了 ZCLIP_START_HIDDEN=1 或命令行携带 --hidden（开机静默自启）则纯后台托盘常驻零 WebView。
             let env_hidden = std::env::var("ZCLIP_START_HIDDEN")
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
@@ -144,15 +141,16 @@ pub fn run() {
             let arg_hidden = std::env::args().any(|a| a == "--hidden" || a == "--silent");
             let start_hidden = env_hidden || arg_hidden;
             if !start_hidden {
-                if let Err(err) = open_or_focus_main_window(app_handle, rt.inner()) {
+                if let Err(err) = open_or_focus_main_window(app_handle, rt.inner(), None) {
                     warn!(error = %err, "启动时打开主窗口失败，已降级为后台托盘常驻");
                 }
             } else {
-                info!("已按静默后台模式启动（纯 Rust 托盘常驻，零闲置 WebView）");
+                info!("已按静默后台模式启动（纯 Rust 托盘常驻）");
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::get_platform_info,
             commands::get_runtime_summary,
             commands::query_history,
             commands::get_history_detail,
@@ -175,11 +173,26 @@ pub fn run() {
             commands::exit_device_group,
             commands::get_desktop_settings,
             commands::update_desktop_settings,
+            commands::preview_window_appearance,
             commands::open_main_window,
+            commands::open_main_window_tab,
             commands::toggle_quick_window,
             commands::set_quick_pinned,
             commands::hide_quick_window_cmd,
             commands::hide_quick_after_copy,
+            commands::get_drawer_state,
+            commands::drawer_expand,
+            commands::drawer_prepare_collapse,
+            commands::drawer_collapse,
+            commands::drawer_set_peek,
+            commands::drawer_set_pinned,
+            commands::drawer_set_dock_side,
+            commands::drawer_drag_start,
+            commands::drawer_drag_move,
+            commands::drawer_drag_end,
+            commands::drawer_resize_start,
+            commands::drawer_resize_move,
+            commands::drawer_resize_end,
             commands::list_nearby_devices,
             commands::create_lan_pairing_invite,
             commands::cancel_lan_pairing_invite,
@@ -300,7 +313,7 @@ fn setup_tray(app: &AppHandle, runtime: &SharedDesktopRuntime) -> tauri::Result<
             };
             match event.id().as_ref() {
                 TRAY_MENU_SHOW_MAIN => {
-                    if let Err(err) = open_or_focus_main_window(app, rt.inner()) {
+                    if let Err(err) = open_or_focus_main_window(app, rt.inner(), None) {
                         warn!(error = %err, "托盘打开主窗口失败");
                     }
                 }
@@ -336,7 +349,7 @@ fn setup_tray(app: &AppHandle, runtime: &SharedDesktopRuntime) -> tauri::Result<
             {
                 let app = tray.app_handle();
                 if let Some(rt) = app.try_state::<SharedDesktopRuntime>() {
-                    let _ = open_or_focus_main_window(app, rt.inner());
+                    let _ = open_or_focus_main_window(app, rt.inner(), None);
                 }
             }
             #[cfg(target_os = "macos")]
@@ -469,40 +482,68 @@ fn pause_menu_label(paused: bool) -> &'static str {
     }
 }
 
-/// 按需创建或激活主窗口；主窗口关闭时直接销毁释放 WebView。
+/// 按需创建或激活主窗口（支持可选直达页签）；主窗口关闭时直接销毁释放 WebView。
 pub(crate) fn open_or_focus_main_window(
     app: &AppHandle,
     runtime: &SharedDesktopRuntime,
+    initial_tab: Option<&str>,
 ) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
         let _ = runtime.on_main_opened();
+        if let Some(tab) = initial_tab {
+            let _ = win.emit(EVENT_NAVIGATE_TAB, tab);
+        }
         return Ok(());
     }
 
-    let window = WebviewWindowBuilder::new(
-        app,
-        MAIN_WINDOW_LABEL,
-        WebviewUrl::App("index.html#/main".into()),
-    )
-    .title("ZClip")
-    .inner_size(940.0, 640.0)
-    .min_inner_size(760.0, 520.0)
-    .center()
-    .resizable(true)
-    .visible(true)
-    .build()
-    .map_err(|e| format!("创建主窗口失败: {e}"))?;
+    let settings = runtime.current_settings().unwrap_or_default();
+    let frosted = settings.glass_enabled && settings.main_window_translucency > 0;
+    let route = match initial_tab {
+        Some(tab) if matches!(tab, "history" | "devices" | "settings") => {
+            format!("index.html#/main?tab={tab}")
+        }
+        _ => "index.html#/main".to_string(),
+    };
 
+    #[allow(unused_mut)]
+    let mut builder =
+        WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App(route.into()))
+            .title("ZClip")
+            .inner_size(1120.0, 740.0)
+            .min_inner_size(720.0, 520.0)
+            .center()
+            .resizable(true)
+            .visible(true);
+
+    // macOS 使用系统叠加透明标题栏保留原生红黄绿三键并与顶栏一体化对齐；
+    // Windows 使用无边框圆角窗口配合自定义极简顶栏，双端视觉与交互高度一致。
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .transparent(true);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder.decorations(false).transparent(true);
+    }
+
+    let window = builder
+        .build()
+        .map_err(|e| format!("创建主窗口失败: {e}"))?;
+
+    platform::configure_main_window(&window, frosted);
     let _ = runtime.on_main_opened();
 
     let rt_for_events = Arc::clone(runtime);
     let app_for_events = app.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { .. } => {
-            // 不阻止关闭，直接放行销毁主窗口 WebView，回归纯 Rust 后台常驻态。
+            // 不阻止关闭，直接放行销毁主窗口 WebView，回归后台常驻态。
             info!("主窗口关闭，直接销毁释放 WebView 内存");
         }
         WindowEvent::Destroyed => {
@@ -548,93 +589,39 @@ pub(crate) fn open_or_focus_main_window(
     Ok(())
 }
 
-/// 切换快捷浮窗显示与隐藏状态。
+/// 切换快捷浮窗展开与收起/隐藏状态（自动适配边缘吸附模式与普通弹窗休眠模式）。
 pub(crate) fn toggle_quick_window(
     app: &AppHandle,
     runtime: &SharedDesktopRuntime,
 ) -> Result<(), String> {
-    let snapshot = runtime.window_state_snapshot().map_err(|e| e.to_string())?;
-    if snapshot.quick_visible && app.get_webview_window(QUICK_WINDOW_LABEL).is_some() {
-        hide_quick_window(app, runtime, QuickHideReason::ExplicitClose);
-        return Ok(());
-    }
-    show_or_create_quick_window(app, runtime)
+    drawer::toggle_drawer(app, runtime).map(|_| ())
 }
 
-/// 唤出或重建快捷浮窗（无多余装饰、置顶轻量浮窗）。
-fn show_or_create_quick_window(
-    app: &AppHandle,
-    runtime: &SharedDesktopRuntime,
-) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window(QUICK_WINDOW_LABEL) {
-        let (generation, pinned) = runtime.on_quick_shown().map_err(|e| e.to_string())?;
-        let _ = win.show();
-        let _ = win.set_focus();
-        let _ = win.emit(EVENT_QUICK_SHOWN, QuickShownPayload { generation, pinned });
-        emit_state_changed(app, runtime);
-        return Ok(());
-    }
-
-    #[allow(unused_mut)]
-    let mut builder = WebviewWindowBuilder::new(
-        app,
-        QUICK_WINDOW_LABEL,
-        WebviewUrl::App("index.html#/quick".into()),
-    )
-    .title("ZClip 快捷浮窗")
-    .inner_size(460.0, 540.0)
-    .resizable(false)
-    .decorations(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .center()
-    .visible(true);
-
-    #[cfg(target_os = "macos")]
-    {
-        builder = builder.transparent(true);
-    }
-
-    let window = builder
-        .build()
-        .map_err(|e| format!("创建快捷浮窗失败: {e}"))?;
-
-    let (generation, pinned) = runtime.on_quick_shown().map_err(|e| e.to_string())?;
-    let _ = window.set_focus();
-    let _ = window.emit(EVENT_QUICK_SHOWN, QuickShownPayload { generation, pinned });
-
-    let rt_for_events = Arc::clone(runtime);
-    let app_for_events = app.clone();
-    window.on_window_event(move |event| match event {
-        WindowEvent::Focused(false) => {
-            hide_quick_window(&app_for_events, &rt_for_events, QuickHideReason::Blur);
-        }
-        WindowEvent::CloseRequested { api, .. } => {
-            // 统一交由智能休眠状态机决定“立即销毁 / 隐藏倒计时 / 保持热态”。
-            api.prevent_close();
-            hide_quick_window(
-                &app_for_events,
-                &rt_for_events,
-                QuickHideReason::ExplicitClose,
-            );
-        }
-        WindowEvent::Destroyed => {
-            let _ = rt_for_events.on_quick_destroyed();
-            emit_state_changed(&app_for_events, &rt_for_events);
-        }
-        _ => {}
-    });
-
-    emit_state_changed(app, runtime);
-    Ok(())
-}
-
-/// 通过智能休眠状态机处理快捷浮窗隐藏，并在需要时启动可取消的休眠销毁计时器。
+/// 通过智能休眠状态机或边缘吸附控制器处理快捷浮窗隐藏。
 pub(crate) fn hide_quick_window(
     app: &AppHandle,
     runtime: &SharedDesktopRuntime,
     reason: QuickHideReason,
 ) {
+    let edge_dock_enabled = runtime
+        .current_settings()
+        .map(|s| s.edge_dock_enabled)
+        .unwrap_or(true);
+    if edge_dock_enabled {
+        let state = drawer::get_drawer_state(runtime);
+        let should_collapse = match reason {
+            QuickHideReason::ExplicitClose => true,
+            QuickHideReason::Blur => !state.pinned && state.docked,
+            QuickHideReason::CopyCompleted { request_generation } => {
+                !state.pinned && request_generation == state.generation
+            }
+        };
+        if should_collapse && !state.collapsed {
+            let _ = drawer::drawer_collapse(app, runtime);
+        }
+        return;
+    }
+
     let action = match runtime.on_quick_hide_requested(reason) {
         Ok(a) => a,
         Err(err) => {
@@ -711,7 +698,8 @@ pub(crate) fn emit_state_changed(app: &AppHandle, runtime: &SharedDesktopRuntime
             let _ = main_win.emit(EVENT_STATE_CHANGED, ());
         }
     }
-    if snapshot.quick_window_exists && snapshot.quick_visible {
+    let drawer_st = drawer::get_drawer_state(runtime);
+    if !drawer_st.collapsed {
         if let Some(quick_win) = app.get_webview_window(QUICK_WINDOW_LABEL) {
             let _ = quick_win.emit(EVENT_STATE_CHANGED, ());
         }

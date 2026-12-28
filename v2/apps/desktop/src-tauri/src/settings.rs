@@ -54,9 +54,62 @@ pub const DEFAULT_MAX_CACHE_MB: u64 = 1024;
 /// 默认跨网经中转自动下载文件的大小阈值（MiB，超过则按需点击下载）。
 pub const DEFAULT_AUTO_DOWNLOAD_RELAY_FILE_MB: u64 = 2;
 
+/// 默认背景通透度（0 完全不透明，100 为系统材质最大通透）。
+pub const DEFAULT_WINDOW_TRANSLUCENCY: u8 = 100;
+
+/// 默认边缘吸附悬停展开延迟（毫秒）。
+pub const DEFAULT_HOVER_EXPAND_DELAY_MS: u32 = 140;
+
+/// 默认边缘吸附鼠标离开自动收起延迟（毫秒）。
+pub const DEFAULT_LEAVE_COLLAPSE_DELAY_MS: u32 = 320;
+
+/// 默认边缘收起把手宽度（像素，支持 6 或 10）。
+pub const DEFAULT_COLLAPSED_STRIP_WIDTH: u8 = 6;
+
+/// 默认快捷浮窗展开宽度（逻辑像素）。
+pub const DEFAULT_QUICK_WIDTH: u16 = 380;
+
+/// 默认快捷浮窗展开高度（逻辑像素）。
+pub const DEFAULT_QUICK_HEIGHT: u16 = 520;
+
 /// 返回默认开启的布尔值（供 serde 向下兼容反序列化旧配置使用）。
 fn default_true() -> bool {
     true
+}
+
+/// 返回默认窗口背景通透度。
+fn default_window_translucency() -> u8 {
+    DEFAULT_WINDOW_TRANSLUCENCY
+}
+
+/// 返回默认吸附边（右侧）。
+fn default_dock_side() -> String {
+    "right".to_string()
+}
+
+/// 返回默认悬停展开延迟（毫秒）。
+fn default_hover_expand_delay_ms() -> u32 {
+    DEFAULT_HOVER_EXPAND_DELAY_MS
+}
+
+/// 返回默认离开收起延迟（毫秒）。
+fn default_leave_collapse_delay_ms() -> u32 {
+    DEFAULT_LEAVE_COLLAPSE_DELAY_MS
+}
+
+/// 返回默认边缘收起条宽度。
+fn default_collapsed_strip_width() -> u8 {
+    DEFAULT_COLLAPSED_STRIP_WIDTH
+}
+
+/// 返回默认快捷浮窗展开宽度。
+fn default_quick_width() -> u16 {
+    DEFAULT_QUICK_WIDTH
+}
+
+/// 返回默认快捷浮窗展开高度。
+fn default_quick_height() -> u16 {
+    DEFAULT_QUICK_HEIGHT
 }
 
 /// 返回默认历史保留条数。
@@ -137,6 +190,39 @@ pub struct DesktopSettings {
     /// 经远程中转接收到文件时的自动下载体积阈值（MiB，超过则显示“点击下载”按需拉取）。
     #[serde(default = "default_auto_download_relay_file_mb")]
     pub auto_download_relay_file_mb: u64,
+    /// 主窗口左侧导航栏是否折叠（默认展开 `false`）。
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
+    /// 主窗口毛玻璃背景通透度（0–100%，0 为完全不透明，100 为系统材质最大通透）。
+    #[serde(default = "default_window_translucency")]
+    pub main_window_translucency: u8,
+    /// 快捷列表浮窗毛玻璃背景通透度（0–100%）。
+    #[serde(default = "default_window_translucency")]
+    pub quick_window_translucency: u8,
+    /// 是否开启桌面边缘磁吸自动收起（参考 ZMemo 单窗水滴吸附方案，默认开启）。
+    #[serde(default = "default_true")]
+    pub edge_dock_enabled: bool,
+    /// 边缘吸附默认停靠侧（`"left"` 或 `"right"`）。
+    #[serde(default = "default_dock_side")]
+    pub dock_side: String,
+    /// 鼠标悬停边缘条后自动展开浮窗的延迟（毫秒，0–1000）。
+    #[serde(default = "default_hover_expand_delay_ms")]
+    pub hover_expand_delay_ms: u32,
+    /// 鼠标离开已吸附浮窗后自动收起的延迟（毫秒，100–2000）。
+    #[serde(default = "default_leave_collapse_delay_ms")]
+    pub leave_collapse_delay_ms: u32,
+    /// 边缘收起触发条宽度（6 或 10 逻辑像素）。
+    #[serde(default = "default_collapsed_strip_width")]
+    pub collapsed_strip_width: u8,
+    /// 快捷浮窗记忆展开宽度（逻辑像素，300–560）。
+    #[serde(default = "default_quick_width")]
+    pub quick_width: u16,
+    /// 快捷浮窗记忆展开高度（逻辑像素，340–780）。
+    #[serde(default = "default_quick_height")]
+    pub quick_height: u16,
+    /// 是否在磁吸接近边缘时请求系统对齐触感反馈（仅 macOS 生效）。
+    #[serde(default = "default_true")]
+    pub docking_haptics: bool,
 }
 
 impl fmt::Debug for DesktopSettings {
@@ -167,6 +253,17 @@ impl fmt::Debug for DesktopSettings {
                 "auto_download_relay_file_mb",
                 &self.auto_download_relay_file_mb,
             )
+            .field("sidebar_collapsed", &self.sidebar_collapsed)
+            .field("main_window_translucency", &self.main_window_translucency)
+            .field("quick_window_translucency", &self.quick_window_translucency)
+            .field("edge_dock_enabled", &self.edge_dock_enabled)
+            .field("dock_side", &self.dock_side)
+            .field("hover_expand_delay_ms", &self.hover_expand_delay_ms)
+            .field("leave_collapse_delay_ms", &self.leave_collapse_delay_ms)
+            .field("collapsed_strip_width", &self.collapsed_strip_width)
+            .field("quick_width", &self.quick_width)
+            .field("quick_height", &self.quick_height)
+            .field("docking_haptics", &self.docking_haptics)
             .finish()
     }
 }
@@ -193,6 +290,17 @@ impl Default for DesktopSettings {
             p2p_enabled: true,
             stun_servers: default_stun_servers(),
             auto_download_relay_file_mb: DEFAULT_AUTO_DOWNLOAD_RELAY_FILE_MB,
+            sidebar_collapsed: false,
+            main_window_translucency: DEFAULT_WINDOW_TRANSLUCENCY,
+            quick_window_translucency: DEFAULT_WINDOW_TRANSLUCENCY,
+            edge_dock_enabled: true,
+            dock_side: default_dock_side(),
+            hover_expand_delay_ms: DEFAULT_HOVER_EXPAND_DELAY_MS,
+            leave_collapse_delay_ms: DEFAULT_LEAVE_COLLAPSE_DELAY_MS,
+            collapsed_strip_width: DEFAULT_COLLAPSED_STRIP_WIDTH,
+            quick_width: DEFAULT_QUICK_WIDTH,
+            quick_height: DEFAULT_QUICK_HEIGHT,
+            docking_haptics: true,
         }
     }
 }
@@ -304,6 +412,21 @@ impl DesktopSettings {
         self.max_history_days = self.max_history_days.min(3650);
         self.max_cache_mb = self.max_cache_mb.clamp(64, 65_536);
         self.auto_download_relay_file_mb = self.auto_download_relay_file_mb.min(50);
+        self.main_window_translucency = self.main_window_translucency.min(100);
+        self.quick_window_translucency = self.quick_window_translucency.min(100);
+        self.dock_side = match self.dock_side.trim().to_ascii_lowercase().as_str() {
+            "left" => "left".to_string(),
+            _ => "right".to_string(),
+        };
+        self.hover_expand_delay_ms = self.hover_expand_delay_ms.min(1000);
+        self.leave_collapse_delay_ms = self.leave_collapse_delay_ms.clamp(100, 2000);
+        self.collapsed_strip_width = if self.collapsed_strip_width >= 8 {
+            10
+        } else {
+            6
+        };
+        self.quick_width = self.quick_width.clamp(300, 560);
+        self.quick_height = self.quick_height.clamp(340, 780);
 
         Ok(())
     }
@@ -329,6 +452,17 @@ impl DesktopSettings {
             p2p_enabled: self.p2p_enabled,
             stun_servers: self.stun_servers.clone(),
             auto_download_relay_file_mb: self.auto_download_relay_file_mb,
+            sidebar_collapsed: self.sidebar_collapsed,
+            main_window_translucency: self.main_window_translucency,
+            quick_window_translucency: self.quick_window_translucency,
+            edge_dock_enabled: self.edge_dock_enabled,
+            dock_side: self.dock_side.clone(),
+            hover_expand_delay_ms: self.hover_expand_delay_ms,
+            leave_collapse_delay_ms: self.leave_collapse_delay_ms,
+            collapsed_strip_width: self.collapsed_strip_width,
+            quick_width: self.quick_width,
+            quick_height: self.quick_height,
+            docking_haptics: self.docking_haptics,
         }
     }
 }
@@ -373,6 +507,28 @@ pub struct DesktopSettingsView {
     pub stun_servers: Vec<String>,
     /// 跨网中转自动下载文件体积阈值（MiB）。
     pub auto_download_relay_file_mb: u64,
+    /// 主窗口侧边栏是否折叠。
+    pub sidebar_collapsed: bool,
+    /// 主窗口毛玻璃背景通透度（0–100）。
+    pub main_window_translucency: u8,
+    /// 快捷浮窗毛玻璃背景通透度（0–100）。
+    pub quick_window_translucency: u8,
+    /// 是否开启桌面边缘磁吸自动收起。
+    pub edge_dock_enabled: bool,
+    /// 默认停靠边（`"left"` 或 `"right"`）。
+    pub dock_side: String,
+    /// 悬停边缘条展开延迟（毫秒）。
+    pub hover_expand_delay_ms: u32,
+    /// 鼠标移出自动收起延迟（毫秒）。
+    pub leave_collapse_delay_ms: u32,
+    /// 边缘收起触发条宽度（6 或 10）。
+    pub collapsed_strip_width: u8,
+    /// 快捷浮窗展开宽度（逻辑像素）。
+    pub quick_width: u16,
+    /// 快捷浮窗展开高度（逻辑像素）。
+    pub quick_height: u16,
+    /// 吸附对齐触感开关（macOS）。
+    pub docking_haptics: bool,
 }
 
 /// 前端提交的部分设置更新请求。
@@ -416,6 +572,28 @@ pub struct UpdateSettingsRequest {
     pub stun_servers: Option<Vec<String>>,
     /// 可选的跨网中转自动下载阈值（MiB）。
     pub auto_download_relay_file_mb: Option<u64>,
+    /// 可选的主窗口侧边栏折叠状态。
+    pub sidebar_collapsed: Option<bool>,
+    /// 可选的主窗口毛玻璃通透度（0–100）。
+    pub main_window_translucency: Option<u8>,
+    /// 可选的快捷浮窗毛玻璃通透度（0–100）。
+    pub quick_window_translucency: Option<u8>,
+    /// 可选的桌面边缘磁吸自动收起开关。
+    pub edge_dock_enabled: Option<bool>,
+    /// 可选的默认吸附边（`"left"` / `"right"`）。
+    pub dock_side: Option<String>,
+    /// 可选的悬停展开延迟（毫秒）。
+    pub hover_expand_delay_ms: Option<u32>,
+    /// 可选的移出收起延迟（毫秒）。
+    pub leave_collapse_delay_ms: Option<u32>,
+    /// 可选的边缘收起触发条宽度（6 / 10）。
+    pub collapsed_strip_width: Option<u8>,
+    /// 可选的快捷浮窗展开宽度。
+    pub quick_width: Option<u16>,
+    /// 可选的快捷浮窗展开高度。
+    pub quick_height: Option<u16>,
+    /// 可选的吸附触感反馈开关（macOS）。
+    pub docking_haptics: Option<bool>,
 }
 
 /// 偏好设置读写错误集合。
@@ -713,5 +891,37 @@ mod tests {
                 "应接受合法中转地址: {good}"
             );
         }
+    }
+
+    #[test]
+    fn appearance_and_edge_dock_fields_normalize_and_roundtrip() {
+        let mut settings = DesktopSettings {
+            sidebar_collapsed: true,
+            main_window_translucency: 180,
+            quick_window_translucency: 72,
+            edge_dock_enabled: true,
+            dock_side: "LEFT".to_string(),
+            hover_expand_delay_ms: 2500,
+            leave_collapse_delay_ms: 20,
+            collapsed_strip_width: 9,
+            quick_width: 999,
+            quick_height: 100,
+            docking_haptics: false,
+            ..Default::default()
+        };
+        settings
+            .normalize_and_validate()
+            .expect("外观与边缘吸附字段规范化应成功");
+
+        assert!(settings.sidebar_collapsed);
+        assert_eq!(settings.main_window_translucency, 100);
+        assert_eq!(settings.quick_window_translucency, 72);
+        assert_eq!(settings.dock_side, "left");
+        assert_eq!(settings.hover_expand_delay_ms, 1000);
+        assert_eq!(settings.leave_collapse_delay_ms, 100);
+        assert_eq!(settings.collapsed_strip_width, 10);
+        assert_eq!(settings.quick_width, 560);
+        assert_eq!(settings.quick_height, 340);
+        assert!(!settings.docking_haptics);
     }
 }

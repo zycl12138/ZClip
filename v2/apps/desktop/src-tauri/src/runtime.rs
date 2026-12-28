@@ -1585,6 +1585,39 @@ fn apply_settings_patch(
     if let Some(auto_dl_mb) = patch.auto_download_relay_file_mb {
         next.auto_download_relay_file_mb = auto_dl_mb;
     }
+    if let Some(sidebar_collapsed) = patch.sidebar_collapsed {
+        next.sidebar_collapsed = sidebar_collapsed;
+    }
+    if let Some(main_t) = patch.main_window_translucency {
+        next.main_window_translucency = main_t;
+    }
+    if let Some(quick_t) = patch.quick_window_translucency {
+        next.quick_window_translucency = quick_t;
+    }
+    if let Some(edge_dock) = patch.edge_dock_enabled {
+        next.edge_dock_enabled = edge_dock;
+    }
+    if let Some(ref side) = patch.dock_side {
+        next.dock_side = side.clone();
+    }
+    if let Some(hover_ms) = patch.hover_expand_delay_ms {
+        next.hover_expand_delay_ms = hover_ms;
+    }
+    if let Some(leave_ms) = patch.leave_collapse_delay_ms {
+        next.leave_collapse_delay_ms = leave_ms;
+    }
+    if let Some(strip_w) = patch.collapsed_strip_width {
+        next.collapsed_strip_width = strip_w;
+    }
+    if let Some(w) = patch.quick_width {
+        next.quick_width = w;
+    }
+    if let Some(h) = patch.quick_height {
+        next.quick_height = h;
+    }
+    if let Some(haptics) = patch.docking_haptics {
+        next.docking_haptics = haptics;
+    }
 
     (relay_changed, excluded_changed, p2p_changed)
 }

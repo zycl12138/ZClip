@@ -11,6 +11,8 @@ use crate::bridge::{
     DesktopBridge, LanPairingInviteDto, NearbyDeviceDto, NetworkDiagnosticsDto, RelayTestResultDto,
     SyncNowResultDto,
 };
+use crate::drawer::{self, DrawerSizeDto, DrawerStateDto};
+use crate::platform;
 use crate::runtime::{
     CacheUsageDto, CopyItemResultDto, DemoClipboardRequest, DesktopRuntime, DeviceGroupInfoDto,
     HistoryDetailDto, HistoryPageDto, HistoryQueryRequest, HistorySummaryDto, PruneResultDto,
@@ -26,6 +28,12 @@ use crate::{
 
 /// 供 Tauri `manage` 托管的共享桌面运行时状态类型。
 pub type SharedDesktopRuntime = Arc<DesktopRuntime>;
+
+/// 返回当前桌面宿主平台标识（`"macos"` / `"windows"` / `"linux"`），用于统一双端顶栏与快捷键符号。
+#[tauri::command]
+pub fn get_platform_info() -> String {
+    platform::current_platform_name().to_string()
+}
 
 /// 读取桌面端运行态总览（包含窗口状态、历史条数、已配对设备数与通道状态）。
 #[tauri::command]
@@ -332,9 +340,23 @@ pub fn update_desktop_settings(
     )?;
 
     view.auto_start = autostart::is_auto_start_enabled();
+    if let Ok(latest) = runtime.current_settings() {
+        drawer::sync_windows_from_settings(&app, runtime.inner(), &latest);
+    }
     apply_quick_hide_action(&app, runtime.inner(), sleep_action);
     emit_state_changed(&app, runtime.inner());
     Ok(view)
+}
+
+/// 实时预览主窗口或快捷浮窗的毛玻璃材质（滑杆拖动期间零磁盘写入）。
+#[tauri::command]
+pub fn preview_window_appearance(
+    app: AppHandle,
+    target: String,
+    glass_enabled: bool,
+    translucency: u8,
+) {
+    drawer::preview_window_appearance(&app, &target, glass_enabled, translucency);
 }
 
 /// 打开或激活主窗口。
@@ -343,7 +365,17 @@ pub fn open_main_window(
     app: AppHandle,
     runtime: State<'_, SharedDesktopRuntime>,
 ) -> Result<(), String> {
-    open_or_focus_main_window(&app, runtime.inner())
+    open_or_focus_main_window(&app, runtime.inner(), None)
+}
+
+/// 打开或激活主窗口并直接跳转至指定功能标签页（`history` / `devices` / `settings`）。
+#[tauri::command]
+pub fn open_main_window_tab(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+    tab: String,
+) -> Result<(), String> {
+    open_or_focus_main_window(&app, runtime.inner(), Some(&tab))
 }
 
 /// 切换快捷浮窗显隐。
@@ -362,11 +394,8 @@ pub fn set_quick_pinned(
     runtime: State<'_, SharedDesktopRuntime>,
     pinned: bool,
 ) -> Result<WindowStateSummary, String> {
-    let snapshot = runtime
-        .set_quick_pinned(pinned)
-        .map_err(|e| e.to_string())?;
-    emit_state_changed(&app, runtime.inner());
-    Ok(snapshot)
+    let _ = drawer::drawer_set_pinned(&app, runtime.inner(), pinned)?;
+    runtime.window_state_snapshot().map_err(|e| e.to_string())
 }
 
 /// 显式收起快捷浮窗（`Esc` 或点击关闭按钮，固定态同样生效）。
@@ -379,7 +408,7 @@ pub fn hide_quick_window_cmd(
     Ok(())
 }
 
-/// 快捷浮窗内完成复制反馈后请求隐藏（受窗口展示代次与固定态双重保护）。
+/// 快捷浮窗内完成复制反馈后请求按代次收起或隐藏。
 #[tauri::command]
 pub fn hide_quick_after_copy(
     app: AppHandle,
@@ -394,6 +423,116 @@ pub fn hide_quick_after_copy(
         },
     );
     Ok(())
+}
+
+/// 获取快捷抽屉实时状态快照。
+#[tauri::command]
+pub fn get_drawer_state(runtime: State<'_, SharedDesktopRuntime>) -> DrawerStateDto {
+    drawer::get_drawer_state(runtime.inner())
+}
+
+/// 展开快捷抽屉。
+#[tauri::command]
+pub fn drawer_expand(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+) -> Result<DrawerStateDto, String> {
+    drawer::drawer_expand(&app, runtime.inner())
+}
+
+/// 前端开始收起动画前淡出底层毛玻璃。
+#[tauri::command]
+pub fn drawer_prepare_collapse(app: AppHandle) {
+    drawer::drawer_prepare_collapse(&app);
+}
+
+/// 将快捷抽屉收起至屏幕安全外边缘（或关闭吸附时隐藏）。
+#[tauri::command]
+pub fn drawer_collapse(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+) -> Result<DrawerStateDto, String> {
+    drawer::drawer_collapse(&app, runtime.inner())
+}
+
+/// 切换边缘细条与透明水滴悬停预览区。
+#[tauri::command]
+pub fn drawer_set_peek(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+    peeking: bool,
+) -> Result<(), String> {
+    drawer::drawer_set_peek(&app, runtime.inner(), peeking)
+}
+
+/// 切换快捷抽屉固定态。
+#[tauri::command]
+pub fn drawer_set_pinned(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+    pinned: bool,
+) -> Result<DrawerStateDto, String> {
+    drawer::drawer_set_pinned(&app, runtime.inner(), pinned)
+}
+
+/// 切换快捷抽屉停靠边（`"left"` 或 `"right"`）。
+#[tauri::command]
+pub fn drawer_set_dock_side(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+    side: String,
+) -> Result<DrawerStateDto, String> {
+    drawer::drawer_set_dock_side(&app, runtime.inner(), &side)
+}
+
+/// 开始指针捕获跨屏拖动快捷浮窗。
+#[tauri::command]
+pub fn drawer_drag_start(
+    app: AppHandle,
+    anchor_x: Option<f64>,
+    anchor_y: Option<f64>,
+) -> Result<(), String> {
+    drawer::drawer_drag_start(&app, anchor_x, anchor_y)
+}
+
+/// 逐帧更新快捷浮窗跨屏拖动位置并推送磁吸强度。
+#[tauri::command]
+pub fn drawer_drag_move(app: AppHandle) -> Result<(), String> {
+    drawer::drawer_drag_move(&app)
+}
+
+/// 结束快捷浮窗拖动并执行边缘磁吸贴齐或自由悬浮落位。
+#[tauri::command]
+pub fn drawer_drag_end(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+) -> Result<DrawerStateDto, String> {
+    drawer::drawer_drag_end(&app, runtime.inner())
+}
+
+/// 开始四边/四角缩放快捷浮窗。
+#[tauri::command]
+pub fn drawer_resize_start(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+    edge: String,
+) -> Result<(), String> {
+    drawer::drawer_resize_start(&app, runtime.inner(), &edge)
+}
+
+/// 逐帧更新快捷浮窗缩放尺寸。
+#[tauri::command]
+pub fn drawer_resize_move(app: AppHandle) -> Result<DrawerSizeDto, String> {
+    drawer::drawer_resize_move(&app)
+}
+
+/// 结束缩放并持久化最终快捷浮窗尺寸。
+#[tauri::command]
+pub fn drawer_resize_end(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+) -> Result<DesktopSettingsView, String> {
+    drawer::drawer_resize_end(&app, runtime.inner())
 }
 
 /// 列出 mDNS 发现到的附近局域网未配对候选设备。

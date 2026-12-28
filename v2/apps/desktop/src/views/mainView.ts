@@ -1,35 +1,36 @@
 /**
  * ZClip v2 主窗口视图模块（`#/main`）。
  *
- * 架构与性能要点：
- * - 采用持久骨架（侧边栏 + 顶栏 + 独立提示条层 + 可滚动工作区 + 独立拖拽层 + 独立弹窗层），
- *   彻底消除整页 `container.replaceChildren()` 导致的表单清空、中文 IME 组词中断、滚动回顶与进度重绘风暴；
- * - 历史页保持搜索栏持久不销毁，仅局部重绘列表区域并自动保存/恢复滚动位置；
- *   后台状态刷新保留已加载分页长度（上限 300 条防内存膨胀）；
- * - 流式文件下载进度按 ~100ms 节流就地更新对应卡片 `[data-progress-event-id]`，
- *   失败展示错误提示并在短暂延迟后清理失效进度项；
- * - 设备页与设置页表单输入在用户编辑或聚焦期间受保护，后台事件仅增量更新只读指标与成员/路由状态；
- * - 离线二维码通过 `DOMParser` 安全解析并剥离危险节点与 `on*` 属性，杜绝 XSS；
- * - 支持 6 位核对码（SAS）人工入组确认弹窗与邀请有效期每秒局部倒计时；
- * - 返回 `teardown()` 清理全部 Tauri 事件订阅与定时器。
+ * 视觉与架构要点：
+ * - 1:1 复刻原版 `doc/mocos/screenshots/*-v5.png` 的极简黑白灰毛玻璃美学：
+ *   统一顶栏（macOS 融合红黄绿 / Windows 极简三键）、可折叠 192px/66px 侧边栏、
+ *   两栏历史与右侧固定 `内容详情` 面板、卡片底部信息带（InfoBand）、单滚动模糊预览弹窗、
+ *   两列设置卡片网格及实时预览双窗口通透度滑杆；
+ * - 持久骨架 DOM 与局部增量刷新（表单输入与中文 IME 保护、滚动位置保留、100ms 节流进度条、
+ *   300 条分页上限、安全 `DOMParser` 二维码解析、6 位 SAS 人工确认弹窗与完整 `teardown()`）。
  */
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import {
+  addDemoItem,
   approveQuarantinedMember,
   cancelLanPairingInvite,
   cancelRelayPairingInvite,
   clearHistory,
+  closeCurrentWindow,
   copyHistoryItem,
   createLanPairingInvite,
   createRelayPairingInvite,
   deleteHistoryItem,
   downloadHistoryFiles,
+  drawerSetDockSide,
   exitDeviceGroup,
   formatChannelLabel,
   formatContentKindLabel,
   formatHumanBytes,
   formatNatKindLabel,
+  formatRelativeTime,
   formatRouteLabel,
+  formatShortcutKeycaps,
   formatTimestamp,
   getCacheUsage,
   getDesktopSettings,
@@ -37,11 +38,14 @@ import {
   getHistoryDetail,
   getNetworkDiagnostics,
   getRuntimeSummary,
+  isCurrentWindowMaximized,
   isTauriRuntime,
   joinByPairingCode,
   listNearbyDevices,
+  minimizeCurrentWindow,
   openLinkInBrowser,
   pickFilesAndSend,
+  previewWindowAppearance,
   probeNatNow,
   pruneHistoryNow,
   queryHistory,
@@ -53,11 +57,13 @@ import {
   setSyncPaused,
   subscribeFilesDragHover,
   subscribeFilesDropped,
+  subscribeNavigateTab,
   subscribePairingConfirmRequest,
   subscribeStateChanged,
   subscribeTransferProgress,
   testRelayConnection,
   toErrorMessage,
+  toggleMaximizeCurrentWindow,
   toggleQuickWindow,
   triggerP2pPunchAll,
   triggerSyncNow,
@@ -66,9 +72,11 @@ import {
   type ContentKind,
   type DesktopSettingsView,
   type DeviceGroupInfoDto,
+  type DockSide,
   type HistoryCursorDto,
   type HistoryDetailDto,
   type HistorySummaryDto,
+  type HostPlatform,
   type LanPairingInviteDto,
   type NearbyDeviceDto,
   type NetworkDiagnosticsDto,
@@ -78,6 +86,8 @@ import {
   type ThemeMode,
   type TransferProgressDto,
 } from '../api';
+import { createIcon, type IconName } from '../icons';
+import type { ApplyAppearanceFn } from '../main';
 
 type MainTab = 'history' | 'devices' | 'settings';
 
@@ -97,10 +107,71 @@ interface ConfirmDialogState {
 
 const HISTORY_PAGE_SIZE = 30;
 const HISTORY_MAX_LOADED = 300;
+const IMAGE_THUMB_CACHE_MAX = 24;
 const PROGRESS_THROTTLE_MS = 100;
 const PROGRESS_ERROR_CLEANUP_MS = 4000;
 const MIN_CACHE_MB = 64;
 const MAX_CACHE_MB = 10240;
+
+/** 从当前 URL Hash 中解析初始跳转页签（如 `#/main?tab=settings`）。 */
+function parseInitialTabFromHash(): MainTab {
+  const hash = window.location.hash;
+  const qIdx = hash.indexOf('?');
+  if (qIdx < 0) {
+    return 'history';
+  }
+  const params = new URLSearchParams(hash.slice(qIdx + 1));
+  const tab = params.get('tab');
+  if (tab === 'devices' || tab === 'settings') {
+    return tab;
+  }
+  return 'history';
+}
+
+/** 将内容类型映射为线性单色图标名称。 */
+function kindIconName(kind: ContentKind): IconName {
+  switch (kind) {
+    case 'link':
+      return 'link';
+    case 'image_png':
+      return 'image';
+    case 'file':
+      return 'file';
+    default:
+      return 'text';
+  }
+}
+
+/** 从历史摘要提取卡片主标题与次行摘录。 */
+function splitSummaryTitleAndExcerpt(item: HistorySummaryDto): {
+  title: string;
+  excerpt: string;
+} {
+  if (item.kind === 'file') {
+    const title = item.primaryFileName
+      ? item.fileCount > 1
+        ? `${item.primaryFileName} 等 ${item.fileCount} 个文件`
+        : item.primaryFileName
+      : `${item.fileCount} 个共享文件`;
+    const excerpt = `${formatHumanBytes(item.totalFileBytes)} · ${
+      item.filesReadyLocally ? '已缓存到本地加密仓' : '跨网文件，点击按需下载'
+    }`;
+    return { title, excerpt };
+  }
+  if (item.kind === 'image_png') {
+    const dim =
+      item.imageWidth && item.imageHeight
+        ? `${item.imageWidth} × ${item.imageHeight} PNG 图片`
+        : 'PNG 图片';
+    return { title: item.previewSummary || dim, excerpt: dim };
+  }
+  const raw = (item.previewSummary || '').trim() || '（空内容）';
+  const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length <= 1) {
+    return { title: raw, excerpt: item.kind === 'link' ? raw : '' };
+  }
+  return { title: lines[0], excerpt: lines.slice(1).join('\n') };
+}
 
 /** 将剩余秒数格式化为 `mm:ss` 倒计时文案。 */
 function formatCountdown(remainingSecs: number): string {
@@ -110,7 +181,7 @@ function formatCountdown(remainingSecs: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-/** 安全解析离线二维码 SVG，阻断潜在 `<script>`、`<foreignObject>` 与内联 `on*` 事件注入。 */
+/** 安全解析离线二维码 SVG，阻断潜在 `<script>`、`<foreignObject>` 与内联 `on*` 注入。 */
 function parseSafeQrSvg(rawSvg: string): SVGSVGElement | null {
   if (!rawSvg.trim()) {
     return null;
@@ -123,9 +194,8 @@ function parseSafeQrSvg(rawSvg: string): SVGSVGElement | null {
   if (!root || root.tagName.toLowerCase() !== 'svg') {
     return null;
   }
-
   const forbiddenTags = new Set(['script', 'foreignobject', 'iframe', 'object', 'embed', 'style']);
-  const sanitizeElement = (el: Element): void => {
+  const sanitize = (el: Element): void => {
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase();
       const val = attr.value.trim().toLowerCase();
@@ -141,20 +211,16 @@ function parseSafeQrSvg(rawSvg: string): SVGSVGElement | null {
       if (forbiddenTags.has(child.tagName.toLowerCase())) {
         child.remove();
       } else {
-        sanitizeElement(child);
+        sanitize(child);
       }
     }
   };
-
-  sanitizeElement(root);
+  sanitize(root);
   return document.importNode(root, true) as unknown as SVGSVGElement;
 }
 
-/** 构造通用简洁拨动开关（以当前 `ariaChecked` 为准，支持就地同步状态）。 */
-function buildSwitch(
-  checked: boolean,
-  onToggle: (next: boolean) => void,
-): HTMLButtonElement {
+/** 构造极简单色拨动开关。 */
+function buildSwitch(checked: boolean, onToggle: (next: boolean) => void): HTMLButtonElement {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.role = 'switch';
@@ -163,13 +229,12 @@ function buildSwitch(
   knob.className = 'switch-knob';
   btn.append(knob);
   btn.addEventListener('click', () => {
-    const current = btn.ariaChecked === 'true';
-    onToggle(!current);
+    onToggle(btn.ariaChecked !== 'true');
   });
   return btn;
 }
 
-/** 就地更新拨动开关的视觉与无障碍选中态。 */
+/** 就地同步拨动开关视觉与无障碍选中态。 */
 function updateSwitchState(btn: HTMLButtonElement, checked: boolean): void {
   btn.ariaChecked = String(checked);
   btn.className = `switch-btn${checked ? ' on' : ''}`;
@@ -191,62 +256,74 @@ function findElementByDataset(
   return null;
 }
 
-/** 挂载主窗口视图到目标容器，并返回完整清理函数。 */
+/** 挂载主窗口视图到目标容器，并返回完整资源清理函数。 */
 export function mountMainView(
   container: HTMLElement,
-  applyAppearance: (theme: ThemeMode, glassEnabled: boolean) => void,
+  platform: HostPlatform,
+  applyAppearance: ApplyAppearanceFn,
 ): () => void {
   let disposed = false;
-  let activeTab: MainTab = 'history';
+  let activeTab: MainTab = parseInitialTabFromHash();
+  let sidebarCollapsed = false;
+  let windowMaximized = false;
+
   let summary: RuntimeSummaryDto | null = null;
   let settings: DesktopSettingsView | null = null;
   let deviceGroup: DeviceGroupInfoDto | null = null;
   let diagnostics: NetworkDiagnosticsDto | null = null;
   let cacheUsage: CacheUsageDto | null = null;
 
-  // 历史页状态
+  // 历史页状态（左列表 + 右侧内容详情）
   let filterKind: ContentKind | null = null;
   let pinnedOnly = false;
   let keyword = '';
   let historyItems: HistorySummaryDto[] = [];
   let nextCursor: HistoryCursorDto | null = null;
   let historyLoading = false;
+  let selectedEventId: string | null = null;
+  let selectedDetail: HistoryDetailDto | null = null;
+  let selectedDetailLoading = false;
+  let selectedDetailSeq = 0;
   let dragHovering = false;
   let copiedEventId: string | null = null;
   let copiedTimer: number | null = null;
   let searchDebounceTimer: number | null = null;
   let searchSeq = 0;
 
-  // 流式传输进度与 100ms 节流队列
+  // 有界图片卡片缩略图缓存（最多缓存 24 条，卸载时释放防内存增长）
+  const imageThumbCache = new Map<string, string>();
+  const imageThumbInflight = new Set<string>();
+
+  // 流式传输进度 100ms 节流队列
   const transferProgressMap = new Map<string, TransferProgressDto>();
   const dirtyProgressEventIds = new Set<string>();
   const progressCleanupTimers = new Map<string, number>();
   let progressFlushTimer: number | null = null;
   let lastProgressFlushAt = 0;
 
-  // 详情弹窗、二次确认弹窗与 6 位核对码（SAS）人工确认弹窗状态
-  let previewDetail: HistoryDetailDto | null = null;
-  let previewLoading = false;
+  // 独立模态弹窗状态（预览弹窗 / 发送内容弹窗 / 二次确认弹窗 / 6 位 SAS 人工确认弹窗）
+  let previewModalDetail: HistoryDetailDto | null = null;
+  let previewModalLoading = false;
+  let sendModalOpen = false;
   let confirmDialog: ConfirmDialogState | null = null;
   let pairingConfirmReq: PairingConfirmRequestDto | null = null;
   let pairingConfirmBusy = false;
   let pairingConfirmTimer: number | null = null;
 
-  // 设备页配对与诊断状态
+  // 设备页邀请与诊断状态
   let activeInvite: LanPairingInviteDto | null = null;
   let inviteCountdownTimer: number | null = null;
   let nearbyDevices: NearbyDeviceDto[] = [];
   let pairingBusy = false;
   let diagBusy = false;
 
-  // 顶部独立提示条状态
+  // 顶部独立提示条
   let notice: NoticeBanner | null = null;
   let noticeTimer: number | null = null;
 
-  // 统一记录后端事件反注册函数
   const unlisteners: UnlistenFn[] = [];
 
-  /** 安全注册后端事件监听，若组件已卸载则立即释放。 */
+  /** 安全注册事件监听。 */
   function registerUnlisten(promise: Promise<UnlistenFn>): void {
     void promise
       .then((unlisten) => {
@@ -256,165 +333,260 @@ export function mountMainView(
           unlisteners.push(unlisten);
         }
       })
-      .catch(() => {
-        // 忽略非宿主环境或窗口已销毁时的注册异常。
-      });
+      .catch(() => {});
   }
 
   /** 清理指定事件的失败进度自动清除定时器。 */
   function clearProgressCleanupTimer(eventId: string): void {
-    const timer = progressCleanupTimers.get(eventId);
-    if (timer !== undefined) {
-      window.clearTimeout(timer);
+    const t = progressCleanupTimers.get(eventId);
+    if (t !== undefined) {
+      window.clearTimeout(t);
       progressCleanupTimers.delete(eventId);
     }
   }
 
-  // ==================== 持久骨架 DOM ====================
+  // ==================== 持久主窗口骨架 DOM ====================
   container.replaceChildren();
 
-  const shell = document.createElement('div');
-  shell.className = 'main-shell';
+  const rootShell = document.createElement('div');
+  rootShell.className = 'main-window-root';
 
-  // 持久左侧栏
+  const veil = document.createElement('div');
+  veil.className = 'window-veil';
+
+  // --- 1. 统一原生感顶部栏（ZClip / 设备名 + 快捷列表键帽胶囊 + Windows 三键） ---
+  const topbar = document.createElement('header');
+  topbar.className = 'window-topbar';
+  topbar.setAttribute('data-tauri-drag-region', '');
+
+  const breadcrumb = document.createElement('div');
+  breadcrumb.className = 'topbar-breadcrumb';
+  const crumbBrand = document.createElement('span');
+  crumbBrand.textContent = 'ZClip';
+  const crumbSep = document.createElement('span');
+  crumbSep.className = 'topbar-sep';
+  crumbSep.textContent = '/';
+  const crumbDevice = document.createElement('span');
+  crumbDevice.className = 'topbar-device';
+  crumbDevice.textContent = platform === 'macos' ? '我的 Mac' : '我的 Windows 电脑';
+  breadcrumb.append(crumbBrand, crumbSep, crumbDevice);
+
+  const topbarRight = document.createElement('div');
+  topbarRight.className = 'topbar-right';
+
+  const quickPillBtn = document.createElement('button');
+  quickPillBtn.type = 'button';
+  quickPillBtn.className = 'topbar-quick-pill';
+  quickPillBtn.title = '打开或收起快捷剪贴板浮窗';
+  const quickPillIcon = createIcon('quick-list', 15);
+  const quickPillLabel = document.createElement('span');
+  quickPillLabel.textContent = '快捷列表';
+  const quickPillKeys = document.createElement('span');
+  quickPillKeys.className = 'kbd-group';
+  quickPillBtn.append(quickPillIcon, quickPillLabel, quickPillKeys);
+  quickPillBtn.addEventListener('click', () => {
+    void toggleQuickWindow().catch((err) => showNotice('error', toErrorMessage(err)));
+  });
+
+  topbarRight.append(quickPillBtn);
+
+  // Windows 无边框模式在顶栏右侧无缝集成极简最小化/最大化/关闭按钮（双端视觉一致）
+  let winMaxBtn: HTMLButtonElement | null = null;
+  if (platform === 'windows') {
+    const winControls = document.createElement('div');
+    winControls.className = 'win-controls';
+
+    const minBtn = document.createElement('button');
+    minBtn.type = 'button';
+    minBtn.className = 'win-ctrl-btn';
+    minBtn.title = '最小化';
+    minBtn.append(createIcon('minimize', 14));
+    minBtn.addEventListener('click', () => void minimizeCurrentWindow());
+
+    winMaxBtn = document.createElement('button');
+    winMaxBtn.type = 'button';
+    winMaxBtn.className = 'win-ctrl-btn';
+    winMaxBtn.title = '最大化';
+    winMaxBtn.append(createIcon('maximize', 13));
+    winMaxBtn.addEventListener('click', () => {
+      void toggleMaximizeCurrentWindow().then((maxed) => {
+        windowMaximized = maxed;
+        syncWinMaxIcon();
+      });
+    });
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'win-ctrl-btn close';
+    closeBtn.title = '关闭主窗口（后台常驻托盘）';
+    closeBtn.append(createIcon('close', 14));
+    closeBtn.addEventListener('click', () => void closeCurrentWindow());
+
+    winControls.append(minBtn, winMaxBtn, closeBtn);
+    topbarRight.append(winControls);
+
+    topbar.addEventListener('dblclick', (evt) => {
+      if ((evt.target as HTMLElement | null)?.closest('button')) {
+        return;
+      }
+      void toggleMaximizeCurrentWindow().then((maxed) => {
+        windowMaximized = maxed;
+        syncWinMaxIcon();
+      });
+    });
+  }
+
+  function syncWinMaxIcon(): void {
+    document.documentElement.setAttribute('data-maximized', windowMaximized ? 'true' : 'false');
+    if (!winMaxBtn) {
+      return;
+    }
+    winMaxBtn.replaceChildren(createIcon(windowMaximized ? 'restore' : 'maximize', 13));
+    winMaxBtn.title = windowMaximized ? '还原窗口' : '最大化';
+  }
+
+  topbar.append(breadcrumb, topbarRight);
+
+  // --- 2. 顶栏下方：可折叠左侧栏 + 主内容区 ---
+  const bodyShell = document.createElement('div');
+  bodyShell.className = 'main-body-shell';
+
   const aside = document.createElement('aside');
   aside.className = 'sidebar';
-  const sidebarTop = document.createElement('div');
 
   const brandRow = document.createElement('div');
   brandRow.className = 'brand-row';
   const brandMark = document.createElement('div');
   brandMark.className = 'brand-mark';
-  brandMark.textContent = 'Z';
-  const brandText = document.createElement('div');
-  const brandTitle = document.createElement('div');
+  brandMark.append(createIcon('brand-z', 18));
+  const brandTitle = document.createElement('span');
   brandTitle.className = 'brand-title';
   brandTitle.textContent = 'ZClip';
-  const brandSub = document.createElement('div');
-  brandSub.className = 'brand-sub';
-  brandSub.textContent = 'v2 轻量桌面端';
-  brandText.append(brandTitle, brandSub);
-  brandRow.append(brandMark, brandText);
+  brandRow.append(brandMark, brandTitle);
+
+  const wsPill = document.createElement('div');
+  wsPill.className = 'workspace-pill';
+  const wsAvatar = document.createElement('div');
+  wsAvatar.className = 'workspace-avatar';
+  wsAvatar.textContent = 'ME';
+  const wsInfo = document.createElement('div');
+  wsInfo.className = 'workspace-info';
+  const wsName = document.createElement('div');
+  wsName.className = 'workspace-name';
+  wsName.textContent = '我的设备空间';
+  const wsSub = document.createElement('div');
+  wsSub.className = 'workspace-sub';
+  wsSub.textContent = '本机端到端加密';
+  wsInfo.append(wsName, wsSub);
+  wsPill.append(wsAvatar, wsInfo);
 
   const nav = document.createElement('nav');
   nav.className = 'nav-list';
   const navButtons = new Map<MainTab, HTMLButtonElement>();
   const navCounts = new Map<MainTab, HTMLSpanElement>();
-  const navDefs: Array<{ id: MainTab; label: string; hasCount: boolean }> = [
-    { id: 'history', label: '历史', hasCount: true },
-    { id: 'devices', label: '设备', hasCount: true },
-    { id: 'settings', label: '设置', hasCount: false },
+  const navDefs: Array<{ id: MainTab; label: string; icon: IconName; hasCount: boolean }> = [
+    { id: 'history', label: '剪贴板', icon: 'clipboard', hasCount: true },
+    { id: 'devices', label: '设备', icon: 'devices', hasCount: true },
+    { id: 'settings', label: '设置', icon: 'settings', hasCount: false },
   ];
   for (const def of navDefs) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'nav-item';
-    const labelSpan = document.createElement('span');
-    labelSpan.textContent = def.label;
-    btn.append(labelSpan);
+    btn.className = `nav-item${activeTab === def.id ? ' active' : ''}`;
+    btn.title = def.label;
+    btn.append(createIcon(def.icon, 18));
+    const labelEl = document.createElement('span');
+    labelEl.className = 'nav-label';
+    labelEl.textContent = def.label;
+    btn.append(labelEl);
     if (def.hasCount) {
-      const countSpan = document.createElement('span');
-      countSpan.className = 'nav-count';
-      btn.append(countSpan);
-      navCounts.set(def.id, countSpan);
+      const countEl = document.createElement('span');
+      countEl.className = 'nav-count';
+      btn.append(countEl);
+      navCounts.set(def.id, countEl);
     }
     btn.addEventListener('click', () => {
-      if (activeTab === def.id) {
-        return;
-      }
-      activeTab = def.id;
-      mountActiveTab();
-      syncChrome();
-      void refreshCurrentTab(false);
+      switchTab(def.id);
     });
     navButtons.set(def.id, btn);
     nav.append(btn);
   }
-  sidebarTop.append(brandRow, nav);
 
-  const sidebarFooter = document.createElement('div');
-  sidebarFooter.className = 'sidebar-footer';
+  const sidebarBottom = document.createElement('div');
+  sidebarBottom.className = 'sidebar-bottom';
 
-  const quickBtn = document.createElement('button');
-  quickBtn.type = 'button';
-  quickBtn.className = 'btn btn-sm';
-  quickBtn.textContent = '呼出快捷浮窗';
-  quickBtn.addEventListener('click', () => {
-    void toggleQuickWindow().catch((err) => showNotice('error', toErrorMessage(err)));
-  });
-
-  const statusRow = document.createElement('div');
-  statusRow.className = 'sync-status-row';
-  const indicator = document.createElement('div');
-  indicator.className = 'status-indicator';
+  const statusBtn = document.createElement('button');
+  statusBtn.type = 'button';
+  statusBtn.className = 'sidebar-status-btn';
+  statusBtn.title = '点击快速暂停或恢复同步';
   const statusDot = document.createElement('span');
   statusDot.className = 'status-dot';
   const statusText = document.createElement('span');
-  statusText.textContent = '运行中';
-  indicator.append(statusDot, statusText);
-
-  const pauseBtn = document.createElement('button');
-  pauseBtn.type = 'button';
-  pauseBtn.className = 'btn btn-ghost btn-sm';
-  pauseBtn.textContent = '暂停';
-  pauseBtn.disabled = !isTauriRuntime();
-  pauseBtn.addEventListener('click', () => {
+  statusText.className = 'sidebar-status-text';
+  statusText.textContent = '直连可用';
+  statusBtn.append(statusDot, statusText);
+  statusBtn.addEventListener('click', () => {
     void handleTogglePause();
   });
 
-  statusRow.append(indicator, pauseBtn);
-  sidebarFooter.append(quickBtn, statusRow);
-  aside.append(sidebarTop, sidebarFooter);
+  const collapseBtn = document.createElement('button');
+  collapseBtn.type = 'button';
+  collapseBtn.className = 'sidebar-collapse-btn';
+  collapseBtn.title = '收起导航栏';
+  collapseBtn.append(createIcon('chevron-left', 15));
+  collapseBtn.addEventListener('click', () => {
+    const nextCollapsed = !sidebarCollapsed;
+    sidebarCollapsed = nextCollapsed;
+    syncSidebarCollapse();
+    if (isTauriRuntime()) {
+      void updateDesktopSettings({ sidebarCollapsed: nextCollapsed })
+        .then((updated) => {
+          if (!disposed) {
+            settings = updated;
+          }
+        })
+        .catch((err) => {
+          if (!disposed) {
+            sidebarCollapsed = !nextCollapsed;
+            syncSidebarCollapse();
+            showNotice('error', toErrorMessage(err));
+          }
+        });
+    }
+  });
 
-  // 持久右侧主工作区
+  sidebarBottom.append(statusBtn, collapseBtn);
+  aside.append(brandRow, wsPill, nav, sidebarBottom);
+
   const workspace = document.createElement('main');
   workspace.className = 'workspace';
 
-  const workspaceHeader = document.createElement('header');
-  workspaceHeader.className = 'workspace-header';
-  const workspaceTitle = document.createElement('h1');
-  workspaceTitle.className = 'workspace-title';
-  const headerRight = document.createElement('div');
-  headerRight.className = 'history-meta';
-  const headerChannelBadge = document.createElement('span');
-  headerChannelBadge.className = 'badge hidden';
-  headerRight.append(headerChannelBadge);
-  workspaceHeader.append(workspaceTitle, headerRight);
-
-  // 独立持久提示条层：显示或自动消失时仅局部更新，绝不触发整页重绘或滚动跳动。
   const noticeHost = document.createElement('div');
   noticeHost.className = 'notice-host';
 
   const workspaceBody = document.createElement('div');
   workspaceBody.className = 'workspace-body';
 
-  if (!isTauriRuntime()) {
-    const previewBanner = document.createElement('div');
-    previewBanner.className = 'banner banner-info';
-    previewBanner.textContent =
-      '当前为纯浏览器静态预览模式；运行 ZClip 桌面应用即可使用本地加密库、P2P 打洞与文件流式共享。';
-    workspaceBody.append(previewBanner);
-  }
-
   const tabHost = document.createElement('div');
   tabHost.className = 'tab-host';
   workspaceBody.append(tabHost);
 
-  workspace.append(workspaceHeader, noticeHost, workspaceBody);
-  shell.append(aside, workspace);
+  workspace.append(noticeHost, workspaceBody);
+  bodyShell.append(aside, workspace);
 
-  // 独立拖拽遮罩层与独立弹窗层
   const dragOverlayHost = document.createElement('div');
   dragOverlayHost.className = 'overlay-host';
   const modalHost = document.createElement('div');
   modalHost.className = 'modal-host';
 
-  container.append(shell, dragOverlayHost, modalHost);
+  rootShell.append(veil, topbar, bodyShell, dragOverlayHost, modalHost);
+  container.append(rootShell);
 
-  // 当前激活页局部控制器句柄
+  // 当前激活页的局部更新句柄
   interface HistoryTabHandles {
     syncToolbar: () => void;
     renderList: () => void;
+    renderDetailPanel: () => void;
     syncCopiedState: () => void;
     updateCardProgress: (eventId: string) => void;
   }
@@ -434,19 +606,36 @@ export function mountMainView(
   let devicesHandles: DevicesTabHandles | null = null;
   let settingsHandles: SettingsTabHandles | null = null;
 
-  /** 仅局部渲染顶部提示条，绝不触发整页重建。 */
+  /** 切换主窗口激活标签页并触发按需数据刷新。 */
+  function switchTab(next: MainTab): void {
+    if (activeTab === next && tabHost.childElementCount > 0) {
+      return;
+    }
+    activeTab = next;
+    mountActiveTab();
+    syncChrome();
+    void refreshCurrentTab(false);
+  }
+
+  /** 同步左侧栏折叠样式与提示。 */
+  function syncSidebarCollapse(): void {
+    aside.classList.toggle('collapsed', sidebarCollapsed);
+    collapseBtn.title = sidebarCollapsed ? '展开导航栏' : '收起导航栏';
+  }
+
+  /** 渲染顶部独立提示条。 */
   function renderNoticeHost(): void {
     noticeHost.replaceChildren();
     if (!notice) {
       return;
     }
     const banner = document.createElement('div');
-    banner.className = `banner banner-${notice.tone} notice-banner`;
+    banner.className = `notice-banner ${notice.tone}`;
     banner.textContent = notice.text;
     noticeHost.append(banner);
   }
 
-  /** 显示瞬时操作反馈横幅（3.8 秒自动消失，仅局部更新 `noticeHost`）。 */
+  /** 显示瞬时操作提示（3.6 秒自动淡出，不重建主视图）。 */
   function showNotice(tone: NoticeBanner['tone'], text: string): void {
     if (disposed) {
       return;
@@ -458,52 +647,65 @@ export function mountMainView(
     }
     noticeTimer = window.setTimeout(() => {
       noticeTimer = null;
-      if (disposed) {
-        return;
+      if (!disposed) {
+        notice = null;
+        renderNoticeHost();
       }
-      notice = null;
-      renderNoticeHost();
-    }, 3800);
+    }, 3600);
   }
 
-  /** 局部同步侧边栏计数、通道徽章、暂停状态与顶栏标题。 */
+  /** 同步顶栏设备名、快捷键键帽、侧边栏计数与状态指示点。 */
   function syncChrome(): void {
-    brandSub.textContent = summary ? summary.deviceShortId : 'v2 轻量桌面端';
+    const devName =
+      settings?.deviceName ??
+      summary?.deviceName ??
+      (platform === 'macos' ? '我的 Mac' : '我的 Windows 电脑');
+    crumbDevice.textContent = devName;
+    wsSub.textContent = summary ? `本机 · ${summary.deviceShortId}` : devName;
+
+    // 顶栏「快捷列表」快捷键键帽
+    const shortcutStr = settings?.quickShortcut ?? 'CommandOrControl+Shift+V';
+    const caps = formatShortcutKeycaps(shortcutStr, platform);
+    quickPillKeys.replaceChildren();
+    for (const cap of caps) {
+      const el = document.createElement('span');
+      el.className = 'kbd-cap';
+      el.textContent = cap;
+      quickPillKeys.append(el);
+    }
+
     for (const [id, btn] of navButtons) {
       btn.className = `nav-item${activeTab === id ? ' active' : ''}`;
     }
-    const historyCountEl = navCounts.get('history');
-    if (historyCountEl) {
-      historyCountEl.textContent = summary ? String(summary.historyCount) : '';
+    const hc = navCounts.get('history');
+    if (hc) {
+      hc.textContent = summary ? String(summary.historyCount) : '';
     }
-    const devicesCountEl = navCounts.get('devices');
-    if (devicesCountEl) {
-      devicesCountEl.textContent = summary ? String(summary.pairedDeviceCount + 1) : '';
+    const dc = navCounts.get('devices');
+    if (dc) {
+      dc.textContent = summary ? String(summary.pairedDeviceCount + 1) : '';
     }
 
     const paused = Boolean(summary?.paused);
-    statusDot.className = `status-dot${paused ? ' paused' : ''}`;
-    statusText.textContent = paused ? '已暂停' : '运行中';
-    pauseBtn.textContent = paused ? '恢复' : '暂停';
-    pauseBtn.disabled = !isTauriRuntime();
-
-    workspaceTitle.textContent =
-      activeTab === 'history'
-        ? '剪贴板与文件历史'
-        : activeTab === 'devices'
-          ? '设备、P2P 与同步通道'
-          : '桌面端设置';
-
-    if (summary) {
-      headerChannelBadge.className = 'badge';
-      headerChannelBadge.textContent = formatChannelLabel(summary.channelStatus);
+    const channel = summary?.channelStatus ?? 'local_only';
+    if (paused) {
+      statusDot.className = 'status-dot waiting';
+      statusText.textContent = '同步已暂停';
+    } else if (channel === 'lan_direct' || channel === 'p2p_direct') {
+      statusDot.className = 'status-dot';
+      statusText.textContent = channel === 'p2p_direct' ? 'P2P 直连可用' : '直连可用';
+    } else if (channel === 'relay') {
+      statusDot.className = 'status-dot waiting';
+      statusText.textContent = '中转已连接';
     } else {
-      headerChannelBadge.className = 'badge hidden';
-      headerChannelBadge.textContent = '';
+      statusDot.className = 'status-dot neutral';
+      statusText.textContent = '仅本机';
     }
+    statusBtn.title = `${statusText.textContent}（点击${paused ? '恢复' : '暂停'}同步）`;
+    syncSidebarCollapse();
   }
 
-  /** 局部切换原生文件拖拽提示遮罩层。 */
+  /** 局部渲染文件拖拽遮罩。 */
   function renderDragOverlay(): void {
     dragOverlayHost.replaceChildren();
     if (!dragHovering) {
@@ -513,14 +715,13 @@ export function mountMainView(
     overlay.className = 'drop-overlay';
     const card = document.createElement('div');
     card.className = 'drop-overlay-card';
-    card.textContent = '松手即可流式端到端加密发送文件 / 照片至同步组（直连支持 500 MiB）';
+    card.textContent = '松手即可流式端到端加密发送文件 / 照片至同步组';
     overlay.append(card);
     dragOverlayHost.append(overlay);
   }
 
-  // ==================== 邀请有效期每秒局部倒计时 ====================
+  // ==================== 邀请与 6 位 SAS 倒计时 ====================
 
-  /** 停止邀请过期倒计时定时器。 */
   function stopInviteCountdown(): void {
     if (inviteCountdownTimer !== null) {
       window.clearInterval(inviteCountdownTimer);
@@ -528,24 +729,22 @@ export function mountMainView(
     }
   }
 
-  /** 刷新或清理过期的配对邀请（每秒仅更新倒计时文本，不重绘整页）。 */
   function tickInviteCountdown(): void {
     if (disposed || !activeInvite) {
       stopInviteCountdown();
       return;
     }
-    const remainingSecs = Math.ceil((activeInvite.expiresAtMs - Date.now()) / 1000);
-    if (remainingSecs <= 0) {
+    const rem = Math.ceil((activeInvite.expiresAtMs - Date.now()) / 1000);
+    if (rem <= 0) {
       stopInviteCountdown();
       activeInvite = null;
       devicesHandles?.renderInviteBox();
-      showNotice('info', '当前配对邀请已过期，已自动清理失效邀请码与二维码');
+      showNotice('info', '当前配对邀请已过期，已自动清除失效邀请码');
       return;
     }
     devicesHandles?.updateInviteCountdownText();
   }
 
-  /** 设置当前活跃邀请并启动每秒局部倒计时。 */
   function setActiveInvite(invite: LanPairingInviteDto | null): void {
     stopInviteCountdown();
     activeInvite = invite;
@@ -558,9 +757,6 @@ export function mountMainView(
     }
   }
 
-  // ==================== 6 位核对码（SAS）人工确认倒计时 ====================
-
-  /** 停止 SAS 人工确认弹窗倒计时定时器。 */
   function stopPairingConfirmTimer(): void {
     if (pairingConfirmTimer !== null) {
       window.clearInterval(pairingConfirmTimer);
@@ -568,29 +764,27 @@ export function mountMainView(
     }
   }
 
-  /** 每秒局部更新 SAS 确认弹窗的剩余倒计时并在超时后自动关闭。 */
   function tickPairingConfirmCountdown(): void {
     if (disposed || !pairingConfirmReq) {
       stopPairingConfirmTimer();
       return;
     }
-    const remainingSecs = Math.ceil((pairingConfirmReq.expiresAtMs - Date.now()) / 1000);
-    if (remainingSecs <= 0) {
+    const rem = Math.ceil((pairingConfirmReq.expiresAtMs - Date.now()) / 1000);
+    if (rem <= 0) {
       stopPairingConfirmTimer();
-      const expiredPeer = pairingConfirmReq.peerName;
+      const peer = pairingConfirmReq.peerName;
       pairingConfirmReq = null;
       pairingConfirmBusy = false;
       renderModals();
-      showNotice('info', `与设备「${expiredPeer}」的配对核对已超时并自动关闭`);
+      showNotice('info', `与设备「${peer}」的 6 位核对码确认已超时`);
       return;
     }
-    const countdownEl = modalHost.querySelector<HTMLElement>('[data-pairing-confirm-countdown]');
-    if (countdownEl) {
-      countdownEl.textContent = `请在 ${formatCountdown(remainingSecs)} 内完成核对`;
+    const el = modalHost.querySelector<HTMLElement>('[data-pairing-confirm-countdown]');
+    if (el) {
+      el.textContent = `请在 ${formatCountdown(rem)} 内完成双端核对`;
     }
   }
 
-  /** 打开 6 位核对码人工确认弹窗并启动超时倒计时。 */
   function openPairingConfirmModal(req: PairingConfirmRequestDto): void {
     stopPairingConfirmTimer();
     pairingConfirmReq = req;
@@ -604,25 +798,32 @@ export function mountMainView(
 
   // ==================== 数据拉取与业务操作 ====================
 
-  /** 拉取运行态总览与设置，仅局部同步侧边栏、顶栏与设置页只读控件。 */
   async function loadCoreMeta(): Promise<void> {
     if (!isTauriRuntime()) {
       syncChrome();
       return;
     }
     try {
-      const [rtSummary, rtSettings] = await Promise.all([
+      const [rtSummary, rtSettings, grp] = await Promise.all([
         getRuntimeSummary(),
         getDesktopSettings(),
+        getDeviceGroupInfo().catch(() => null),
       ]);
       if (disposed) {
         return;
       }
       summary = rtSummary;
       settings = rtSettings;
-      applyAppearance(rtSettings.theme, rtSettings.glassEnabled);
+      if (grp) {
+        deviceGroup = grp;
+      }
+      sidebarCollapsed = rtSettings.sidebarCollapsed;
+      applyAppearance(rtSettings.theme, rtSettings.glassEnabled, rtSettings.mainWindowTranslucency);
       syncChrome();
       settingsHandles?.patchReadOnly();
+      if (activeTab === 'history') {
+        historyHandles?.renderDetailPanel();
+      }
     } catch (err) {
       if (!disposed) {
         showNotice('error', toErrorMessage(err));
@@ -630,12 +831,35 @@ export function mountMainView(
     }
   }
 
-  /**
-   * 按当前筛选条件与游标加载历史列表。
-   *
-   * - `preserveLimit` 为 `true` 时保留已加载条数上限（最高 300 条），避免后台刷新强制退回前 30 条；
-   * - `silent` 为 `true` 时不在已有列表上闪「正在加密检索…」。
-   */
+  async function loadSelectedDetail(eventId: string | null): Promise<void> {
+    selectedEventId = eventId;
+    if (!eventId || !isTauriRuntime()) {
+      selectedDetail = null;
+      selectedDetailLoading = false;
+      historyHandles?.renderDetailPanel();
+      return;
+    }
+    const seq = ++selectedDetailSeq;
+    selectedDetailLoading = true;
+    historyHandles?.renderDetailPanel();
+    try {
+      const detail = await getHistoryDetail(eventId);
+      if (disposed || seq !== selectedDetailSeq) {
+        return;
+      }
+      selectedDetail = detail;
+    } catch {
+      if (!disposed && seq === selectedDetailSeq) {
+        selectedDetail = null;
+      }
+    } finally {
+      if (!disposed && seq === selectedDetailSeq) {
+        selectedDetailLoading = false;
+        historyHandles?.renderDetailPanel();
+      }
+    }
+  }
+
   async function loadHistory(
     append: boolean,
     options?: { silent?: boolean; preserveLimit?: boolean },
@@ -644,22 +868,20 @@ export function mountMainView(
       historyHandles?.renderList();
       return;
     }
-
     if (append && historyItems.length >= HISTORY_MAX_LOADED) {
       nextCursor = null;
       historyHandles?.renderList();
       return;
     }
-
     const silent = options?.silent ?? false;
     const preserveLimit = options?.preserveLimit ?? false;
-    const requestLimit = append
+    const limit = append
       ? Math.min(HISTORY_PAGE_SIZE, Math.max(1, HISTORY_MAX_LOADED - historyItems.length))
       : preserveLimit
         ? Math.min(HISTORY_MAX_LOADED, Math.max(HISTORY_PAGE_SIZE, historyItems.length))
         : HISTORY_PAGE_SIZE;
 
-    const currentSeq = ++searchSeq;
+    const seq = ++searchSeq;
     historyLoading = true;
     if (!silent || historyItems.length === 0 || append) {
       historyHandles?.renderList();
@@ -671,20 +893,29 @@ export function mountMainView(
         keyword: keyword.trim() || null,
         pinnedOnly,
         cursor: append ? nextCursor : null,
-        limit: requestLimit,
+        limit,
       });
-      if (disposed || currentSeq !== searchSeq) {
+      if (disposed || seq !== searchSeq) {
         return;
       }
       const merged = append ? [...historyItems, ...page.items] : page.items;
       historyItems = merged.slice(0, HISTORY_MAX_LOADED);
       nextCursor = historyItems.length >= HISTORY_MAX_LOADED ? null : page.nextCursor;
+
+      // 默认选中首条记录填充右侧「内容详情」面板
+      if (historyItems.length === 0) {
+        void loadSelectedDetail(null);
+      } else if (!selectedEventId || !historyItems.some((i) => i.eventId === selectedEventId)) {
+        void loadSelectedDetail(historyItems[0].eventId);
+      } else if (!selectedDetail || selectedDetail.eventId !== selectedEventId) {
+        void loadSelectedDetail(selectedEventId);
+      }
     } catch (err) {
-      if (!disposed && currentSeq === searchSeq) {
+      if (!disposed && seq === searchSeq) {
         showNotice('error', toErrorMessage(err));
       }
     } finally {
-      if (!disposed && currentSeq === searchSeq) {
+      if (!disposed && seq === searchSeq) {
         historyLoading = false;
         historyHandles?.syncToolbar();
         historyHandles?.renderList();
@@ -692,7 +923,6 @@ export function mountMainView(
     }
   }
 
-  /** 加载设备组详情与 NAT/P2P 诊断信息，仅局部更新设备页只读区域。 */
   async function loadDeviceGroupAndDiag(): Promise<void> {
     if (!isTauriRuntime() || disposed) {
       return;
@@ -714,24 +944,21 @@ export function mountMainView(
     }
   }
 
-  /** 加载本地磁盘缓存占用并局部更新设置页按钮文案。 */
   async function loadCacheStats(): Promise<void> {
     if (!isTauriRuntime() || disposed) {
       return;
     }
     try {
       const usage = await getCacheUsage();
-      if (disposed) {
-        return;
+      if (!disposed) {
+        cacheUsage = usage;
+        settingsHandles?.patchReadOnly();
       }
-      cacheUsage = usage;
-      settingsHandles?.patchReadOnly();
     } catch {
-      // 忽略瞬态读取错误。
+      // 忽略瞬态错误。
     }
   }
 
-  /** 刷新当前激活标签页所需数据（区分首次切页与后台静默事件刷新）。 */
   async function refreshCurrentTab(fromBackgroundEvent: boolean): Promise<void> {
     await loadCoreMeta();
     if (disposed) {
@@ -750,7 +977,6 @@ export function mountMainView(
     }
   }
 
-  /** 触发单条历史串行复制并返回是否成功，仅就地切换卡片复制高亮态。 */
   async function handleCopyCard(eventId: string): Promise<boolean> {
     try {
       const res = await copyHistoryItem(eventId, 0);
@@ -765,12 +991,11 @@ export function mountMainView(
         }
         copiedTimer = window.setTimeout(() => {
           copiedTimer = null;
-          if (disposed) {
-            return;
+          if (!disposed) {
+            copiedEventId = null;
+            historyHandles?.syncCopiedState();
           }
-          copiedEventId = null;
-          historyHandles?.syncCopiedState();
-        }, 1400);
+        }, 1200);
         return true;
       }
       showNotice('error', res.error ?? '复制失败');
@@ -783,10 +1008,9 @@ export function mountMainView(
     }
   }
 
-  /** 按需加载单条完整历史详情并打开单纵向滚动预览弹窗。 */
-  async function handleOpenPreview(eventId: string): Promise<void> {
-    previewLoading = true;
-    previewDetail = null;
+  async function handleOpenPreviewModal(eventId: string): Promise<void> {
+    previewModalLoading = true;
+    previewModalDetail = null;
     renderModals();
     try {
       const detail = await getHistoryDetail(eventId);
@@ -794,44 +1018,42 @@ export function mountMainView(
         return;
       }
       if (!detail) {
-        previewLoading = false;
+        previewModalLoading = false;
         renderModals();
         showNotice('error', '该历史记录不存在或已被删除');
         return;
       }
-      previewDetail = detail;
+      previewModalLoading = false;
+      previewModalDetail = detail;
+      renderModals();
     } catch (err) {
       if (!disposed) {
-        showNotice('error', toErrorMessage(err));
-      }
-    } finally {
-      if (!disposed) {
-        previewLoading = false;
+        previewModalLoading = false;
         renderModals();
+        showNotice('error', toErrorMessage(err));
       }
     }
   }
 
-  /** 切换单条历史的收藏置顶状态（保留当前滚动位置）。 */
   async function handleTogglePin(eventId: string, nextPinned: boolean): Promise<void> {
     try {
       const ok = await setHistoryPinned(eventId, nextPinned);
-      if (disposed || !ok) {
-        return;
+      if (!disposed && ok) {
+        const target = historyItems.find((i) => i.eventId === eventId);
+        if (target) {
+          target.pinned = nextPinned;
+        }
+        if (selectedDetail && selectedDetail.eventId === eventId) {
+          selectedDetail.pinned = nextPinned;
+        }
+        if (previewModalDetail && previewModalDetail.eventId === eventId) {
+          previewModalDetail.pinned = nextPinned;
+          renderModals();
+        }
+        historyHandles?.renderList();
+        historyHandles?.renderDetailPanel();
+        showNotice('success', nextPinned ? '已收藏，受自动清理保护' : '已取消收藏');
       }
-      historyItems = historyItems.map((it) =>
-        it.eventId === eventId ? { ...it, pinned: nextPinned } : it,
-      );
-      if (pinnedOnly && !nextPinned) {
-        historyItems = historyItems.filter((it) => it.eventId !== eventId);
-      }
-      if (previewDetail && previewDetail.eventId === eventId) {
-        previewDetail = { ...previewDetail, pinned: nextPinned };
-        renderModals();
-      }
-      historyHandles?.syncToolbar();
-      historyHandles?.renderList();
-      showNotice('info', nextPinned ? '已加入收藏（防自动清理）' : '已取消收藏');
     } catch (err) {
       if (!disposed) {
         showNotice('error', toErrorMessage(err));
@@ -839,48 +1061,45 @@ export function mountMainView(
     }
   }
 
-  /** 删除单条历史并同步清理对应的文件传输进度缓存。 */
-  async function handleDeleteItem(eventId: string): Promise<void> {
-    try {
-      const deleted = await deleteHistoryItem(eventId);
-      if (disposed || !deleted) {
-        return;
-      }
-      clearProgressCleanupTimer(eventId);
-      transferProgressMap.delete(eventId);
-      dirtyProgressEventIds.delete(eventId);
-      historyItems = historyItems.filter((item) => item.eventId !== eventId);
-      if (previewDetail?.eventId === eventId) {
-        previewDetail = null;
-        renderModals();
-      }
-      historyHandles?.syncToolbar();
-      historyHandles?.renderList();
-      await loadCoreMeta();
-    } catch (err) {
-      if (!disposed) {
-        showNotice('error', toErrorMessage(err));
-      }
-    }
+  function requestDeleteItem(eventId: string): void {
+    confirmDialog = {
+      title: '删除本机记录',
+      message: '仅从本机加密历史库移除该条记录，并自动清理无引用分块缓存，不会影响其他设备。',
+      confirmLabel: '确认删除',
+      onConfirm: async () => {
+        const deleted = await deleteHistoryItem(eventId);
+        if (!disposed && deleted) {
+          historyItems = historyItems.filter((i) => i.eventId !== eventId);
+          if (selectedEventId === eventId) {
+            void loadSelectedDetail(historyItems[0]?.eventId ?? null);
+          }
+          if (previewModalDetail?.eventId === eventId) {
+            previewModalDetail = null;
+          }
+          historyHandles?.renderList();
+          void loadCoreMeta();
+        }
+      },
+    };
+    renderModals();
   }
 
-  /** 触发按需下载跨网文件分块。 */
   async function handleDownloadFiles(eventId: string): Promise<void> {
     try {
-      showNotice('info', '开始流式拉取加密文件分块…');
+      showNotice('info', '正在按需流式下载加密文件分块…');
       await downloadHistoryFiles(eventId);
       if (disposed) {
         return;
       }
-      clearProgressCleanupTimer(eventId);
-      transferProgressMap.delete(eventId);
-      historyHandles?.updateCardProgress(eventId);
+      showNotice('success', '文件分块已解密校验完成');
       await loadHistory(false, { silent: true, preserveLimit: true });
-      if (previewDetail?.eventId === eventId) {
-        previewDetail = await getHistoryDetail(eventId);
+      if (selectedEventId === eventId) {
+        await loadSelectedDetail(eventId);
+      }
+      if (previewModalDetail?.eventId === eventId) {
+        previewModalDetail = await getHistoryDetail(eventId);
         renderModals();
       }
-      showNotice('success', '文件已下载并完成端到端 SHA-256 完整性校验');
     } catch (err) {
       if (!disposed) {
         showNotice('error', toErrorMessage(err));
@@ -888,12 +1107,11 @@ export function mountMainView(
     }
   }
 
-  /** 将已下载文件保存到下载目录并在文件管理器中定位。 */
   async function handleSaveAndReveal(eventId: string): Promise<void> {
     try {
       const paths = await saveAndRevealHistoryFiles(eventId);
-      if (!disposed) {
-        showNotice('success', `已还原保存 ${paths.length} 个文件并在文件管理器中定位`);
+      if (!disposed && paths.length > 0) {
+        showNotice('success', `已还原 ${paths.length} 个文件到下载目录并打开定位`);
       }
     } catch (err) {
       if (!disposed) {
@@ -902,16 +1120,13 @@ export function mountMainView(
     }
   }
 
-  /** 通过系统文件选择器发送本地文件或照片。 */
   async function handlePickAndSendFiles(): Promise<void> {
     try {
-      const res = await pickFilesAndSend();
-      if (disposed || !res) {
-        return;
+      const created = await pickFilesAndSend();
+      if (!disposed && created) {
+        showNotice('success', `已加密分享 ${created.fileCount} 个文件`);
+        await refreshCurrentTab(true);
       }
-      await loadCoreMeta();
-      await loadHistory(false, { silent: true, preserveLimit: true });
-      showNotice('success', `已流式加密发送：${res.previewSummary}`);
     } catch (err) {
       if (!disposed) {
         showNotice('error', toErrorMessage(err));
@@ -919,19 +1134,18 @@ export function mountMainView(
     }
   }
 
-  /** 切换同步暂停/恢复，仅局部同步侧边栏与设置页开关。 */
   async function handleTogglePause(): Promise<void> {
-    if (!summary) {
+    if (!isTauriRuntime()) {
       return;
     }
+    const nextPaused = !(summary?.paused ?? false);
     try {
-      summary = await setSyncPaused(!summary.paused);
-      if (disposed) {
-        return;
+      summary = await setSyncPaused(nextPaused);
+      if (!disposed) {
+        syncChrome();
+        settingsHandles?.patchReadOnly();
+        showNotice('info', nextPaused ? '已暂停采集与同步' : '已恢复剪贴板同步');
       }
-      syncChrome();
-      settingsHandles?.patchReadOnly();
-      showNotice('info', summary.paused ? '已暂停剪贴板同步' : '已恢复剪贴板同步');
     } catch (err) {
       if (!disposed) {
         showNotice('error', toErrorMessage(err));
@@ -939,27 +1153,26 @@ export function mountMainView(
     }
   }
 
-  /** 按 ~100ms 节流将缓存的进度变更就地写入对应卡片 DOM。 */
+  // ==================== 100ms 节流进度更新 ====================
+
   function flushDirtyProgressUpdates(): void {
     progressFlushTimer = null;
-    if (disposed) {
+    lastProgressFlushAt = Date.now();
+    if (disposed || dirtyProgressEventIds.size === 0) {
       return;
     }
-    lastProgressFlushAt = Date.now();
     const ids = Array.from(dirtyProgressEventIds);
     dirtyProgressEventIds.clear();
-    for (const eventId of ids) {
-      historyHandles?.updateCardProgress(eventId);
+    for (const id of ids) {
+      historyHandles?.updateCardProgress(id);
     }
   }
 
-  /** 调度进度条就地刷新（满足间隔时立即刷新，否则合并到 100ms 窗口末）。 */
   function scheduleProgressFlush(eventId: string, immediate = false): void {
     dirtyProgressEventIds.add(eventId);
     if (immediate) {
       if (progressFlushTimer !== null) {
         window.clearTimeout(progressFlushTimer);
-        progressFlushTimer = null;
       }
       flushDirtyProgressUpdates();
       return;
@@ -970,55 +1183,49 @@ export function mountMainView(
       return;
     }
     if (progressFlushTimer === null) {
-      const delay = Math.max(16, PROGRESS_THROTTLE_MS - elapsed);
-      progressFlushTimer = window.setTimeout(flushDirtyProgressUpdates, delay);
+      progressFlushTimer = window.setTimeout(
+        flushDirtyProgressUpdates,
+        Math.max(16, PROGRESS_THROTTLE_MS - elapsed),
+      );
     }
   }
 
-  // ==================== 历史页（持久搜索栏 + 局部列表重绘） ====================
+  // ==================== 页签 1：剪贴板（历史 + 右侧内容详情） ====================
 
-  /** 挂载历史页：保持工具栏与搜索框持久不销毁，仅局部重绘列表区域。 */
   function mountHistoryTab(): HistoryTabHandles {
-    const root = document.createElement('div');
+    tabHost.replaceChildren();
 
-    const toolbar = document.createElement('div');
-    toolbar.className = 'toolbar';
+    const heading = document.createElement('div');
+    heading.className = 'page-heading';
+    const title = document.createElement('h1');
+    title.className = 'page-title';
+    title.textContent = '剪贴板';
 
-    const pillGroup = document.createElement('div');
-    pillGroup.className = 'pill-group';
-    const filters: Array<{ label: string; kind: ContentKind | null; pinned: boolean }> = [
-      { label: '全部', kind: null, pinned: false },
-      { label: '★ 收藏', kind: null, pinned: true },
-      { label: '文本', kind: 'text', pinned: false },
-      { label: '链接', kind: 'link', pinned: false },
-      { label: '图片', kind: 'image_png', pinned: false },
-      { label: '文件', kind: 'file', pinned: false },
-    ];
-    const pillButtons: Array<{
-      btn: HTMLButtonElement;
-      kind: ContentKind | null;
-      pinned: boolean;
-    }> = [];
-    for (const f of filters) {
-      const pill = document.createElement('button');
-      pill.type = 'button';
-      pill.className = 'pill';
-      pill.textContent = f.label;
-      pill.addEventListener('click', () => {
-        filterKind = f.kind;
-        pinnedOnly = f.pinned;
-        syncToolbar();
-        void loadHistory(false, { silent: false, preserveLimit: false });
-      });
-      pillButtons.push({ btn: pill, kind: f.kind, pinned: f.pinned });
-      pillGroup.append(pill);
-    }
+    const headActions = document.createElement('div');
+    headActions.className = 'page-heading-actions';
 
-    // 持久搜索框：在历史页期间绝不被销毁，彻底保护中文 IME 组词与光标位置。
+    const sendBtn = document.createElement('button');
+    sendBtn.type = 'button';
+    sendBtn.className = 'btn btn-primary btn-pill';
+    sendBtn.append(createIcon('plus', 15));
+    const sendBtnText = document.createElement('span');
+    sendBtnText.textContent = '发送内容';
+    sendBtn.append(sendBtnText);
+    sendBtn.addEventListener('click', () => {
+      sendModalOpen = true;
+      renderModals();
+    });
+
+    headActions.append(sendBtn);
+    heading.append(title, headActions);
+
+    // 持久搜索栏（绝不随列表刷新销毁）
+    const searchBar = document.createElement('div');
+    searchBar.className = 'search-bar';
+    searchBar.append(createIcon('search', 16));
     const searchInput = document.createElement('input');
     searchInput.type = 'search';
-    searchInput.className = 'input search-box';
-    searchInput.placeholder = '搜索历史内容、文件名或链接…';
+    searchInput.placeholder = '搜索你的剪贴板…';
     searchInput.value = keyword;
     searchInput.addEventListener('input', () => {
       keyword = searchInput.value;
@@ -1030,153 +1237,316 @@ export function mountMainView(
         void loadHistory(false, { silent: true, preserveLimit: false });
       }, 200);
     });
+    searchBar.append(searchInput);
 
-    const sendFileBtn = document.createElement('button');
-    sendFileBtn.type = 'button';
-    sendFileBtn.className = 'btn btn-primary btn-sm';
-    sendFileBtn.textContent = '+ 发送文件/照片';
-    sendFileBtn.disabled = !isTauriRuntime();
-    sendFileBtn.addEventListener('click', () => {
-      void handlePickAndSendFiles();
-    });
-
-    const clearBtn = document.createElement('button');
-    clearBtn.type = 'button';
-    clearBtn.className = 'btn btn-danger btn-sm';
-    clearBtn.textContent = '清空历史';
-    clearBtn.addEventListener('click', () => {
-      confirmDialog = {
-        title: '清空本地剪贴板历史？',
-        message: '默认保留所有“★ 收藏”条目并自动回收孤立加密文件缓存；不影响设备配对关系。',
-        confirmLabel: '清空未收藏项',
-        secondaryLabel: '彻底清空全部',
-        onConfirm: async () => {
-          const cleared = await clearHistory(true);
-          for (const item of historyItems) {
-            if (!item.pinned) {
-              clearProgressCleanupTimer(item.eventId);
-              transferProgressMap.delete(item.eventId);
-            }
-          }
-          await loadCoreMeta();
-          await loadHistory(false, { silent: true, preserveLimit: false });
-          showNotice('success', `已清空 ${cleared} 条未收藏历史（收藏项已保留）`);
-        },
-        onSecondary: async () => {
-          const cleared = await clearHistory(false);
-          for (const id of Array.from(progressCleanupTimers.keys())) {
-            clearProgressCleanupTimer(id);
-          }
-          transferProgressMap.clear();
-          historyItems = [];
-          nextCursor = null;
-          syncToolbar();
-          renderList();
-          await loadCoreMeta();
-          showNotice('success', `已彻底清空全部 ${cleared} 条历史记录`);
-        },
-      };
-      renderModals();
-    });
-
-    toolbar.append(pillGroup, searchInput, sendFileBtn, clearBtn);
-
-    const listHost = document.createElement('div');
-    listHost.className = 'history-content-host';
-
-    root.append(toolbar, listHost);
-    tabHost.append(root);
-
-    /** 同步历史工具栏的筛选胶囊高亮与清空按钮状态。 */
-    function syncToolbar(): void {
-      for (const entry of pillButtons) {
-        const active = filterKind === entry.kind && pinnedOnly === entry.pinned;
-        entry.btn.className = `pill${active ? ' active' : ''}`;
+    // 胶囊类型筛选栏
+    const filterBar = document.createElement('div');
+    filterBar.className = 'filter-pills';
+    const filterDefs: Array<{ id: string; label: string; kind: ContentKind | null; fav?: boolean }> = [
+      { id: 'all', label: '全部', kind: null },
+      { id: 'text', label: '文本', kind: 'text' },
+      { id: 'link', label: '链接', kind: 'link' },
+      { id: 'image', label: '图片', kind: 'image_png' },
+      { id: 'file', label: '文件', kind: 'file' },
+      { id: 'fav', label: '收藏', kind: null, fav: true },
+    ];
+    const filterButtons = new Map<string, HTMLButtonElement>();
+    for (const def of filterDefs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const initialActive = def.fav ? pinnedOnly : !pinnedOnly && filterKind === def.kind;
+      btn.className = `filter-pill${initialActive ? ' active' : ''}`;
+      if (def.fav) {
+        btn.append(createIcon('star', 13));
       }
-      clearBtn.disabled = !isTauriRuntime() || historyItems.length === 0;
+      const sp = document.createElement('span');
+      sp.textContent = def.label;
+      btn.append(sp);
+      btn.addEventListener('click', () => {
+        if (def.fav) {
+          pinnedOnly = !pinnedOnly;
+        } else {
+          filterKind = def.kind;
+          pinnedOnly = false;
+        }
+        syncToolbar();
+        void loadHistory(false, { silent: false, preserveLimit: false });
+      });
+      filterButtons.set(def.id, btn);
+      filterBar.append(btn);
     }
 
-    /** 就地同步单条文件卡片的进度条数值、提示文案与下载按钮状态。 */
-    function applyProgressDom(
-      wrap: HTMLElement,
-      progress: TransferProgressDto | undefined,
-      dlBtn: HTMLButtonElement | null,
-    ): void {
-      const bar = wrap.querySelector<HTMLProgressElement>('progress.progress-bar');
-      const lbl = wrap.querySelector<HTMLElement>('.progress-label');
-      if (!progress || progress.done) {
-        wrap.classList.add('hidden');
-        if (bar) {
-          bar.value = 0;
+    // 两栏主从结构：左侧历史列表 + 右侧固定内容详情
+    const split = document.createElement('div');
+    split.className = 'history-split';
+
+    const leftCol = document.createElement('div');
+    const caption = document.createElement('div');
+    caption.className = 'section-caption';
+    caption.textContent = '最近记录 · 0';
+    const feedEl = document.createElement('div');
+    feedEl.className = 'history-feed';
+    const loadMoreHost = document.createElement('div');
+    loadMoreHost.className = 'load-more-row';
+    leftCol.append(caption, feedEl, loadMoreHost);
+
+    const detailPanel = document.createElement('aside');
+    detailPanel.className = 'detail-panel';
+
+    split.append(leftCol, detailPanel);
+    tabHost.append(heading, searchBar, filterBar, split);
+
+    function syncToolbar(): void {
+      for (const def of filterDefs) {
+        const btn = filterButtons.get(def.id);
+        if (!btn) {
+          continue;
         }
-        if (lbl) {
-          lbl.textContent = '';
-          lbl.className = 'progress-label';
-        }
-        if (dlBtn) {
-          dlBtn.textContent = '下载文件';
-          dlBtn.disabled = false;
-        }
+        const active = def.fav ? pinnedOnly : !pinnedOnly && filterKind === def.kind;
+        btn.className = `filter-pill${active ? ' active' : ''}`;
+      }
+      caption.textContent = `最近记录 · ${historyItems.length}`;
+    }
+
+    function applyProgressDom(progressHost: HTMLElement, prog: TransferProgressDto | undefined): void {
+      if (!prog) {
+        progressHost.replaceChildren();
+        progressHost.classList.add('hidden');
         return;
       }
-
+      progressHost.classList.remove('hidden');
+      let fill = progressHost.querySelector<HTMLElement>('.progress-fill');
+      let label = progressHost.querySelector<HTMLElement>('.progress-label');
+      if (!fill || !label) {
+        progressHost.replaceChildren();
+        const track = document.createElement('div');
+        track.className = 'progress-track';
+        fill = document.createElement('div');
+        fill.className = 'progress-fill';
+        track.append(fill);
+        label = document.createElement('div');
+        label.className = 'progress-label';
+        progressHost.append(track, label);
+      }
       const pct =
-        progress.totalChunks > 0
-          ? Math.min(100, Math.round((progress.completedChunks / progress.totalChunks) * 100))
-          : 0;
-      wrap.classList.remove('hidden');
-      if (bar) {
-        bar.value = pct;
-      }
-      if (lbl) {
-        lbl.className = progress.error ? 'progress-label progress-label-error' : 'progress-label';
-        lbl.textContent = progress.error
-          ? `下载失败：${progress.error}`
-          : `流式加密分块传输：${progress.completedChunks}/${progress.totalChunks} (${pct}%)`;
-      }
-      if (dlBtn) {
-        dlBtn.textContent = progress.error ? '重试下载' : '下载中…';
-        dlBtn.disabled = !progress.error;
-      }
+        prog.totalBytes > 0
+          ? Math.min(100, Math.round((prog.bytesDone / prog.totalBytes) * 100))
+          : prog.totalChunks > 0
+            ? Math.min(100, Math.round((prog.completedChunks / prog.totalChunks) * 100))
+            : 0;
+      fill.style.width = `${pct}%`;
+      fill.className = `progress-fill${prog.error ? ' error' : ''}`;
+      label.className = `progress-label${prog.error ? ' error' : ''}`;
+      label.textContent = prog.error
+        ? `传输失败：${prog.error}`
+        : `加密下载中 ${pct}%（${prog.completedChunks}/${prog.totalChunks} 分块 · ${formatHumanBytes(prog.bytesDone)} / ${formatHumanBytes(prog.totalBytes)}）`;
     }
 
-    /** 定位指定 `eventId` 的卡片并就地更新传输进度，不触发任何列表或页面重绘。 */
     function updateCardProgress(eventId: string): void {
-      const wrap = findElementByDataset(
-        listHost,
+      const host = findElementByDataset(
+        feedEl,
         '[data-progress-event-id]',
         'progressEventId',
         eventId,
       );
-      if (!wrap) {
-        return;
+      if (host) {
+        applyProgressDom(host, transferProgressMap.get(eventId));
       }
-      const dlBtn = findElementByDataset(
-        listHost,
-        '[data-download-event-id]',
-        'downloadEventId',
-        eventId,
-      ) as HTMLButtonElement | null;
-      applyProgressDom(wrap, transferProgressMap.get(eventId), dlBtn);
     }
 
-    /** 就地更新历史卡片的「已复制」边框与徽章，避免整表重排。 */
     function syncCopiedState(): void {
-      const cards = listHost.querySelectorAll<HTMLElement>('[data-card-event-id]');
+      const cards = feedEl.querySelectorAll<HTMLElement>('.clip-card');
       for (const card of cards) {
-        const isCopied = copiedEventId !== null && card.dataset.cardEventId === copiedEventId;
-        card.classList.toggle('copied', isCopied);
-        const badge = card.querySelector<HTMLElement>('[data-copied-badge]');
-        if (badge) {
-          badge.classList.toggle('hidden', !isCopied);
+        const eid = card.dataset.eventId ?? '';
+        const isCopied = copiedEventId === eid;
+        const isSel = selectedEventId === eid;
+        card.className = `clip-card${isSel ? ' selected' : ''}${isCopied ? ' copied' : ''}`;
+        const slot = card.querySelector<HTMLElement>('.clip-actions-slot');
+        const copiedBadge = card.querySelector<HTMLElement>('.clip-copied-pill');
+        const btnWrap = card.querySelector<HTMLElement>('.clip-btn-group');
+        if (slot && copiedBadge && btnWrap) {
+          copiedBadge.classList.toggle('hidden', !isCopied);
+          btnWrap.classList.toggle('hidden', isCopied);
         }
       }
     }
 
-    /** 局部重绘历史列表并自动保存与恢复滚动条位置。 */
+    function renderDetailPanel(): void {
+      detailPanel.replaceChildren();
+
+      const head = document.createElement('div');
+      head.className = 'detail-head';
+      const eye = document.createElement('span');
+      eye.className = 'detail-eyebrow';
+      eye.textContent = '内容详情';
+      head.append(eye);
+
+      if (selectedEventId) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'icon-btn danger';
+        delBtn.title = '从本机历史删除';
+        delBtn.append(createIcon('trash', 15));
+        const eid = selectedEventId;
+        delBtn.addEventListener('click', () => requestDeleteItem(eid));
+        head.append(delBtn);
+      }
+      detailPanel.append(head);
+
+      if (selectedDetailLoading) {
+        const loadingBox = document.createElement('div');
+        loadingBox.className = 'detail-empty';
+        loadingBox.textContent = '正在解密加载详情…';
+        detailPanel.append(loadingBox);
+        return;
+      }
+
+      if (!selectedDetail) {
+        const empty = document.createElement('div');
+        empty.className = 'detail-empty';
+        empty.textContent = '选择左侧任意一条剪贴板记录以查看完整内容与投递状态';
+        detailPanel.append(empty);
+        return;
+      }
+
+      const detail = selectedDetail;
+      const body = document.createElement('div');
+      body.className = 'detail-body';
+
+      const summaryItem = historyItems.find((i) => i.eventId === detail.eventId);
+      const headingText = summaryItem
+        ? splitSummaryTitleAndExcerpt(summaryItem).title
+        : formatContentKindLabel(detail.kind);
+      const h2 = document.createElement('h2');
+      h2.className = 'detail-title';
+      h2.textContent = headingText;
+      body.append(h2);
+
+      // 正文 / 图片 / 文件清单预览盒
+      const box = document.createElement('div');
+      box.className = 'detail-preview-box';
+      if (detail.kind === 'image_png' && detail.imageDataUrl) {
+        const img = document.createElement('img');
+        img.className = 'detail-image';
+        img.src = detail.imageDataUrl;
+        img.alt = '剪贴板图片预览';
+        box.append(img);
+      } else if (detail.kind === 'file') {
+        if (detail.imageDataUrl) {
+          const thumb = document.createElement('img');
+          thumb.className = 'detail-image';
+          thumb.src = detail.imageDataUrl;
+          thumb.alt = '照片文件预览';
+          box.append(thumb);
+        }
+        for (const f of detail.files) {
+          const line = document.createElement('div');
+          line.textContent = `${f.relativeName} · ${formatHumanBytes(f.sizeBytes)}`;
+          box.append(line);
+        }
+      } else {
+        box.textContent = detail.text ?? '（空内容）';
+      }
+      body.append(box);
+
+      // 主操作胶囊按钮
+      if (detail.kind === 'file' && !detail.filesReadyLocally) {
+        const dlBtn = document.createElement('button');
+        dlBtn.type = 'button';
+        dlBtn.className = 'btn btn-primary btn-pill detail-cta';
+        dlBtn.append(createIcon('download', 15), document.createTextNode('下载加密文件'));
+        dlBtn.addEventListener('click', () => void handleDownloadFiles(detail.eventId));
+        body.append(dlBtn);
+      } else {
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'btn btn-primary btn-pill detail-cta';
+        copyBtn.append(
+          createIcon('copy', 15),
+          document.createTextNode(detail.kind === 'file' ? '复制文件到剪贴板' : '复制内容'),
+        );
+        copyBtn.addEventListener('click', () => {
+          void handleCopyCard(detail.eventId).then((ok) => {
+            if (ok) {
+              showNotice('success', '已写入本机系统剪贴板');
+            }
+          });
+        });
+        body.append(copyBtn);
+
+        if (detail.kind === 'file') {
+          const saveBtn = document.createElement('button');
+          saveBtn.type = 'button';
+          saveBtn.className = 'btn btn-pill detail-cta';
+          saveBtn.append(createIcon('folder', 15), document.createTextNode('保存到下载并定位'));
+          saveBtn.addEventListener('click', () => void handleSaveAndReveal(detail.eventId));
+          body.append(saveBtn);
+        } else if (detail.kind === 'link' && detail.text) {
+          const linkText = detail.text;
+          const openBtn = document.createElement('button');
+          openBtn.type = 'button';
+          openBtn.className = 'btn btn-pill detail-cta';
+          openBtn.append(createIcon('globe', 15), document.createTextNode('在浏览器打开'));
+          openBtn.addEventListener('click', () => {
+            void openLinkInBrowser(linkText).catch((err) => showNotice('error', toErrorMessage(err)));
+          });
+          body.append(openBtn);
+        }
+      }
+
+      // 来源与时间元信息
+      const metaBlock = document.createElement('div');
+      metaBlock.className = 'detail-meta-block';
+      const srcLine = document.createElement('div');
+      srcLine.textContent = `来源：${
+        detail.isLocal ? settings?.deviceName ?? '本机' : detail.sourceDeviceShortId
+      } · ${formatTimestamp(detail.createdAtMs)}`;
+      const attrLine = document.createElement('div');
+      attrLine.textContent = detail.isBackfill
+        ? '离线补收事件 · 仅记录历史不覆盖剪贴板'
+        : detail.isStartup
+          ? '启动基线采集 · 端到端加密保存'
+          : '实时事件 · 逐目标独立端到端加密';
+      metaBlock.append(srcLine, attrLine);
+      body.append(metaBlock);
+
+      // 逐设备路由/投递状态列表（复刻截图右下角）
+      const peers = deviceGroup?.members.filter((m) => !m.isSelf) ?? [];
+      if (peers.length > 0) {
+        const dTitle = document.createElement('div');
+        dTitle.className = 'detail-delivery-title';
+        dTitle.textContent = '逐设备通道状态';
+        body.append(dTitle);
+
+        for (const peer of peers) {
+          const dRow = document.createElement('div');
+          dRow.className = 'detail-delivery-row';
+          const left = document.createElement('div');
+          const dName = document.createElement('div');
+          dName.className = 'detail-delivery-name';
+          dName.textContent = peer.displayName;
+          const dSub = document.createElement('div');
+          dSub.className = 'detail-delivery-sub';
+          dSub.textContent = formatRouteLabel(peer.activeRoute);
+          left.append(dName, dSub);
+
+          const badge = document.createElement('span');
+          const online = peer.activeRoute !== 'offline' && peer.activeRoute !== 'unknown';
+          badge.className = `badge${online ? ' badge-ok' : ' badge-warn'}`;
+          badge.textContent = online ? '已同步通路' : '等待上线';
+          dRow.append(left, badge);
+          body.append(dRow);
+        }
+      }
+
+      detailPanel.append(body);
+    }
+
     function renderList(): void {
-      const savedScrollTop = workspaceBody.scrollTop;
-      listHost.replaceChildren();
+      const savedScroll = workspaceBody.scrollTop;
+      syncToolbar();
+      feedEl.replaceChildren();
+      loadMoreHost.replaceChildren();
 
       if (historyItems.length === 0) {
         const empty = document.createElement('div');
@@ -1184,1551 +1554,1629 @@ export function mountMainView(
         empty.textContent = historyLoading
           ? '正在加密检索本地历史…'
           : pinnedOnly
-            ? '暂无收藏置顶的条目，可点击卡片右上角星标收藏常用内容。'
+            ? '暂无收藏的剪贴板记录'
             : keyword.trim()
-              ? '没有匹配当前筛选条件的历史记录'
-              : '复制任意文本、链接、截图或文件，或者直接拖拽文件到此窗口即可端到端加密共享。';
-        listHost.append(empty);
-        workspaceBody.scrollTop = savedScrollTop;
+              ? '未找到匹配的历史记录'
+              : '复制文本、链接、截图，或点击右上角「发送内容」/ 拖入文件即可开始同步';
+        feedEl.append(empty);
+        renderDetailPanel();
         return;
       }
 
-      const list = document.createElement('div');
-      list.className = 'history-list';
-
       for (const item of historyItems) {
+        const isSel = selectedEventId === item.eventId;
         const isCopied = copiedEventId === item.eventId;
-        const progress = transferProgressMap.get(item.eventId);
+        const { title: cardTitle, excerpt } = splitSummaryTitleAndExcerpt(item);
 
         const card = document.createElement('article');
-        card.className = `history-card${isCopied ? ' copied' : ''}${item.pinned ? ' pinned' : ''}`;
-        card.dataset.cardEventId = item.eventId;
-        card.title =
-          item.kind === 'file'
-            ? item.filesReadyLocally
-              ? '单击将已验证文件写入系统剪贴板'
-              : '请先点击「下载文件」拉取跨网加密分块'
-            : '单击复制该条目';
-        card.addEventListener('click', () => {
-          void handleCopyCard(item.eventId);
-        });
+        card.className = `clip-card${isSel ? ' selected' : ''}${isCopied ? ' copied' : ''}`;
+        card.dataset.eventId = item.eventId;
 
-        const topRow = document.createElement('div');
-        topRow.className = 'history-card-top';
+        const body = document.createElement('div');
+        body.className = 'clip-card-body';
 
-        const meta = document.createElement('div');
-        meta.className = 'history-meta';
+        const iconBox = document.createElement('div');
+        iconBox.className = 'clip-icon-box';
+        iconBox.append(createIcon(kindIconName(item.kind), 17));
 
-        const kindBadge = document.createElement('span');
-        kindBadge.className = `badge${item.kind === 'file' ? ' badge-accent' : ''}`;
-        kindBadge.textContent = formatContentKindLabel(item.kind);
-        meta.append(kindBadge);
+        const main = document.createElement('div');
+        main.className = 'clip-main';
 
-        if (item.kind === 'file') {
-          const readyBadge = document.createElement('span');
-          readyBadge.className = `badge ${item.filesReadyLocally ? 'badge-success' : 'badge-warning'}`;
-          readyBadge.textContent = item.filesReadyLocally
-            ? `已就绪 · ${formatHumanBytes(item.totalFileBytes)}`
-            : `跨网待下载 · ${formatHumanBytes(item.totalFileBytes)}`;
-          meta.append(readyBadge);
-        }
+        const titleRow = document.createElement('div');
+        titleRow.className = 'clip-title-row';
 
-        const copiedBadge = document.createElement('span');
-        copiedBadge.className = `badge badge-success${isCopied ? '' : ' hidden'}`;
-        copiedBadge.dataset.copiedBadge = 'true';
-        copiedBadge.textContent = '已复制';
-        meta.append(copiedBadge);
+        const titleEl = document.createElement('div');
+        titleEl.className = 'clip-title';
+        titleEl.textContent = cardTitle;
 
-        const sourceSpan = document.createElement('span');
-        sourceSpan.textContent = item.isLocal ? '本机' : `设备 ${item.sourceDeviceShortId}`;
-        const timeSpan = document.createElement('span');
-        timeSpan.textContent = formatTimestamp(item.createdAtMs);
-        meta.append(sourceSpan, timeSpan);
+        // 右上角操作区 + 等宽“已复制”占位（防卡片高度跳动）
+        const actionsSlot = document.createElement('div');
+        actionsSlot.className = 'clip-actions-slot';
 
-        const actions = document.createElement('div');
-        actions.className = 'history-actions';
+        const copiedPill = document.createElement('span');
+        copiedPill.className = `clip-copied-pill${isCopied ? '' : ' hidden'}`;
+        copiedPill.append(createIcon('check', 13), document.createTextNode('已复制'));
+
+        const btnGroup = document.createElement('span');
+        btnGroup.className = `clip-btn-group${isCopied ? ' hidden' : ''}`;
+        btnGroup.style.display = 'inline-flex';
+        btnGroup.style.gap = '2px';
 
         const pinBtn = document.createElement('button');
         pinBtn.type = 'button';
-        pinBtn.className = `pin-btn${item.pinned ? ' active' : ''}`;
-        pinBtn.title = item.pinned ? '取消收藏' : '收藏置顶（防自动清理）';
-        pinBtn.textContent = item.pinned ? '★' : '☆';
-        pinBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
+        pinBtn.className = `icon-btn${item.pinned ? ' pin-active' : ''}`;
+        pinBtn.title = item.pinned ? '取消收藏' : '收藏保护（免自动清理）';
+        pinBtn.append(createIcon(item.pinned ? 'star-filled' : 'star', 14));
+        pinBtn.addEventListener('click', (evt) => {
+          evt.stopPropagation();
           void handleTogglePin(item.eventId, !item.pinned);
         });
-        actions.append(pinBtn);
 
-        if (item.kind === 'link') {
-          const openUrlBtn = document.createElement('button');
-          openUrlBtn.type = 'button';
-          openUrlBtn.className = 'btn btn-ghost btn-sm';
-          openUrlBtn.textContent = '打开';
-          openUrlBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            void getHistoryDetail(item.eventId)
-              .then((d) => {
-                if (d?.text) {
-                  return openLinkInBrowser(d.text);
-                }
-              })
-              .catch((err) => showNotice('error', toErrorMessage(err)));
-          });
-          actions.append(openUrlBtn);
+        const eyeBtn = document.createElement('button');
+        eyeBtn.type = 'button';
+        eyeBtn.className = 'icon-btn';
+        eyeBtn.title = '独立预览';
+        eyeBtn.append(createIcon('eye', 15));
+        eyeBtn.addEventListener('click', (evt) => {
+          evt.stopPropagation();
+          void handleOpenPreviewModal(item.eventId);
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'icon-btn danger';
+        delBtn.title = '从本机删除';
+        delBtn.append(createIcon('trash', 15));
+        delBtn.addEventListener('click', (evt) => {
+          evt.stopPropagation();
+          requestDeleteItem(item.eventId);
+        });
+
+        btnGroup.append(pinBtn, eyeBtn, delBtn);
+        actionsSlot.append(copiedPill, btnGroup);
+        titleRow.append(titleEl, actionsSlot);
+        main.append(titleRow);
+
+        if (item.kind === 'image_png') {
+          const thumbBox = document.createElement('div');
+          thumbBox.className = 'clip-thumb-box';
+          const cachedUrl = imageThumbCache.get(item.eventId);
+          if (cachedUrl) {
+            const img = document.createElement('img');
+            img.className = 'clip-thumb-img';
+            img.src = cachedUrl;
+            img.alt = cardTitle;
+            thumbBox.append(img);
+            main.append(thumbBox);
+          } else {
+            if (excerpt) {
+              const excerptEl = document.createElement('div');
+              excerptEl.className = 'clip-excerpt';
+              excerptEl.textContent = excerpt;
+              main.append(excerptEl);
+            }
+            if (isTauriRuntime() && !imageThumbInflight.has(item.eventId)) {
+              imageThumbInflight.add(item.eventId);
+              void getHistoryDetail(item.eventId)
+                .then((detail) => {
+                  imageThumbInflight.delete(item.eventId);
+                  if (disposed || !detail?.imageDataUrl) {
+                    return;
+                  }
+                  if (imageThumbCache.size >= IMAGE_THUMB_CACHE_MAX) {
+                    const oldestKey = imageThumbCache.keys().next().value;
+                    if (oldestKey !== undefined) {
+                      imageThumbCache.delete(oldestKey);
+                    }
+                  }
+                  imageThumbCache.set(item.eventId, detail.imageDataUrl);
+                  if (activeTab === 'history') {
+                    historyHandles?.renderList();
+                  }
+                })
+                .catch(() => {
+                  imageThumbInflight.delete(item.eventId);
+                });
+            }
+          }
+        } else if (excerpt) {
+          const excerptEl = document.createElement('div');
+          excerptEl.className = 'clip-excerpt';
+          excerptEl.textContent = excerpt;
+          main.append(excerptEl);
         }
 
-        let dlBtnRef: HTMLButtonElement | null = null;
+        // 文件快捷操作与流式下载进度条
         if (item.kind === 'file') {
+          const fileRow = document.createElement('div');
+          fileRow.className = 'clip-file-meta';
           if (!item.filesReadyLocally) {
             const dlBtn = document.createElement('button');
             dlBtn.type = 'button';
             dlBtn.className = 'btn btn-primary btn-sm';
-            dlBtn.dataset.downloadEventId = item.eventId;
-            dlBtn.textContent = '下载文件';
-            dlBtn.addEventListener('click', (e) => {
-              e.stopPropagation();
+            dlBtn.append(createIcon('download', 13), document.createTextNode('按需下载'));
+            dlBtn.addEventListener('click', (evt) => {
+              evt.stopPropagation();
               void handleDownloadFiles(item.eventId);
             });
-            dlBtnRef = dlBtn;
-            actions.append(dlBtn);
+            fileRow.append(dlBtn);
           } else {
-            const saveBtn = document.createElement('button');
-            saveBtn.type = 'button';
-            saveBtn.className = 'btn btn-ghost btn-sm';
-            saveBtn.textContent = '保存并定位';
-            saveBtn.addEventListener('click', (e) => {
-              e.stopPropagation();
+            const revealBtn = document.createElement('button');
+            revealBtn.type = 'button';
+            revealBtn.className = 'btn btn-sm';
+            revealBtn.append(createIcon('folder', 13), document.createTextNode('保存并定位'));
+            revealBtn.addEventListener('click', (evt) => {
+              evt.stopPropagation();
               void handleSaveAndReveal(item.eventId);
             });
-            actions.append(saveBtn);
+            fileRow.append(revealBtn);
           }
+          main.append(fileRow);
+
+          const progressHost = document.createElement('div');
+          progressHost.className = 'progress-wrap hidden';
+          progressHost.dataset.progressEventId = item.eventId;
+          applyProgressDom(progressHost, transferProgressMap.get(item.eventId));
+          main.append(progressHost);
         }
 
-        const previewBtn = document.createElement('button');
-        previewBtn.type = 'button';
-        previewBtn.className = 'btn btn-ghost btn-sm';
-        previewBtn.textContent = '详情';
-        previewBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          void handleOpenPreview(item.eventId);
-        });
+        body.append(iconBox, main);
 
-        const deleteBtn = document.createElement('button');
-        deleteBtn.type = 'button';
-        deleteBtn.className = 'btn btn-ghost btn-sm';
-        deleteBtn.textContent = '删除';
-        deleteBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          void handleDeleteItem(item.eventId);
-        });
+        // 卡片底部信息带（InfoBand — 复刻 cards-infoband-light-v5.png）
+        const band = document.createElement('div');
+        band.className = 'clip-band';
 
-        actions.append(previewBtn, deleteBtn);
-        topRow.append(meta, actions);
+        const sourceSpan = document.createElement('span');
+        sourceSpan.className = 'clip-band-source';
+        const srcLabel = item.isLocal
+          ? settings?.deviceName ?? '本机'
+          : item.sourceDeviceShortId;
+        sourceSpan.textContent = `${srcLabel} · ${formatRelativeTime(item.createdAtMs)}`;
 
-        const preview = document.createElement('div');
-        preview.className = 'history-preview';
-        preview.textContent = item.previewSummary || '（空内容）';
-
-        card.append(topRow, preview);
-
-        if (item.kind === 'file') {
-          const pWrap = document.createElement('div');
-          pWrap.className = 'progress-wrap hidden';
-          pWrap.dataset.progressEventId = item.eventId;
-          const bar = document.createElement('progress');
-          bar.className = 'progress-bar';
-          bar.max = 100;
-          bar.value = 0;
-          const lbl = document.createElement('div');
-          lbl.className = 'progress-label';
-          pWrap.append(bar, lbl);
-          applyProgressDom(pWrap, progress, dlBtnRef);
-          card.append(pWrap);
+        const stateBadge = document.createElement('span');
+        if (item.kind === 'file' && !item.filesReadyLocally) {
+          stateBadge.className = 'badge badge-warn';
+          stateBadge.textContent = '待下载';
+        } else if (item.isBackfill) {
+          stateBadge.className = 'badge';
+          stateBadge.textContent = '离线补收 · 仅历史';
+        } else if ((summary?.pairedDeviceCount ?? 0) === 0) {
+          stateBadge.className = 'badge';
+          stateBadge.textContent = '仅本机';
+        } else {
+          stateBadge.className = 'badge badge-ok';
+          stateBadge.textContent = formatChannelLabel(summary?.channelStatus ?? 'lan_direct');
         }
 
-        list.append(card);
+        band.append(sourceSpan, stateBadge);
+        card.append(body, band);
+
+        // 单击卡片主体：选中展示右侧详情并立即串行复制到系统剪贴板
+        card.addEventListener('click', () => {
+          void loadSelectedDetail(item.eventId);
+          void handleCopyCard(item.eventId);
+          syncCopiedState();
+        });
+
+        feedEl.append(card);
       }
 
-      listHost.append(list);
-
       if (nextCursor && historyItems.length < HISTORY_MAX_LOADED) {
-        const moreRow = document.createElement('div');
-        moreRow.className = 'load-more-row';
         const moreBtn = document.createElement('button');
         moreBtn.type = 'button';
-        moreBtn.className = 'btn';
-        moreBtn.textContent = historyLoading ? '正在加载…' : '加载更多';
+        moreBtn.className = 'btn btn-pill';
+        moreBtn.textContent = historyLoading ? '加载中…' : '加载更多历史';
         moreBtn.disabled = historyLoading;
         moreBtn.addEventListener('click', () => {
           void loadHistory(true, { silent: false, preserveLimit: false });
         });
-        moreRow.append(moreBtn);
-        listHost.append(moreRow);
-      } else if (historyItems.length >= HISTORY_MAX_LOADED) {
-        const capHint = document.createElement('div');
-        capHint.className = 'load-more-row list-cap-hint';
-        capHint.textContent = `当前列表已展示上限 ${HISTORY_MAX_LOADED} 条，可通过顶部搜索框精确检索更早记录`;
-        listHost.append(capHint);
+        loadMoreHost.append(moreBtn);
       }
 
-      workspaceBody.scrollTop = savedScrollTop;
+      workspaceBody.scrollTop = savedScroll;
+      renderDetailPanel();
     }
 
-    syncToolbar();
     renderList();
-
-    return {
-      syncToolbar,
-      renderList,
-      syncCopiedState,
-      updateCardProgress,
-    };
+    return { syncToolbar, renderList, renderDetailPanel, syncCopiedState, updateCardProgress };
   }
 
-  // ==================== 设备页（表单受保护 + 只读区局部更新 + 安全二维码 + 倒计时） ====================
+  // ==================== 页签 2：设备与同步通道 ====================
 
-  /** 挂载设备页：表单控件仅构建一次，后台状态变更只局部刷新成员、通道与诊断信息。 */
   function mountDevicesTab(): DevicesTabHandles {
-    const stack = document.createElement('div');
-    stack.className = 'section-stack';
-    let relayFormDirty = false;
-    let renderedInviteCode: string | null = null;
+    tabHost.replaceChildren();
 
-    // 卡片 1：本机身份与通道状态
-    const localCard = document.createElement('section');
-    localCard.className = 'panel-card';
+    const heading = document.createElement('div');
+    heading.className = 'page-heading';
+    const title = document.createElement('h1');
+    title.className = 'page-title';
+    title.textContent = '设备';
 
-    const localHeader = document.createElement('div');
-    localHeader.className = 'history-card-top';
-    const localTitle = document.createElement('h3');
-    localTitle.className = 'panel-title';
-    localTitle.textContent = '本机身份与三层智能路由';
-
-    const channelBadge = document.createElement('span');
-    channelBadge.className = 'badge badge-warning';
-    localHeader.append(localTitle, channelBadge);
-
-    const localDesc = document.createElement('p');
-    localDesc.className = 'panel-desc';
-    localDesc.textContent =
-      '每台设备独立持有 Ed25519/X25519 私钥，自动按「局域网直连 → QUIC P2P UDP 打洞 → 密文中转」逐目标择路，安全失败绝不降级。';
-
-    const infoGrid = document.createElement('div');
-    infoGrid.className = 'info-grid';
-    const localValueEls: HTMLElement[] = [];
-    for (const label of ['本机名称', '设备短码（脱敏）', '当前同步组短码']) {
-      const cell = document.createElement('div');
-      cell.className = 'info-cell';
-      const lbl = document.createElement('div');
-      lbl.className = 'info-label';
-      lbl.textContent = label;
-      const val = document.createElement('div');
-      val.className = 'info-value';
-      val.textContent = '—';
-      localValueEls.push(val);
-      cell.append(lbl, val);
-      infoGrid.append(cell);
-    }
-    localCard.append(localHeader, localDesc, infoGrid);
-    stack.append(localCard);
-
-    // 卡片 2：无账号双模式配对（局域网 + 跨网 + 安全 SVG 二维码 + 倒计时）
-    const pairCard = document.createElement('section');
-    pairCard.className = 'panel-card';
-    const pairHeader = document.createElement('div');
-    pairHeader.className = 'panel-header-row';
-    const pairTitle = document.createElement('h3');
-    pairTitle.className = 'panel-title mb-0';
-    pairTitle.textContent = '添加设备（局域网 / 互联网跨网双签配对）';
+    const headActions = document.createElement('div');
+    headActions.className = 'page-heading-actions';
 
     const syncNowBtn = document.createElement('button');
     syncNowBtn.type = 'button';
-    syncNowBtn.className = 'btn btn-sm';
-    syncNowBtn.textContent = '立即同步';
+    syncNowBtn.className = 'btn btn-pill';
+    syncNowBtn.append(createIcon('sync', 14), document.createTextNode('立即同步'));
     syncNowBtn.addEventListener('click', () => {
       void triggerSyncNow()
-        .then(async (res) => {
-          await loadCoreMeta();
-          await loadDeviceGroupAndDiag();
-          showNotice(
-            'success',
-            `同步完成：已送达 ${res.delivered}，服务端暂存 ${res.stagedOnServer}，补收 ${res.backfilled}`,
-          );
-        })
-        .catch((err) => showNotice('error', toErrorMessage(err)));
-    });
-    pairHeader.append(pairTitle, syncNowBtn);
-
-    const pairDesc = document.createElement('p');
-    pairDesc.className = 'panel-desc';
-    pairDesc.textContent =
-      '局域网直接生成 zclip-lan://（零服务器依赖），异地跨网可生成 zclip-relay://（经自建中转端到端加密引导，5 分钟有效）。';
-
-    const inviteRow = document.createElement('div');
-    inviteRow.className = 'form-row flex-wrap mb-12';
-
-    const genLanBtn = document.createElement('button');
-    genLanBtn.type = 'button';
-    genLanBtn.className = 'btn btn-primary btn-sm';
-    genLanBtn.textContent = '生成局域网邀请码';
-    genLanBtn.addEventListener('click', () => {
-      void createLanPairingInvite()
-        .then((inv) => {
-          setActiveInvite(inv);
-          showNotice('success', `已开启局域网配对，6 位核对码：${inv.shortCode}`);
+        .then((res) => {
+          if (!disposed) {
+            showNotice(
+              'success',
+              `同步完成：直达 ${res.delivered} 条，暂存 ${res.stagedOnServer} 条，补收 ${res.backfilled} 条`,
+            );
+            void loadDeviceGroupAndDiag();
+          }
         })
         .catch((err) => showNotice('error', toErrorMessage(err)));
     });
 
-    const genRelayBtn = document.createElement('button');
-    genRelayBtn.type = 'button';
-    genRelayBtn.className = 'btn btn-sm';
-    genRelayBtn.textContent = '生成跨网邀请码';
-    genRelayBtn.addEventListener('click', () => {
-      pairingBusy = true;
-      patchReadOnly();
-      void createRelayPairingInvite()
-        .then((inv) => {
-          setActiveInvite(inv);
-          showNotice('success', `已开启跨网配对，6 位核对码：${inv.shortCode}`);
-        })
-        .catch((err) => showNotice('error', toErrorMessage(err)))
-        .finally(() => {
-          pairingBusy = false;
-          patchReadOnly();
-        });
-    });
-
-    const scanBtn = document.createElement('button');
-    scanBtn.type = 'button';
-    scanBtn.className = 'btn btn-sm';
-    scanBtn.textContent = '扫描附近设备';
-    scanBtn.disabled = !isTauriRuntime();
-    scanBtn.addEventListener('click', () => {
-      void listNearbyDevices()
-        .then((list) => {
-          nearbyDevices = list;
-          renderNearbyDevices();
-          showNotice(
-            'info',
-            list.length > 0
-              ? `发现 ${list.length} 台附近未配对 ZClip 设备`
-              : '暂未发现其他未配对局域网设备',
-          );
-        })
-        .catch((err) => showNotice('error', toErrorMessage(err)));
-    });
-
-    inviteRow.append(genLanBtn, genRelayBtn, scanBtn);
-
-    const inviteBoxHost = document.createElement('div');
-    const nearbyListHost = document.createElement('div');
-
-    // 持久加入表单：绝不随后台状态刷新重建或清空用户输入
-    const joinForm = document.createElement('form');
-    joinForm.className = 'form-group';
-    const joinLabel = document.createElement('label');
-    joinLabel.className = 'form-label';
-    joinLabel.textContent = '加入已有设备组（粘贴 zclip-lan:// 或 zclip-relay:// 邀请码）';
-    const joinRow = document.createElement('div');
-    joinRow.className = 'form-row';
-    const joinInput = document.createElement('input');
-    joinInput.type = 'text';
-    joinInput.className = 'input';
-    joinInput.placeholder = '粘贴 zclip-lan://... 或 zclip-relay://...';
-    const joinPwInput = document.createElement('input');
-    joinPwInput.type = 'password';
-    joinPwInput.className = 'input input-compact';
-    joinPwInput.placeholder = '跨网连接密码（可选）';
-    const joinBtn = document.createElement('button');
-    joinBtn.type = 'submit';
-    joinBtn.className = 'btn btn-primary btn-sm';
-    joinRow.append(joinInput, joinPwInput, joinBtn);
-    joinForm.append(joinLabel, joinRow);
-    joinForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const raw = joinInput.value.trim();
-      if (!raw) {
-        showNotice('error', '请先粘贴对方生成的配对邀请码');
+    const lanInviteBtn = document.createElement('button');
+    lanInviteBtn.type = 'button';
+    lanInviteBtn.className = 'btn btn-primary btn-pill';
+    lanInviteBtn.append(createIcon('plus', 14), document.createTextNode('局域网配对'));
+    lanInviteBtn.addEventListener('click', () => {
+      if (pairingBusy) {
         return;
       }
       pairingBusy = true;
-      patchReadOnly();
-      void joinByPairingCode(raw, joinPwInput.value.trim() || undefined)
-        .then(async (updatedGroup) => {
-          deviceGroup = updatedGroup;
-          setActiveInvite(null);
-          joinInput.value = '';
-          joinPwInput.value = '';
-          await loadCoreMeta();
-          await loadDeviceGroupAndDiag();
-          showNotice('success', '双签配对成功，已安全加入同步组');
+      void createLanPairingInvite()
+        .then((inv) => {
+          if (!disposed) {
+            setActiveInvite(inv);
+          }
         })
         .catch((err) => showNotice('error', toErrorMessage(err)))
         .finally(() => {
           pairingBusy = false;
-          patchReadOnly();
         });
     });
 
-    pairCard.append(pairHeader, pairDesc, inviteRow, inviteBoxHost, nearbyListHost, joinForm);
-    stack.append(pairCard);
-
-    // 卡片 2.5：并发冲突待审批隔离成员容器（按需显示）
-    const quarantinedHost = document.createElement('div');
-    stack.append(quarantinedHost);
-
-    // 卡片 3：平等设备组成员列表
-    const membersCard = document.createElement('section');
-    membersCard.className = 'panel-card';
-    const membersTitle = document.createElement('h3');
-    membersTitle.className = 'panel-title';
-    membersTitle.textContent = '同步组设备列表（平等成员模型）';
-    const membersDesc = document.createElement('p');
-    membersDesc.className = 'panel-desc';
-    membersDesc.textContent =
-      '组内所有有效设备平等拥有移除与退出权限，每台设备独立择路；退出同步组后本机历史 100% 保留。';
-
-    const memberListHost = document.createElement('div');
-    memberListHost.className = 'member-list';
-
-    const exitBtn = document.createElement('button');
-    exitBtn.type = 'button';
-    exitBtn.className = 'btn btn-danger btn-sm';
-    exitBtn.textContent = '退出当前设备组';
-    exitBtn.disabled = !isTauriRuntime();
-    exitBtn.addEventListener('click', () => {
-      confirmDialog = {
-        title: '确认退出当前设备组？',
-        message: '本机将停止旧组全部同步任务并回到全新单机创世组，本地剪贴板历史会 100% 保留。',
-        confirmLabel: '确认退组',
-        onConfirm: async () => {
-          deviceGroup = await exitDeviceGroup();
-          await loadCoreMeta();
-          patchReadOnly();
-          showNotice('success', '已退出设备组并切换到全新单机模式');
-        },
-      };
-      renderModals();
+    const relayInviteBtn = document.createElement('button');
+    relayInviteBtn.type = 'button';
+    relayInviteBtn.className = 'btn btn-pill';
+    relayInviteBtn.textContent = '跨网配对';
+    relayInviteBtn.addEventListener('click', () => {
+      if (pairingBusy) {
+        return;
+      }
+      pairingBusy = true;
+      void createRelayPairingInvite()
+        .then((inv) => {
+          if (!disposed) {
+            setActiveInvite(inv);
+          }
+        })
+        .catch((err) => showNotice('error', toErrorMessage(err)))
+        .finally(() => {
+          pairingBusy = false;
+        });
     });
 
-    membersCard.append(membersTitle, membersDesc, memberListHost, exitBtn);
-    stack.append(membersCard);
+    headActions.append(syncNowBtn, relayInviteBtn, lanInviteBtn);
+    heading.append(title, headActions);
 
-    // 卡片 4：NAT / P2P 打洞与网络实时诊断面板
+    // 隔离成员待审批提示区
+    const quarantineHost = document.createElement('div');
+
+    // 活跃配对邀请二维码区
+    const inviteHost = document.createElement('div');
+
+    // 网络与 P2P 诊断总览卡
     const diagCard = document.createElement('section');
-    diagCard.className = 'panel-card';
-    const diagHeader = document.createElement('div');
-    diagHeader.className = 'panel-header-row';
-    const diagTitle = document.createElement('h3');
-    diagTitle.className = 'panel-title mb-0';
-    diagTitle.textContent = 'NAT 类型与 QUIC P2P 打洞诊断';
+    diagCard.className = 'setting-card wide';
+    diagCard.style.marginBottom = '14px';
+    const diagHead = document.createElement('div');
+    diagHead.className = 'card-head';
+    const diagHeadLeft = document.createElement('div');
+    diagHeadLeft.className = 'card-head-left';
+    diagHeadLeft.append(createIcon('shield', 17));
+    const diagH2 = document.createElement('h2');
+    diagH2.textContent = '同步组与通道诊断';
+    diagHeadLeft.append(diagH2);
 
-    const diagBtns = document.createElement('div');
-    diagBtns.className = 'form-row';
-    const probeBtn = document.createElement('button');
-    probeBtn.type = 'button';
-    probeBtn.className = 'btn btn-sm';
-    probeBtn.addEventListener('click', () => {
+    const diagActions = document.createElement('div');
+    diagActions.className = 'page-heading-actions';
+    const natBtn = document.createElement('button');
+    natBtn.type = 'button';
+    natBtn.className = 'btn btn-sm';
+    natBtn.textContent = '探测 NAT';
+    natBtn.addEventListener('click', () => {
+      if (diagBusy) {
+        return;
+      }
       diagBusy = true;
-      patchReadOnly();
       void probeNatNow()
         .then((d) => {
-          diagnostics = d;
-          cacheUsage = d.cacheUsage;
-          patchReadOnly();
-          showNotice('success', `NAT 探测完成：${formatNatKindLabel(d.natKind)}`);
+          if (!disposed) {
+            diagnostics = d;
+            patchReadOnly();
+            showNotice('success', `NAT 类型：${formatNatKindLabel(d.natKind)}`);
+          }
         })
         .catch((err) => showNotice('error', toErrorMessage(err)))
         .finally(() => {
           diagBusy = false;
-          patchReadOnly();
         });
     });
 
     const punchBtn = document.createElement('button');
     punchBtn.type = 'button';
     punchBtn.className = 'btn btn-sm';
-    punchBtn.textContent = '尝试 P2P 打洞';
+    punchBtn.textContent = '触发 P2P 打洞';
     punchBtn.addEventListener('click', () => {
+      if (diagBusy) {
+        return;
+      }
       diagBusy = true;
-      patchReadOnly();
       void triggerP2pPunchAll()
-        .then(async (okCount) => {
-          await loadDeviceGroupAndDiag();
-          showNotice(
-            okCount > 0 ? 'success' : 'info',
-            okCount > 0
-              ? `成功与 ${okCount} 台设备建立 QUIC P2P 直连`
-              : '暂未打通新直连（对称 NAT 或对端离线将自动走密文中转）',
-          );
+        .then((count) => {
+          if (!disposed) {
+            showNotice('info', `已向 ${count} 台跨网对端发起 QUIC P2P 打洞`);
+            void loadDeviceGroupAndDiag();
+          }
         })
         .catch((err) => showNotice('error', toErrorMessage(err)))
         .finally(() => {
           diagBusy = false;
-          patchReadOnly();
         });
     });
-    diagBtns.append(probeBtn, punchBtn);
-    diagHeader.append(diagTitle, diagBtns);
+    diagActions.append(natBtn, punchBtn);
+    diagHead.append(diagHeadLeft, diagActions);
 
-    const diagGrid = document.createElement('div');
-    diagGrid.className = 'info-grid';
-    const diagValueEls: HTMLElement[] = [];
-    for (const label of [
-      'NAT 映射类型',
-      '公网映射地址',
-      '本地 UDP / TLS 端口',
-      'P2P 直连设备 / 打洞统计',
-      '中转 WS 状态',
-      '本地加密存储总占用',
-    ]) {
-      const cell = document.createElement('div');
-      cell.className = 'info-cell';
-      const lbl = document.createElement('div');
-      lbl.className = 'info-label';
-      lbl.textContent = label;
-      const val = document.createElement('div');
-      val.className = 'info-value info-value-sm';
-      val.textContent = '—';
-      diagValueEls.push(val);
-      cell.append(lbl, val);
-      diagGrid.append(cell);
-    }
-    diagCard.append(diagHeader, diagGrid);
-    stack.append(diagCard);
+    const kvGrid = document.createElement('div');
+    kvGrid.className = 'info-kv-grid';
+    diagCard.append(diagHead, kvGrid);
 
-    // 卡片 5：远程自建密文中转服务器配置（持久表单，保护用户输入）
-    const relayCard = document.createElement('section');
-    relayCard.className = 'panel-card';
-    const relayTitle = document.createElement('h3');
-    relayTitle.className = 'panel-title';
-    relayTitle.textContent = '远程自建密文中转与内置 STUN 服务器（可选）';
-    const relayDesc = document.createElement('p');
-    relayDesc.className = 'panel-desc';
-    relayDesc.textContent =
-      '局域网直连零依赖；配置同一个自建 zclip-server 地址即可同时提供跨网配对、UDP STUN 反射、P2P 打洞信令与离线密文中转。';
+    // 2 列受信成员网格
+    const membersHeading = document.createElement('div');
+    membersHeading.className = 'section-caption';
+    membersHeading.textContent = '同步组成员';
+    const membersGrid = document.createElement('div');
+    membersGrid.className = 'device-grid';
+    membersGrid.style.marginBottom = '16px';
 
-    const relayForm = document.createElement('form');
+    // 加入已有同步组 + 附近局域网发现 + 远程中转配置（2 列网格）
+    const toolsGrid = document.createElement('div');
+    toolsGrid.className = 'settings-grid';
 
-    const urlGroup = document.createElement('div');
-    urlGroup.className = 'form-group';
-    const urlLabel = document.createElement('label');
-    urlLabel.className = 'form-label';
-    urlLabel.textContent = '中转服务器地址';
-    const urlInput = document.createElement('input');
-    urlInput.type = 'text';
-    urlInput.className = 'input';
-    urlInput.placeholder = '例如 https://relay.example.com:8787（留空则仅用局域网）';
-    urlInput.value = deviceGroup?.relayServerUrl ?? '';
-    urlInput.addEventListener('input', () => {
-      relayFormDirty = true;
+    // 卡片 A：加入同步组 & 附近发现
+    const joinCard = document.createElement('section');
+    joinCard.className = 'setting-card';
+    const joinHead = document.createElement('div');
+    joinHead.className = 'card-head';
+    const joinHeadLeft = document.createElement('div');
+    joinHeadLeft.className = 'card-head-left';
+    joinHeadLeft.append(createIcon('devices', 17));
+    const joinTitle = document.createElement('h2');
+    joinTitle.textContent = '加入已有同步组';
+    joinHeadLeft.append(joinTitle);
+
+    const scanBtn = document.createElement('button');
+    scanBtn.type = 'button';
+    scanBtn.className = 'btn btn-sm';
+    scanBtn.textContent = '搜索局域网';
+    scanBtn.addEventListener('click', () => {
+      void listNearbyDevices()
+        .then((list) => {
+          if (!disposed) {
+            nearbyDevices = list;
+            renderNearbyDevices();
+            showNotice('info', `发现 ${list.length} 台附近局域网设备`);
+          }
+        })
+        .catch((err) => showNotice('error', toErrorMessage(err)));
     });
-    urlGroup.append(urlLabel, urlInput);
+    joinHead.append(joinHeadLeft, scanBtn);
 
-    const pwGroup = document.createElement('div');
-    pwGroup.className = 'form-group';
-    const pwLabel = document.createElement('label');
-    pwLabel.className = 'form-label';
-    const pwInput = document.createElement('input');
-    pwInput.type = 'password';
-    pwInput.className = 'input';
-    pwGroup.append(pwLabel, pwInput);
+    const joinDesc = document.createElement('div');
+    joinDesc.className = 'setting-desc';
+    joinDesc.textContent = '粘贴另一台设备生成的 zclip-lan:// 或 zclip-relay:// 邀请码，双端确认 6 位核对码后加密入组。';
 
-    const actionRow = document.createElement('div');
-    actionRow.className = 'form-row';
+    const joinCodeInput = document.createElement('input');
+    joinCodeInput.type = 'text';
+    joinCodeInput.className = 'input';
+    joinCodeInput.placeholder = '粘贴邀请码（zclip-lan:// 或 zclip-relay://）';
 
+    const joinPwInput = document.createElement('input');
+    joinPwInput.type = 'password';
+    joinPwInput.className = 'input';
+    joinPwInput.placeholder = '跨网中转连接密码（局域网配对可留空）';
+
+    const joinBtn = document.createElement('button');
+    joinBtn.type = 'button';
+    joinBtn.className = 'btn btn-primary btn-pill';
+    joinBtn.textContent = '验证并加入同步组';
+    joinBtn.addEventListener('click', () => {
+      const code = joinCodeInput.value.trim();
+      if (!code) {
+        showNotice('error', '请先粘贴配对邀请码');
+        return;
+      }
+      joinBtn.disabled = true;
+      void joinByPairingCode(code, joinPwInput.value.trim() || undefined)
+        .then((grp) => {
+          if (!disposed) {
+            deviceGroup = grp;
+            joinCodeInput.value = '';
+            joinPwInput.value = '';
+            patchReadOnly();
+            void loadCoreMeta();
+            showNotice('success', '已成功加入端到端加密同步组');
+          }
+        })
+        .catch((err) => showNotice('error', toErrorMessage(err)))
+        .finally(() => {
+          joinBtn.disabled = false;
+        });
+    });
+
+    const joinForm = document.createElement('div');
+    joinForm.className = 'form-stack';
+    joinForm.style.marginTop = '10px';
+    joinForm.append(joinCodeInput, joinPwInput, joinBtn);
+
+    const nearbyHost = document.createElement('div');
+    nearbyHost.className = 'form-stack';
+    nearbyHost.style.marginTop = '12px';
+
+    joinCard.append(joinHead, joinDesc, joinForm, nearbyHost);
+
+    // 卡片 B：远程密文中转服务配置（表单受保护不被后台事件清空）
+    const relayCard = document.createElement('section');
+    relayCard.className = 'setting-card';
+    const relayHead = document.createElement('div');
+    relayHead.className = 'card-head';
+    const relayHeadLeft = document.createElement('div');
+    relayHeadLeft.className = 'card-head-left';
+    relayHeadLeft.append(createIcon('globe', 17));
+    const relayTitle = document.createElement('h2');
+    relayTitle.textContent = '自建远程密文中转';
+    relayHeadLeft.append(relayTitle);
+    const relayStatusBadge = document.createElement('span');
+    relayStatusBadge.className = 'badge';
+    relayHead.append(relayHeadLeft, relayStatusBadge);
+
+    const relayDesc = document.createElement('div');
+    relayDesc.className = 'setting-desc';
+    relayDesc.textContent = '用于公网 NAT 打洞、信令与离线暂存；服务端全程零明文接触。';
+
+    const relayUrlInput = document.createElement('input');
+    relayUrlInput.type = 'url';
+    relayUrlInput.className = 'input';
+    relayUrlInput.placeholder = 'https://relay.example.com';
+    relayUrlInput.value = settings?.relayServerUrl ?? '';
+
+    const relayPwInput = document.createElement('input');
+    relayPwInput.type = 'password';
+    relayPwInput.className = 'input';
+    relayPwInput.placeholder = settings?.hasRelayPassword
+      ? '已保存连接密码（留空不修改）'
+      : '输入中转实例访问密码';
+
+    const relayBtnRow = document.createElement('div');
+    relayBtnRow.className = 'form-inline';
     const saveRelayBtn = document.createElement('button');
-    saveRelayBtn.type = 'submit';
-    saveRelayBtn.className = 'btn btn-primary btn-sm';
-    saveRelayBtn.textContent = '保存并热重连';
-    saveRelayBtn.disabled = !isTauriRuntime();
+    saveRelayBtn.type = 'button';
+    saveRelayBtn.className = 'btn btn-primary';
+    saveRelayBtn.textContent = '保存中转';
+    saveRelayBtn.addEventListener('click', () => {
+      void updateDesktopSettings({
+        relayServerUrl: relayUrlInput.value.trim(),
+        relayPassword: relayPwInput.value.trim() || undefined,
+      })
+        .then((updated) => {
+          if (!disposed) {
+            settings = updated;
+            relayPwInput.value = '';
+            relayPwInput.placeholder = updated.hasRelayPassword
+              ? '已保存连接密码（留空不修改）'
+              : '输入中转实例访问密码';
+            showNotice('success', '已加密保存远程中转配置');
+            void loadDeviceGroupAndDiag();
+          }
+        })
+        .catch((err) => showNotice('error', toErrorMessage(err)));
+    });
 
     const testRelayBtn = document.createElement('button');
     testRelayBtn.type = 'button';
-    testRelayBtn.className = 'btn btn-sm';
-    testRelayBtn.textContent = '测试中转连通性';
-    testRelayBtn.disabled = !isTauriRuntime();
+    testRelayBtn.className = 'btn';
+    testRelayBtn.textContent = '测试连通性';
     testRelayBtn.addEventListener('click', () => {
+      testRelayBtn.disabled = true;
       void testRelayConnection()
         .then((res) => {
-          showNotice(res.ok ? 'success' : 'error', res.message);
+          if (!disposed) {
+            showNotice(res.ok ? 'success' : 'error', res.message);
+          }
         })
-        .catch((err) => showNotice('error', toErrorMessage(err)));
+        .catch((err) => showNotice('error', toErrorMessage(err)))
+        .finally(() => {
+          testRelayBtn.disabled = false;
+        });
     });
 
-    const clearPwBtn = document.createElement('button');
-    clearPwBtn.type = 'button';
-    clearPwBtn.className = 'btn btn-sm hidden';
-    clearPwBtn.textContent = '清除已保存密码';
-    clearPwBtn.addEventListener('click', () => {
-      void updateDesktopSettings({ clearRelayPassword: true })
-        .then(async (updated) => {
-          settings = updated;
-          await loadDeviceGroupAndDiag();
-          showNotice('success', '已清除远程中转连接密码');
-        })
-        .catch((err) => showNotice('error', toErrorMessage(err)));
+    const exitGroupBtn = document.createElement('button');
+    exitGroupBtn.type = 'button';
+    exitGroupBtn.className = 'btn btn-danger';
+    exitGroupBtn.textContent = '退出当前组';
+    exitGroupBtn.addEventListener('click', () => {
+      confirmDialog = {
+        title: '退出当前同步组',
+        message: '将解除与现有设备的信任并重建单机创世组，本机历史记录 100% 保留。',
+        confirmLabel: '确认退出组',
+        onConfirm: async () => {
+          const nextGrp = await exitDeviceGroup();
+          if (!disposed) {
+            deviceGroup = nextGrp;
+            patchReadOnly();
+            void loadCoreMeta();
+            showNotice('info', '已退出同步组并保留全部本机历史');
+          }
+        },
+      };
+      renderModals();
     });
 
-    actionRow.append(saveRelayBtn, testRelayBtn, clearPwBtn);
+    relayBtnRow.append(saveRelayBtn, testRelayBtn, exitGroupBtn);
+    const relayForm = document.createElement('div');
+    relayForm.className = 'form-stack';
+    relayForm.style.marginTop = '10px';
+    relayForm.append(relayUrlInput, relayPwInput, relayBtnRow);
+    relayCard.append(relayHead, relayDesc, relayForm);
 
-    relayForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      void updateDesktopSettings({
-        relayServerUrl: urlInput.value.trim(),
-        relayPassword: pwInput.value.trim() || undefined,
-      })
-        .then(async (updated) => {
-          settings = updated;
-          relayFormDirty = false;
-          pwInput.value = '';
-          await loadDeviceGroupAndDiag();
-          showNotice('success', '已加密保存中转配置并热重载通道与 NAT 探测');
-        })
-        .catch((err) => showNotice('error', toErrorMessage(err)));
-    });
+    toolsGrid.append(joinCard, relayCard);
+    tabHost.append(
+      heading,
+      quarantineHost,
+      inviteHost,
+      diagCard,
+      membersHeading,
+      membersGrid,
+      toolsGrid,
+    );
 
-    relayForm.append(urlGroup, pwGroup, actionRow);
-    relayCard.append(relayTitle, relayDesc, relayForm);
-    stack.append(relayCard);
-
-    tabHost.append(stack);
-
-    /** 仅局部更新邀请有效期剩余倒计时文本。 */
     function updateInviteCountdownText(): void {
-      if (!activeInvite) {
+      const el = inviteHost.querySelector<HTMLElement>('[data-invite-countdown]');
+      if (!el || !activeInvite) {
         return;
       }
-      const el = inviteBoxHost.querySelector<HTMLElement>('[data-invite-countdown]');
-      if (!el) {
-        return;
-      }
-      const remainingSecs = Math.max(0, Math.ceil((activeInvite.expiresAtMs - Date.now()) / 1000));
-      el.textContent = `剩余有效 ${formatCountdown(remainingSecs)}`;
+      const rem = Math.ceil((activeInvite.expiresAtMs - Date.now()) / 1000);
+      el.textContent = `有效期剩余 ${formatCountdown(rem)}`;
     }
 
-    /** 仅当 `activeInvite` 变更时更新二维码与邀请码展示区（采用 DOMParser 安全解析 SVG）。 */
     function renderInviteBox(): void {
-      const nextCode = activeInvite?.inviteCode ?? null;
-      if (nextCode === renderedInviteCode) {
-        updateInviteCountdownText();
-        return;
-      }
-      renderedInviteCode = nextCode;
-      inviteBoxHost.replaceChildren();
+      inviteHost.replaceChildren();
       if (!activeInvite) {
         return;
       }
+      const inv = activeInvite;
+      const box = document.createElement('div');
+      box.className = 'invite-box';
+      box.style.marginBottom = '16px';
 
-      const invite = activeInvite;
-      const inviteBox = document.createElement('div');
-      inviteBox.className = 'pairing-invite-box';
-
-      if (invite.qrSvg) {
-        const safeSvg = parseSafeQrSvg(invite.qrSvg);
-        if (safeSvg) {
-          const qrBox = document.createElement('div');
-          qrBox.className = 'qr-box';
-          qrBox.appendChild(safeSvg);
-          inviteBox.append(qrBox);
-        }
+      const qr = parseSafeQrSvg(inv.qrSvg);
+      if (qr) {
+        const frame = document.createElement('div');
+        frame.className = 'qr-frame';
+        frame.append(qr);
+        box.append(frame);
       }
 
-      const metaCol = document.createElement('div');
-      metaCol.className = 'pairing-invite-meta';
+      const info = document.createElement('div');
+      info.className = 'form-stack';
+      info.style.flex = '1';
+      info.style.minWidth = '240px';
 
-      const topInfo = document.createElement('div');
-      topInfo.className = 'history-meta flex-wrap';
-      const modeBadge = document.createElement('span');
-      modeBadge.className = 'badge badge-accent';
-      modeBadge.textContent = invite.mode === 'relay' ? '互联网跨网邀请' : '局域网直连邀请';
+      const topLine = document.createElement('div');
+      topLine.style.display = 'flex';
+      topLine.style.alignItems = 'center';
+      topLine.style.justifyContent = 'space-between';
+      const invTitle = document.createElement('strong');
+      invTitle.textContent = inv.mode === 'relay' ? '跨网配对邀请（5 分钟有效）' : '局域网配对邀请（5 分钟有效）';
+      const countdown = document.createElement('span');
+      countdown.className = 'badge badge-warn';
+      countdown.dataset.inviteCountdown = '1';
+      topLine.append(invTitle, countdown);
 
-      const countdownBadge = document.createElement('span');
-      countdownBadge.className = 'badge badge-warning invite-countdown';
-      countdownBadge.dataset.inviteCountdown = 'true';
-
-      const addrSpan = document.createElement('span');
-      addrSpan.textContent = invite.addrs.join(', ');
-      topInfo.append(modeBadge, countdownBadge, addrSpan);
-
-      const sasRow = document.createElement('div');
-      sasRow.className = 'sas-code';
-      sasRow.textContent = invite.shortCode;
+      const sasEl = document.createElement('div');
+      sasEl.className = 'sas-code-display';
+      sasEl.textContent = inv.shortCode;
 
       const codeInput = document.createElement('input');
       codeInput.type = 'text';
       codeInput.className = 'input';
       codeInput.readOnly = true;
-      codeInput.value = invite.inviteCode;
-      codeInput.addEventListener('focus', () => codeInput.select());
+      codeInput.value = inv.inviteCode;
 
-      const btnRow = document.createElement('div');
-      btnRow.className = 'form-row';
-      const copyInvBtn = document.createElement('button');
-      copyInvBtn.type = 'button';
-      copyInvBtn.className = 'btn btn-primary btn-sm';
-      copyInvBtn.textContent = '复制完整邀请码';
-      copyInvBtn.addEventListener('click', () => {
-        if (!activeInvite) {
-          return;
-        }
-        void navigator.clipboard
-          ?.writeText(activeInvite.inviteCode)
-          .then(() => showNotice('success', '邀请码已复制，请粘贴到另一台设备的加入框'))
-          .catch(() => showNotice('info', '请手动全选输入框内容复制'));
+      const actions = document.createElement('div');
+      actions.className = 'form-inline';
+      const copyCodeBtn = document.createElement('button');
+      copyCodeBtn.type = 'button';
+      copyCodeBtn.className = 'btn btn-primary btn-sm';
+      copyCodeBtn.textContent = '复制邀请码';
+      copyCodeBtn.addEventListener('click', () => {
+        void navigator.clipboard?.writeText(inv.inviteCode);
+        showNotice('success', '已复制邀请码，请发送给另一台设备');
       });
-
-      const cancelInvBtn = document.createElement('button');
-      cancelInvBtn.type = 'button';
-      cancelInvBtn.className = 'btn btn-ghost btn-sm';
-      cancelInvBtn.textContent = '取消邀请';
-      cancelInvBtn.addEventListener('click', () => {
-        const isRelay = activeInvite?.mode === 'relay';
-        void (isRelay ? cancelRelayPairingInvite() : cancelLanPairingInvite())
-          .then(() => {
-            setActiveInvite(null);
-            showNotice('info', '已关闭当前配对邀请窗口');
-          })
-          .catch((err) => showNotice('error', toErrorMessage(err)));
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn btn-sm';
+      cancelBtn.textContent = '关闭邀请窗口';
+      cancelBtn.addEventListener('click', () => {
+        const mode = inv.mode;
+        setActiveInvite(null);
+        void (mode === 'relay' ? cancelRelayPairingInvite() : cancelLanPairingInvite());
       });
+      actions.append(copyCodeBtn, cancelBtn);
 
-      btnRow.append(copyInvBtn, cancelInvBtn);
-      metaCol.append(topInfo, sasRow, codeInput, btnRow);
-      inviteBox.append(metaCol);
-      inviteBoxHost.append(inviteBox);
+      info.append(topLine, sasEl, codeInput, actions);
+      box.append(info);
+      inviteHost.append(box);
       updateInviteCountdownText();
     }
 
-    /** 局部更新附近局域网候选设备列表。 */
     function renderNearbyDevices(): void {
-      nearbyListHost.replaceChildren();
-      if (nearbyDevices.length === 0) {
-        return;
-      }
-      const nearBox = document.createElement('div');
-      nearBox.className = 'form-group';
-      const nearLbl = document.createElement('div');
-      nearLbl.className = 'form-label';
-      nearLbl.textContent = `附近局域网候选设备（${nearbyDevices.length}）`;
-      nearBox.append(nearLbl);
+      nearbyHost.replaceChildren();
       for (const dev of nearbyDevices) {
         const row = document.createElement('div');
-        row.className = 'member-row';
-        row.textContent = `设备指纹 ${dev.deviceFingerprint} · ${dev.addresses.join(', ')}`;
-        nearBox.append(row);
+        row.className = 'nearby-row';
+        const left = document.createElement('div');
+        const name = document.createElement('div');
+        name.style.fontWeight = '600';
+        name.style.fontSize = '12.5px';
+        name.textContent = dev.serviceName;
+        const addr = document.createElement('div');
+        addr.className = 'setting-desc';
+        addr.textContent = `${dev.deviceFingerprint.slice(0, 12)} · ${dev.addresses.join(', ')}`;
+        left.append(name, addr);
+        row.append(left);
+        nearbyHost.append(row);
       }
-      nearbyListHost.append(nearBox);
     }
 
-    /** 局部刷新设备页所有只读数据区域，绝不干扰正在输入的配对码或中转表单。 */
     function patchReadOnly(): void {
-      const channelStatus = deviceGroup?.channelStatus ?? 'local_only';
-      channelBadge.className = `badge ${
-        channelStatus === 'local_only'
-          ? 'badge-warning'
-          : channelStatus === 'p2p_direct'
-            ? 'badge-accent'
-            : 'badge-success'
-      }`;
-      channelBadge.textContent = formatChannelLabel(channelStatus);
+      // 仅当输入框未聚焦时同步配置，保护用户输入
+      if (document.activeElement !== relayUrlInput && settings) {
+        relayUrlInput.value = settings.relayServerUrl ?? '';
+      }
+      relayStatusBadge.className = `badge${diagnostics?.relayWsConnected ? ' badge-ok' : ''}`;
+      relayStatusBadge.textContent = diagnostics?.relayWsConnected
+        ? '已在线'
+        : diagnostics?.relayConfigured
+          ? '待连接'
+          : '未配置';
 
-      localValueEls[0].textContent = deviceGroup?.deviceName ?? '—';
-      localValueEls[1].textContent = deviceGroup?.deviceShortId ?? '—';
-      localValueEls[2].textContent = deviceGroup?.groupShortId ?? '—';
-
-      syncNowBtn.disabled = !isTauriRuntime() || pairingBusy;
-      genLanBtn.disabled = !isTauriRuntime() || pairingBusy;
-      genRelayBtn.disabled = !isTauriRuntime() || pairingBusy;
-      joinBtn.textContent = pairingBusy ? '配对中…' : '验证并加入';
-      joinBtn.disabled = !isTauriRuntime() || pairingBusy;
-      probeBtn.textContent = diagBusy ? '探测中…' : '探测 NAT';
-      probeBtn.disabled = !isTauriRuntime() || diagBusy;
-      punchBtn.disabled = !isTauriRuntime() || diagBusy;
-
-      // 并发隔离成员列表
-      quarantinedHost.replaceChildren();
-      const quarantined = deviceGroup?.quarantinedMembers ?? [];
-      if (quarantined.length > 0) {
-        const qCard = document.createElement('section');
-        qCard.className = 'panel-card';
-        const qTitle = document.createElement('h3');
-        qTitle.className = 'panel-title';
-        qTitle.textContent = `待确认的并发隔离成员（${quarantined.length}）`;
-        const qDesc = document.createElement('p');
-        qDesc.className = 'panel-desc';
-        qDesc.textContent =
-          '以下设备由并发中被移除的成员邀请加入，当前处于安全隔离态（无法收发剪贴板）。请确认后点击「认可入组」或移除。';
-
-        const qList = document.createElement('div');
-        qList.className = 'member-list';
-        for (const qm of quarantined) {
+      // 隔离成员待审批横幅
+      quarantineHost.replaceChildren();
+      const qList = deviceGroup?.quarantinedMembers ?? [];
+      if (qList.length > 0) {
+        const banner = document.createElement('div');
+        banner.className = 'quarantine-banner';
+        const titleEl = document.createElement('strong');
+        titleEl.textContent = `有 ${qList.length} 台新设备待存续成员补充确认`;
+        banner.append(titleEl);
+        for (const q of qList) {
           const row = document.createElement('div');
-          row.className = 'member-row';
-          const left = document.createElement('div');
-          const nm = document.createElement('div');
-          nm.className = 'member-name';
-          nm.textContent = qm.displayName;
-          const idTxt = document.createElement('div');
-          idTxt.className = 'member-id';
-          idTxt.textContent = `设备 ${qm.deviceShortId} · 原邀请人 ${qm.inviterShortId}`;
-          left.append(nm, idTxt);
-
-          const right = document.createElement('div');
-          right.className = 'form-row';
+          row.style.display = 'flex';
+          row.style.alignItems = 'center';
+          row.style.justifyContent = 'space-between';
+          row.style.gap = '10px';
+          const desc = document.createElement('span');
+          desc.textContent = `${q.displayName} (${q.deviceShortId}) · 邀请人 ${q.inviterShortId}`;
           const approveBtn = document.createElement('button');
           approveBtn.type = 'button';
           approveBtn.className = 'btn btn-primary btn-sm';
-          approveBtn.textContent = '认可入组';
+          approveBtn.textContent = '认可并转正';
           approveBtn.addEventListener('click', () => {
-            void approveQuarantinedMember(qm.membershipId)
-              .then(async (updated) => {
-                deviceGroup = updated;
-                await loadCoreMeta();
-                patchReadOnly();
-                showNotice('success', `已补充认可设备「${qm.displayName}」正式加入同步组`);
+            void approveQuarantinedMember(q.membershipId)
+              .then((grp) => {
+                if (!disposed) {
+                  deviceGroup = grp;
+                  patchReadOnly();
+                  showNotice('success', `已批准设备「${q.displayName}」入组`);
+                }
               })
               .catch((err) => showNotice('error', toErrorMessage(err)));
           });
-          const rejBtn = document.createElement('button');
-          rejBtn.type = 'button';
-          rejBtn.className = 'btn btn-danger btn-sm';
-          rejBtn.textContent = '拒绝移除';
-          rejBtn.addEventListener('click', () => {
-            void removeGroupMember(qm.membershipId)
-              .then(async (updated) => {
-                deviceGroup = updated;
-                await loadCoreMeta();
-                patchReadOnly();
-                showNotice('info', `已移除隔离设备「${qm.displayName}」`);
-              })
-              .catch((err) => showNotice('error', toErrorMessage(err)));
-          });
-          right.append(approveBtn, rejBtn);
-          row.append(left, right);
-          qList.append(row);
+          row.append(desc, approveBtn);
+          banner.append(row);
         }
-        qCard.append(qTitle, qDesc, qList);
-        quarantinedHost.append(qCard);
+        quarantineHost.append(banner);
       }
 
-      // 同步组平等成员列表
-      memberListHost.replaceChildren();
+      // 通道诊断 KV 格
+      kvGrid.replaceChildren();
+      const kvs: Array<[string, string]> = [
+        ['当前通道', formatChannelLabel(deviceGroup?.channelStatus ?? 'local_only')],
+        ['同步组短码', deviceGroup?.groupShortId ?? '—'],
+        ['局域网监听', diagnostics?.lanListenPort ? `TCP :${diagnostics.lanListenPort}` : '未就绪'],
+        ['NAT 类型', formatNatKindLabel(diagnostics?.natKind ?? 'unknown')],
+        [
+          'P2P 打洞',
+          diagnostics
+            ? `${diagnostics.p2pConnectedPeers} 直连 (${diagnostics.p2pPunchSuccesses}/${diagnostics.p2pPunchAttempts})`
+            : '—',
+        ],
+        [
+          '公网映射',
+          diagnostics?.p2pExternalAddr ?? (diagnostics?.p2pEnabled ? '等待探测' : '已关闭'),
+        ],
+      ];
+      for (const [k, v] of kvs) {
+        const cell = document.createElement('div');
+        cell.className = 'info-kv';
+        const l = document.createElement('div');
+        l.className = 'info-kv-label';
+        l.textContent = k;
+        const val = document.createElement('div');
+        val.className = 'info-kv-value';
+        val.textContent = v;
+        cell.append(l, val);
+        kvGrid.append(cell);
+      }
+
+      // 受信成员 2 列卡片网格
+      membersGrid.replaceChildren();
       const members = deviceGroup?.members ?? [];
-      for (const member of members) {
-        const row = document.createElement('div');
-        row.className = 'member-row';
+      membersHeading.textContent = `同步组成员 · ${members.length}`;
+      for (const m of members) {
+        const card = document.createElement('div');
+        card.className = 'device-card';
 
-        const left = document.createElement('div');
-        const name = document.createElement('div');
-        name.className = 'member-name';
-        name.textContent = member.displayName;
-        const idText = document.createElement('div');
-        idText.className = 'member-id';
-        idText.textContent = `设备短码 ${member.deviceShortId}`;
-        left.append(name, idText);
+        const top = document.createElement('div');
+        top.className = 'device-card-top';
+        top.append(createIcon(m.isSelf && platform === 'macos' ? 'laptop' : 'monitor', 28));
+        const roleBadge = document.createElement('span');
+        roleBadge.className = `badge${m.isSelf ? ' badge-ok' : ''}`;
+        roleBadge.textContent = m.isSelf ? '本机' : formatRouteLabel(m.activeRoute);
+        top.append(roleBadge);
 
-        const right = document.createElement('div');
-        right.className = 'form-row';
+        const nameEl = document.createElement('div');
+        nameEl.className = 'device-card-name';
+        nameEl.textContent = m.displayName;
+        const idEl = document.createElement('div');
+        idEl.className = 'device-card-id';
+        idEl.textContent = `ID: ${m.deviceShortId}`;
 
-        const routeBadge = document.createElement('span');
-        const routeCls =
-          member.activeRoute === 'self' || member.activeRoute === 'p2p'
-            ? 'badge-accent'
-            : member.activeRoute === 'lan'
-              ? 'badge-success'
-              : member.activeRoute === 'relay'
-                ? 'badge-warning'
-                : '';
-        routeBadge.className = `badge ${routeCls}`;
-        routeBadge.textContent = formatRouteLabel(member.activeRoute);
-        right.append(routeBadge);
-
-        if (!member.isSelf) {
+        card.append(top, nameEl, idEl);
+        if (!m.isSelf) {
           const removeBtn = document.createElement('button');
           removeBtn.type = 'button';
           removeBtn.className = 'btn btn-danger btn-sm';
-          removeBtn.textContent = '移除';
+          removeBtn.style.alignSelf = 'flex-start';
+          removeBtn.textContent = '移除设备';
           removeBtn.addEventListener('click', () => {
             confirmDialog = {
-              title: `移除设备「${member.displayName}」？`,
-              message: '移除后将立即终止发往该设备的全部待发任务，不影响其他设备。',
+              title: `移除设备「${m.displayName}」`,
+              message: '移除后将立即撤销其密钥封装与未投递任务，已接收的内容无法追回。',
               confirmLabel: '确认移除',
               onConfirm: async () => {
-                deviceGroup = await removeGroupMember(member.membershipId);
-                await loadCoreMeta();
-                patchReadOnly();
-                showNotice('success', `已移除设备「${member.displayName}」`);
+                const grp = await removeGroupMember(m.membershipId);
+                if (!disposed) {
+                  deviceGroup = grp;
+                  patchReadOnly();
+                  void loadCoreMeta();
+                }
               },
             };
             renderModals();
           });
-          right.append(removeBtn);
+          card.append(removeBtn);
         }
-        row.append(left, right);
-        memberListHost.append(row);
-      }
-
-      // NAT / P2P 诊断网格
-      diagValueEls[0].textContent = diagnostics ? formatNatKindLabel(diagnostics.natKind) : '—';
-      diagValueEls[1].textContent = diagnostics?.p2pExternalAddr ?? '未观测到';
-      diagValueEls[2].textContent = diagnostics
-        ? `${diagnostics.p2pLocalUdpAddr ?? '—'} / :${diagnostics.lanListenPort ?? '—'}`
-        : '—';
-      diagValueEls[3].textContent = diagnostics
-        ? `${diagnostics.p2pConnectedPeers} 台在线（成功 ${diagnostics.p2pPunchSuccesses}/${diagnostics.p2pPunchAttempts}）`
-        : '—';
-      diagValueEls[4].textContent = diagnostics?.relayWsConnected
-        ? '已连接在线'
-        : diagnostics?.relayConfigured
-          ? '待重连'
-          : '未配置';
-      diagValueEls[5].textContent = diagnostics
-        ? formatHumanBytes(diagnostics.cacheUsage.totalBytes)
-        : '—';
-
-      // 中转表单只读提示与非编辑态回填（用户正在编辑时绝不覆盖）
-      const hasRelayPw = Boolean(deviceGroup?.hasRelayPassword);
-      pwLabel.textContent = hasRelayPw
-        ? '连接密码（已加密保存，留空保持不变）'
-        : '连接密码（可选）';
-      pwInput.placeholder = hasRelayPw
-        ? '输入新密码以覆盖既有密码'
-        : '输入自建中转服务访问密码';
-      clearPwBtn.classList.toggle('hidden', !hasRelayPw);
-      if (!relayFormDirty && document.activeElement !== urlInput) {
-        urlInput.value = deviceGroup?.relayServerUrl ?? '';
+        membersGrid.append(card);
       }
     }
 
     patchReadOnly();
     renderInviteBox();
     renderNearbyDevices();
-
-    return {
-      patchReadOnly,
-      renderInviteBox,
-      updateInviteCountdownText,
-      renderNearbyDevices,
-    };
+    return { patchReadOnly, renderInviteBox, updateInviteCountdownText, renderNearbyDevices };
   }
 
-  // ==================== 设置页（表单受保护 + 补齐 maxCacheMb + 只读状态局部同步） ====================
+  // ==================== 页签 3：设置（1:1 复刻 translucency-sliders-light-v5 / dark-v5） ====================
 
-  /** 挂载设置页：全部表单控件持久挂载，后台刷新绝不覆盖用户正在编辑的输入项。 */
   function mountSettingsTab(): SettingsTabHandles {
-    const stack = document.createElement('div');
-    stack.className = 'section-stack';
-    let quotaDirty = false;
-    let shortcutDirty = false;
-    let deviceNameDirty = false;
+    tabHost.replaceChildren();
 
-    // 卡片 1：外观与毛玻璃
-    const appearanceCard = document.createElement('section');
-    appearanceCard.className = 'panel-card';
-    const appTitle = document.createElement('h3');
-    appTitle.className = 'panel-title';
-    appTitle.textContent = '外观与主题';
+    const heading = document.createElement('div');
+    heading.className = 'page-heading';
+    const title = document.createElement('h1');
+    title.className = 'page-title';
+    title.textContent = '设置';
+    heading.append(title);
 
-    const themeRow = document.createElement('div');
-    themeRow.className = 'setting-row';
-    const themeInfo = document.createElement('div');
-    const themeLbl = document.createElement('div');
-    themeLbl.className = 'form-label';
-    themeLbl.textContent = '主题模式';
-    const themeHint = document.createElement('div');
-    themeHint.className = 'panel-desc m-0';
-    themeHint.textContent = '浅色、深色或自动跟随系统外观';
-    themeInfo.append(themeLbl, themeHint);
+    // 顶部大圆角同步状态 Hero 卡片
+    const hero = document.createElement('section');
+    hero.className = 'settings-hero';
+    const heroLeft = document.createElement('div');
+    const heroTitleRow = document.createElement('div');
+    heroTitleRow.className = 'settings-hero-title';
+    const heroDot = document.createElement('span');
+    heroDot.className = 'status-dot';
+    const heroTitleText = document.createElement('span');
+    heroTitleText.textContent = '直连可用';
+    heroTitleRow.append(heroDot, heroTitleText);
+    const heroSub = document.createElement('div');
+    heroSub.className = 'settings-hero-sub';
+    heroLeft.append(heroTitleRow, heroSub);
 
-    const themeSeg = document.createElement('div');
-    themeSeg.className = 'segmented';
-    const themeButtons = new Map<ThemeMode, HTMLButtonElement>();
-    const themeOptions: Array<{ value: ThemeMode; label: string }> = [
-      { value: 'system', label: '跟随系统' },
-      { value: 'light', label: '浅色' },
-      { value: 'dark', label: '深色' },
-    ];
-    for (const opt of themeOptions) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'segmented-btn';
-      btn.textContent = opt.label;
-      btn.addEventListener('click', () => {
-        applyAppearance(opt.value, settings?.glassEnabled ?? true);
-        if (!isTauriRuntime()) {
-          for (const [k, el] of themeButtons) {
-            el.className = `segmented-btn${k === opt.value ? ' active' : ''}`;
-          }
-          return;
-        }
-        void updateDesktopSettings({ theme: opt.value })
-          .then((updated) => {
-            settings = updated;
-            applyAppearance(updated.theme, updated.glassEnabled);
-            patchReadOnly();
-          })
-          .catch((err) => showNotice('error', toErrorMessage(err)));
-      });
-      themeButtons.set(opt.value, btn);
-      themeSeg.append(btn);
-    }
-    themeRow.append(themeInfo, themeSeg);
+    const heroRightBadge = document.createElement('span');
+    heroRightBadge.className = 'badge';
+    hero.append(heroLeft, heroRightBadge);
 
-    const glassRow = document.createElement('div');
-    glassRow.className = 'setting-row';
-    const glassInfo = document.createElement('div');
-    const glassLbl = document.createElement('div');
-    glassLbl.className = 'form-label';
-    glassLbl.textContent = '毛玻璃半透明背景';
-    const glassHint = document.createElement('div');
-    glassHint.className = 'panel-desc m-0';
-    glassHint.textContent = '统一控制主窗口与快捷浮窗的轻量化毛玻璃层次';
-    glassInfo.append(glassLbl, glassHint);
+    const grid = document.createElement('div');
+    grid.className = 'settings-grid';
 
-    const glassSwitch = buildSwitch(settings?.glassEnabled ?? true, (nextVal) => {
-      applyAppearance(settings?.theme ?? 'system', nextVal);
-      updateSwitchState(glassSwitch, nextVal);
-      if (!isTauriRuntime()) {
-        return;
-      }
-      void updateDesktopSettings({ glassEnabled: nextVal })
-        .then((updated) => {
-          settings = updated;
-          applyAppearance(updated.theme, updated.glassEnabled);
-          patchReadOnly();
-        })
-        .catch((err) => {
-          patchReadOnly();
-          showNotice('error', toErrorMessage(err));
-        });
+    // ==================== 卡片 1：同步与取用 ====================
+    const syncCard = document.createElement('section');
+    syncCard.className = 'setting-card';
+    const syncHead = document.createElement('div');
+    syncHead.className = 'card-head';
+    const syncHeadLeft = document.createElement('div');
+    syncHeadLeft.className = 'card-head-left';
+    syncHeadLeft.append(createIcon('sync', 17));
+    const syncH2 = document.createElement('h2');
+    syncH2.textContent = '同步与取用';
+    syncHeadLeft.append(syncH2);
+    syncHead.append(syncHeadLeft);
+
+    const syncEnableRow = document.createElement('div');
+    syncEnableRow.className = 'setting-row';
+    const syncEnableLabel = document.createElement('div');
+    syncEnableLabel.className = 'setting-label';
+    syncEnableLabel.textContent = '启用同步';
+    const syncEnableSwitch = buildSwitch(!(summary?.paused ?? false), () => {
+      void handleTogglePause();
     });
-    glassRow.append(glassInfo, glassSwitch);
-
-    appearanceCard.append(appTitle, themeRow, glassRow);
-    stack.append(appearanceCard);
-
-    // 卡片 2：开机自启、系统通知与密码管理器应用黑名单
-    const privacyCard = document.createElement('section');
-    privacyCard.className = 'panel-card';
-    const privacyTitle = document.createElement('h3');
-    privacyTitle.className = 'panel-title';
-    privacyTitle.textContent = '系统集成与隐私保护';
-
-    const autoStartRow = document.createElement('div');
-    autoStartRow.className = 'setting-row';
-    const asInfo = document.createElement('div');
-    const asLbl = document.createElement('div');
-    asLbl.className = 'form-label';
-    asLbl.textContent = '开机静默后台自启动';
-    const asHint = document.createElement('div');
-    asHint.className = 'panel-desc m-0';
-    asHint.textContent = '登录系统后自动以纯 Rust 托盘静默运行（零闲置 WebView，不弹主窗）';
-    asInfo.append(asLbl, asHint);
-    const asSwitch = buildSwitch(settings?.autoStart ?? false, (nextVal) => {
-      if (!isTauriRuntime()) {
-        return;
-      }
-      void updateDesktopSettings({ autoStart: nextVal })
-        .then((updated) => {
-          settings = updated;
-          patchReadOnly();
-          showNotice('success', updated.autoStart ? '已开启登录静默自启动' : '已关闭登录自启动');
-        })
-        .catch((err) => {
-          patchReadOnly();
-          showNotice('error', toErrorMessage(err));
-        });
-    });
-    autoStartRow.append(asInfo, asSwitch);
+    syncEnableRow.append(syncEnableLabel, syncEnableSwitch);
 
     const notifyRow = document.createElement('div');
     notifyRow.className = 'setting-row';
-    const nfInfo = document.createElement('div');
-    const nfLbl = document.createElement('div');
-    nfLbl.className = 'form-label';
-    nfLbl.textContent = '脱敏系统通知';
-    const nfHint = document.createElement('div');
-    nfHint.className = 'panel-desc m-0';
-    nfHint.textContent = '收到共享文件或设备加入时发送轻量提示（绝不在通知中显示剪贴板正文）';
-    nfInfo.append(nfLbl, nfHint);
-    const nfSwitch = buildSwitch(settings?.notificationsEnabled ?? true, (nextVal) => {
-      if (!isTauriRuntime()) {
-        return;
-      }
-      void updateDesktopSettings({ notificationsEnabled: nextVal })
-        .then((updated) => {
-          settings = updated;
-          patchReadOnly();
-        })
-        .catch((err) => {
-          patchReadOnly();
-          showNotice('error', toErrorMessage(err));
-        });
+    const notifyLabel = document.createElement('div');
+    notifyLabel.className = 'setting-label';
+    notifyLabel.textContent = '脱敏系统通知';
+    const notifySwitch = buildSwitch(settings?.notificationsEnabled ?? true, (next) => {
+      void savePatch({ notificationsEnabled: next });
     });
-    notifyRow.append(nfInfo, nfSwitch);
+    notifyRow.append(notifyLabel, notifySwitch);
 
-    const blacklistGroup = document.createElement('div');
-    blacklistGroup.className = 'form-group mt-12';
-    const blLabel = document.createElement('div');
-    blLabel.className = 'form-label';
-    blLabel.textContent = '应用排除黑名单（除系统隐藏剪贴板自动过滤外，前台为以下应用时不采集）';
-
-    const tagList = document.createElement('div');
-    tagList.className = 'tag-list';
-
-    const blForm = document.createElement('form');
-    blForm.className = 'form-row';
-    const blInput = document.createElement('input');
-    blInput.type = 'text';
-    blInput.className = 'input';
-    blInput.placeholder = '输入要排除的应用关键字（如 1password、keychain）';
-    const blAddBtn = document.createElement('button');
-    blAddBtn.type = 'submit';
-    blAddBtn.className = 'btn btn-sm';
-    blAddBtn.textContent = '添加排除应用';
-    blAddBtn.disabled = !isTauriRuntime();
-    blForm.append(blInput, blAddBtn);
-    blForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const val = blInput.value.trim();
-      if (!val) {
-        return;
-      }
-      const currentList = settings?.excludedApps ?? [];
-      const nextList = [...currentList, val];
-      void updateDesktopSettings({ excludedApps: nextList })
-        .then((updated) => {
-          settings = updated;
-          blInput.value = '';
-          patchReadOnly();
-          showNotice('success', `已将「${val}」加入排除黑名单并热生效`);
-        })
-        .catch((err) => showNotice('error', toErrorMessage(err)));
+    const autoStartRow = document.createElement('div');
+    autoStartRow.className = 'setting-row';
+    const autoStartLabel = document.createElement('div');
+    autoStartLabel.className = 'setting-label';
+    autoStartLabel.textContent = '登录时静默后台自启';
+    const autoStartSwitch = buildSwitch(settings?.autoStart ?? false, (next) => {
+      void savePatch({ autoStart: next });
     });
-    blacklistGroup.append(blLabel, tagList, blForm);
+    autoStartRow.append(autoStartLabel, autoStartSwitch);
 
-    privacyCard.append(privacyTitle, autoStartRow, notifyRow, blacklistGroup);
-    stack.append(privacyCard);
+    const bgRow = document.createElement('div');
+    bgRow.className = 'setting-row';
+    const bgLabel = document.createElement('div');
+    bgLabel.className = 'setting-label';
+    bgLabel.textContent = '关闭主窗口继续运行';
+    const bgBadge = document.createElement('span');
+    bgBadge.className = 'badge';
+    bgBadge.textContent = platform === 'windows' ? '后台常驻托盘' : '后台常驻';
+    bgRow.append(bgLabel, bgBadge);
 
-    // 卡片 3：P2P 打洞、文件传输与本地缓存管理（补齐 maxCacheMb 缓存上限输入框）
-    const netStorageCard = document.createElement('section');
-    netStorageCard.className = 'panel-card';
-    const nsTitle = document.createElement('h3');
-    nsTitle.className = 'panel-title';
-    nsTitle.textContent = 'P2P 打洞、跨网文件与自动清理';
-
-    const p2pRow = document.createElement('div');
-    p2pRow.className = 'setting-row';
-    const p2pInfo = document.createElement('div');
-    const p2pLbl = document.createElement('div');
-    p2pLbl.className = 'form-label';
-    p2pLbl.textContent = '启用纯 Rust QUIC P2P UDP 打洞直连';
-    const p2pHint = document.createElement('div');
-    p2pHint.className = 'panel-desc m-0';
-    p2pHint.textContent = '跨网设备优先经 UDP 打洞直连（支持 500 MiB 流式文件），失败无缝回退密文中转';
-    p2pInfo.append(p2pLbl, p2pHint);
-    const p2pSwitch = buildSwitch(settings?.p2pEnabled ?? true, (nextVal) => {
-      if (!isTauriRuntime()) {
-        return;
-      }
-      void updateDesktopSettings({ p2pEnabled: nextVal })
-        .then((updated) => {
-          settings = updated;
-          patchReadOnly();
-          showNotice('success', updated.p2pEnabled ? '已启用 QUIC P2P 打洞' : '已关闭 P2P 打洞');
-        })
-        .catch((err) => {
-          patchReadOnly();
-          showNotice('error', toErrorMessage(err));
-        });
-    });
-    p2pRow.append(p2pInfo, p2pSwitch);
-
-    const quotaForm = document.createElement('form');
-    quotaForm.className = 'mt-12';
-
-    const quotaGrid = document.createElement('div');
-    quotaGrid.className = 'form-grid-quota';
-
-    const maxItemsGroup = document.createElement('div');
-    maxItemsGroup.className = 'form-group';
-    const miLbl = document.createElement('label');
-    miLbl.className = 'form-label';
-    miLbl.textContent = '保留未收藏条数';
-    const miInput = document.createElement('input');
-    miInput.type = 'number';
-    miInput.min = '0';
-    miInput.max = '100000';
-    miInput.className = 'input';
-    maxItemsGroup.append(miLbl, miInput);
-
-    const maxDaysGroup = document.createElement('div');
-    maxDaysGroup.className = 'form-group';
-    const mdLbl = document.createElement('label');
-    mdLbl.className = 'form-label';
-    mdLbl.textContent = '保留天数（0 不限）';
-    const mdInput = document.createElement('input');
-    mdInput.type = 'number';
-    mdInput.min = '0';
-    mdInput.max = '3650';
-    mdInput.className = 'input';
-    maxDaysGroup.append(mdLbl, mdInput);
-
-    const maxCacheGroup = document.createElement('div');
-    maxCacheGroup.className = 'form-group';
-    const mcLbl = document.createElement('label');
-    mcLbl.className = 'form-label';
-    mcLbl.textContent = '缓存上限(MB)';
-    const mcInput = document.createElement('input');
-    mcInput.type = 'number';
-    mcInput.min = String(MIN_CACHE_MB);
-    mcInput.max = String(MAX_CACHE_MB);
-    mcInput.className = 'input';
-    maxCacheGroup.append(mcLbl, mcInput);
-
-    const autoDlGroup = document.createElement('div');
-    autoDlGroup.className = 'form-group';
-    const adLbl = document.createElement('label');
-    adLbl.className = 'form-label';
-    adLbl.textContent = '跨网自动下载(MB)';
-    const adInput = document.createElement('input');
-    adInput.type = 'number';
-    adInput.min = '0';
-    adInput.max = '50';
-    adInput.className = 'input';
-    autoDlGroup.append(adLbl, adInput);
-
-    quotaGrid.append(maxItemsGroup, maxDaysGroup, maxCacheGroup, autoDlGroup);
-
-    const stunGroup = document.createElement('div');
-    stunGroup.className = 'form-group';
-    const stunLbl = document.createElement('label');
-    stunLbl.className = 'form-label';
-    stunLbl.textContent = '备用公共 STUN 服务器（逗号分隔，自建中转内置 UDP STUN 会自动优先）';
-    const stunInput = document.createElement('input');
-    stunInput.type = 'text';
-    stunInput.className = 'input';
-    stunInput.placeholder = 'stun.cloudflare.com:3478, stun.l.google.com:19302';
-    stunGroup.append(stunLbl, stunInput);
-
-    const quotaInputs = [miInput, mdInput, mcInput, adInput, stunInput];
-    for (const inp of quotaInputs) {
-      inp.addEventListener('input', () => {
-        quotaDirty = true;
-      });
-    }
-
-    const cacheRow = document.createElement('div');
-    cacheRow.className = 'form-row';
-    const saveQuotaBtn = document.createElement('button');
-    saveQuotaBtn.type = 'submit';
-    saveQuotaBtn.className = 'btn btn-primary btn-sm';
-    saveQuotaBtn.textContent = '保存策略';
-    saveQuotaBtn.disabled = !isTauriRuntime();
-
-    const pruneBtn = document.createElement('button');
-    pruneBtn.type = 'button';
-    pruneBtn.className = 'btn btn-sm';
-    pruneBtn.disabled = !isTauriRuntime();
-    pruneBtn.addEventListener('click', () => {
-      void pruneHistoryNow()
-        .then(async (res) => {
-          await loadCoreMeta();
-          await loadCacheStats();
-          showNotice(
-            'success',
-            `清理完成：裁剪 ${res.removedHistory} 条未收藏历史，回收 ${res.removedChunks} 个孤立密文分块`,
-          );
-        })
-        .catch((err) => showNotice('error', toErrorMessage(err)));
-    });
-    cacheRow.append(saveQuotaBtn, pruneBtn);
-
-    quotaForm.append(quotaGrid, stunGroup, cacheRow);
-    quotaForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const rawCacheMb = Number(mcInput.value);
-      if (!Number.isFinite(rawCacheMb) || rawCacheMb < MIN_CACHE_MB || rawCacheMb > MAX_CACHE_MB) {
-        showNotice('error', `本地缓存上限需设置在 ${MIN_CACHE_MB} ~ ${MAX_CACHE_MB} MB 之间`);
-        return;
-      }
-      const stunList = stunInput.value
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      void updateDesktopSettings({
-        maxHistoryItems: Math.max(0, Math.round(Number(miInput.value) || 0)),
-        maxHistoryDays: Math.max(0, Math.round(Number(mdInput.value) || 0)),
-        maxCacheMb: Math.round(rawCacheMb),
-        autoDownloadRelayFileMb: Math.max(0, Math.round(Number(adInput.value) || 0)),
-        stunServers: stunList,
-      })
-        .then((updated) => {
-          settings = updated;
-          quotaDirty = false;
-          patchReadOnly();
-          showNotice('success', '已保存 P2P / 跨网文件与自动清理策略');
-        })
-        .catch((err) => showNotice('error', toErrorMessage(err)));
-    });
-
-    netStorageCard.append(nsTitle, p2pRow, quotaForm);
-    stack.append(netStorageCard);
-
-    // 卡片 4：快捷浮窗、快捷键与智能休眠策略
-    const quickCard = document.createElement('section');
-    quickCard.className = 'panel-card';
-    const quickTitle = document.createElement('h3');
-    quickTitle.className = 'panel-title';
-    quickTitle.textContent = '快捷浮窗与极致低内存休眠';
-
-    const shortcutForm = document.createElement('form');
-    shortcutForm.className = 'form-group';
-    const scLabel = document.createElement('label');
-    scLabel.className = 'form-label';
-    scLabel.textContent = '全局唤出快捷键（修改失败时自动回滚旧快捷键）';
-    const scRow = document.createElement('div');
-    scRow.className = 'form-row';
-    const scInput = document.createElement('input');
-    scInput.type = 'text';
-    scInput.className = 'input';
-    scInput.addEventListener('input', () => {
-      shortcutDirty = true;
-    });
-    const scBtn = document.createElement('button');
-    scBtn.type = 'submit';
-    scBtn.className = 'btn btn-primary btn-sm';
-    scBtn.textContent = '应用快捷键';
-    scBtn.disabled = !isTauriRuntime();
-    scRow.append(scInput, scBtn);
-    shortcutForm.append(scLabel, scRow);
-    shortcutForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const val = scInput.value.trim();
-      if (!val) {
-        showNotice('error', '快捷键不能为空');
-        return;
-      }
-      void updateDesktopSettings({ quickShortcut: val })
-        .then((updated) => {
-          settings = updated;
-          shortcutDirty = false;
-          patchReadOnly();
-          showNotice('success', `全局快捷键已更新为 ${updated.quickShortcut}`);
-        })
-        .catch((err) => {
-          shortcutDirty = false;
-          scInput.value = settings?.quickShortcut ?? 'CommandOrControl+Shift+V';
-          showNotice('error', toErrorMessage(err));
-        });
-    });
-
-    const sleepLabel = document.createElement('div');
-    sleepLabel.className = 'form-label mb-8';
-    sleepLabel.textContent = '快捷浮窗隐藏后休眠策略';
-
-    const sleepGrid = document.createElement('div');
-    sleepGrid.className = 'sleep-options';
-    const sleepButtons = new Map<QuickWindowSleepMode['mode'], HTMLButtonElement>();
-    const sleepPresets: Array<{
-      key: QuickWindowSleepMode['mode'];
-      title: string;
-      desc: string;
-      payload: QuickWindowSleepMode;
-    }> = [
-      {
-        key: 'immediate',
-        title: '立即释放',
-        desc: '隐藏即销毁 WebView，纯 Rust 极致省内存',
-        payload: { mode: 'immediate' },
-      },
-      {
-        key: 'after_idle_secs',
-        title: '5 分钟休眠',
-        desc: '默认推荐：短时秒开，闲置 5 分钟自动销毁',
-        payload: { mode: 'after_idle_secs', secs: 300 },
-      },
-      {
-        key: 'keep_warm',
-        title: '保持常驻',
-        desc: '隐藏不销毁 WebView，始终瞬时呼出',
-        payload: { mode: 'keep_warm' },
-      },
-    ];
-    for (const preset of sleepPresets) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'sleep-option';
-      btn.disabled = !isTauriRuntime();
-      const t = document.createElement('span');
-      t.className = 'sleep-option-title';
-      t.textContent = preset.title;
-      const d = document.createElement('span');
-      d.className = 'sleep-option-desc';
-      d.textContent = preset.desc;
-      btn.append(t, d);
-      btn.addEventListener('click', () => {
-        void updateDesktopSettings({ sleepMode: preset.payload })
-          .then((updated) => {
-            settings = updated;
-            patchReadOnly();
-            showNotice('success', `快捷浮窗休眠策略已切换为「${preset.title}」`);
-          })
-          .catch((err) => showNotice('error', toErrorMessage(err)));
-      });
-      sleepButtons.set(preset.key, btn);
-      sleepGrid.append(btn);
-    }
-
-    quickCard.append(quickTitle, shortcutForm, sleepLabel, sleepGrid);
-    stack.append(quickCard);
-
-    // 卡片 5：设备名称与同步开关
-    const generalCard = document.createElement('section');
-    generalCard.className = 'panel-card';
-    const genTitle = document.createElement('h3');
-    genTitle.className = 'panel-title';
-    genTitle.textContent = '通用与同步控制';
-
-    const nameForm = document.createElement('form');
-    nameForm.className = 'form-group';
-    const nameLabel = document.createElement('label');
-    nameLabel.className = 'form-label';
-    nameLabel.textContent = '本机设备名称';
     const nameRow = document.createElement('div');
-    nameRow.className = 'form-row';
+    nameRow.className = 'setting-row';
+    nameRow.style.flexDirection = 'column';
+    nameRow.style.alignItems = 'stretch';
+    nameRow.style.gap = '6px';
+    const nameLabel = document.createElement('div');
+    nameLabel.className = 'setting-label';
+    nameLabel.textContent = '本机展示名称';
+    const nameInline = document.createElement('div');
+    nameInline.className = 'form-inline';
+    nameInline.style.marginTop = '0';
     const nameInput = document.createElement('input');
     nameInput.type = 'text';
     nameInput.className = 'input';
-    nameInput.addEventListener('input', () => {
-      deviceNameDirty = true;
-    });
-    const nameBtn = document.createElement('button');
-    nameBtn.type = 'submit';
-    nameBtn.className = 'btn btn-sm';
-    nameBtn.textContent = '保存名称';
-    nameBtn.disabled = !isTauriRuntime();
-    nameRow.append(nameInput, nameBtn);
-    nameForm.append(nameLabel, nameRow);
-    nameForm.addEventListener('submit', (e) => {
-      e.preventDefault();
+    nameInput.maxLength = 48;
+    nameInput.value = settings?.deviceName ?? '';
+    const saveNameBtn = document.createElement('button');
+    saveNameBtn.type = 'button';
+    saveNameBtn.className = 'btn btn-sm';
+    saveNameBtn.textContent = '保存';
+    saveNameBtn.addEventListener('click', () => {
       const val = nameInput.value.trim();
       if (!val) {
         showNotice('error', '设备名称不能为空');
         return;
       }
-      void updateDesktopSettings({ deviceName: val })
-        .then(async (updated) => {
-          settings = updated;
-          deviceNameDirty = false;
-          await loadCoreMeta();
-          patchReadOnly();
-          showNotice('success', '本机设备名称已更新');
+      void savePatch({ deviceName: val }, '已更新本机名称');
+    });
+    nameInline.append(nameInput, saveNameBtn);
+    nameRow.append(nameLabel, nameInline);
+
+    syncCard.append(syncHead, syncEnableRow, notifyRow, autoStartRow, bgRow, nameRow);
+
+    // ==================== 卡片 2：外观与历史（含独立主窗/浮窗通透度双滑杆！） ====================
+    const appearCard = document.createElement('section');
+    appearCard.className = 'setting-card';
+    const appearHead = document.createElement('div');
+    appearHead.className = 'card-head';
+    const appearHeadLeft = document.createElement('div');
+    appearHeadLeft.className = 'card-head-left';
+    appearHeadLeft.append(createIcon('sun', 17));
+    const appearH2 = document.createElement('h2');
+    appearH2.textContent = '外观与历史';
+    appearHeadLeft.append(appearH2);
+    appearHead.append(appearHeadLeft);
+
+    // 主题分段选择器（跟随系统 / 浅色 / 深色）
+    const themeTrack = document.createElement('div');
+    themeTrack.className = 'segmented-track';
+    const themeDefs: Array<{ mode: ThemeMode; label: string; icon: IconName }> = [
+      { mode: 'system', label: '系统', icon: 'monitor' },
+      { mode: 'light', label: '浅色', icon: 'sun' },
+      { mode: 'dark', label: '深色', icon: 'moon' },
+    ];
+    const themeBtns = new Map<ThemeMode, HTMLButtonElement>();
+    for (const td of themeDefs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'segmented-option';
+      btn.append(createIcon(td.icon, 14), document.createTextNode(td.label));
+      btn.addEventListener('click', () => {
+        applyAppearance(
+          td.mode,
+          settings?.glassEnabled ?? true,
+          settings?.mainWindowTranslucency ?? 100,
+        );
+        void savePatch({ theme: td.mode });
+      });
+      themeBtns.set(td.mode, btn);
+      themeTrack.append(btn);
+    }
+
+    // 窗口毛玻璃总开关
+    const glassRow = document.createElement('div');
+    glassRow.className = 'setting-row';
+    const glassLabel = document.createElement('div');
+    glassLabel.className = 'setting-label';
+    glassLabel.textContent = '窗口毛玻璃';
+    const glassSwitch = buildSwitch(settings?.glassEnabled ?? true, (next) => {
+      applyAppearance(
+        settings?.theme ?? 'system',
+        next,
+        settings?.mainWindowTranslucency ?? 100,
+      );
+      void savePatch({ glassEnabled: next });
+    });
+    glassRow.append(glassLabel, glassSwitch);
+
+    // 主窗口通透度滑杆（拖动实时预览，松手一次性保存）
+    const mainSliderBlock = document.createElement('div');
+    mainSliderBlock.className = 'slider-block';
+    const mainSliderHead = document.createElement('div');
+    mainSliderHead.className = 'slider-head';
+    const mainSliderLabel = document.createElement('span');
+    mainSliderLabel.className = 'setting-label';
+    mainSliderLabel.textContent = '主窗口通透度';
+    const mainSliderVal = document.createElement('span');
+    mainSliderVal.className = 'slider-value';
+    mainSliderHead.append(mainSliderLabel, mainSliderVal);
+    const mainSlider = document.createElement('input');
+    mainSlider.type = 'range';
+    mainSlider.className = 'range-slider';
+    mainSlider.min = '0';
+    mainSlider.max = '100';
+    mainSlider.step = '1';
+    mainSlider.value = String(settings?.mainWindowTranslucency ?? 100);
+    mainSlider.style.setProperty('--slider-pct', `${mainSlider.value}%`);
+    mainSliderVal.textContent = `${mainSlider.value}%`;
+
+    let mainSliderDragging = false;
+    mainSlider.addEventListener('pointerdown', () => {
+      mainSliderDragging = true;
+    });
+    mainSlider.addEventListener('input', () => {
+      const val = Number(mainSlider.value);
+      mainSlider.style.setProperty('--slider-pct', `${val}%`);
+      mainSliderVal.textContent = `${val}%`;
+      applyAppearance(settings?.theme ?? 'system', settings?.glassEnabled ?? true, val);
+      void previewWindowAppearance('main', settings?.glassEnabled ?? true, val);
+    });
+    mainSlider.addEventListener('change', () => {
+      mainSliderDragging = false;
+      const val = Number(mainSlider.value);
+      void savePatch({ mainWindowTranslucency: val });
+    });
+    mainSliderBlock.append(mainSliderHead, mainSlider);
+
+    // 快捷列表通透度滑杆
+    const quickSliderBlock = document.createElement('div');
+    quickSliderBlock.className = 'slider-block';
+    const quickSliderHead = document.createElement('div');
+    quickSliderHead.className = 'slider-head';
+    const quickSliderLabel = document.createElement('span');
+    quickSliderLabel.className = 'setting-label';
+    quickSliderLabel.textContent = '快捷列表通透度';
+    const quickSliderVal = document.createElement('span');
+    quickSliderVal.className = 'slider-value';
+    quickSliderHead.append(quickSliderLabel, quickSliderVal);
+    const quickSlider = document.createElement('input');
+    quickSlider.type = 'range';
+    quickSlider.className = 'range-slider';
+    quickSlider.min = '0';
+    quickSlider.max = '100';
+    quickSlider.step = '1';
+    quickSlider.value = String(settings?.quickWindowTranslucency ?? 100);
+    quickSlider.style.setProperty('--slider-pct', `${quickSlider.value}%`);
+    quickSliderVal.textContent = `${quickSlider.value}%`;
+
+    let quickSliderDragging = false;
+    quickSlider.addEventListener('pointerdown', () => {
+      quickSliderDragging = true;
+    });
+    quickSlider.addEventListener('input', () => {
+      const val = Number(quickSlider.value);
+      quickSlider.style.setProperty('--slider-pct', `${val}%`);
+      quickSliderVal.textContent = `${val}%`;
+      void previewWindowAppearance('quick', settings?.glassEnabled ?? true, val);
+    });
+    quickSlider.addEventListener('change', () => {
+      quickSliderDragging = false;
+      const val = Number(quickSlider.value);
+      void savePatch({ quickWindowTranslucency: val });
+    });
+    quickSliderBlock.append(quickSliderHead, quickSlider);
+
+    // 清理本机历史行
+    const clearRow = document.createElement('div');
+    clearRow.className = 'setting-row';
+    const clearLeft = document.createElement('div');
+    const clearLabel = document.createElement('div');
+    clearLabel.className = 'setting-label';
+    clearLabel.textContent = '清理本机历史';
+    const clearDesc = document.createElement('div');
+    clearDesc.className = 'setting-desc';
+    clearLeft.append(clearLabel, clearDesc);
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'icon-btn danger';
+    clearBtn.title = '清空本机历史';
+    clearBtn.append(createIcon('trash', 16));
+    clearBtn.addEventListener('click', () => {
+      confirmDialog = {
+        title: '清理本机历史记录',
+        message: '可选择保留已收藏条目或彻底清空全部本机历史（不影响设备组与其他设备）。',
+        confirmLabel: '清空非收藏历史',
+        secondaryLabel: '全部清空（含收藏）',
+        onConfirm: async () => {
+          const n = await clearHistory(true);
+          if (!disposed) {
+            showNotice('success', `已清理 ${n} 条非收藏历史记录`);
+            await refreshCurrentTab(true);
+          }
+        },
+        onSecondary: async () => {
+          const n = await clearHistory(false);
+          if (!disposed) {
+            showNotice('success', `已彻底清空 ${n} 条历史记录`);
+            await refreshCurrentTab(true);
+          }
+        },
+      };
+      renderModals();
+    });
+    clearRow.append(clearLeft, clearBtn);
+
+    appearCard.append(
+      appearHead,
+      themeTrack,
+      glassRow,
+      mainSliderBlock,
+      quickSliderBlock,
+      clearRow,
+    );
+
+    // ==================== 卡片 3（通栏）：快捷剪贴板浮窗与桌面边缘吸附 ====================
+    const dockCard = document.createElement('section');
+    dockCard.className = 'setting-card wide';
+    const dockHead = document.createElement('div');
+    dockHead.className = 'card-head';
+    const dockHeadLeft = document.createElement('div');
+    dockHeadLeft.className = 'card-head-left';
+    dockHeadLeft.append(createIcon('keyboard', 17));
+    const dockH2 = document.createElement('h2');
+    dockH2.textContent = '快捷剪贴板浮窗与桌面吸附';
+    dockHeadLeft.append(dockH2);
+    dockHead.append(dockHeadLeft);
+
+    // 快捷键绑定
+    const shortcutRow = document.createElement('div');
+    shortcutRow.className = 'setting-row';
+    const scLeft = document.createElement('div');
+    const scLabel = document.createElement('div');
+    scLabel.className = 'setting-label';
+    scLabel.textContent = '唤出快捷键';
+    const scDesc = document.createElement('div');
+    scDesc.className = 'setting-desc';
+    scDesc.textContent = '在光标所在显示器的安全外边缘展开或收起快捷浮窗';
+    scLeft.append(scLabel, scDesc);
+
+    const scRight = document.createElement('div');
+    scRight.className = 'form-inline';
+    scRight.style.marginTop = '0';
+    const scInput = document.createElement('input');
+    scInput.type = 'text';
+    scInput.className = 'input';
+    scInput.style.width = '220px';
+    scInput.value = settings?.quickShortcut ?? 'CommandOrControl+Shift+V';
+    const scSaveBtn = document.createElement('button');
+    scSaveBtn.type = 'button';
+    scSaveBtn.className = 'btn btn-sm';
+    scSaveBtn.textContent = '绑定';
+    scSaveBtn.addEventListener('click', () => {
+      const val = scInput.value.trim();
+      if (!val) {
+        showNotice('error', '快捷键不能为空');
+        return;
+      }
+      void savePatch({ quickShortcut: val }, '已更新全局快捷键');
+    });
+    scRight.append(scInput, scSaveBtn);
+    shortcutRow.append(scLeft, scRight);
+
+    // 桌面边缘磁吸自动收起开关
+    const edgeDockRow = document.createElement('div');
+    edgeDockRow.className = 'setting-row';
+    const edgeDockLeft = document.createElement('div');
+    const edgeDockLabel = document.createElement('div');
+    edgeDockLabel.className = 'setting-label';
+    edgeDockLabel.textContent = '桌面边缘磁吸自动收起';
+    const edgeDockDesc = document.createElement('div');
+    edgeDockDesc.className = 'setting-desc';
+    edgeDockDesc.textContent =
+      '拖动浮窗靠近屏幕外边缘自动磁吸，离开后收起为水滴细条；拖离边缘可自由悬浮';
+    edgeDockLeft.append(edgeDockLabel, edgeDockDesc);
+    const edgeDockSwitch = buildSwitch(settings?.edgeDockEnabled ?? true, (next) => {
+      void savePatch({ edgeDockEnabled: next });
+    });
+    edgeDockRow.append(edgeDockLeft, edgeDockSwitch);
+
+    // 默认停靠屏幕边缘（左侧 / 右侧）
+    const sideRow = document.createElement('div');
+    sideRow.className = 'setting-row';
+    const sideLabel = document.createElement('div');
+    sideLabel.className = 'setting-label';
+    sideLabel.textContent = '默认吸附边';
+    const sideTrack = document.createElement('div');
+    sideTrack.className = 'segmented-track';
+    sideTrack.style.marginBottom = '0';
+    sideTrack.style.width = '180px';
+    const sideBtns = new Map<DockSide, HTMLButtonElement>();
+    for (const s of [
+      { side: 'left' as DockSide, label: '左侧', icon: 'dock-left' as IconName },
+      { side: 'right' as DockSide, label: '右侧', icon: 'dock-right' as IconName },
+    ]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'segmented-option';
+      btn.append(createIcon(s.icon, 14), document.createTextNode(s.label));
+      btn.addEventListener('click', () => {
+        void drawerSetDockSide(s.side)
+          .then(() => loadCoreMeta())
+          .catch((err) => showNotice('error', toErrorMessage(err)));
+      });
+      sideBtns.set(s.side, btn);
+      sideTrack.append(btn);
+    }
+    sideRow.append(sideLabel, sideTrack);
+
+    // 边缘触发条宽度（细条 6px / 宽条 10px）
+    const stripWidthRow = document.createElement('div');
+    stripWidthRow.className = 'setting-row';
+    const stripWidthLabel = document.createElement('div');
+    stripWidthLabel.className = 'setting-label';
+    stripWidthLabel.textContent = '边缘收起触发条宽度';
+    const stripTrack = document.createElement('div');
+    stripTrack.className = 'segmented-track';
+    stripTrack.style.marginBottom = '0';
+    stripTrack.style.width = '180px';
+    const stripBtns = new Map<number, HTMLButtonElement>();
+    for (const w of [
+      { val: 6, label: '细条 6px' },
+      { val: 10, label: '宽条 10px' },
+    ]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'segmented-option';
+      btn.textContent = w.label;
+      btn.addEventListener('click', () => {
+        void savePatch({ collapsedStripWidth: w.val });
+      });
+      stripBtns.set(w.val, btn);
+      stripTrack.append(btn);
+    }
+    stripWidthRow.append(stripWidthLabel, stripTrack);
+
+    // 浮窗默认固定开关
+    const pinDefaultRow = document.createElement('div');
+    pinDefaultRow.className = 'setting-row';
+    const pinDefaultLeft = document.createElement('div');
+    const pinDefaultLabel = document.createElement('div');
+    pinDefaultLabel.className = 'setting-label';
+    pinDefaultLabel.textContent = '快捷浮窗默认固定';
+    const pinDefaultDesc = document.createElement('div');
+    pinDefaultDesc.className = 'setting-desc';
+    pinDefaultDesc.textContent = '开启后移出鼠标或失焦不自动收起，仅按 Esc 或点击关闭收起';
+    pinDefaultLeft.append(pinDefaultLabel, pinDefaultDesc);
+    const pinDefaultSwitch = buildSwitch(settings?.quickPinned ?? false, (next) => {
+      void savePatch({ quickPinned: next });
+    });
+    pinDefaultRow.append(pinDefaultLeft, pinDefaultSwitch);
+
+    // macOS 专属磁吸轻触感开关（Windows 自动隐藏）
+    const hapticsRow = document.createElement('div');
+    hapticsRow.className = `setting-row${platform === 'macos' ? '' : ' hidden'}`;
+    const hapticsLabel = document.createElement('div');
+    hapticsLabel.className = 'setting-label';
+    hapticsLabel.textContent = '吸附触控板轻触感';
+    const hapticsSwitch = buildSwitch(settings?.dockingHaptics ?? true, (next) => {
+      void savePatch({ dockingHaptics: next });
+    });
+    hapticsRow.append(hapticsLabel, hapticsSwitch);
+
+    // 非吸附态智能休眠释放策略
+    const sleepRow = document.createElement('div');
+    sleepRow.className = 'setting-row';
+    sleepRow.style.flexDirection = 'column';
+    sleepRow.style.alignItems = 'stretch';
+    const sleepLabel = document.createElement('div');
+    sleepLabel.className = 'setting-label';
+    sleepLabel.textContent = '非吸附模式智能休眠策略（内存优化）';
+    const sleepGrid = document.createElement('div');
+    sleepGrid.className = 'sleep-grid';
+    const sleepDefs: Array<{
+      id: QuickWindowSleepMode['mode'];
+      title: string;
+      desc: string;
+      payload: QuickWindowSleepMode;
+    }> = [
+      {
+        id: 'immediate',
+        title: '立即释放',
+        desc: '关闭浮窗即销毁 WebView',
+        payload: { mode: 'immediate' },
+      },
+      {
+        id: 'after_idle_secs',
+        title: '闲置 5 分钟休眠',
+        desc: '平衡秒开与零后台内存',
+        payload: { mode: 'after_idle_secs', secs: 300 },
+      },
+      {
+        id: 'keep_warm',
+        title: '常驻热态',
+        desc: '隐藏不销毁，呼出零延迟',
+        payload: { mode: 'keep_warm' },
+      },
+    ];
+    const sleepBtns = new Map<QuickWindowSleepMode['mode'], HTMLButtonElement>();
+    for (const sd of sleepDefs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sleep-card';
+      const t = document.createElement('div');
+      t.className = 'sleep-card-title';
+      t.textContent = sd.title;
+      const d = document.createElement('div');
+      d.className = 'sleep-card-desc';
+      d.textContent = sd.desc;
+      btn.append(t, d);
+      btn.addEventListener('click', () => {
+        void savePatch({ sleepMode: sd.payload });
+      });
+      sleepBtns.set(sd.id, btn);
+      sleepGrid.append(btn);
+    }
+    sleepRow.append(sleepLabel, sleepGrid);
+
+    dockCard.append(
+      dockHead,
+      shortcutRow,
+      edgeDockRow,
+      sideRow,
+      stripWidthRow,
+      pinDefaultRow,
+      hapticsRow,
+      sleepRow,
+    );
+
+    // ==================== 卡片 4（通栏）：隐私黑名单、P2P 与缓存配额 ====================
+    const advCard = document.createElement('section');
+    advCard.className = 'setting-card wide';
+    const advHead = document.createElement('div');
+    advHead.className = 'card-head';
+    const advHeadLeft = document.createElement('div');
+    advHeadLeft.className = 'card-head-left';
+    advHeadLeft.append(createIcon('sliders', 17));
+    const advH2 = document.createElement('h2');
+    advH2.textContent = '隐私保护、P2P 网络与容量配额';
+    advHeadLeft.append(advH2);
+
+    const pruneNowBtn = document.createElement('button');
+    pruneNowBtn.type = 'button';
+    pruneNowBtn.className = 'btn btn-sm';
+    pruneNowBtn.textContent = '立即清理过期缓存';
+    pruneNowBtn.addEventListener('click', () => {
+      void pruneHistoryNow()
+        .then((res) => {
+          if (!disposed) {
+            showNotice(
+              'success',
+              `已清理 ${res.removedHistory} 条过期历史与 ${res.removedChunks} 个孤立分块，剩余缓存 ${formatHumanBytes(res.vaultBytesAfter)}`,
+            );
+            void loadCacheStats();
+          }
         })
         .catch((err) => showNotice('error', toErrorMessage(err)));
     });
+    advHead.append(advHeadLeft, pruneNowBtn);
 
-    const pauseRow = document.createElement('div');
-    pauseRow.className = 'setting-row';
-    const pauseInfo = document.createElement('div');
-    const pauseLbl = document.createElement('div');
-    pauseLbl.className = 'form-label';
-    pauseLbl.textContent = '暂停剪贴板采集与同步';
-    const pauseHint = document.createElement('div');
-    pauseHint.className = 'panel-desc m-0';
-    pauseHint.textContent = '暂停期间不记录、不收发剪贴板正文，恢复后不补采暂停期内容';
-    pauseInfo.append(pauseLbl, pauseHint);
-
-    const pauseSwitch = buildSwitch(Boolean(summary?.paused), () => {
-      void handleTogglePause();
+    const p2pRow = document.createElement('div');
+    p2pRow.className = 'setting-row';
+    const p2pLabel = document.createElement('div');
+    p2pLabel.className = 'setting-label';
+    p2pLabel.textContent = '启用跨网 QUIC P2P UDP 打洞直连';
+    const p2pSwitch = buildSwitch(settings?.p2pEnabled ?? true, (next) => {
+      void savePatch({ p2pEnabled: next });
     });
-    pauseRow.append(pauseInfo, pauseSwitch);
+    p2pRow.append(p2pLabel, p2pSwitch);
 
-    generalCard.append(genTitle, nameForm, pauseRow);
-    stack.append(generalCard);
+    const quotaGrid = document.createElement('div');
+    quotaGrid.className = 'compact-field-grid';
 
-    tabHost.append(stack);
+    const maxItemsWrap = document.createElement('div');
+    const maxItemsLabel = document.createElement('label');
+    maxItemsLabel.className = 'field-label';
+    maxItemsLabel.textContent = '最大保留条数（0 不限）';
+    const maxItemsInput = document.createElement('input');
+    maxItemsInput.type = 'number';
+    maxItemsInput.className = 'input';
+    maxItemsInput.min = '0';
+    maxItemsInput.max = '100000';
+    maxItemsInput.value = String(settings?.maxHistoryItems ?? 500);
+    maxItemsWrap.append(maxItemsLabel, maxItemsInput);
 
-    /** 局部同步设置页的开关、标签与未编辑输入框，绝不干扰正在编辑中的表单。 */
-    function patchReadOnly(): void {
-      const currentSettings = settings;
-      const activeTheme = currentSettings?.theme ?? 'system';
-      for (const [k, btn] of themeButtons) {
-        btn.className = `segmented-btn${k === activeTheme ? ' active' : ''}`;
+    const maxDaysWrap = document.createElement('div');
+    const maxDaysLabel = document.createElement('label');
+    maxDaysLabel.className = 'field-label';
+    maxDaysLabel.textContent = '最大保留天数（0 不限）';
+    const maxDaysInput = document.createElement('input');
+    maxDaysInput.type = 'number';
+    maxDaysInput.className = 'input';
+    maxDaysInput.min = '0';
+    maxDaysInput.max = '3650';
+    maxDaysInput.value = String(settings?.maxHistoryDays ?? 30);
+    maxDaysWrap.append(maxDaysLabel, maxDaysInput);
+
+    const maxCacheWrap = document.createElement('div');
+    const maxCacheLabel = document.createElement('label');
+    maxCacheLabel.className = 'field-label';
+    maxCacheLabel.textContent = '文件密文仓配额 (MiB)';
+    const maxCacheInput = document.createElement('input');
+    maxCacheInput.type = 'number';
+    maxCacheInput.className = 'input';
+    maxCacheInput.min = String(MIN_CACHE_MB);
+    maxCacheInput.max = String(MAX_CACHE_MB);
+    maxCacheInput.value = String(settings?.maxCacheMb ?? 1024);
+    maxCacheWrap.append(maxCacheLabel, maxCacheInput);
+
+    const autoDlWrap = document.createElement('div');
+    const autoDlLabel = document.createElement('label');
+    autoDlLabel.className = 'field-label';
+    autoDlLabel.textContent = '跨网自动下载阈值 (MiB)';
+    const autoDlInput = document.createElement('input');
+    autoDlInput.type = 'number';
+    autoDlInput.className = 'input';
+    autoDlInput.min = '0';
+    autoDlInput.max = '50';
+    autoDlInput.value = String(settings?.autoDownloadRelayFileMb ?? 2);
+    autoDlWrap.append(autoDlLabel, autoDlInput);
+
+    quotaGrid.append(maxItemsWrap, maxDaysWrap, maxCacheWrap, autoDlWrap);
+
+    const appsWrap = document.createElement('div');
+    appsWrap.style.marginTop = '12px';
+    const appsLabel = document.createElement('label');
+    appsLabel.className = 'field-label';
+    appsLabel.textContent = '隐私排除应用黑名单（每行一个，默认屏蔽密码管理器）';
+    const appsTextarea = document.createElement('textarea');
+    appsTextarea.className = 'textarea';
+    appsTextarea.style.minHeight = '76px';
+    appsTextarea.value = (settings?.excludedApps ?? []).join('\n');
+    appsWrap.append(appsLabel, appsTextarea);
+
+    const stunWrap = document.createElement('div');
+    stunWrap.style.marginTop = '10px';
+    const stunLabel = document.createElement('label');
+    stunLabel.className = 'field-label';
+    stunLabel.textContent = '备用公共 STUN 服务器（每行一个 host:port）';
+    const stunTextarea = document.createElement('textarea');
+    stunTextarea.className = 'textarea';
+    stunTextarea.style.minHeight = '64px';
+    stunTextarea.value = (settings?.stunServers ?? []).join('\n');
+    stunWrap.append(stunLabel, stunTextarea);
+
+    const saveAdvBtn = document.createElement('button');
+    saveAdvBtn.type = 'button';
+    saveAdvBtn.className = 'btn btn-primary btn-pill';
+    saveAdvBtn.style.marginTop = '12px';
+    saveAdvBtn.textContent = '保存隐私与容量策略';
+    saveAdvBtn.addEventListener('click', () => {
+      const excludedApps = appsTextarea.value
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const stunServers = stunTextarea.value
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const maxCacheMb = Math.min(
+        MAX_CACHE_MB,
+        Math.max(MIN_CACHE_MB, Number(maxCacheInput.value) || 1024),
+      );
+      void savePatch(
+        {
+          maxHistoryItems: Math.max(0, Number(maxItemsInput.value) || 0),
+          maxHistoryDays: Math.max(0, Number(maxDaysInput.value) || 0),
+          maxCacheMb,
+          autoDownloadRelayFileMb: Math.min(50, Math.max(0, Number(autoDlInput.value) || 0)),
+          excludedApps,
+          stunServers,
+        },
+        '已保存隐私与容量配额设置',
+      );
+    });
+
+    advCard.append(advHead, p2pRow, quotaGrid, appsWrap, stunWrap, saveAdvBtn);
+
+    grid.append(syncCard, appearCard, dockCard, advCard);
+    tabHost.append(heading, hero, grid);
+
+    async function savePatch(
+      patch: Parameters<typeof updateDesktopSettings>[0],
+      okMsg?: string,
+    ): Promise<void> {
+      if (!isTauriRuntime()) {
+        return;
       }
-
-      updateSwitchState(glassSwitch, currentSettings?.glassEnabled ?? true);
-      updateSwitchState(asSwitch, currentSettings?.autoStart ?? false);
-      updateSwitchState(nfSwitch, currentSettings?.notificationsEnabled ?? true);
-      updateSwitchState(p2pSwitch, currentSettings?.p2pEnabled ?? true);
-      updateSwitchState(pauseSwitch, Boolean(summary?.paused));
-
-      // 局部刷新排除应用标签（不触碰 blInput）
-      tagList.replaceChildren();
-      const excludedApps = currentSettings?.excludedApps ?? [];
-      for (const appName of excludedApps) {
-        const chip = document.createElement('span');
-        chip.className = 'tag-chip';
-        const txt = document.createElement('span');
-        txt.textContent = appName;
-        const rm = document.createElement('button');
-        rm.type = 'button';
-        rm.className = 'tag-chip-remove';
-        rm.textContent = '×';
-        rm.title = `移除 ${appName}`;
-        rm.addEventListener('click', () => {
-          if (!isTauriRuntime()) {
-            return;
+      try {
+        const updated = await updateDesktopSettings(patch);
+        if (!disposed) {
+          settings = updated;
+          applyAppearance(updated.theme, updated.glassEnabled, updated.mainWindowTranslucency);
+          syncChrome();
+          patchReadOnly();
+          if (okMsg) {
+            showNotice('success', okMsg);
           }
-          const nextList = (settings?.excludedApps ?? []).filter((x) => x !== appName);
-          void updateDesktopSettings({ excludedApps: nextList })
-            .then((updated) => {
-              settings = updated;
-              patchReadOnly();
-            })
-            .catch((err) => showNotice('error', toErrorMessage(err)));
-        });
-        chip.append(txt, rm);
-        tagList.append(chip);
+        }
+      } catch (err) {
+        if (!disposed) {
+          patchReadOnly();
+          showNotice('error', toErrorMessage(err));
+        }
+      }
+    }
+
+    function patchReadOnly(): void {
+      const paused = Boolean(summary?.paused);
+      const channel = summary?.channelStatus ?? 'local_only';
+      if (paused) {
+        heroDot.className = 'status-dot waiting';
+        heroTitleText.textContent = '同步已暂停';
+      } else if (channel === 'lan_direct') {
+        heroDot.className = 'status-dot';
+        heroTitleText.textContent = '局域网直连可用';
+      } else if (channel === 'p2p_direct') {
+        heroDot.className = 'status-dot';
+        heroTitleText.textContent = 'P2P 直连可用';
+      } else if (channel === 'relay') {
+        heroDot.className = 'status-dot waiting';
+        heroTitleText.textContent = '中转加密通道在线';
+      } else {
+        heroDot.className = 'status-dot neutral';
+        heroTitleText.textContent = '仅本机模式';
+      }
+      heroSub.textContent = summary
+        ? `已配对 ${summary.pairedDeviceCount} 台设备 · 本地加密历史 ${summary.historyCount} 条`
+        : '本机端到端加密剪贴板引擎就绪';
+      heroRightBadge.textContent = cacheUsage
+        ? `缓存 ${formatHumanBytes(cacheUsage.totalBytes)}`
+        : formatChannelLabel(channel);
+
+      updateSwitchState(syncEnableSwitch, !paused);
+
+      if (!settings) {
+        return;
+      }
+      updateSwitchState(notifySwitch, settings.notificationsEnabled);
+      updateSwitchState(autoStartSwitch, settings.autoStart);
+      updateSwitchState(glassSwitch, settings.glassEnabled);
+      updateSwitchState(edgeDockSwitch, settings.edgeDockEnabled);
+      updateSwitchState(pinDefaultSwitch, settings.quickPinned);
+      updateSwitchState(hapticsSwitch, settings.dockingHaptics);
+      updateSwitchState(p2pSwitch, settings.p2pEnabled);
+
+      for (const [m, btn] of themeBtns) {
+        btn.className = `segmented-option${settings.theme === m ? ' active' : ''}`;
+      }
+      for (const [side, btn] of sideBtns) {
+        btn.className = `segmented-option${settings.dockSide === side ? ' active' : ''}`;
+        btn.disabled = !settings.edgeDockEnabled;
+      }
+      for (const [w, btn] of stripBtns) {
+        btn.className = `segmented-option${settings.collapsedStripWidth === w ? ' active' : ''}`;
+        btn.disabled = !settings.edgeDockEnabled;
+      }
+      for (const [mode, btn] of sleepBtns) {
+        btn.className = `sleep-card${settings.sleepMode.mode === mode ? ' active' : ''}`;
       }
 
-      // 仅在策略表单未被编辑且无焦点时同步后端数值
-      const quotaFocused = quotaInputs.some((el) => document.activeElement === el);
-      if (!quotaDirty && !quotaFocused) {
-        miInput.value = String(currentSettings?.maxHistoryItems ?? 500);
-        mdInput.value = String(currentSettings?.maxHistoryDays ?? 30);
-        mcInput.value = String(currentSettings?.maxCacheMb ?? 512);
-        adInput.value = String(currentSettings?.autoDownloadRelayFileMb ?? 2);
-        stunInput.value = (currentSettings?.stunServers ?? []).join(', ');
+      // 毛玻璃关闭时禁用滑杆但保留已保存数值（对齐规范 F-27）
+      mainSlider.disabled = !settings.glassEnabled;
+      quickSlider.disabled = !settings.glassEnabled;
+      mainSliderBlock.classList.toggle('disabled', !settings.glassEnabled);
+      quickSliderBlock.classList.toggle('disabled', !settings.glassEnabled);
+      if (!mainSliderDragging && document.activeElement !== mainSlider) {
+        mainSlider.value = String(settings.mainWindowTranslucency);
+        mainSlider.style.setProperty('--slider-pct', `${settings.mainWindowTranslucency}%`);
+        mainSliderVal.textContent = `${settings.mainWindowTranslucency}%`;
+      }
+      if (!quickSliderDragging && document.activeElement !== quickSlider) {
+        quickSlider.value = String(settings.quickWindowTranslucency);
+        quickSlider.style.setProperty('--slider-pct', `${settings.quickWindowTranslucency}%`);
+        quickSliderVal.textContent = `${settings.quickWindowTranslucency}%`;
       }
 
-      pruneBtn.textContent = cacheUsage
-        ? `立即清理缓存（当前 ${formatHumanBytes(cacheUsage.totalBytes)}）`
-        : '立即清理过期历史与缓存';
+      clearDesc.textContent = cacheUsage
+        ? `历史库 ${formatHumanBytes(cacheUsage.sqliteBytes)} · 文件密文仓 ${formatHumanBytes(cacheUsage.vaultBytes)}`
+        : '仅清理本机历史记录，不影响其他设备';
 
-      if (!shortcutDirty && document.activeElement !== scInput) {
-        scInput.value = currentSettings?.quickShortcut ?? 'CommandOrControl+Shift+V';
+      // 受控文本框仅在未聚焦时同步，绝不打断编辑或中文 IME
+      if (document.activeElement !== nameInput) {
+        nameInput.value = settings.deviceName;
       }
-
-      const activeSleepMode = currentSettings?.sleepMode.mode ?? 'after_idle_secs';
-      for (const [k, btn] of sleepButtons) {
-        btn.className = `sleep-option${k === activeSleepMode ? ' active' : ''}`;
+      if (document.activeElement !== scInput) {
+        scInput.value = settings.quickShortcut;
       }
-
-      if (!deviceNameDirty && document.activeElement !== nameInput) {
-        nameInput.value = currentSettings?.deviceName ?? '';
+      if (document.activeElement !== maxItemsInput) {
+        maxItemsInput.value = String(settings.maxHistoryItems);
+      }
+      if (document.activeElement !== maxDaysInput) {
+        maxDaysInput.value = String(settings.maxHistoryDays);
+      }
+      if (document.activeElement !== maxCacheInput) {
+        maxCacheInput.value = String(settings.maxCacheMb);
+      }
+      if (document.activeElement !== autoDlInput) {
+        autoDlInput.value = String(settings.autoDownloadRelayFileMb);
+      }
+      if (document.activeElement !== appsTextarea) {
+        appsTextarea.value = settings.excludedApps.join('\n');
+      }
+      if (document.activeElement !== stunTextarea) {
+        stunTextarea.value = settings.stunServers.join('\n');
       }
     }
 
     patchReadOnly();
-
     return { patchReadOnly };
   }
 
-  /** 切换并挂载当前标签页 DOM（仅在切页时调用一次）。 */
+  /** 挂载当前激活页并释放旧页局部句柄。 */
   function mountActiveTab(): void {
-    tabHost.replaceChildren();
     historyHandles = null;
     devicesHandles = null;
     settingsHandles = null;
@@ -2743,20 +3191,17 @@ export function mountMainView(
     }
   }
 
-  // ==================== 独立弹窗层（详情 / 二次确认 / 6 位核对码 SAS 人工确认） ====================
+  // ==================== 独立弹窗层（预览 / 发送内容 / 确认 / 6 位 SAS） ====================
 
-  /** 构建单纵向滚动详情预览弹窗（支持文本、图片、照片缩略图与文件清单）。 */
-  function buildDetailModal(): HTMLElement | null {
-    if (!previewLoading && !previewDetail) {
+  function buildSendModal(): HTMLElement | null {
+    if (!sendModalOpen) {
       return null;
     }
-
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop';
-    backdrop.addEventListener('click', (e) => {
-      if (e.target === backdrop) {
-        previewDetail = null;
-        previewLoading = false;
+    backdrop.addEventListener('click', (evt) => {
+      if (evt.target === backdrop) {
+        sendModalOpen = false;
         renderModals();
       }
     });
@@ -2766,175 +3211,249 @@ export function mountMainView(
 
     const header = document.createElement('div');
     header.className = 'modal-header';
-    const title = document.createElement('strong');
-    title.textContent = previewDetail
-      ? `${formatContentKindLabel(previewDetail.kind)}详情 · ${formatTimestamp(previewDetail.createdAtMs)}`
-      : '正在按需解密内容…';
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'btn btn-ghost btn-sm';
-    closeBtn.textContent = '关闭';
-    closeBtn.addEventListener('click', () => {
-      previewDetail = null;
-      previewLoading = false;
+    const h2 = document.createElement('h2');
+    h2.className = 'modal-title';
+    h2.textContent = '发送内容到同步组';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'icon-btn';
+    close.append(createIcon('close', 16));
+    close.addEventListener('click', () => {
+      sendModalOpen = false;
       renderModals();
     });
-    header.append(title, closeBtn);
+    header.append(h2, close);
 
-    const body = document.createElement('div');
-    body.className = 'modal-body';
-    if (previewLoading) {
-      body.textContent = '正在从本地加密存储读取完整载荷…';
-    } else if (previewDetail) {
-      if (previewDetail.imageDataUrl) {
-        const img = document.createElement('img');
-        img.className = 'detail-image';
-        img.src = previewDetail.imageDataUrl;
-        img.alt = previewDetail.text ?? '剪贴板图片预览';
-        body.append(img);
-        if (previewDetail.imageWidth && previewDetail.imageHeight) {
-          const metaP = document.createElement('p');
-          metaP.className = 'panel-desc mt-8';
-          metaP.textContent =
-            previewDetail.kind === 'file'
-              ? `照片预览缩略图：${previewDetail.imageWidth} × ${previewDetail.imageHeight} 像素`
-              : `图片尺寸：${previewDetail.imageWidth} × ${previewDetail.imageHeight} 像素`;
-          body.append(metaP);
-        }
-      }
-
-      if (previewDetail.kind === 'file' && previewDetail.files.length > 0) {
-        const summaryP = document.createElement('p');
-        summaryP.className = 'panel-desc';
-        summaryP.textContent = `共 ${previewDetail.files.length} 个加密文件，总大小 ${formatHumanBytes(previewDetail.totalFileBytes)} · ${
-          previewDetail.filesReadyLocally
-            ? '已全部校验落盘到本地密文仓'
-            : '等待从对端或中转按需下载'
-        }`;
-        body.append(summaryP);
-
-        const fList = document.createElement('div');
-        fList.className = 'file-detail-list';
-        for (const f of previewDetail.files) {
-          const fRow = document.createElement('div');
-          fRow.className = 'file-detail-row';
-          const left = document.createElement('span');
-          left.textContent = `${f.relativeName} (${f.mimeType})`;
-          const right = document.createElement('span');
-          right.className = 'member-id';
-          right.textContent = `${formatHumanBytes(f.sizeBytes)} · ${f.chunkCount} 块`;
-          fRow.append(left, right);
-          fList.append(fRow);
-        }
-        body.append(fList);
-      } else if (!previewDetail.imageDataUrl) {
-        const pre = document.createElement('pre');
-        pre.className = 'detail-text';
-        pre.textContent = previewDetail.text ?? '';
-        body.append(pre);
-      }
-    }
+    const scroll = document.createElement('div');
+    scroll.className = 'modal-scroll-body';
+    const textarea = document.createElement('textarea');
+    textarea.className = 'textarea';
+    textarea.placeholder = '输入要加密同步的文本或 http(s):// 链接…';
+    scroll.append(textarea);
 
     const footer = document.createElement('div');
     footer.className = 'modal-footer';
-    if (previewDetail) {
-      const target = previewDetail;
-      if (target.kind === 'link' && target.text) {
-        const openBtn = document.createElement('button');
-        openBtn.type = 'button';
-        openBtn.className = 'btn btn-sm';
-        openBtn.textContent = '在浏览器中打开';
-        openBtn.addEventListener('click', () => {
-          void openLinkInBrowser(target.text ?? '').catch((err) =>
-            showNotice('error', toErrorMessage(err)),
-          );
-        });
-        footer.append(openBtn);
-      }
-      if (target.kind === 'file' && !target.filesReadyLocally) {
-        const dlBtn = document.createElement('button');
-        dlBtn.type = 'button';
-        dlBtn.className = 'btn btn-primary btn-sm';
-        dlBtn.textContent = '立即下载文件';
-        dlBtn.addEventListener('click', () => {
-          void handleDownloadFiles(target.eventId);
-        });
-        footer.append(dlBtn);
-      } else if (target.kind === 'file') {
-        const saveBtn = document.createElement('button');
-        saveBtn.type = 'button';
-        saveBtn.className = 'btn btn-sm';
-        saveBtn.textContent = '保存并定位文件';
-        saveBtn.addEventListener('click', () => {
-          void handleSaveAndReveal(target.eventId);
-        });
-        footer.append(saveBtn);
-      }
 
-      const copyBtn = document.createElement('button');
-      copyBtn.type = 'button';
-      copyBtn.className = 'btn btn-primary btn-sm';
-      copyBtn.textContent = target.kind === 'file' ? '复制文件到剪贴板' : '复制到剪贴板';
-      copyBtn.disabled = target.kind === 'file' && !target.filesReadyLocally;
-      copyBtn.addEventListener('click', () => {
-        void handleCopyCard(target.eventId).then((ok) => {
-          if (ok) {
-            showNotice('success', '已通过串行队列写入系统剪贴板');
+    const fileBtn = document.createElement('button');
+    fileBtn.type = 'button';
+    fileBtn.className = 'btn btn-pill';
+    fileBtn.append(createIcon('file', 14), document.createTextNode('选择文件 / 照片'));
+    fileBtn.addEventListener('click', () => {
+      sendModalOpen = false;
+      renderModals();
+      void handlePickAndSendFiles();
+    });
+
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'button';
+    submitBtn.className = 'btn btn-primary btn-pill';
+    submitBtn.textContent = '加密发送文本';
+    submitBtn.addEventListener('click', () => {
+      const text = textarea.value.trim();
+      if (!text) {
+        showNotice('error', '请输入要发送的内容或选择文件');
+        return;
+      }
+      const isLink = /^https?:\/\/\S+$/i.test(text);
+      void addDemoItem({ kind: isLink ? 'link' : 'text', text })
+        .then(() => {
+          if (!disposed) {
+            sendModalOpen = false;
+            renderModals();
+            showNotice('success', '已加密写入历史并触发同步');
+            void refreshCurrentTab(true);
           }
-        });
-      });
-      footer.append(copyBtn);
-    }
+        })
+        .catch((err) => showNotice('error', toErrorMessage(err)));
+    });
 
-    const okBtn = document.createElement('button');
-    okBtn.type = 'button';
-    okBtn.className = 'btn btn-sm';
-    okBtn.textContent = '关闭';
-    okBtn.addEventListener('click', () => {
-      previewDetail = null;
-      previewLoading = false;
+    footer.append(fileBtn, submitBtn);
+    card.append(header, scroll, footer);
+    backdrop.append(card);
+    queueMicrotask(() => textarea.focus());
+    return backdrop;
+  }
+
+  /** 单滚动模糊预览弹窗（精确复刻 preview-single-scroll-light-v5.png）。 */
+  function buildPreviewModal(): HTMLElement | null {
+    if (!previewModalLoading && !previewModalDetail) {
+      return null;
+    }
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.addEventListener('click', (evt) => {
+      if (evt.target === backdrop) {
+        previewModalDetail = null;
+        previewModalLoading = false;
+        renderModals();
+      }
+    });
+
+    const card = document.createElement('div');
+    card.className = 'modal-card';
+
+    const header = document.createElement('div');
+    header.className = 'modal-header';
+    const h2 = document.createElement('h2');
+    h2.className = 'modal-title';
+    const summaryItem = previewModalDetail
+      ? historyItems.find((i) => i.eventId === previewModalDetail?.eventId)
+      : null;
+    h2.textContent = previewModalLoading
+      ? '正在解密内容…'
+      : summaryItem
+        ? splitSummaryTitleAndExcerpt(summaryItem).title
+        : '内容详情';
+
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'icon-btn';
+    close.append(createIcon('close', 16));
+    close.addEventListener('click', () => {
+      previewModalDetail = null;
+      previewModalLoading = false;
       renderModals();
     });
-    footer.append(okBtn);
+    header.append(h2, close);
 
-    card.append(header, body, footer);
+    // 严格单纵向滚动区（正文可选取，无嵌套内部滚动条）
+    const scroll = document.createElement('div');
+    scroll.className = 'modal-scroll-body';
+
+    if (previewModalDetail) {
+      const detail = previewModalDetail;
+      const box = document.createElement('div');
+      box.className = 'detail-preview-box';
+      box.style.maxHeight = 'none';
+      box.style.overflow = 'visible';
+
+      if (detail.kind === 'image_png' && detail.imageDataUrl) {
+        const img = document.createElement('img');
+        img.className = 'detail-image';
+        img.style.maxHeight = '420px';
+        img.src = detail.imageDataUrl;
+        img.alt = '图片完整预览';
+        box.append(img);
+      } else if (detail.kind === 'file') {
+        if (detail.imageDataUrl) {
+          const thumb = document.createElement('img');
+          thumb.className = 'detail-image';
+          thumb.style.maxHeight = '300px';
+          thumb.src = detail.imageDataUrl;
+          thumb.alt = '照片预览';
+          box.append(thumb);
+        }
+        for (const f of detail.files) {
+          const line = document.createElement('div');
+          line.textContent = `${f.relativeName} · ${formatHumanBytes(f.sizeBytes)} (${f.chunkCount} 分块)`;
+          box.append(line);
+        }
+      } else {
+        box.textContent = detail.text ?? '（空内容）';
+      }
+      scroll.append(box);
+
+      const meta = document.createElement('div');
+      meta.className = 'detail-meta-block';
+      meta.style.marginTop = '12px';
+      meta.textContent = `来自 ${
+        detail.isLocal ? settings?.deviceName ?? '本机' : detail.sourceDeviceShortId
+      } · ${formatTimestamp(detail.createdAtMs)}`;
+      scroll.append(meta);
+
+      const peers = deviceGroup?.members.filter((m) => !m.isSelf) ?? [];
+      if (peers.length > 0) {
+        const dTitle = document.createElement('div');
+        dTitle.className = 'detail-delivery-title';
+        dTitle.textContent = '逐设备通道状态';
+        scroll.append(dTitle);
+        for (const p of peers) {
+          const row = document.createElement('div');
+          row.className = 'detail-delivery-row';
+          const left = document.createElement('div');
+          const n = document.createElement('div');
+          n.className = 'detail-delivery-name';
+          n.textContent = p.displayName;
+          const s = document.createElement('div');
+          s.className = 'detail-delivery-sub';
+          s.textContent = formatRouteLabel(p.activeRoute);
+          left.append(n, s);
+          const b = document.createElement('span');
+          const ok = p.activeRoute !== 'offline' && p.activeRoute !== 'unknown';
+          b.className = `badge${ok ? ' badge-ok' : ' badge-warn'}`;
+          b.textContent = ok ? '直连/在线' : '待发送';
+          row.append(left, b);
+          scroll.append(row);
+        }
+      }
+
+      const footer = document.createElement('div');
+      footer.className = 'modal-footer';
+      const cta = document.createElement('button');
+      cta.type = 'button';
+      cta.className = 'btn btn-primary btn-pill full';
+      if (detail.kind === 'file' && !detail.filesReadyLocally) {
+        cta.append(createIcon('download', 15), document.createTextNode('下载加密文件'));
+        cta.addEventListener('click', () => void handleDownloadFiles(detail.eventId));
+      } else {
+        cta.append(createIcon('copy', 15), document.createTextNode('复制内容'));
+        cta.addEventListener('click', () => {
+          void handleCopyCard(detail.eventId).then((ok) => {
+            if (ok && !disposed) {
+              previewModalDetail = null;
+              renderModals();
+            }
+          });
+        });
+      }
+      footer.append(cta);
+      card.append(header, scroll, footer);
+    } else {
+      card.append(header, scroll);
+    }
+
     backdrop.append(card);
     return backdrop;
   }
 
-  /** 构建内联二次确认弹窗。 */
   function buildConfirmModal(): HTMLElement | null {
     if (!confirmDialog) {
       return null;
     }
-    const dialog = confirmDialog;
+    const dlg = confirmDialog;
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop';
-    backdrop.addEventListener('click', (e) => {
-      if (e.target === backdrop) {
+    backdrop.addEventListener('click', (evt) => {
+      if (evt.target === backdrop) {
         confirmDialog = null;
         renderModals();
       }
     });
 
     const card = document.createElement('div');
-    card.className = 'modal-card modal-card-sm';
+    card.className = 'modal-card';
 
     const header = document.createElement('div');
     header.className = 'modal-header';
-    const title = document.createElement('strong');
-    title.textContent = dialog.title;
-    header.append(title);
+    const h2 = document.createElement('h2');
+    h2.className = 'modal-title';
+    h2.textContent = dlg.title;
+    header.append(h2);
 
     const body = document.createElement('div');
-    body.className = 'modal-body';
-    body.textContent = dialog.message;
+    body.className = 'modal-scroll-body';
+    const msg = document.createElement('p');
+    msg.style.margin = '0';
+    msg.style.color = 'var(--muted)';
+    msg.textContent = dlg.message;
+    body.append(msg);
 
     const footer = document.createElement('div');
     footer.className = 'modal-footer';
+
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
-    cancelBtn.className = 'btn btn-sm';
+    cancelBtn.className = 'btn btn-pill';
     cancelBtn.textContent = '取消';
     cancelBtn.addEventListener('click', () => {
       confirmDialog = null;
@@ -2942,12 +3461,12 @@ export function mountMainView(
     });
     footer.append(cancelBtn);
 
-    if (dialog.secondaryLabel && dialog.onSecondary) {
-      const secFn = dialog.onSecondary;
+    if (dlg.secondaryLabel && dlg.onSecondary) {
+      const secFn = dlg.onSecondary;
       const secBtn = document.createElement('button');
       secBtn.type = 'button';
-      secBtn.className = 'btn btn-danger btn-sm';
-      secBtn.textContent = dialog.secondaryLabel;
+      secBtn.className = 'btn btn-danger btn-pill';
+      secBtn.textContent = dlg.secondaryLabel;
       secBtn.addEventListener('click', () => {
         confirmDialog = null;
         renderModals();
@@ -2956,127 +3475,100 @@ export function mountMainView(
       footer.append(secBtn);
     }
 
-    const confirmBtn = document.createElement('button');
-    confirmBtn.type = 'button';
-    confirmBtn.className = 'btn btn-primary btn-sm';
-    confirmBtn.textContent = dialog.confirmLabel;
-    confirmBtn.addEventListener('click', () => {
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'btn btn-primary btn-pill';
+    okBtn.textContent = dlg.confirmLabel;
+    okBtn.addEventListener('click', () => {
       confirmDialog = null;
       renderModals();
-      void dialog.onConfirm().catch((err) => showNotice('error', toErrorMessage(err)));
+      void dlg.onConfirm().catch((err) => showNotice('error', toErrorMessage(err)));
     });
-    footer.append(confirmBtn);
+    footer.append(okBtn);
 
     card.append(header, body, footer);
     backdrop.append(card);
     return backdrop;
   }
 
-  /** 构建 6 位核对码（SAS）人工安全确认弹窗（防止中间人代签入组）。 */
   function buildPairingConfirmModal(): HTMLElement | null {
     if (!pairingConfirmReq) {
       return null;
     }
     const req = pairingConfirmReq;
     const backdrop = document.createElement('div');
-    backdrop.className = 'modal-backdrop modal-backdrop-priority';
+    backdrop.className = 'modal-backdrop';
 
     const card = document.createElement('div');
-    card.className = 'modal-card modal-card-sm';
+    card.className = 'modal-card';
 
     const header = document.createElement('div');
     header.className = 'modal-header';
-    const title = document.createElement('strong');
-    title.textContent = '安全配对人工核对确认';
-    const modeBadge = document.createElement('span');
-    modeBadge.className = 'badge badge-accent';
-    modeBadge.textContent = req.mode === 'relay' ? '互联网跨网' : '局域网直连';
-    header.append(title, modeBadge);
+    const h2 = document.createElement('h2');
+    h2.className = 'modal-title';
+    h2.textContent = '核对 6 位安全码（SAS）';
+    header.append(h2);
 
     const body = document.createElement('div');
-    body.className = 'modal-body';
-
+    body.className = 'modal-scroll-body';
     const desc = document.createElement('p');
-    desc.className = 'panel-desc';
-    desc.textContent =
-      '请核对另一台设备上显示的 6 位安全核对码（SAS），确认完全一致且为本人设备后再点击允许入组。';
+    desc.style.margin = '0 0 12px';
+    desc.style.color = 'var(--muted)';
+    desc.textContent = `设备「${req.peerName}」(${req.peerDeviceShortId}) 正在请求通过${
+      req.mode === 'relay' ? '远程中转' : '局域网'
+    }加入同步组，请当面或通话核对双方屏幕显示一致：`;
 
-    const peerBox = document.createElement('div');
-    peerBox.className = 'pairing-confirm-peer';
-    const peerName = document.createElement('div');
-    peerName.className = 'member-name';
-    peerName.textContent = req.peerName;
-    const peerId = document.createElement('div');
-    peerId.className = 'member-id';
-    peerId.textContent = `对方设备短指纹：${req.peerDeviceShortId}`;
-    peerBox.append(peerName, peerId);
+    const sas = document.createElement('div');
+    sas.className = 'sas-code-display';
+    sas.textContent = req.verificationCode;
 
-    const sasBox = document.createElement('div');
-    sasBox.className = 'sas-confirm-box';
-    const sasLabel = document.createElement('div');
-    sasLabel.className = 'info-label';
-    sasLabel.textContent = '6 位安全核对码（SAS）';
-    const sasCode = document.createElement('div');
-    sasCode.className = 'sas-confirm-code';
-    sasCode.textContent = req.verificationCode;
     const countdown = document.createElement('div');
-    countdown.className = 'sas-confirm-countdown';
-    countdown.dataset.pairingConfirmCountdown = 'true';
-    const remainingSecs = Math.max(0, Math.ceil((req.expiresAtMs - Date.now()) / 1000));
-    countdown.textContent = `请在 ${formatCountdown(remainingSecs)} 内完成核对`;
-    sasBox.append(sasLabel, sasCode, countdown);
+    countdown.className = 'setting-desc';
+    countdown.style.textAlign = 'center';
+    countdown.style.marginTop = '10px';
+    countdown.dataset.pairingConfirmCountdown = '1';
 
-    body.append(desc, peerBox, sasBox);
+    body.append(desc, sas, countdown);
 
     const footer = document.createElement('div');
     footer.className = 'modal-footer';
 
-    /** 提交允许或拒绝人工确认结果。 */
-    const submitDecision = (approved: boolean): void => {
-      if (pairingConfirmBusy) {
-        return;
-      }
+    const rejectBtn = document.createElement('button');
+    rejectBtn.type = 'button';
+    rejectBtn.className = 'btn btn-danger btn-pill';
+    rejectBtn.textContent = '拒绝';
+    rejectBtn.disabled = pairingConfirmBusy;
+    rejectBtn.addEventListener('click', () => {
       pairingConfirmBusy = true;
-      renderModals();
-      void respondPairingConfirmation(req.sessionId, approved)
-        .then(() => {
-          if (disposed) {
-            return;
-          }
+      void respondPairingConfirmation(req.sessionId, false)
+        .finally(() => {
           stopPairingConfirmTimer();
           pairingConfirmReq = null;
           pairingConfirmBusy = false;
           renderModals();
-          showNotice(
-            approved ? 'success' : 'info',
-            approved
-              ? `已确认核对码，允许设备「${req.peerName}」加入同步组`
-              : `已拒绝设备「${req.peerName}」的入组请求`,
-          );
-        })
-        .catch((err) => {
-          if (disposed) {
-            return;
-          }
-          pairingConfirmBusy = false;
-          renderModals();
-          showNotice('error', toErrorMessage(err));
         });
-    };
-
-    const rejectBtn = document.createElement('button');
-    rejectBtn.type = 'button';
-    rejectBtn.className = 'btn btn-danger btn-sm';
-    rejectBtn.textContent = pairingConfirmBusy ? '提交中…' : '拒绝';
-    rejectBtn.disabled = pairingConfirmBusy;
-    rejectBtn.addEventListener('click', () => submitDecision(false));
+    });
 
     const approveBtn = document.createElement('button');
     approveBtn.type = 'button';
-    approveBtn.className = 'btn btn-primary btn-sm';
-    approveBtn.textContent = pairingConfirmBusy ? '提交中…' : '核对一致，允许入组';
+    approveBtn.className = 'btn btn-primary btn-pill';
+    approveBtn.textContent = '核对一致，允许加入';
     approveBtn.disabled = pairingConfirmBusy;
-    approveBtn.addEventListener('click', () => submitDecision(true));
+    approveBtn.addEventListener('click', () => {
+      pairingConfirmBusy = true;
+      void respondPairingConfirmation(req.sessionId, true)
+        .then(() => {
+          showNotice('success', `已放行设备「${req.peerName}」加入同步组`);
+          void loadDeviceGroupAndDiag();
+        })
+        .catch((err) => showNotice('error', toErrorMessage(err)))
+        .finally(() => {
+          stopPairingConfirmTimer();
+          pairingConfirmReq = null;
+          pairingConfirmBusy = false;
+          renderModals();
+        });
+    });
 
     footer.append(rejectBtn, approveBtn);
     card.append(header, body, footer);
@@ -3084,129 +3576,108 @@ export function mountMainView(
     return backdrop;
   }
 
-  /** 仅局部重建独立弹窗层，绝不影响工作区表单、滚动位置或提示条。 */
   function renderModals(): void {
     modalHost.replaceChildren();
-    const detailModal = buildDetailModal();
-    if (detailModal) {
-      modalHost.append(detailModal);
-    }
-    const confirmModal = buildConfirmModal();
-    if (confirmModal) {
-      modalHost.append(confirmModal);
-    }
-    const pairingModal = buildPairingConfirmModal();
-    if (pairingModal) {
-      modalHost.append(pairingModal);
+    const active =
+      buildPairingConfirmModal() ??
+      buildConfirmModal() ??
+      buildSendModal() ??
+      buildPreviewModal();
+    if (active) {
+      modalHost.append(active);
     }
   }
 
-  // ==================== 后端事件订阅 ====================
+  // ==================== 全局事件与订阅 ====================
 
-  // 订阅后端状态变更：静默局部刷新，绝不打断编辑中的表单与中文 IME
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.isComposing || event.keyCode === 229) {
+      return;
+    }
+    if (event.key === 'Escape') {
+      if (confirmDialog) {
+        confirmDialog = null;
+        renderModals();
+      } else if (sendModalOpen) {
+        sendModalOpen = false;
+        renderModals();
+      } else if (previewModalDetail || previewModalLoading) {
+        previewModalDetail = null;
+        previewModalLoading = false;
+        renderModals();
+      }
+    }
+  };
+  window.addEventListener('keydown', onKeyDown);
+
+  registerUnlisten(
+    subscribeNavigateTab((tab) => {
+      if (!disposed) {
+        switchTab(tab);
+      }
+    }),
+  );
+
   registerUnlisten(
     subscribeStateChanged(() => {
-      if (disposed) {
-        return;
+      if (!disposed) {
+        void refreshCurrentTab(true);
       }
-      void refreshCurrentTab(true);
     }),
   );
 
-  // 订阅流式文件下载进度：按 ~100ms 节流就地更新对应卡片进度条
   registerUnlisten(
-    subscribeTransferProgress((progress) => {
+    subscribeTransferProgress((prog) => {
       if (disposed) {
         return;
       }
-      if (progress.done) {
-        clearProgressCleanupTimer(progress.eventId);
-        transferProgressMap.delete(progress.eventId);
-        dirtyProgressEventIds.delete(progress.eventId);
-        historyHandles?.updateCardProgress(progress.eventId);
-        if (activeTab === 'history') {
-          void loadHistory(false, { silent: true, preserveLimit: true });
-        }
-        if (previewDetail?.eventId === progress.eventId) {
-          void getHistoryDetail(progress.eventId).then((d) => {
-            if (!disposed && d && previewDetail?.eventId === progress.eventId) {
-              previewDetail = d;
-              renderModals();
-            }
-          });
+      clearProgressCleanupTimer(prog.eventId);
+      if (prog.done && !prog.error) {
+        transferProgressMap.delete(prog.eventId);
+        scheduleProgressFlush(prog.eventId, true);
+        void loadHistory(false, { silent: true, preserveLimit: true });
+        if (selectedEventId === prog.eventId) {
+          void loadSelectedDetail(prog.eventId);
         }
         return;
       }
-
-      const prev = transferProgressMap.get(progress.eventId);
-      transferProgressMap.set(progress.eventId, progress);
-
-      if (progress.error != null) {
-        // 失败立即刷新卡片并提示错误，随后在短暂延迟后自动清理失效进度条目
-        scheduleProgressFlush(progress.eventId, true);
-        if (prev?.error !== progress.error) {
-          showNotice('error', `文件下载失败：${progress.error}`);
-        }
-        clearProgressCleanupTimer(progress.eventId);
+      transferProgressMap.set(prog.eventId, prog);
+      scheduleProgressFlush(prog.eventId, Boolean(prog.error));
+      if (prog.error) {
         const timer = window.setTimeout(() => {
-          progressCleanupTimers.delete(progress.eventId);
-          if (disposed) {
-            return;
-          }
-          const latest = transferProgressMap.get(progress.eventId);
-          if (latest && latest.error != null && !latest.done) {
-            transferProgressMap.delete(progress.eventId);
-            historyHandles?.updateCardProgress(progress.eventId);
+          progressCleanupTimers.delete(prog.eventId);
+          transferProgressMap.delete(prog.eventId);
+          if (!disposed) {
+            scheduleProgressFlush(prog.eventId, true);
           }
         }, PROGRESS_ERROR_CLEANUP_MS);
-        progressCleanupTimers.set(progress.eventId, timer);
-        return;
+        progressCleanupTimers.set(prog.eventId, timer);
       }
-
-      clearProgressCleanupTimer(progress.eventId);
-      scheduleProgressFlush(progress.eventId, false);
     }),
   );
 
-  // 订阅主窗口原生文件拖拽悬停事件（仅切换独立遮罩层）
   registerUnlisten(
     subscribeFilesDragHover((hovering) => {
-      if (disposed) {
-        return;
-      }
-      if (dragHovering !== hovering) {
+      if (!disposed) {
         dragHovering = hovering;
         renderDragOverlay();
       }
     }),
   );
 
-  // 订阅主窗口原生文件拖拽松手事件
   registerUnlisten(
     subscribeFilesDropped((paths) => {
-      if (disposed) {
+      if (disposed || paths.length === 0) {
         return;
       }
-      if (dragHovering) {
-        dragHovering = false;
-        renderDragOverlay();
-      }
-      if (paths.length === 0) {
-        return;
-      }
+      dragHovering = false;
+      renderDragOverlay();
       void sendFiles(paths)
-        .then(async (res) => {
-          if (disposed) {
-            return;
+        .then((created) => {
+          if (!disposed) {
+            showNotice('success', `已流式加密发送 ${created.fileCount} 个拖拽文件`);
+            void refreshCurrentTab(true);
           }
-          if (activeTab !== 'history') {
-            activeTab = 'history';
-            mountActiveTab();
-            syncChrome();
-          }
-          await loadCoreMeta();
-          await loadHistory(false, { silent: true, preserveLimit: true });
-          showNotice('success', `已流式加密发送：${res.previewSummary}`);
         })
         .catch((err) => {
           if (!disposed) {
@@ -3216,50 +3687,82 @@ export function mountMainView(
     }),
   );
 
-  // 订阅后端发起的 6 位核对码（SAS）人工入组确认弹窗事件
   registerUnlisten(
     subscribePairingConfirmRequest((req) => {
-      if (disposed) {
-        return;
+      if (!disposed) {
+        openPairingConfirmModal(req);
       }
-      openPairingConfirmModal(req);
     }),
   );
 
-  // 首次挂载立即初始化持久骨架与首屏数据
-  syncChrome();
+  // Windows 最大化/还原尺寸变更时同步外框圆角状态（防最大化角落露黑边）
+  let winResizeTimer: number | null = null;
+  const onWindowResize = (): void => {
+    if (platform !== 'windows' || !isTauriRuntime() || disposed) {
+      return;
+    }
+    if (winResizeTimer !== null) {
+      window.clearTimeout(winResizeTimer);
+    }
+    winResizeTimer = window.setTimeout(() => {
+      winResizeTimer = null;
+      if (disposed) {
+        return;
+      }
+      void isCurrentWindowMaximized().then((m) => {
+        if (!disposed && m !== windowMaximized) {
+          windowMaximized = m;
+          syncWinMaxIcon();
+        }
+      });
+    }, 80);
+  };
+  if (platform === 'windows') {
+    window.addEventListener('resize', onWindowResize);
+  }
+
+  // 初始化挂载
   mountActiveTab();
+  syncChrome();
+  if (platform === 'windows' && isTauriRuntime()) {
+    void isCurrentWindowMaximized().then((m) => {
+      windowMaximized = m;
+      syncWinMaxIcon();
+    });
+  }
   void refreshCurrentTab(false);
 
-  /** 清理全部 Tauri 事件监听与定时器，防止窗口切换或卸载时发生内存泄漏。 */
   return (): void => {
     disposed = true;
+    window.removeEventListener('keydown', onKeyDown);
+    if (platform === 'windows') {
+      window.removeEventListener('resize', onWindowResize);
+    }
+    if (winResizeTimer !== null) {
+      window.clearTimeout(winResizeTimer);
+    }
+    imageThumbCache.clear();
+    imageThumbInflight.clear();
     stopInviteCountdown();
     stopPairingConfirmTimer();
     if (noticeTimer !== null) {
       window.clearTimeout(noticeTimer);
-      noticeTimer = null;
     }
     if (copiedTimer !== null) {
       window.clearTimeout(copiedTimer);
-      copiedTimer = null;
     }
     if (searchDebounceTimer !== null) {
       window.clearTimeout(searchDebounceTimer);
-      searchDebounceTimer = null;
     }
     if (progressFlushTimer !== null) {
       window.clearTimeout(progressFlushTimer);
-      progressFlushTimer = null;
     }
-    for (const timer of progressCleanupTimers.values()) {
-      window.clearTimeout(timer);
+    for (const t of progressCleanupTimers.values()) {
+      window.clearTimeout(t);
     }
     progressCleanupTimers.clear();
-    dirtyProgressEventIds.clear();
     while (unlisteners.length > 0) {
-      const fn = unlisteners.pop();
-      fn?.();
+      unlisteners.pop()?.();
     }
   };
 }

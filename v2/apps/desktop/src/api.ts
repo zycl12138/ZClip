@@ -6,6 +6,16 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+
+/** 桌面宿主操作系统类型。 */
+export type HostPlatform = 'macos' | 'windows' | 'linux';
+
+/** 桌面边缘吸附停靠侧。 */
+export type DockSide = 'left' | 'right';
+
+/** 快捷浮窗可拖拽缩放方向。 */
+export type DrawerResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
 /** 剪贴板内容类型枚举（与 Rust `ContentKind` 协议对齐）。 */
 export type ContentKind = 'text' | 'link' | 'image_png' | 'file';
@@ -186,6 +196,17 @@ export interface DesktopSettingsView {
   p2pEnabled: boolean;
   stunServers: string[];
   autoDownloadRelayFileMb: number;
+  sidebarCollapsed: boolean;
+  mainWindowTranslucency: number;
+  quickWindowTranslucency: number;
+  edgeDockEnabled: boolean;
+  dockSide: DockSide;
+  hoverExpandDelayMs: number;
+  leaveCollapseDelayMs: number;
+  collapsedStripWidth: number;
+  quickWidth: number;
+  quickHeight: number;
+  dockingHaptics: boolean;
 }
 
 /** 更新桌面偏好设置请求体。 */
@@ -208,6 +229,53 @@ export interface UpdateSettingsRequest {
   p2pEnabled?: boolean;
   stunServers?: string[];
   autoDownloadRelayFileMb?: number;
+  sidebarCollapsed?: boolean;
+  mainWindowTranslucency?: number;
+  quickWindowTranslucency?: number;
+  edgeDockEnabled?: boolean;
+  dockSide?: DockSide;
+  hoverExpandDelayMs?: number;
+  leaveCollapseDelayMs?: number;
+  collapsedStripWidth?: number;
+  quickWidth?: number;
+  quickHeight?: number;
+  dockingHaptics?: boolean;
+}
+
+/** 单窗快捷抽屉实时状态快照。 */
+export interface DrawerStateDto {
+  collapsed: boolean;
+  pinned: boolean;
+  docked: boolean;
+  dockSide: DockSide;
+  sleeping: boolean;
+  edgeDockEnabled: boolean;
+  generation: number;
+}
+
+/** 底层原生悬停事件载荷。 */
+export interface NativeHoverEvent {
+  inside: boolean;
+  localY: number | null;
+  windowHeight: number | null;
+}
+
+/** 拖动靠近屏幕安全外边缘的磁吸接近度载荷。 */
+export interface DockProximityEvent {
+  side: DockSide;
+  strength: number;
+  snapped: boolean;
+}
+
+/** 快捷抽屉窗口焦点变更载荷。 */
+export interface DrawerFocusEvent {
+  focused: boolean;
+}
+
+/** 快捷浮窗缩放尺寸返回结构。 */
+export interface DrawerSizeDto {
+  width: number;
+  height: number;
 }
 
 /** 手动添加测试/演示剪贴板事件入参。 */
@@ -302,6 +370,160 @@ async function callTauri<T>(command: string, args?: Record<string, unknown>): Pr
     throw new Error('当前处于纯浏览器预览模式，请在 ZClip 桌面应用中操作完整功能。');
   }
   return invoke<T>(command, args);
+}
+
+/** 读取桌面宿主平台标识（纯浏览器预览时根据 User-Agent 降级推断）。 */
+export async function getPlatformInfo(): Promise<HostPlatform> {
+  if (!isTauriRuntime()) {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
+    if (ua.includes('win')) {
+      return 'windows';
+    }
+    return 'macos';
+  }
+  const raw = await callTauri<string>('get_platform_info');
+  if (raw === 'windows' || raw === 'linux') {
+    return raw;
+  }
+  return 'macos';
+}
+
+/** 实时预览主窗或快捷浮窗毛玻璃材质（拖动通透度滑杆期间零写盘）。 */
+export async function previewWindowAppearance(
+  target: 'main' | 'quick',
+  glassEnabled: boolean,
+  translucency: number,
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>('preview_window_appearance', {
+    target,
+    glassEnabled,
+    translucency: Math.round(Math.min(100, Math.max(0, translucency))),
+  });
+}
+
+/** 打开或激活主窗口并直接跳转至指定标签页。 */
+export async function openMainWindowTab(tab: 'history' | 'devices' | 'settings'): Promise<void> {
+  return callTauri<void>('open_main_window_tab', { tab });
+}
+
+/** 最小化当前窗口（供 Windows 统一自定义顶栏使用）。 */
+export async function minimizeCurrentWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await getCurrentWindow().minimize();
+}
+
+/** 切换当前窗口最大化/还原状态（供 Windows 统一自定义顶栏使用）。 */
+export async function toggleMaximizeCurrentWindow(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  const win = getCurrentWindow();
+  await win.toggleMaximize();
+  return win.isMaximized();
+}
+
+/** 查询当前窗口是否处于最大化状态。 */
+export async function isCurrentWindowMaximized(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  return getCurrentWindow().isMaximized();
+}
+
+/** 关闭当前窗口（主窗口关闭即销毁释放 WebView 并保持后台托盘常驻）。 */
+export async function closeCurrentWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await getCurrentWindow().close();
+}
+
+/** 获取快捷抽屉实时状态快照。 */
+export async function getDrawerState(): Promise<DrawerStateDto> {
+  return callTauri<DrawerStateDto>('get_drawer_state');
+}
+
+/** 展开快捷抽屉。 */
+export async function drawerExpand(): Promise<DrawerStateDto> {
+  return callTauri<DrawerStateDto>('drawer_expand');
+}
+
+/** 收起动画开始前淡出快捷抽屉原生毛玻璃。 */
+export async function drawerPrepareCollapse(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>('drawer_prepare_collapse');
+}
+
+/** 将快捷抽屉收起至屏幕安全外边缘。 */
+export async function drawerCollapse(): Promise<DrawerStateDto> {
+  return callTauri<DrawerStateDto>('drawer_collapse');
+}
+
+/** 切换边缘细条与透明水滴悬停预览区。 */
+export async function drawerSetPeek(peeking: boolean): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>('drawer_set_peek', { peeking });
+}
+
+/** 切换快捷抽屉固定态。 */
+export async function drawerSetPinned(pinned: boolean): Promise<DrawerStateDto> {
+  return callTauri<DrawerStateDto>('drawer_set_pinned', { pinned });
+}
+
+/** 切换快捷抽屉停靠边（左侧 / 右侧）。 */
+export async function drawerSetDockSide(side: DockSide): Promise<DrawerStateDto> {
+  return callTauri<DrawerStateDto>('drawer_set_dock_side', { side });
+}
+
+/** 开始指针捕获跨屏拖动快捷浮窗。 */
+export async function drawerDragStart(anchorX?: number, anchorY?: number): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>('drawer_drag_start', {
+    anchorX: anchorX ?? null,
+    anchorY: anchorY ?? null,
+  });
+}
+
+/** 逐帧移动快捷浮窗并触发边缘磁吸接近度计算。 */
+export async function drawerDragMove(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>('drawer_drag_move');
+}
+
+/** 结束拖动并完成贴边吸附或自由悬浮落位。 */
+export async function drawerDragEnd(): Promise<DrawerStateDto> {
+  return callTauri<DrawerStateDto>('drawer_drag_end');
+}
+
+/** 开始按指定边/角缩放快捷浮窗。 */
+export async function drawerResizeStart(edge: DrawerResizeEdge): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>('drawer_resize_start', { edge });
+}
+
+/** 逐帧更新快捷浮窗缩放尺寸。 */
+export async function drawerResizeMove(): Promise<DrawerSizeDto> {
+  return callTauri<DrawerSizeDto>('drawer_resize_move');
+}
+
+/** 结束缩放并持久化最终尺寸。 */
+export async function drawerResizeEnd(): Promise<DesktopSettingsView> {
+  return callTauri<DesktopSettingsView>('drawer_resize_end');
 }
 
 /** 读取桌面运行时总览。 */
@@ -583,6 +805,134 @@ export async function subscribePairingConfirmRequest(
   );
 }
 
+/** 订阅快捷抽屉状态变更事件。 */
+export async function subscribeDrawerState(
+  handler: (state: DrawerStateDto) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<DrawerStateDto>('zclip://drawer-state', (event) => handler(event.payload));
+}
+
+/** 订阅原生后台悬停追踪事件（无需窗口激活即可感应边缘条与移出）。 */
+export async function subscribeNativeHover(
+  handler: (evt: NativeHoverEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<NativeHoverEvent>('zclip://native-hover', (event) => handler(event.payload));
+}
+
+/** 订阅拖动接近外边缘磁吸强度事件。 */
+export async function subscribeDockProximity(
+  handler: (evt: DockProximityEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<DockProximityEvent>('zclip://dock-proximity', (event) => handler(event.payload));
+}
+
+/** 快捷浮窗轻量外观与吸附参数实时同步载荷。 */
+export interface AppearanceSyncEvent {
+  theme: ThemeMode | null;
+  glassEnabled: boolean;
+  quickWindowTranslucency: number;
+  collapsedStripWidth: number | null;
+  hoverExpandDelayMs: number | null;
+  leaveCollapseDelayMs: number | null;
+  quickWidth: number | null;
+  quickHeight: number | null;
+}
+
+/** 订阅快捷抽屉窗口焦点变更事件。 */
+export async function subscribeDrawerFocus(
+  handler: (evt: DrawerFocusEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<DrawerFocusEvent>('zclip://drawer-focus', (event) => handler(event.payload));
+}
+
+/** 订阅外观主题、通透度与吸附参数的轻量实时推送（不触发历史查询）。 */
+export async function subscribeAppearanceSync(
+  handler: (evt: AppearanceSyncEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<AppearanceSyncEvent>('zclip://appearance-sync', (event) => handler(event.payload));
+}
+
+/** 订阅主窗口切页通知（例如从快捷浮窗点击设置按钮直达设置页）。 */
+export async function subscribeNavigateTab(
+  handler: (tab: 'history' | 'devices' | 'settings') => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<string>('zclip://navigate-tab', (event) => {
+    const t = event.payload;
+    if (t === 'history' || t === 'devices' || t === 'settings') {
+      handler(t);
+    }
+  });
+}
+
+/** 将全局快捷键字符串格式化为平台风格键帽数组（macOS 用 `⌘ ⇧ V`，Windows 用 `Ctrl Shift V`）。 */
+export function formatShortcutKeycaps(shortcut: string, platform: HostPlatform): string[] {
+  const isMac = platform === 'macos';
+  return shortcut
+    .split('+')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const low = part.toLowerCase();
+      if (low === 'commandorcontrol' || low === 'cmdorctrl') {
+        return isMac ? '⌘' : 'Ctrl';
+      }
+      if (low === 'command' || low === 'cmd' || low === 'meta' || low === 'super') {
+        return isMac ? '⌘' : 'Win';
+      }
+      if (low === 'control' || low === 'ctrl') {
+        return isMac ? '⌃' : 'Ctrl';
+      }
+      if (low === 'shift') {
+        return isMac ? '⇧' : 'Shift';
+      }
+      if (low === 'alt' || low === 'option') {
+        return isMac ? '⌥' : 'Alt';
+      }
+      return part.length === 1 ? part.toUpperCase() : part;
+    });
+}
+
+/** 将时间戳格式化为贴近原版信息带的相对/简明时间（刚刚 / N 分钟前 / MM/DD HH:mm）。 */
+export function formatRelativeTime(ms: number): string {
+  const diffSec = Math.floor((Date.now() - ms) / 1000);
+  if (diffSec < 45) {
+    return '刚刚';
+  }
+  if (diffSec < 3600) {
+    return `${Math.max(1, Math.floor(diffSec / 60))} 分钟前`;
+  }
+  const date = new Date(ms);
+  const now = new Date();
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) {
+    return `${hh}:${mm}`;
+  }
+  return `${date.getMonth() + 1}/${date.getDate()} ${hh}:${mm}`;
+}
+
 /** 将内容类型格式化为简洁中文标签。 */
 export function formatContentKindLabel(kind: ContentKind): string {
   switch (kind) {
@@ -617,8 +967,10 @@ export function formatRouteLabel(route: string): string {
     case 'self':
       return '本机';
     case 'lan':
+    case 'lan_direct':
       return '局域网直连';
     case 'p2p':
+    case 'p2p_direct':
       return 'P2P 打洞直连';
     case 'relay':
       return '中转在线';

@@ -52,15 +52,57 @@ tokio = { version = "1", features = ["sync", "rt", "rt-multi-thread", "macros", 
 arboard = { version = "3", default-features = false, features = ["image-data"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 
-# 平台原生轻量系统集成（复用已解析的 objc2 与 windows-sys，零额外膨胀）
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSWorkspace", "NSRunningApplication", "NSImage"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSURL", "NSDictionary", "NSData", "NSObject"] }
+# 平台原生轻量系统集成（复用已解析的 objc2 / window-vibrancy 与 windows-sys，零额外膨胀）
+window-vibrancy = "0.8"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "NSPasteboard",
+    "NSWorkspace",
+    "NSRunningApplication",
+    "NSImage",
+    "NSWindow",
+    "NSResponder",
+    "NSApplication",
+    "NSGraphics",
+    "NSScreen",
+    "NSEvent",
+    "NSView",
+    "NSTrackingArea",
+    "NSHapticFeedback",
+    "NSAnimationContext",
+    "objc2-core-foundation",
+    "objc2-quartz-core",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSString",
+    "NSURL",
+    "NSDictionary",
+    "NSData",
+    "NSObject",
+    "NSGeometry",
+    "NSNotification",
+    "objc2-core-foundation",
+] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "CGDirectDisplay",
+    "CGGeometry",
+] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "CAMediaTimingFunction",
+] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
