@@ -333,6 +333,37 @@ char* zclip_mobile_complete_relay_pairing_invite_json(
 char* zclip_mobile_sync_now_json(ZClipMobileHandle* handle);
 
 /**
+ * @brief 面向 iOS 快捷指令与 Android 快捷磁贴的一键加密推送并快速出站同步入口。
+ *
+ * 自动识别链接或纯文本并原子加密入库；存在对端成员时立即执行一次有界快速出站同步，
+ * 返回脱敏推送报告（绝不回显明文），完成后立即释放临时异步运行时。
+ *
+ * @param handle    有效的核心句柄指针。
+ * @param text_utf8 待推送的文本或链接内容（以 NUL 结尾的 UTF-8 字符串，不可为空串）。
+ * @return UTF-8 JSON 字符串（需调用 `zclip_string_free()` 释放）。
+ */
+char* zclip_mobile_quick_push_text_json(
+    ZClipMobileHandle* handle,
+    const char* text_utf8
+);
+
+/**
+ * @brief 面向 iOS 快捷指令与 Android 快捷磁贴的用户显式拉取最新非文件记录入口。
+ *
+ * 可选在拉取前先执行一次轻量远程补收（`sync_first != 0`），随后按用户显式请求解密返回最新一条
+ * 非文件记录的展示摘要与正文（响应体包含 `explicit_user_action: true`）；无可用记录时 `data` 为 `null`。
+ * 安全约定：本函数绝不自动覆写移动端系统剪贴板，仅在用户主动触发快捷指令/磁贴时由宿主显式写入。
+ *
+ * @param handle     有效的核心句柄指针。
+ * @param sync_first 非 0 表示拉取前先执行轻量补收，0 表示仅读取本地最新非文件记录。
+ * @return UTF-8 JSON 字符串（需调用 `zclip_string_free()` 释放）。
+ */
+char* zclip_mobile_quick_pull_latest_json(
+    ZClipMobileHandle* handle,
+    int32_t sync_first
+);
+
+/**
  * @brief 超轻量分享扩展文本加密入队入口（专为 iOS Share Extension 与 Android Share Intent 设计）。
  *
  * 本函数不启动任何后台轮询或网络连接：打开共享容器内的既有密钥与加密数据库 ->

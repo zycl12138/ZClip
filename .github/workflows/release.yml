@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '发布版本号（不带 v 前缀，例如 0.0.1）'
+        description: '发布版本号（不带 v 前缀，例如 0.0.2）'
         required: false
-        default: '0.0.1'
+        default: '0.0.2'
         type: string
 
 permissions:
@@ -294,9 +294,11 @@ jobs:
 
           ### 核心能力
 
-          - 文本、多格式图片（自动标准化 PNG）与大文件分片端到端加密同步（Ed25519 + X25519 + XChaCha20-Poly1305）
-          - 三级智能路由：局域网直连（mDNS + TLS 1.3）→ 跨网 QUIC P2P 打洞（内置 STUN/NAT 探测）→ 零明文中转兜底
-          - 6 位 SAS 人工防劫持配对确认、敏感密码管理器忽略、休眠内存回收与加密本地历史库
+          - **极简黑白毛玻璃界面与单窗水滴边缘吸附**：macOS 与 Windows 视觉及操作高度一致（统一顶栏、可折叠侧栏、双窗口独立通透度滑杆、6px/10px 贴边水滴抽屉、跨屏磁吸与自由悬浮）
+          - **高频剪贴板生产力**：快捷浮窗一键直贴 / 纯文本直贴、智能重复折叠置顶、空格快览（Quick Look）、HEX/RGB 颜色圆点、顺序粘贴队列（Paste Stack）、加密短备注、零体积系统原生离线 OCR 与二维码识别（macOS Vision / Windows.Media.Ocr）
+          - **全链路端到端加密与隐私守卫**：文本、多格式图片（自动标准化 PNG）与大文件分片端到端加密同步（Ed25519 + X25519 + XChaCha20-Poly1305）；高危凭据特征拦截、验证码阅后即焚与 5/15 分钟定时隐身
+          - **三级智能路由与休眠秒级恢复**：局域网直连（mDNS + TLS 1.3）→ 跨网 QUIC P2P 打洞（内置 STUN/NAT 探测）→ 零明文自建中转兜底，切网与唤醒瞬间自动恢复直连
+          - **服务端 Docker 多架构镜像**：配套发布 \`ghcr.io/zycl12138/zclip-server:${RELEASE_VERSION}\`（\`linux/amd64\` 与 \`linux/arm64\`）及 Caddy 一键自动 HTTPS/WSS 编排
 
           ### 首次运行提示
 

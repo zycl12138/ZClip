@@ -105,3 +105,48 @@ xcodebuild -create-xcframework \
   - `v2/crates/zclip-ffi` 全部核心能力（文本/链接/PNG/流式分块文件加密与按需下载还原、收藏/删除/清理/裁剪与 GC、成员查询/审批/移除/退组、跨网/局域网双签配对、`sync_now` 离线补收与永久禁止自动覆写剪贴板不变量，以及全部 `extern "C"` C ABI 空指针防护与往返测试）均已通过 `cargo test -p zclip-ffi`、`cargo clippy --all-targets -- -D warnings` 与 `cargo fmt --check`；
   - `v2/apps/mobile/c-include/zclip_ffi.h` 与 `v2/apps/mobile/android/jni/zclip_ffi_jni.c` 已通过 `cc -std=c11 -Wall -Wextra -fsyntax-only` 零警告语法与类型校验。
 - **需真机工具链环境验证**：Android `.so` / `.apk` 与 iOS `.xcframework` / `.ipa` 真机打包及系统分享面板联调，需在已配置 Android SDK/NDK 或完整 Xcode iOS SDK 的目标开发机上执行上述交叉编译与打包步骤。
+
+## iOS 快捷指令（背面轻点 / Action Button）与 Android 下拉快捷磁贴接入
+
+为在不牺牲移动端安全不变量的前提下提供“一键发送 / 一键拉取”体验，`zclip-ffi` 新增了面向单次显式用户动作的极低内存接口（执行后即释放句柄与临时异步运行时）：
+
+- `zclip_mobile_quick_push_text_json(handle, text_utf8)`：自动识别链接或纯文本并端到端加密入库，存在对端设备时立即执行一次有界快速出站同步；
+- `zclip_mobile_quick_pull_latest_json(handle, sync_first)`：可选先执行一次轻量远程补收（`sync_first != 0`），再按用户显式请求解密返回最新一条非文件记录（响应携带 `explicit_user_action: true`）。
+
+> **安全红线不变**：Rust 共享内核与后台同步仍**永久禁止**自动覆写移动端系统剪贴板；仅当用户主动触发快捷指令或点击下拉快捷磁贴按钮时，宿主才可在当前显式动作中读取或写入系统剪贴板，且所有系统通知与 Toast 提示严禁显示剪贴板正文。
+
+### iOS 快捷指令（iOS 16+ App Intents）
+
+1. 将 `v2/apps/mobile/ios/Shortcuts/ZClipAppIntents.swift` 加入 iOS 主应用 Target（确保 Target 已开启与 Share Extension 相同的 App Group，如 `group.dev.zclip.shared`，并在 Bridging Header 中引入 `#import "zclip_ffi.h"`）；
+2. 编译安装后，`ZClipShortcutsProvider` 会自动向系统「快捷指令」App 注册两条开箱即用动作：
+   - **发送当前剪贴板到 ZClip**（`SendClipboardToZClipIntent`）：显式读取 `UIPasteboard.general.string`，调用 `zclip_mobile_quick_push_text_json` 端到端加密发送并立即同步；
+   - **从 ZClip 拉取最新剪贴板**（`PullLatestFromZClipIntent`）：调用 `zclip_mobile_quick_pull_latest_json(handle, 1)` 端到端补收解密最新一条非文件记录，并仅在用户本次显式触发下写入 `UIPasteboard.general`，弹窗仅返回脱敏状态提示；
+3. **一键硬件绑定**：
+   - **背面轻点**：打开 iPhone「设置 → 辅助功能 → 触控 → 轻点背面」，将「轻点两下」绑定为「发送当前剪贴板到 ZClip」，将「轻点三下」绑定为「从 ZClip 拉取最新剪贴板」；
+   - **操作按钮（Action Button，iPhone 15 Pro 及以上）**：打开「设置 → 操作按钮 → 快捷指令」，选择对应 ZClip 快捷指令即可单手盲操。
+
+### Android 下拉快捷磁贴（Quick Settings Tile）
+
+1. 将 `v2/apps/mobile/android/ZClipQuickTileService.kt` 与更新后的 `ZClipShareBridge.kt` 纳入 Android 工程，并重新编译链接更新后的 `jni/zclip_ffi_jni.c`（包含 `quickPushText` 与 `quickPullLatest` 绑定）；
+2. 在 `AndroidManifest.xml` 中注册下拉快捷磁贴服务与极简透明前台中转 Activity（规避 Android 10+ 后台剪贴板读取限制，全程无后台轮询）：
+
+```xml
+<service
+    android:name="dev.zclip.mobile.tile.ZClipQuickTileService"
+    android:exported="true"
+    android:label="ZClip 同步"
+    android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+    <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+    </intent-filter>
+</service>
+
+<activity
+    android:name="dev.zclip.mobile.tile.ZClipQuickActionActivity"
+    android:excludeFromRecents="true"
+    android:exported="false"
+    android:noHistory="true"
+    android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+```
+
+3. 安装后下拉系统通知栏 → 编辑快捷开关 → 将「**ZClip 同步**」磁贴拖入常用面板。点击磁贴后可按需选择「发送本机剪贴板到 ZClip」或「拉取最新同步内容到剪贴板」，所有 Toast 反馈严格脱敏不显示正文。

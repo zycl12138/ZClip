@@ -7,6 +7,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+export { parseClipboardColor, type ParsedClipboardColor } from './color';
 
 /** 桌面宿主操作系统类型。 */
 export type HostPlatform = 'macos' | 'windows' | 'linux';
@@ -25,6 +26,9 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 
 /** 同步通道状态徽章枚举。 */
 export type SyncChannelStatus = 'local_only' | 'lan_direct' | 'p2p_direct' | 'relay';
+
+/** 高危凭据特征守卫策略（关闭 / 仅存本机不跨机同步 / 直接忽略不落库）。 */
+export type SecretGuardPolicy = 'off' | 'local_only' | 'ignore';
 
 /** 快捷浮窗智能休眠策略（与 Rust `QuickWindowSleepMode` 序列化结构一致）。 */
 export type QuickWindowSleepMode =
@@ -64,6 +68,8 @@ export interface HistorySummaryDto {
   totalFileBytes: number;
   primaryFileName: string | null;
   filesReadyLocally: boolean;
+  note: string | null;
+  ephemeralExpiresAtMs: number | null;
 }
 
 /** 历史分页查询返回结构。 */
@@ -97,6 +103,8 @@ export interface HistoryDetailDto {
   files: FileItemDetailDto[];
   totalFileBytes: number;
   filesReadyLocally: boolean;
+  note: string | null;
+  ephemeralExpiresAtMs: number | null;
 }
 
 /** 单次串行复制执行结果。 */
@@ -106,6 +114,43 @@ export interface CopyItemResultDto {
   windowGeneration: number;
   ok: boolean;
   error: string | null;
+}
+
+/** 一键直贴 / 纯文本直贴执行结果。 */
+export interface CopyAndPasteResultDto {
+  requestId: number;
+  eventId: string;
+  windowGeneration: number;
+  ok: boolean;
+  pasted: boolean;
+  permissionRequired: boolean;
+  error: string | null;
+}
+
+/** 原生图片 OCR 文字与二维码识别结果。 */
+export interface ImageOcrResultDto {
+  text: string;
+  qrCodes: string[];
+  engine: string;
+}
+
+/** 顺序粘贴队列（Paste Stack）中的单条摘要项。 */
+export interface PasteStackEntryDto {
+  eventId: string;
+  preview: string;
+}
+
+/** 顺序粘贴队列当前状态快照。 */
+export interface PasteStackSnapshotDto {
+  enabled: boolean;
+  items: PasteStackEntryDto[];
+}
+
+/** 从顺序粘贴队列弹出并复制/直贴后的返回结果。 */
+export interface PasteStackPopResultDto {
+  entry: PasteStackEntryDto | null;
+  remaining: number;
+  copyResult: CopyAndPasteResultDto | null;
 }
 
 /** 同步组平等成员条目。 */
@@ -159,6 +204,10 @@ export interface RuntimeSummaryDto {
   pairedDeviceCount: number;
   channelStatus: SyncChannelStatus;
   windowState: WindowStateSummary;
+  pauseUntilMs: number | null;
+  pasteStackEnabled: boolean;
+  pasteStackCount: number;
+  autoPastePermissionGranted: boolean;
 }
 
 /** 本地加密库与文件分块仓磁盘占用统计。 */
@@ -207,6 +256,11 @@ export interface DesktopSettingsView {
   quickWidth: number;
   quickHeight: number;
   dockingHaptics: boolean;
+  autoPasteEnabled: boolean;
+  plainTextPasteDefault: boolean;
+  dedupEnabled: boolean;
+  secretGuardPolicy: SecretGuardPolicy;
+  otpAutoExpireSecs: number;
 }
 
 /** 更新桌面偏好设置请求体。 */
@@ -240,6 +294,11 @@ export interface UpdateSettingsRequest {
   quickWidth?: number;
   quickHeight?: number;
   dockingHaptics?: boolean;
+  autoPasteEnabled?: boolean;
+  plainTextPasteDefault?: boolean;
+  dedupEnabled?: boolean;
+  secretGuardPolicy?: SecretGuardPolicy;
+  otpAutoExpireSecs?: number;
 }
 
 /** 单窗快捷抽屉实时状态快照。 */
@@ -550,6 +609,65 @@ export async function copyHistoryItem(
     eventId,
     windowGeneration,
   });
+}
+
+/** 复制指定条目并按需自动粘贴或强制以纯文本方式写入剪贴板。 */
+export async function copyAndPasteItem(
+  eventId: string,
+  windowGeneration: number,
+  plainText: boolean,
+  autoPaste: boolean,
+): Promise<CopyAndPasteResultDto> {
+  return callTauri<CopyAndPasteResultDto>('copy_and_paste_item', {
+    eventId,
+    windowGeneration,
+    plainText,
+    autoPaste,
+  });
+}
+
+/** 为指定历史记录设置或清除加密短备注。 */
+export async function setHistoryNote(
+  eventId: string,
+  note: string | null,
+): Promise<boolean> {
+  return callTauri<boolean>('set_history_note', { eventId, note });
+}
+
+/** 按需调用原生系统 OCR 引擎识别图片历史中的文字与二维码。 */
+export async function recognizeHistoryImageOcr(eventId: string): Promise<ImageOcrResultDto> {
+  return callTauri<ImageOcrResultDto>('recognize_history_image_ocr', { eventId });
+}
+
+/** 定时隐身指定分钟数（传 0 表示立即恢复同步）。 */
+export async function pauseSyncForMinutes(minutes: number): Promise<RuntimeSummaryDto> {
+  return callTauri<RuntimeSummaryDto>('pause_sync_for_minutes', { minutes });
+}
+
+/** 获取顺序粘贴队列（Paste Stack）当前状态快照。 */
+export async function getPasteStackState(): Promise<PasteStackSnapshotDto> {
+  return callTauri<PasteStackSnapshotDto>('get_paste_stack_state');
+}
+
+/** 开启或关闭顺序粘贴队列模式。 */
+export async function setPasteStackEnabled(enabled: boolean): Promise<PasteStackSnapshotDto> {
+  return callTauri<PasteStackSnapshotDto>('set_paste_stack_enabled', { enabled });
+}
+
+/** 从顺序粘贴队列弹出队首条目并执行复制/自动直贴。 */
+export async function pasteStackPopAndCopy(
+  plainText: boolean,
+  autoPaste: boolean,
+): Promise<PasteStackPopResultDto> {
+  return callTauri<PasteStackPopResultDto>('paste_stack_pop_and_copy', {
+    plainText,
+    autoPaste,
+  });
+}
+
+/** 清空顺序粘贴队列中的全部待贴条目。 */
+export async function pasteStackClear(): Promise<PasteStackSnapshotDto> {
+  return callTauri<PasteStackSnapshotDto>('paste_stack_clear');
 }
 
 /** 设置或取消单条历史收藏置顶状态。 */
@@ -1028,6 +1146,50 @@ export function formatTimestamp(ms: number): string {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${month}-${day} ${hh}:${mm}`;
+}
+
+/** 格式化定时隐身剩余时间为 `mm:ss`；未处于有效定时隐身时返回 `null`。 */
+export function formatPauseRemaining(pauseUntilMs: number | null, nowMs = Date.now()): string | null {
+  if (pauseUntilMs === null || pauseUntilMs <= nowMs) {
+    return null;
+  }
+  const secs = Math.max(1, Math.ceil((pauseUntilMs - nowMs) / 1000));
+  const mins = Math.floor(secs / 60);
+  const remSecs = secs % 60;
+  return `${String(mins).padStart(2, '0')}:${String(remSecs).padStart(2, '0')}`;
+}
+
+/** 格式化阅后即焚剩余时间徽标文案（如 `阅后即焚 42s`），已到期返回 `即将焚毁`。 */
+export function formatEphemeralRemaining(
+  expiresAtMs: number | null,
+  nowMs = Date.now(),
+): string | null {
+  if (expiresAtMs === null) {
+    return null;
+  }
+  const remSecs = Math.ceil((expiresAtMs - nowMs) / 1000);
+  if (remSecs <= 0) {
+    return '即将焚毁';
+  }
+  if (remSecs < 60) {
+    return `阅后即焚 ${remSecs}s`;
+  }
+  const mins = Math.floor(remSecs / 60);
+  const secs = remSecs % 60;
+  return `阅后即焚 ${mins}m${String(secs).padStart(2, '0')}s`;
+}
+
+/** 将纯文本安全写入系统剪贴板（用于色值 HEX/RGB、OCR 文字或二维码内容快捷复制）。 */
+export async function writePlainTextClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 /** 安全提取未知错误对象的可读文案。 */

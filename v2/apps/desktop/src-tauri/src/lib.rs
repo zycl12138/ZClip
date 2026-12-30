@@ -51,6 +51,8 @@ const TRAY_MENU_SHOW_MAIN: &str = "show_main";
 const TRAY_MENU_TOGGLE_QUICK: &str = "toggle_quick";
 /// 托盘菜单项标识：暂停或恢复同步。
 const TRAY_MENU_TOGGLE_PAUSE: &str = "toggle_pause";
+/// 托盘菜单项标识：临时隐身 15 分钟。
+const TRAY_MENU_PAUSE_15M: &str = "pause_15m";
 /// 托盘菜单项标识：退出应用。
 const TRAY_MENU_QUIT: &str = "quit";
 
@@ -155,7 +157,10 @@ pub fn run() {
             commands::query_history,
             commands::get_history_detail,
             commands::copy_history_item,
+            commands::copy_and_paste_item,
             commands::set_history_pinned,
+            commands::set_history_note,
+            commands::recognize_history_image_ocr,
             commands::delete_history_item,
             commands::clear_history,
             commands::prune_history_now,
@@ -166,6 +171,11 @@ pub fn run() {
             commands::save_and_reveal_history_files,
             commands::open_link_in_browser,
             commands::set_sync_paused,
+            commands::pause_sync_for_minutes,
+            commands::get_paste_stack_state,
+            commands::set_paste_stack_enabled,
+            commands::paste_stack_pop_and_copy,
+            commands::paste_stack_clear,
             commands::add_demo_item,
             commands::get_device_group_info,
             commands::approve_quarantined_member,
@@ -280,6 +290,13 @@ fn setup_tray(app: &AppHandle, runtime: &SharedDesktopRuntime) -> tauri::Result<
         true,
         None::<&str>,
     )?;
+    let pause_15m_item = MenuItem::with_id(
+        app,
+        TRAY_MENU_PAUSE_15M,
+        "临时隐身 15 分钟",
+        true,
+        None::<&str>,
+    )?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, TRAY_MENU_QUIT, "退出 ZClip", true, None::<&str>)?;
 
@@ -295,6 +312,7 @@ fn setup_tray(app: &AppHandle, runtime: &SharedDesktopRuntime) -> tauri::Result<
             &show_main_item,
             &toggle_quick_item,
             &toggle_pause_item,
+            &pause_15m_item,
             &separator,
             &quit_item,
         ],
@@ -332,6 +350,13 @@ fn setup_tray(app: &AppHandle, runtime: &SharedDesktopRuntime) -> tauri::Result<
                         Err(err) => warn!(error = %err, "托盘切换暂停态失败"),
                     }
                 }
+                TRAY_MENU_PAUSE_15M => match rt.pause_sync_for_minutes(15) {
+                    Ok(summary) => {
+                        refresh_tray_pause_label(app, summary.paused);
+                        emit_state_changed(app, rt.inner());
+                    }
+                    Err(err) => warn!(error = %err, "托盘开启 15 分钟临时隐身失败"),
+                },
                 TRAY_MENU_QUIT => {
                     EXPLICIT_EXIT.store(true, Ordering::SeqCst);
                     app.exit(0);

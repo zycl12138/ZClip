@@ -1269,3 +1269,405 @@ fn c_api_two_mobile_devices_relay_pairing_sync_and_file_download() {
     let _ = stop_tx.send(());
     let _ = server_thread.join();
 }
+
+/// 验证移动端快捷指令 / 快捷磁贴专用入口 `quick_push_text_and_sync` 与
+/// `quick_pull_latest_for_explicit_copy`：
+/// 1. 覆盖空/空白入参拒绝、文本与链接自动识别、跳过较新文件记录精准返回最新非文件记录；
+/// 2. 校验 `explicit_user_action == true`、自定义 `Debug` 隐藏明文与磁盘加密库零明文；
+/// 3. 校验对应 C ABI（`zclip_mobile_quick_push_text_json` / `zclip_mobile_quick_pull_latest_json`）
+///    的空指针防护与完整 JSON 往返。
+#[test]
+fn quick_push_and_pull_rust_api_c_abi_and_zero_plaintext() {
+    use zclip_ffi::c_api::{
+        zclip_mobile_quick_pull_latest_json, zclip_mobile_quick_push_text_json,
+    };
+
+    let tmp = TempDirGuard::new("quick_actions_standalone");
+    let data_dir = tmp.path().join("mobile_quick");
+    let sample_file = tmp.path().join("latest_attachment.txt");
+    fs::write(&sample_file, b"attachment payload bytes").unwrap();
+
+    // 1. Rust API 单机验证：空历史返回 None，空白入参被拒绝。
+    let core = MobileCore::open(&data_dir, MobilePlatform::Ios, "iPhone-Shortcuts").unwrap();
+    assert!(core
+        .quick_pull_latest_for_explicit_copy(false)
+        .unwrap()
+        .is_none());
+    assert!(core.quick_push_text_and_sync("").is_err());
+    assert!(core.quick_push_text_and_sync("   \n\t ").is_err());
+
+    // 2. 推送带独特标记的纯文本与链接，并随后发送一条更新的文件记录。
+    let secret_text = "ZCLIP_QUICK_PUSH_SECRET_MARKER_20261230";
+    let text_report = core.quick_push_text_and_sync(secret_text).unwrap();
+    assert_eq!(text_report.kind, ContentKind::Text);
+    assert_eq!(text_report.queued_targets, 0);
+    assert!(!text_report.synced);
+
+    let link_url = "https://relay.zclip.example/quick-shortcut";
+    let link_report = core.quick_push_text_and_sync(link_url).unwrap();
+    assert_eq!(link_report.kind, ContentKind::Link);
+    assert_eq!(link_report.queued_targets, 0);
+
+    // 写入一条更新的文件记录，验证 quick_pull 自动跳过文件并返回最新非文件记录（链接）。
+    let _file_report = core.send_files(&[sample_file]).unwrap();
+
+    let pulled = core
+        .quick_pull_latest_for_explicit_copy(false)
+        .unwrap()
+        .expect("应跳过文件记录并返回最新链接记录");
+    assert_eq!(pulled.event_id_hex, link_report.event_id_hex);
+    assert_eq!(pulled.kind, ContentKind::Link);
+    assert_eq!(pulled.text.as_deref(), Some(link_url));
+    assert!(
+        pulled.explicit_user_action,
+        "快捷拉取必须显式标记 explicit_user_action = true"
+    );
+    assert!(!pulled.synced_before_pull);
+    assert_eq!(pulled.backfilled_count, 0);
+
+    // 校验 Debug 脱敏，不泄露任何明文正文。
+    let debug_str = format!("{pulled:?}");
+    assert!(
+        !debug_str.contains(link_url),
+        "MobileQuickPullResult 的 Debug 输出严禁泄露正文"
+    );
+
+    // 校验磁盘 store.sqlite 不包含任何明文片段。
+    let db_bytes = fs::read(data_dir.join("store.sqlite")).unwrap();
+    assert!(
+        !db_bytes
+            .windows(secret_text.len())
+            .any(|w| w == secret_text.as_bytes()),
+        "加密 SQLite 磁盘文件严禁出现 quick_push 明文"
+    );
+    assert!(
+        !db_bytes
+            .windows(link_url.len())
+            .any(|w| w == link_url.as_bytes()),
+        "加密 SQLite 磁盘文件严禁出现 quick_push 链接明文"
+    );
+
+    // 暂停态下禁止 quick_push，但仍允许显式读取本地已有记录。
+    assert!(core.set_paused(true).unwrap());
+    assert!(core.quick_push_text_and_sync("paused").is_err());
+    assert!(core
+        .quick_pull_latest_for_explicit_copy(false)
+        .unwrap()
+        .is_some());
+    assert!(!core.set_paused(false).unwrap());
+    drop(core);
+
+    // 3. C ABI 空指针防护与 JSON 往返验证。
+    let dir_c = CString::new(data_dir.to_str().unwrap()).unwrap();
+    let name_c = CString::new("Android-QuickTile").unwrap();
+    unsafe {
+        let null_push = take_and_parse_c_json(zclip_mobile_quick_push_text_json(
+            ptr::null_mut(),
+            ptr::null(),
+        ));
+        assert_eq!(null_push["ok"], Value::Bool(false));
+
+        let null_pull =
+            take_and_parse_c_json(zclip_mobile_quick_pull_latest_json(ptr::null_mut(), 1));
+        assert_eq!(null_pull["ok"], Value::Bool(false));
+
+        let handle = zclip_mobile_open(dir_c.as_ptr(), 1, name_c.as_ptr());
+        assert!(!handle.is_null());
+
+        let null_text_push =
+            take_and_parse_c_json(zclip_mobile_quick_push_text_json(handle, ptr::null()));
+        assert_eq!(null_text_push["ok"], Value::Bool(false));
+
+        let c_secret = "ZCLIP_C_ABI_QUICK_TILE_SECRET_42";
+        let text_c = CString::new(c_secret).unwrap();
+        let push_resp =
+            take_and_parse_c_json(zclip_mobile_quick_push_text_json(handle, text_c.as_ptr()));
+        assert_eq!(push_resp["ok"], Value::Bool(true));
+        assert_eq!(push_resp["data"]["kind"], "text");
+        assert!(
+            !push_resp.to_string().contains(c_secret),
+            "quick_push 响应 JSON 严禁回显剪贴板明文"
+        );
+        let pushed_id = push_resp["data"]["event_id_hex"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let pull_resp = take_and_parse_c_json(zclip_mobile_quick_pull_latest_json(handle, 0));
+        assert_eq!(pull_resp["ok"], Value::Bool(true));
+        assert_eq!(pull_resp["data"]["event_id_hex"], pushed_id);
+        assert_eq!(pull_resp["data"]["kind"], "text");
+        assert_eq!(pull_resp["data"]["text"], c_secret);
+        assert_eq!(pull_resp["data"]["explicit_user_action"], Value::Bool(true));
+        assert_eq!(pull_resp["data"]["synced_before_pull"], Value::Bool(false));
+
+        zclip_mobile_free(handle);
+    }
+
+    let db_bytes_after = fs::read(data_dir.join("store.sqlite")).unwrap();
+    assert!(
+        !db_bytes_after
+            .windows("ZCLIP_C_ABI_QUICK_TILE_SECRET_42".len())
+            .any(|w| w == b"ZCLIP_C_ABI_QUICK_TILE_SECRET_42"),
+        "C ABI 写入后加密 SQLite 磁盘文件严禁留存明文"
+    );
+}
+
+/// 验证跨设备场景下设备 A 通过 `zclip_mobile_quick_push_text_json` 一键加密推送并快速上送中转，
+/// 设备 B 通过 `zclip_mobile_quick_pull_latest_json(handle, 1)` 轻量补收并按显式用户动作解密获取最新正文。
+#[test]
+fn quick_push_and_pull_cross_device_relay_roundtrip() {
+    use std::collections::HashMap;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use zclip_ffi::c_api::{
+        zclip_mobile_configure_relay_json, zclip_mobile_quick_pull_latest_json,
+        zclip_mobile_quick_push_text_json,
+    };
+    use zclip_protocol::delivery::DeliveryDescriptor;
+    use zclip_protocol::relay::{
+        AuthBeginRequest, AuthBeginResponse, AuthFinishRequest, AuthFinishResponse,
+        BackfillEventItem, BackfillQueryRequest, BackfillQueryResponse, ReceiptAckResponse,
+        StageEventRequest, StageEventResponse, PATH_AUTH_BEGIN, PATH_AUTH_FINISH,
+        PATH_BACKFILL_LIST, PATH_BLOBS_PREFIX, PATH_EVENTS_STAGE, PATH_RECEIPTS,
+    };
+    use zclip_protocol::types::{DeviceId, Digest32, MembershipId};
+
+    #[derive(Default)]
+    struct QuickMockRelay {
+        challenges: HashMap<[u8; 16], DeviceId>,
+        blobs: HashMap<Digest32, Vec<u8>>,
+        events: Vec<(u64, Vec<MembershipId>, DeliveryDescriptor)>,
+        next_seq: u64,
+    }
+
+    fn dec<T: serde::de::DeserializeOwned>(b: &[u8]) -> T {
+        ciborium::from_reader(b).unwrap()
+    }
+    fn enc<T: serde::Serialize>(v: &T) -> Vec<u8> {
+        let mut out = Vec::new();
+        ciborium::into_writer(v, &mut out).unwrap();
+        out
+    }
+
+    let (addr_tx, addr_rx) = std::sync::mpsc::channel::<std::net::SocketAddr>();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let server_thread = std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let state = Arc::new(Mutex::new(QuickMockRelay::default()));
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            addr_tx.send(listener.local_addr().unwrap()).unwrap();
+            tokio::pin!(stop_rx);
+            loop {
+                tokio::select! {
+                    _ = &mut stop_rx => break,
+                    Ok((mut sock, _)) = listener.accept() => {
+                        let st = Arc::clone(&state);
+                        tokio::spawn(async move {
+                            let mut raw = Vec::new();
+                            let mut buf = [0u8; 4096];
+                            let header_end = loop {
+                                let n = match sock.read(&mut buf).await {
+                                    Ok(0) | Err(_) => return,
+                                    Ok(n) => n,
+                                };
+                                raw.extend_from_slice(&buf[..n]);
+                                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                                    break pos + 4;
+                                }
+                            };
+                            let head = String::from_utf8_lossy(&raw[..header_end]).to_string();
+                            let mut lines = head.lines();
+                            let first = lines.next().unwrap_or_default();
+                            let mut parts = first.split_whitespace();
+                            let method = parts.next().unwrap_or_default().to_string();
+                            let path = parts.next().unwrap_or_default().to_string();
+                            let mut clen = 0usize;
+                            for l in lines {
+                                if let Some((k, v)) = l.split_once(':') {
+                                    if k.eq_ignore_ascii_case("content-length") {
+                                        clen = v.trim().parse().unwrap_or(0);
+                                    }
+                                }
+                            }
+                            while raw.len() < header_end + clen {
+                                let n = match sock.read(&mut buf).await {
+                                    Ok(0) | Err(_) => return,
+                                    Ok(n) => n,
+                                };
+                                raw.extend_from_slice(&buf[..n]);
+                            }
+                            let body = &raw[header_end..header_end + clen];
+
+                            let (status, resp_body) = if method == "POST" && path == PATH_AUTH_BEGIN {
+                                let req: AuthBeginRequest = dec(body);
+                                let cid = random_bytes::<16>();
+                                st.lock().unwrap().challenges.insert(cid, DeviceId(req.identity.device_id));
+                                ("200 OK", enc(&AuthBeginResponse {
+                                    challenge_id: cid,
+                                    server_nonce: random_bytes::<32>(),
+                                    issued_at_ms: 1_700_000_000_000,
+                                    expires_at_ms: 4_102_444_800_000,
+                                }))
+                            } else if method == "POST" && path == PATH_AUTH_FINISH {
+                                let req: AuthFinishRequest = dec(body);
+                                let _ = st.lock().unwrap().challenges.remove(&req.challenge_id);
+                                ("200 OK", enc(&AuthFinishResponse {
+                                    session_token: random_bytes::<16>(),
+                                    expires_at_ms: 4_102_444_800_000,
+                                }))
+                            } else if method == "POST" && path == PATH_EVENTS_STAGE {
+                                let req: StageEventRequest = dec(body);
+                                let mut g = st.lock().unwrap();
+                                g.next_seq += 1;
+                                let seq = g.next_seq;
+                                let present = g.blobs.contains_key(&req.descriptor.ciphertext_digest);
+                                let exp = req.descriptor.expires_at_ms;
+                                g.events.push((seq, req.stage_targets, req.descriptor));
+                                ("200 OK", enc(&StageEventResponse {
+                                    upload_token: hex::encode(random_bytes::<8>()),
+                                    blob_already_present: present,
+                                    staging_expires_at_ms: exp,
+                                }))
+                            } else if let Some(h) = path.strip_prefix(&format!("{PATH_BLOBS_PREFIX}/")) {
+                                let d = Digest32::from_hex(h).unwrap();
+                                if method == "PUT" {
+                                    st.lock().unwrap().blobs.insert(d, body.to_vec());
+                                    ("200 OK", Vec::new())
+                                } else {
+                                    match st.lock().unwrap().blobs.get(&d).cloned() {
+                                        Some(b) => ("200 OK", b),
+                                        None => ("404 Not Found", Vec::new()),
+                                    }
+                                }
+                            } else if method == "POST" && path == PATH_BACKFILL_LIST {
+                                let req: BackfillQueryRequest = dec(body);
+                                let g = st.lock().unwrap();
+                                let items: Vec<BackfillEventItem> = g
+                                    .events
+                                    .iter()
+                                    .filter(|(seq, targets, _)| {
+                                        *seq > req.after_seq && targets.contains(&req.target_membership_id)
+                                    })
+                                    .take(req.limit)
+                                    .map(|(seq, _, desc)| BackfillEventItem {
+                                        server_seq: *seq,
+                                        descriptor: desc.clone(),
+                                        staging_expires_at_ms: desc.expires_at_ms,
+                                    })
+                                    .collect();
+                                ("200 OK", enc(&BackfillQueryResponse { items, has_more: false }))
+                            } else if method == "POST" && path == PATH_RECEIPTS {
+                                let receipt: zclip_protocol::delivery::SignedReceipt = dec(body);
+                                ("200 OK", enc(&ReceiptAckResponse {
+                                    op_id: receipt.op_id,
+                                    accepted: true,
+                                }))
+                            } else {
+                                ("404 Not Found", Vec::new())
+                            };
+
+                            let hdr = format!(
+                                "HTTP/1.1 {status}\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                resp_body.len()
+                            );
+                            let _ = sock.write_all(hdr.as_bytes()).await;
+                            let _ = sock.write_all(&resp_body).await;
+                        });
+                    }
+                }
+            }
+        });
+    });
+
+    let relay_addr = addr_rx.recv().unwrap();
+    let relay_url = format!("http://{relay_addr}");
+    let tmp = TempDirGuard::new("quick_cross_device_relay");
+    let dir_a = tmp.path().join("ios_sender");
+    let dir_b = tmp.path().join("android_receiver");
+
+    // 先完成 A/B 组内平等配对。
+    {
+        let core_a = MobileCore::open(&dir_a, MobilePlatform::Ios, "iPhone-Sender").unwrap();
+        let core_b = MobileCore::open(&dir_b, MobilePlatform::Android, "Pixel-Receiver").unwrap();
+        let (_add_b, b_mid) = core_a
+            .engine()
+            .invite_member(core_b.engine().key_material(), "Pixel-Receiver")
+            .unwrap();
+        let records = core_a.engine().export_group_records().unwrap();
+        core_b
+            .engine()
+            .join_group_with_records(&records, b_mid)
+            .unwrap();
+    }
+
+    let dir_a_c = CString::new(dir_a.to_str().unwrap()).unwrap();
+    let dir_b_c = CString::new(dir_b.to_str().unwrap()).unwrap();
+    let name_a_c = CString::new("iPhone-Sender").unwrap();
+    let name_b_c = CString::new("Pixel-Receiver").unwrap();
+    let url_c = CString::new(relay_url).unwrap();
+    let pw_c = CString::new("QUICK_RELAY_PW").unwrap();
+
+    unsafe {
+        let handle_a = zclip_mobile_open(dir_a_c.as_ptr(), 2, name_a_c.as_ptr());
+        let handle_b = zclip_mobile_open(dir_b_c.as_ptr(), 1, name_b_c.as_ptr());
+        assert!(!handle_a.is_null() && !handle_b.is_null());
+
+        assert_eq!(
+            take_and_parse_c_json(zclip_mobile_configure_relay_json(
+                handle_a,
+                url_c.as_ptr(),
+                pw_c.as_ptr()
+            ))["ok"],
+            Value::Bool(true)
+        );
+        assert_eq!(
+            take_and_parse_c_json(zclip_mobile_configure_relay_json(
+                handle_b,
+                url_c.as_ptr(),
+                pw_c.as_ptr()
+            ))["ok"],
+            Value::Bool(true)
+        );
+
+        // 设备 A 通过 iOS 快捷指令入口一键推送并立即快速出站同步至中转。
+        let cross_secret = "CROSS_DEVICE_SHORTCUT_TO_TILE_SECRET_9988";
+        let text_c = CString::new(cross_secret).unwrap();
+        let push_a =
+            take_and_parse_c_json(zclip_mobile_quick_push_text_json(handle_a, text_c.as_ptr()));
+        assert_eq!(push_a["ok"], Value::Bool(true));
+        assert_eq!(push_a["data"]["queued_targets"], 1);
+        assert_eq!(push_a["data"]["synced"], Value::Bool(true));
+        assert_eq!(push_a["data"]["staged_on_server"], 1);
+        let pushed_id = push_a["data"]["event_id_hex"].as_str().unwrap().to_owned();
+
+        // 设备 B 通过 Android 快捷磁贴入口（sync_first = 1）补收并显式解密获取最新一条记录。
+        let pull_b = take_and_parse_c_json(zclip_mobile_quick_pull_latest_json(handle_b, 1));
+        assert_eq!(pull_b["ok"], Value::Bool(true));
+        assert_eq!(pull_b["data"]["event_id_hex"], pushed_id);
+        assert_eq!(pull_b["data"]["text"], cross_secret);
+        assert_eq!(pull_b["data"]["explicit_user_action"], Value::Bool(true));
+        assert_eq!(pull_b["data"]["synced_before_pull"], Value::Bool(true));
+        assert_eq!(pull_b["data"]["backfilled_count"], 1);
+        assert_eq!(pull_b["data"]["is_local"], Value::Bool(false));
+
+        zclip_mobile_free(handle_a);
+        zclip_mobile_free(handle_b);
+    }
+
+    // 校验接收端磁盘 store.sqlite 同样零明文。
+    let db_b_bytes = fs::read(dir_b.join("store.sqlite")).unwrap();
+    assert!(
+        !db_b_bytes
+            .windows("CROSS_DEVICE_SHORTCUT_TO_TILE_SECRET_9988".len())
+            .any(|w| w == b"CROSS_DEVICE_SHORTCUT_TO_TILE_SECRET_9988"),
+        "接收端加密 SQLite 磁盘文件严禁留存明文"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = server_thread.join();
+}

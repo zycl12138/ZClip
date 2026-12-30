@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tauri::{AppHandle, State};
+use tracing::warn;
+use zclip_clipboard::{recognize_image_offline, trigger_system_paste, AutoPasteOutcome};
 
 use crate::autostart;
 use crate::bridge::{
@@ -14,8 +16,9 @@ use crate::bridge::{
 use crate::drawer::{self, DrawerSizeDto, DrawerStateDto};
 use crate::platform;
 use crate::runtime::{
-    CacheUsageDto, CopyItemResultDto, DemoClipboardRequest, DesktopRuntime, DeviceGroupInfoDto,
-    HistoryDetailDto, HistoryPageDto, HistoryQueryRequest, HistorySummaryDto, PruneResultDto,
+    CacheUsageDto, CopyAndPasteResultDto, CopyItemResultDto, DemoClipboardRequest, DesktopRuntime,
+    DeviceGroupInfoDto, HistoryDetailDto, HistoryPageDto, HistoryQueryRequest, HistorySummaryDto,
+    ImageOcrResultDto, PasteStackPopResultDto, PasteStackSnapshotDto, PruneResultDto,
     RuntimeSummaryDto,
 };
 use crate::settings::{DesktopSettingsView, UpdateSettingsRequest};
@@ -74,6 +77,213 @@ pub async fn copy_history_item(
         .copy_history_item(&event_id, window_generation)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// 复用统一链路执行单条历史记录的串行复制（支持纯文本清洗）与可选一键直贴回原前台应用。
+async fn execute_copy_and_paste(
+    app: &AppHandle,
+    runtime: &SharedDesktopRuntime,
+    event_id: &str,
+    window_generation: u64,
+    plain_text: bool,
+    auto_paste: bool,
+) -> Result<CopyAndPasteResultDto, String> {
+    let copy_res = runtime
+        .copy_history_item_with_options(event_id, window_generation, plain_text)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if !copy_res.ok || !auto_paste {
+        return Ok(CopyAndPasteResultDto {
+            request_id: copy_res.request_id,
+            event_id: copy_res.event_id,
+            window_generation: copy_res.window_generation,
+            ok: copy_res.ok,
+            pasted: false,
+            permission_required: false,
+            error: copy_res.error,
+        });
+    }
+
+    // 读取唤出浮窗前捕获的外部前台目标，并温和收起未固定的快捷浮窗，避免把粘贴快捷键贴进搜索框。
+    let target = drawer::take_saved_foreground_target();
+    let drawer_st = drawer::get_drawer_state(runtime);
+    if !drawer_st.collapsed && !drawer_st.pinned {
+        if drawer_st.edge_dock_enabled {
+            let _ = drawer::drawer_collapse(app, runtime);
+        } else {
+            hide_quick_window(app, runtime, QuickHideReason::ExplicitClose);
+        }
+    }
+
+    let (pasted, permission_required) =
+        match tauri::async_runtime::spawn_blocking(move || trigger_system_paste(target.as_ref()))
+            .await
+        {
+            Ok(Ok(AutoPasteOutcome::Pasted)) => (true, false),
+            Ok(Ok(AutoPasteOutcome::PermissionRequired)) => (false, true),
+            Ok(Ok(AutoPasteOutcome::Unsupported)) => (false, false),
+            Ok(Err(err)) => {
+                warn!(error = %err, "一键直贴触发系统粘贴失败，已优雅降级为仅复制到剪贴板");
+                (false, false)
+            }
+            Err(err) => {
+                warn!(error = %err, "一键直贴阻塞任务执行异常，已优雅降级为仅复制到剪贴板");
+                (false, false)
+            }
+        };
+
+    Ok(CopyAndPasteResultDto {
+        request_id: copy_res.request_id,
+        event_id: copy_res.event_id,
+        window_generation: copy_res.window_generation,
+        ok: true,
+        pasted,
+        permission_required,
+        error: None,
+    })
+}
+
+/// 复制指定历史条目到系统剪贴板（支持纯文本清洗），并可选一键直贴到先前活跃的外部应用。
+#[tauri::command]
+pub async fn copy_and_paste_item(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+    event_id: String,
+    window_generation: u64,
+    plain_text: bool,
+    auto_paste: bool,
+) -> Result<CopyAndPasteResultDto, String> {
+    execute_copy_and_paste(
+        &app,
+        runtime.inner(),
+        &event_id,
+        window_generation,
+        plain_text,
+        auto_paste,
+    )
+    .await
+}
+
+/// 更新单条历史记录的加密短备注/别名（空白自动清除，超长截断至 120 字符，严禁日志打印明文）。
+#[tauri::command]
+pub fn set_history_note(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+    event_id: String,
+    note: Option<String>,
+) -> Result<bool, String> {
+    let ok = runtime
+        .set_history_note(&event_id, note)
+        .map_err(|e| e.to_string())?;
+    if ok {
+        emit_state_changed(&app, runtime.inner());
+    }
+    Ok(ok)
+}
+
+/// 调用操作系统原生离线引擎识别单条图片历史中的文字与二维码/条码（严禁将识别明文写入日志）。
+#[tauri::command]
+pub async fn recognize_history_image_ocr(
+    runtime: State<'_, SharedDesktopRuntime>,
+    event_id: String,
+) -> Result<ImageOcrResultDto, String> {
+    let rt = Arc::clone(runtime.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let png_bytes = rt
+            .load_history_image_png(&event_id)
+            .map_err(|e| e.to_string())?;
+        let res = recognize_image_offline(&png_bytes).map_err(|e| e.to_string())?;
+        Ok(ImageOcrResultDto {
+            text: res.text,
+            qr_codes: res.qr_codes,
+            engine: res.engine,
+        })
+    })
+    .await
+    .map_err(|e| format!("后台离线图片识别任务异常: {e}"))?
+}
+
+/// 开启定时隐身（`minutes == 0` 立即恢复同步；`minutes > 0` 裁剪至 `1..=1440` 分钟暂停并在到期后自动恢复）。
+#[tauri::command]
+pub fn pause_sync_for_minutes(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+    minutes: u32,
+) -> Result<RuntimeSummaryDto, String> {
+    let summary = runtime
+        .pause_sync_for_minutes(minutes)
+        .map_err(|e| e.to_string())?;
+    refresh_tray_pause_label(&app, summary.paused);
+    emit_state_changed(&app, runtime.inner());
+    Ok(summary)
+}
+
+/// 获取顺序粘贴队列（PasteStack）当前状态快照。
+#[tauri::command]
+pub fn get_paste_stack_state(
+    runtime: State<'_, SharedDesktopRuntime>,
+) -> Result<PasteStackSnapshotDto, String> {
+    runtime.get_paste_stack_state().map_err(|e| e.to_string())
+}
+
+/// 开启或关闭顺序粘贴队列（关闭时自动清空并回收内存）并通知前端刷新。
+#[tauri::command]
+pub fn set_paste_stack_enabled(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+    enabled: bool,
+) -> Result<PasteStackSnapshotDto, String> {
+    let snap = runtime
+        .set_paste_stack_enabled(enabled)
+        .map_err(|e| e.to_string())?;
+    emit_state_changed(&app, runtime.inner());
+    Ok(snap)
+}
+
+/// 从顺序粘贴队列弹出队首条目并执行复制/直贴链路；弹出后剩余 0 条时自动关闭队列模式。
+#[tauri::command]
+pub async fn paste_stack_pop_and_copy(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+    plain_text: bool,
+    auto_paste: bool,
+) -> Result<PasteStackPopResultDto, String> {
+    let (entry, remaining) = runtime.pop_paste_stack_next().map_err(|e| e.to_string())?;
+    let copy_result = if let Some(ref item) = entry {
+        let gen = drawer::get_drawer_state(runtime.inner()).generation;
+        Some(
+            execute_copy_and_paste(
+                &app,
+                runtime.inner(),
+                &item.event_id,
+                gen,
+                plain_text,
+                auto_paste,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+
+    emit_state_changed(&app, runtime.inner());
+    Ok(PasteStackPopResultDto {
+        entry,
+        remaining,
+        copy_result,
+    })
+}
+
+/// 清空顺序粘贴队列中的全部条目并广播状态更新。
+#[tauri::command]
+pub fn paste_stack_clear(
+    app: AppHandle,
+    runtime: State<'_, SharedDesktopRuntime>,
+) -> Result<PasteStackSnapshotDto, String> {
+    let snap = runtime.paste_stack_clear().map_err(|e| e.to_string())?;
+    emit_state_changed(&app, runtime.inner());
+    Ok(snap)
 }
 
 /// 设置或取消单条历史记录的收藏置顶状态（收藏项受清空与自动清理保护）。

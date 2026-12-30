@@ -7,22 +7,25 @@
 //!   `zclip-clipboard` 与 `zclip-net`；
 //! - 为 Tauri IPC 命令层提供清晰、脱敏、可单元测试的业务接口。
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tracing::{info, warn};
+use zclip_clipboard::{has_auto_paste_permission, strip_for_plain_text_paste};
 use zclip_core::{
-    CaptureOutcome, CopyOutcome, CopyQueueError, CopyRequest, CoreError, InboundDecision,
-    LocalCaptureInput, SerialCopyQueue, SyncEngine, SystemClock,
+    CaptureOutcome, CopyFailure, CopyOutcome, CopyQueueError, CopyRequest, CoreError,
+    InboundDecision, LocalCaptureInput, LocalCaptureOptions, PasteStack, SerialCopyQueue,
+    SmartCaptureOutcome, SyncEngine, SystemClock, DEFAULT_COPY_QUEUE_CAPACITY,
 };
 use zclip_crypto::identity::DeviceKeyMaterial;
 use zclip_crypto::CryptoError;
@@ -30,7 +33,9 @@ use zclip_protocol::delivery::{
     ClipboardPayload, ContentKind, EncryptedEnvelope, FileTransferManifest,
 };
 use zclip_protocol::membership::MembershipRecord;
-use zclip_protocol::types::{EventId, GroupId, MembershipId, PlatformKind, MAX_DIRECT_FILE_BYTES};
+use zclip_protocol::types::{
+    Digest32, EventId, GroupId, MembershipId, PlatformKind, MAX_DIRECT_FILE_BYTES,
+};
 use zclip_storage::{
     ClipboardCheckpoint, EncryptedFileVault, HistoryCursor, HistoryQuery, HistorySummary,
     SqliteStore, Store, StoreError, DEFAULT_GC_GRACE_SECS,
@@ -210,6 +215,10 @@ pub struct HistorySummaryDto {
     pub is_backfill: bool,
     /// 是否已收藏置顶。
     pub pinned: bool,
+    /// 用户自定义加密短备注/别名（最长 120 字符，可选）。
+    pub note: Option<String>,
+    /// 阅后即焚自动销毁时间戳（Unix 毫秒，常规记录为 `None`）。
+    pub ephemeral_expires_at_ms: Option<u64>,
     /// 图片宽度（可选）。
     pub image_width: Option<u32>,
     /// 图片高度（可选）。
@@ -276,6 +285,10 @@ pub struct HistoryDetailDto {
     pub is_backfill: bool,
     /// 是否已收藏置顶。
     pub pinned: bool,
+    /// 用户自定义加密短备注/别名（最长 120 字符，可选）。
+    pub note: Option<String>,
+    /// 阅后即焚自动销毁时间戳（Unix 毫秒，常规记录为 `None`）。
+    pub ephemeral_expires_at_ms: Option<u64>,
     /// 共享文件条目列表（非文件类型为空数组）。
     pub files: Vec<FileItemDetailDto>,
     /// 文件总大小（字节）。
@@ -298,6 +311,70 @@ pub struct CopyItemResultDto {
     pub ok: bool,
     /// 失败时的脱敏可读提示。
     pub error: Option<String>,
+}
+
+/// 单次复制并可选一键直贴的执行结果 DTO。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyAndPasteResultDto {
+    /// 队列请求单调编号。
+    pub request_id: u64,
+    /// 对应的事件十六进制标识。
+    pub event_id: String,
+    /// 发起请求时的窗口展示代次。
+    pub window_generation: u64,
+    /// 是否成功写入系统剪贴板。
+    pub ok: bool,
+    /// 是否已向原前台应用发送系统粘贴快捷键。
+    pub pasted: bool,
+    /// 是否因缺少系统辅助功能权限而降级为仅复制到剪贴板。
+    pub permission_required: bool,
+    /// 失败时的脱敏可读提示。
+    pub error: Option<String>,
+}
+
+/// 离线图片文字与二维码/条码识别结果 DTO（严禁写入日志）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageOcrResultDto {
+    /// 识别到的纯文本内容（无文字时为空串）。
+    pub text: String,
+    /// 识别到的二维码或条码载荷列表。
+    pub qr_codes: Vec<String>,
+    /// 实际使用的系统原生引擎标识。
+    pub engine: String,
+}
+
+/// 顺序粘贴队列中的轻量条目 DTO。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PasteStackEntryDto {
+    /// 对应的历史事件十六进制标识。
+    pub event_id: String,
+    /// 截断后的展示预览摘要。
+    pub preview: String,
+}
+
+/// 顺序粘贴队列状态快照 DTO。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PasteStackSnapshotDto {
+    /// 顺序粘贴队列是否处于开启态。
+    pub enabled: bool,
+    /// 按 FIFO 顺序排列的待粘贴条目列表。
+    pub items: Vec<PasteStackEntryDto>,
+}
+
+/// 顺序粘贴队列弹出并复制的执行结果 DTO。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PasteStackPopResultDto {
+    /// 本次弹出的队首条目（队列为空或未开启时为 `None`）。
+    pub entry: Option<PasteStackEntryDto>,
+    /// 弹出后队列中剩余的待粘贴条数。
+    pub remaining: usize,
+    /// 若成功弹出条目，附带对应的复制/直贴执行结果。
+    pub copy_result: Option<CopyAndPasteResultDto>,
 }
 
 /// 同步组成员展示项 DTO。
@@ -392,6 +469,14 @@ pub struct RuntimeSummaryDto {
     pub device_short_id: String,
     /// 当前同步是否处于暂停态。
     pub paused: bool,
+    /// 定时隐身到期时间戳（Unix 毫秒，非定时暂停时为 `None`）。
+    pub pause_until_ms: Option<u64>,
+    /// 顺序粘贴队列是否处于开启态。
+    pub paste_stack_enabled: bool,
+    /// 顺序粘贴队列当前待粘贴条数。
+    pub paste_stack_count: usize,
+    /// 当前是否具备系统级一键直贴权限（静默无弹窗读取）。
+    pub auto_paste_permission_granted: bool,
     /// 当前本地历史总条数。
     pub history_count: usize,
     /// 当前已配对对端设备数（不含本机自身）。
@@ -444,6 +529,19 @@ pub fn current_platform() -> PlatformKind {
 /// 自写文件路径防回环有界环形队列共享类型别名。
 type SelfWrittenFilesTracker = Arc<Mutex<VecDeque<(Vec<PathBuf>, Instant)>>>;
 
+/// 串行复制队列的纯文本清洗标记队列类型别名（仅存 `(EventId, window_generation, plain_text)` 轻量元数据）。
+type PlainTextCopyFlagsQueue = Arc<Mutex<VecDeque<(EventId, u64, bool)>>>;
+
+/// 阅后即焚条目轻量内存跟踪记录（仅保存到期时间戳与脱敏文本哈希，绝不驻留验证码明文）。
+#[derive(Debug, Clone, Copy)]
+struct EphemeralTrackerEntry {
+    expires_at_ms: u64,
+    trimmed_text_sha256: Option<Digest32>,
+}
+
+/// 重复折叠置顶默认时间窗口（24 小时）。
+const DEFAULT_DEDUP_WINDOW_MS: u64 = 24 * 60 * 60 * 1_000;
+
 /// ZClip v2 桌面端共享核心运行时。
 pub struct DesktopRuntime {
     data_dir: PathBuf,
@@ -451,11 +549,16 @@ pub struct DesktopRuntime {
     received_files_dir: PathBuf,
     engine: Arc<SyncEngine<SqliteStore, SystemClock>>,
     copy_queue: SerialCopyQueue,
+    plain_text_copy_flags: PlainTextCopyFlagsQueue,
     settings_store: SettingsStore,
     settings: RwLock<DesktopSettings>,
     lifecycle: Mutex<WindowLifecycleState>,
+    paste_stack: Mutex<PasteStack>,
     hooks: Arc<RwLock<ExternalHooks>>,
     self_written_files: SelfWrittenFilesTracker,
+    has_timed_pause: AtomicBool,
+    has_pending_ephemeral: AtomicBool,
+    ephemeral_tracker: Mutex<BTreeMap<EventId, EphemeralTrackerEntry>>,
     history_count: AtomicUsize,
     demo_change_count: AtomicU64,
 }
@@ -494,27 +597,53 @@ impl DesktopRuntime {
             settings.device_name.clone(),
         )?);
 
-        // 4. 启动时仅执行一次分页计数初始化内存历史计数器，避免日常状态轮询反复全表扫描。
-        let initial_history_count = count_history_once(&*store)?;
+        // 4. 启动时先销毁历史遗留的过期阅后即焚条目，并仅执行一次分页扫描初始化历史计数与未过期阅后即焚索引。
+        let _ = engine.purge_expired_ephemeral();
+        let (initial_history_count, initial_ephemeral_map) =
+            scan_history_once_for_startup(&*store)?;
+        let has_pending_ephemeral = !initial_ephemeral_map.is_empty();
 
         let hooks_holder = Arc::new(RwLock::new(hooks));
         let self_written_files: SelfWrittenFilesTracker = Arc::new(Mutex::new(
             VecDeque::with_capacity(MAX_SELF_WRITE_FILES_ENTRIES),
+        ));
+        let plain_text_copy_flags: PlainTextCopyFlagsQueue = Arc::new(Mutex::new(
+            VecDeque::with_capacity(DEFAULT_COPY_QUEUE_CAPACITY),
         ));
         let engine_for_copy = Arc::clone(&engine);
         let hooks_for_copy = Arc::clone(&hooks_holder);
         let vault_for_copy = Arc::clone(&file_vault);
         let recv_dir_for_copy = received_files_dir.clone();
         let self_files_for_copy = Arc::clone(&self_written_files);
+        let plain_flags_for_copy = Arc::clone(&plain_text_copy_flags);
 
-        // 5. 启动有界 FIFO 串行复制队列：写入系统剪贴板前先登记自身写入指纹防回环。
+        // 5. 启动有界 FIFO 串行复制队列：支持纯文本清洗粘贴并在写入系统剪贴板前登记清洗后的自身写入指纹防回环。
         let copy_writer = Arc::new(move |req: &CopyRequest, payload: &ClipboardPayload| {
+            let plain_text = take_plain_text_copy_flag(
+                &plain_flags_for_copy,
+                req.event_id,
+                req.window_generation,
+            );
+            let effective_payload: Cow<'_, ClipboardPayload> =
+                if plain_text && matches!(payload.kind, ContentKind::Text | ContentKind::Link) {
+                    let cleaned = payload
+                        .text
+                        .as_deref()
+                        .map(strip_for_plain_text_paste)
+                        .unwrap_or_default();
+                    let mut cloned = payload.clone();
+                    cloned.text = Some(cleaned);
+                    Cow::Owned(cloned)
+                } else {
+                    Cow::Borrowed(payload)
+                };
+
             engine_for_copy
-                .record_self_write(payload)
+                .record_self_write(effective_payload.as_ref())
                 .map_err(|e| format!("登记自身写入指纹失败: {e}"))?;
 
-            if payload.kind == ContentKind::File {
-                let manifest = payload
+            if effective_payload.kind == ContentKind::File {
+                let manifest = effective_payload
                     .file_manifest
                     .as_ref()
                     .ok_or_else(|| "文件历史记录缺少传输清单".to_string())?;
@@ -541,7 +670,7 @@ impl DesktopRuntime {
                 .and_then(|guard| guard.clipboard_writer.clone());
 
             if let Some(writer) = external_writer {
-                writer(req, payload)?;
+                writer(req, effective_payload.as_ref())?;
             }
             Ok(())
         });
@@ -561,11 +690,16 @@ impl DesktopRuntime {
             received_files_dir,
             engine,
             copy_queue,
+            plain_text_copy_flags,
             settings_store,
             settings: RwLock::new(settings),
             lifecycle: Mutex::new(lifecycle),
+            paste_stack: Mutex::new(PasteStack::with_default_capacity()),
             hooks: hooks_holder,
             self_written_files,
+            has_timed_pause: AtomicBool::new(false),
+            has_pending_ephemeral: AtomicBool::new(has_pending_ephemeral),
+            ephemeral_tracker: Mutex::new(initial_ephemeral_map),
             history_count: AtomicUsize::new(initial_history_count),
             demo_change_count: AtomicU64::new(1),
         })
@@ -598,7 +732,7 @@ impl DesktopRuntime {
         Ok(())
     }
 
-    /// 接入外部原生剪贴板采集事件（预留给 `zclip-clipboard` 直接回调）。
+    /// 接入外部原生剪贴板采集事件（保持兼容默认策略）。
     pub fn ingest_external_capture(
         &self,
         input: LocalCaptureInput,
@@ -606,6 +740,55 @@ impl DesktopRuntime {
         let outcome = self.engine.ingest_local_capture(input)?;
         if matches!(outcome, CaptureOutcome::Captured { .. }) {
             self.history_count.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(outcome)
+    }
+
+    /// 按当前桌面设置实时驱动的智能本机采集：串联 24 小时重复折叠置顶、敏感凭据守卫、OTP 阅后即焚与顺序粘贴队列入队。
+    pub fn capture_external_smart(
+        &self,
+        input: LocalCaptureInput,
+    ) -> RuntimeResult<SmartCaptureOutcome> {
+        let settings = self.current_settings()?;
+        let options = LocalCaptureOptions {
+            dedup_window_ms: settings.dedup_enabled.then_some(DEFAULT_DEDUP_WINDOW_MS),
+            secret_guard: settings.secret_guard_policy,
+            otp_auto_expire_secs: (settings.otp_auto_expire_secs > 0)
+                .then_some(settings.otp_auto_expire_secs),
+        };
+        let trimmed_text_sha256 = input
+            .payload
+            .as_ref()
+            .filter(|p| matches!(p.kind, ContentKind::Text | ContentKind::Link))
+            .and_then(|p| p.text.as_deref())
+            .map(|text| Digest32(zclip_crypto::sha256(text.trim().as_bytes())));
+        let preview_hint = input
+            .payload
+            .as_ref()
+            .map(|p| p.preview_summary(160))
+            .unwrap_or_default();
+
+        let outcome = self.engine.capture_local_smart(input, options)?;
+        if self.has_timed_pause.load(Ordering::Acquire)
+            && self.engine.pause_until_ms().ok().flatten().is_none()
+        {
+            self.has_timed_pause.store(false, Ordering::Release);
+            self.notify_capture_paused_hook(false);
+        }
+
+        if let SmartCaptureOutcome::Captured {
+            event_id,
+            ephemeral_expires_at_ms,
+            ..
+        } = &outcome
+        {
+            self.history_count.fetch_add(1, Ordering::Relaxed);
+            if let Some(expires_at_ms) = *ephemeral_expires_at_ms {
+                self.track_ephemeral_entry(*event_id, expires_at_ms, trimmed_text_sha256);
+            }
+            if !preview_hint.is_empty() {
+                self.push_paste_stack_if_enabled(*event_id, preview_hint);
+            }
         }
         Ok(outcome)
     }
@@ -619,6 +802,16 @@ impl DesktopRuntime {
         let decision = self.engine.receive_envelope(envelope, is_backfill)?;
         if !decision.is_duplicate {
             self.history_count.fetch_add(1, Ordering::Relaxed);
+            if let Ok(Some(entry)) = self.engine.get_history_entry(&decision.event_id) {
+                if let Some(expires_at_ms) = entry.ephemeral_expires_at_ms {
+                    let hash = entry
+                        .payload
+                        .text
+                        .as_deref()
+                        .map(|t| Digest32(zclip_crypto::sha256(t.trim().as_bytes())));
+                    self.track_ephemeral_entry(decision.event_id, expires_at_ms, hash);
+                }
+            }
         }
         Ok(decision)
     }
@@ -718,6 +911,8 @@ impl DesktopRuntime {
             is_startup: entry.is_startup,
             is_backfill: entry.is_backfill,
             pinned: entry.pinned,
+            note: entry.note,
+            ephemeral_expires_at_ms: entry.ephemeral_expires_at_ms,
             files,
             total_file_bytes,
             files_ready_locally,
@@ -825,15 +1020,77 @@ impl DesktopRuntime {
         Ok(self.engine.set_history_pinned(&event_id, pinned)?)
     }
 
+    /// 更新单条历史记录的加密短备注/别名（空白自动归一为 `None`，超长截断至 120 字符，严禁日志输出明文）。
+    pub fn set_history_note(
+        &self,
+        event_id_hex: &str,
+        note: Option<String>,
+    ) -> RuntimeResult<bool> {
+        let event_id = parse_event_id(event_id_hex)?;
+        Ok(self.engine.set_history_note(&event_id, note)?)
+    }
+
+    /// 按需解密并读取单条历史记录的原始 PNG 图片字节（供离线 OCR 与二维码识别使用）。
+    pub fn load_history_image_png(&self, event_id_hex: &str) -> RuntimeResult<Vec<u8>> {
+        let event_id = parse_event_id(event_id_hex)?;
+        let entry = self
+            .engine
+            .get_history_entry(&event_id)?
+            .ok_or_else(|| RuntimeError::InvalidArgument("历史记录不存在".to_string()))?;
+        let bytes = entry
+            .payload
+            .image_png
+            .filter(|b| !b.is_empty())
+            .ok_or_else(|| {
+                RuntimeError::InvalidArgument("该历史记录不包含可识别的图片内容".to_string())
+            })?;
+        Ok(bytes)
+    }
+
     /// 通过有界串行复制队列执行单条历史记录的按需解密与写入。
     pub async fn copy_history_item(
         &self,
         event_id_hex: &str,
         window_generation: u64,
     ) -> RuntimeResult<CopyItemResultDto> {
+        self.copy_history_item_with_options(event_id_hex, window_generation, false)
+            .await
+    }
+
+    /// 通过有界串行复制队列执行单条历史记录的按需解密与写入，支持纯文本清洗粘贴模式。
+    pub async fn copy_history_item_with_options(
+        &self,
+        event_id_hex: &str,
+        window_generation: u64,
+        plain_text: bool,
+    ) -> RuntimeResult<CopyItemResultDto> {
         let event_id = parse_event_id(event_id_hex)?;
-        let ticket = self.copy_queue.enqueue(event_id, window_generation)?;
+        push_plain_text_copy_flag(
+            &self.plain_text_copy_flags,
+            event_id,
+            window_generation,
+            plain_text,
+        );
+        let ticket = match self.copy_queue.enqueue(event_id, window_generation) {
+            Ok(t) => t,
+            Err(err) => {
+                let _ = take_plain_text_copy_flag(
+                    &self.plain_text_copy_flags,
+                    event_id,
+                    window_generation,
+                );
+                return Err(err.into());
+            }
+        };
         let outcome: CopyOutcome = ticket.wait().await?;
+        // 若存储层在调用 writer 前即失败（如记录已删），及时清理残留的纯文本标记防偏移。
+        if matches!(
+            outcome.result,
+            Err(CopyFailure::EntryNotFound(_) | CopyFailure::StoreFailed(_))
+        ) {
+            let _ =
+                take_plain_text_copy_flag(&self.plain_text_copy_flags, event_id, window_generation);
+        }
 
         Ok(match outcome.result {
             Ok(()) => CopyItemResultDto {
@@ -858,6 +1115,7 @@ impl DesktopRuntime {
         let event_id = parse_event_id(event_id_hex)?;
         let deleted = self.engine.delete_history(&event_id)?;
         if deleted {
+            self.untrack_ephemeral_entry(&event_id);
             let _ = self
                 .history_count
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |c| {
@@ -888,6 +1146,9 @@ impl DesktopRuntime {
             self.cleanup_orphaned_received_dirs();
         } else {
             cleanup_all_received_dirs(&self.received_files_dir);
+        }
+        if !keep_pinned {
+            self.clear_ephemeral_tracker();
         }
         if let Ok(keep) = self.engine.list_referenced_file_digests() {
             let _ = self.file_vault.gc_unreferenced(&keep);
@@ -996,16 +1257,213 @@ impl DesktopRuntime {
     /// 切换同步暂停或恢复状态，并通知外部剪贴板采集钩子。
     pub fn set_paused(&self, paused: bool) -> RuntimeResult<RuntimeSummaryDto> {
         self.engine.set_paused(paused, None)?;
-        let hook = self
-            .hooks
-            .read()
-            .map_err(|_| RuntimeError::LockPoisoned)?
-            .on_capture_paused_changed
-            .clone();
-        if let Some(cb) = hook {
-            cb(paused);
-        }
+        self.has_timed_pause.store(false, Ordering::Release);
+        self.notify_capture_paused_hook(paused);
         self.get_runtime_summary()
+    }
+
+    /// 开启定时隐身（`minutes == 0` 立即恢复同步；`minutes > 0` 按 `1..=1440` 分钟裁剪暂停并在到期后自动恢复）。
+    pub fn pause_sync_for_minutes(&self, minutes: u32) -> RuntimeResult<RuntimeSummaryDto> {
+        if minutes == 0 {
+            return self.set_paused(false);
+        }
+        let clamped_minutes = minutes.clamp(1, 1440);
+        let until_ms = current_unix_ms().saturating_add(u64::from(clamped_minutes) * 60_000);
+        self.pause_sync_until_ms(until_ms)
+    }
+
+    /// 设定精确到期时间戳的定时隐身并同步暂停原生剪贴板监听器。
+    pub fn pause_sync_until_ms(&self, until_ms: u64) -> RuntimeResult<RuntimeSummaryDto> {
+        self.engine.set_paused_until(until_ms)?;
+        self.has_timed_pause.store(true, Ordering::Release);
+        self.notify_capture_paused_hook(true);
+        self.get_runtime_summary()
+    }
+
+    /// 极轻检查定时隐身是否已到期（日常无定时隐身时仅读原子标记，零锁、零数据库唤醒）。
+    ///
+    /// 到期恢复后自动通知原生剪贴板监听器恢复采集并返回 `Ok(true)`。
+    pub fn check_timed_pause_expiry(&self) -> RuntimeResult<bool> {
+        if !self.has_timed_pause.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let resumed = self.engine.check_timed_pause_expiry()?;
+        if resumed {
+            self.has_timed_pause.store(false, Ordering::Release);
+            self.notify_capture_paused_hook(false);
+            return Ok(true);
+        }
+        if self.engine.pause_until_ms()?.is_none() {
+            self.has_timed_pause.store(false, Ordering::Release);
+        }
+        Ok(false)
+    }
+
+    /// 极轻检查是否有阅后即焚条目到期（日常无活跃条目或最早到期未到时绝不唤醒 SQLite）。
+    ///
+    /// 返回本次被彻底销毁的 `(EventId, 可选的原文修剪后 SHA-256)` 列表（绝不含明文），便于后台按需清空系统剪贴板。
+    pub fn purge_expired_ephemeral_if_due(
+        &self,
+    ) -> RuntimeResult<Vec<(EventId, Option<Digest32>)>> {
+        if !self.has_pending_ephemeral.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+        let now_ms = current_unix_ms();
+        let has_due = {
+            let guard = self
+                .ephemeral_tracker
+                .lock()
+                .map_err(|_| RuntimeError::LockPoisoned)?;
+            if guard.is_empty() {
+                self.has_pending_ephemeral.store(false, Ordering::Release);
+                return Ok(Vec::new());
+            }
+            guard.values().any(|entry| entry.expires_at_ms <= now_ms)
+        };
+        if !has_due {
+            return Ok(Vec::new());
+        }
+
+        let purged_ids = self.engine.purge_expired_ephemeral()?;
+        if purged_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut purged_with_hashes = Vec::with_capacity(purged_ids.len());
+        {
+            let mut guard = self
+                .ephemeral_tracker
+                .lock()
+                .map_err(|_| RuntimeError::LockPoisoned)?;
+            for eid in &purged_ids {
+                let hash = guard.remove(eid).and_then(|e| e.trimmed_text_sha256);
+                purged_with_hashes.push((*eid, hash));
+            }
+            if guard.is_empty() {
+                self.has_pending_ephemeral.store(false, Ordering::Release);
+            }
+        }
+
+        let _ = self
+            .history_count
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |c| {
+                Some(c.saturating_sub(purged_ids.len()))
+            });
+        for eid in &purged_ids {
+            cleanup_received_for_event(&self.received_files_dir, eid);
+        }
+        Ok(purged_with_hashes)
+    }
+
+    /// 登记空文本自写指纹（供阅后即焚 OTP 过期后安全清空系统剪贴板防回环）。
+    pub fn record_empty_clipboard_self_write(&self) {
+        let _ = self
+            .engine
+            .record_self_write(&ClipboardPayload::text(String::new(), false));
+    }
+
+    /// 获取顺序粘贴队列（PasteStack）当前状态快照。
+    pub fn get_paste_stack_state(&self) -> RuntimeResult<PasteStackSnapshotDto> {
+        let guard = self
+            .paste_stack
+            .lock()
+            .map_err(|_| RuntimeError::LockPoisoned)?;
+        Ok(paste_stack_snapshot_to_dto(guard.snapshot()))
+    }
+
+    /// 开启或关闭顺序粘贴队列（关闭时自动清空队列并回收堆内存）。
+    pub fn set_paste_stack_enabled(&self, enabled: bool) -> RuntimeResult<PasteStackSnapshotDto> {
+        let mut guard = self
+            .paste_stack
+            .lock()
+            .map_err(|_| RuntimeError::LockPoisoned)?;
+        if enabled {
+            guard.enable();
+        } else {
+            guard.disable();
+        }
+        Ok(paste_stack_snapshot_to_dto(guard.snapshot()))
+    }
+
+    /// 若顺序粘贴队列当前处于开启态，则将新采集的历史条目轻量摘要推入队尾。
+    pub fn push_paste_stack_if_enabled(&self, event_id: EventId, preview: String) -> bool {
+        let Ok(mut guard) = self.paste_stack.lock() else {
+            return false;
+        };
+        guard.push(event_id, preview)
+    }
+
+    /// 从顺序粘贴队列弹出队首下一条待粘贴条目；若弹出后剩余 0 条则自动关闭队列模式。
+    pub fn pop_paste_stack_next(&self) -> RuntimeResult<(Option<PasteStackEntryDto>, usize)> {
+        let mut guard = self
+            .paste_stack
+            .lock()
+            .map_err(|_| RuntimeError::LockPoisoned)?;
+        let popped = guard.pop_next().map(|entry| PasteStackEntryDto {
+            event_id: entry.event_id.to_hex(),
+            preview: entry.preview,
+        });
+        let remaining = guard.remaining();
+        if popped.is_some() && remaining == 0 {
+            guard.disable();
+        }
+        Ok((popped, remaining))
+    }
+
+    /// 清空顺序粘贴队列中的全部条目并回收堆内存（保持当前开关状态不变）。
+    pub fn paste_stack_clear(&self) -> RuntimeResult<PasteStackSnapshotDto> {
+        let mut guard = self
+            .paste_stack
+            .lock()
+            .map_err(|_| RuntimeError::LockPoisoned)?;
+        guard.clear();
+        Ok(paste_stack_snapshot_to_dto(guard.snapshot()))
+    }
+
+    /// 向外部原生剪贴板采集监听器推送暂停/恢复状态。
+    fn notify_capture_paused_hook(&self, paused: bool) {
+        if let Ok(guard) = self.hooks.read() {
+            if let Some(cb) = guard.on_capture_paused_changed.clone() {
+                cb(paused);
+            }
+        }
+    }
+
+    /// 在轻量内存表中登记一条待自动销毁的阅后即焚条目（零明文）。
+    fn track_ephemeral_entry(
+        &self,
+        event_id: EventId,
+        expires_at_ms: u64,
+        trimmed_text_sha256: Option<Digest32>,
+    ) {
+        if let Ok(mut guard) = self.ephemeral_tracker.lock() {
+            guard.insert(
+                event_id,
+                EphemeralTrackerEntry {
+                    expires_at_ms,
+                    trimmed_text_sha256,
+                },
+            );
+            self.has_pending_ephemeral.store(true, Ordering::Release);
+        }
+    }
+
+    /// 从轻量内存表中移除单条阅后即焚跟踪记录。
+    fn untrack_ephemeral_entry(&self, event_id: &EventId) {
+        if let Ok(mut guard) = self.ephemeral_tracker.lock() {
+            guard.remove(event_id);
+            if guard.is_empty() {
+                self.has_pending_ephemeral.store(false, Ordering::Release);
+            }
+        }
+    }
+
+    /// 清空全部阅后即焚内存跟踪记录。
+    fn clear_ephemeral_tracker(&self) {
+        if let Ok(mut guard) = self.ephemeral_tracker.lock() {
+            guard.clear();
+            self.has_pending_ephemeral.store(false, Ordering::Release);
+        }
     }
 
     /// 查询当前是否处于暂停同步状态。
@@ -1379,9 +1837,10 @@ impl DesktopRuntime {
         Ok((next.to_sanitized_view(), sleep_action))
     }
 
-    /// 读取运行态总览（包含窗口状态、历史条数、已配对设备数与同步通道状态）。
+    /// 读取运行态总览（包含窗口状态、定时隐身、顺序粘贴队列、直贴权限、历史条数、已配对设备数与同步通道状态）。
     pub fn get_runtime_summary(&self) -> RuntimeResult<RuntimeSummaryDto> {
         let meta = self.engine.current_meta()?;
+        let pause_until_ms = self.engine.pause_until_ms()?;
         let group_state = self.engine.active_group_state()?;
         let paired_device_count = group_state.peer_members(&meta.self_membership_id).len();
         let settings = self.current_settings()?;
@@ -1392,11 +1851,22 @@ impl DesktopRuntime {
             .lock()
             .map_err(|_| RuntimeError::LockPoisoned)?
             .snapshot();
+        let (paste_stack_enabled, paste_stack_count) = {
+            let stack = self
+                .paste_stack
+                .lock()
+                .map_err(|_| RuntimeError::LockPoisoned)?;
+            (stack.is_enabled(), stack.remaining())
+        };
 
         Ok(RuntimeSummaryDto {
             device_name: settings.device_name,
             device_short_id: format_short_hex(&self.engine.device_id().to_hex()),
             paused: meta.paused,
+            pause_until_ms,
+            paste_stack_enabled,
+            paste_stack_count,
+            auto_paste_permission_granted: has_auto_paste_permission(),
             history_count: self.history_count.load(Ordering::Relaxed),
             paired_device_count,
             channel_status,
@@ -1617,6 +2087,21 @@ fn apply_settings_patch(
     }
     if let Some(haptics) = patch.docking_haptics {
         next.docking_haptics = haptics;
+    }
+    if let Some(auto_paste) = patch.auto_paste_enabled {
+        next.auto_paste_enabled = auto_paste;
+    }
+    if let Some(plain_default) = patch.plain_text_paste_default {
+        next.plain_text_paste_default = plain_default;
+    }
+    if let Some(dedup) = patch.dedup_enabled {
+        next.dedup_enabled = dedup;
+    }
+    if let Some(policy) = patch.secret_guard_policy {
+        next.secret_guard_policy = policy;
+    }
+    if let Some(otp_secs) = patch.otp_auto_expire_secs {
+        next.otp_auto_expire_secs = otp_secs;
     }
 
     (relay_changed, excluded_changed, p2p_changed)
@@ -2015,6 +2500,8 @@ fn summary_to_dto(item: HistorySummary, files_ready_locally: bool) -> HistorySum
         is_startup: item.is_startup,
         is_backfill: item.is_backfill,
         pinned: item.pinned,
+        note: item.note,
+        ephemeral_expires_at_ms: item.ephemeral_expires_at_ms,
         image_width: item.image_width,
         image_height: item.image_height,
         file_count: item.file_count,
@@ -2022,6 +2509,62 @@ fn summary_to_dto(item: HistorySummary, files_ready_locally: bool) -> HistorySum
         primary_file_name: item.primary_file_name,
         files_ready_locally,
     }
+}
+
+/// 将核心层顺序粘贴队列快照映射为面向前端的 DTO。
+fn paste_stack_snapshot_to_dto(snap: zclip_core::PasteStackSnapshot) -> PasteStackSnapshotDto {
+    PasteStackSnapshotDto {
+        enabled: snap.enabled,
+        items: snap
+            .items
+            .into_iter()
+            .map(|entry| PasteStackEntryDto {
+                event_id: entry.event_id.to_hex(),
+                preview: entry.preview,
+            })
+            .collect(),
+    }
+}
+
+/// 向有界纯文本复制标记队列推入单次请求标记。
+fn push_plain_text_copy_flag(
+    queue: &PlainTextCopyFlagsQueue,
+    event_id: EventId,
+    window_generation: u64,
+    plain_text: bool,
+) {
+    if let Ok(mut guard) = queue.lock() {
+        while guard.len() >= DEFAULT_COPY_QUEUE_CAPACITY * 2 {
+            guard.pop_front();
+        }
+        guard.push_back((event_id, window_generation, plain_text));
+    }
+}
+
+/// 按 `(event_id, window_generation)` 精确弹出对应的纯文本复制标记（未找到时默认 `false`）。
+fn take_plain_text_copy_flag(
+    queue: &PlainTextCopyFlagsQueue,
+    event_id: EventId,
+    window_generation: u64,
+) -> bool {
+    let Ok(mut guard) = queue.lock() else {
+        return false;
+    };
+    if let Some(pos) = guard
+        .iter()
+        .position(|(eid, gen, _)| *eid == event_id && *gen == window_generation)
+    {
+        return guard.remove(pos).map(|(_, _, flag)| flag).unwrap_or(false);
+    }
+    false
+}
+
+/// 获取当前系统 Unix 毫秒时间戳。
+fn current_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// 解析十六进制事件标识。
@@ -2040,9 +2583,12 @@ pub fn format_short_hex(full_hex: &str) -> String {
     }
 }
 
-/// 在启动阶段分页统计既有本地历史条数（仅执行一次，后续通过原子计数增量维护）。
-fn count_history_once<S: Store>(store: &S) -> RuntimeResult<usize> {
+/// 启动阶段执行一次全量历史分页扫描：同时统计总条数并收集未过期阅后即焚条目索引。
+fn scan_history_once_for_startup<S: Store>(
+    store: &S,
+) -> RuntimeResult<(usize, BTreeMap<EventId, EphemeralTrackerEntry>)> {
     let mut total = 0usize;
+    let mut ephemerals = BTreeMap::new();
     let mut cursor = None;
     loop {
         let page = store.query_history(&HistoryQuery {
@@ -2053,11 +2599,28 @@ fn count_history_once<S: Store>(store: &S) -> RuntimeResult<usize> {
             limit: 200,
         })?;
         total = total.saturating_add(page.items.len());
+        for item in &page.items {
+            if let Some(exp) = item.ephemeral_expires_at_ms {
+                ephemerals.insert(
+                    item.event_id,
+                    EphemeralTrackerEntry {
+                        expires_at_ms: exp,
+                        trimmed_text_sha256: None,
+                    },
+                );
+            }
+        }
         match page.next_cursor {
             Some(next) => cursor = Some(next),
             None => break,
         }
     }
+    Ok((total, ephemerals))
+}
+
+/// 在启动或清理后分页统计既有本地历史条数（日常状态查询直接读原子计数）。
+fn count_history_once<S: Store>(store: &S) -> RuntimeResult<usize> {
+    let (total, _) = scan_history_once_for_startup(store)?;
     Ok(total)
 }
 
@@ -2427,6 +2990,314 @@ mod tests {
             assert_eq!(calls[0].0, old_gid);
             assert_eq!(calls[0].2, 1);
         }
+
+        rt.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn history_note_and_plain_text_copy_work_end_to_end() {
+        let tmp = TempDirGuard::new("note_and_plain_copy");
+        let copied_texts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let copied_clone = Arc::clone(&copied_texts);
+        let hooks = ExternalHooks {
+            clipboard_writer: Some(Arc::new(move |_req, payload| {
+                copied_clone
+                    .lock()
+                    .unwrap()
+                    .push(payload.text.clone().unwrap_or_default());
+                Ok(())
+            })),
+            ..ExternalHooks::default()
+        };
+
+        let rt = DesktopRuntime::open_in_dir(tmp.0.clone(), hooks).unwrap();
+        let captured = rt
+            .capture_external_smart(LocalCaptureInput {
+                boot_id: "boot-plain".to_string(),
+                change_count: 1,
+                payload: Some(ClipboardPayload::text(
+                    "\r\n\u{FEFF}  第一行\u{200B}\r\n第二行\r\n   \r\n",
+                    true,
+                )),
+                is_startup: false,
+                is_hidden_or_unsupported: false,
+            })
+            .unwrap();
+        let event_id = match captured {
+            SmartCaptureOutcome::Captured { event_id, .. } => event_id.to_hex(),
+            other => panic!("首次采集应入库，实际: {other:?}"),
+        };
+
+        // 设置与读取加密短备注（列表摘要与详情均需返回，且空白应归一为 None）。
+        assert!(rt
+            .set_history_note(&event_id, Some("  公司 VPN 入口  ".to_string()))
+            .unwrap());
+        let page = rt.query_history(HistoryQueryRequest::default()).unwrap();
+        assert_eq!(page.items[0].note.as_deref(), Some("公司 VPN 入口"));
+        let detail = rt.get_history_detail(&event_id).unwrap().unwrap();
+        assert_eq!(detail.note.as_deref(), Some("公司 VPN 入口"));
+
+        assert!(rt
+            .set_history_note(&event_id, Some("   ".to_string()))
+            .unwrap());
+        assert_eq!(
+            rt.get_history_detail(&event_id).unwrap().unwrap().note,
+            None
+        );
+
+        // 纯文本模式复制应去除首尾空行与零宽字符、统一换行、保留行首缩进并保持自写防回环。
+        let res = rt
+            .copy_history_item_with_options(&event_id, 3, true)
+            .await
+            .unwrap();
+        assert!(res.ok);
+        assert_eq!(
+            copied_texts.lock().unwrap().as_slice(),
+            &["  第一行\n第二行".to_string()]
+        );
+
+        rt.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn smart_capture_dedup_secret_guard_and_otp_ephemeral_purge() {
+        let tmp = TempDirGuard::new("smart_capture_guard");
+        let rt = DesktopRuntime::open_in_dir(tmp.0.clone(), ExternalHooks::default()).unwrap();
+
+        // 1. 开启重复折叠（默认开启）：同内容二次采集应原地置顶而不新增条目。
+        let first = rt
+            .capture_external_smart(LocalCaptureInput {
+                boot_id: "boot-smart".to_string(),
+                change_count: 1,
+                payload: Some(ClipboardPayload::text("重复折叠测试文本", true)),
+                is_startup: false,
+                is_hidden_or_unsupported: false,
+            })
+            .unwrap();
+        let first_id = match first {
+            SmartCaptureOutcome::Captured { event_id, .. } => event_id,
+            other => panic!("首次采集应入库，实际: {other:?}"),
+        };
+        let second = rt
+            .capture_external_smart(LocalCaptureInput {
+                boot_id: "boot-smart".to_string(),
+                change_count: 2,
+                payload: Some(ClipboardPayload::text("重复折叠测试文本", true)),
+                is_startup: false,
+                is_hidden_or_unsupported: false,
+            })
+            .unwrap();
+        assert_eq!(
+            second,
+            SmartCaptureOutcome::DeduplicatedBumped { event_id: first_id }
+        );
+        assert_eq!(rt.get_runtime_summary().unwrap().history_count, 1);
+
+        // 2. 高危凭据守卫：LocalOnly 仅存本机不同步；Ignore 直接跳过不入库（运行期拼接合成测试样例）。
+        let synthetic_ghp = format!("{}{}", "ghp_", "1234567890abcdef1234567890abcdef1234");
+        let synthetic_aws = format!("{}{}", "AKIA", "IOSFODNN7EXAMPLE");
+        let secret_res = rt
+            .capture_external_smart(LocalCaptureInput {
+                boot_id: "boot-smart".to_string(),
+                change_count: 3,
+                payload: Some(ClipboardPayload::text(synthetic_ghp, true)),
+                is_startup: false,
+                is_hidden_or_unsupported: false,
+            })
+            .unwrap();
+        assert!(matches!(
+            secret_res,
+            SmartCaptureOutcome::Captured {
+                outbound_task_count: 0,
+                local_only_secret: true,
+                ..
+            }
+        ));
+        assert_eq!(rt.get_runtime_summary().unwrap().history_count, 2);
+
+        rt.update_settings(UpdateSettingsRequest {
+            secret_guard_policy: Some(zclip_core::SecretGuardPolicy::Ignore),
+            otp_auto_expire_secs: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
+        let ignored_res = rt
+            .capture_external_smart(LocalCaptureInput {
+                boot_id: "boot-smart".to_string(),
+                change_count: 4,
+                payload: Some(ClipboardPayload::text(synthetic_aws, true)),
+                is_startup: false,
+                is_hidden_or_unsupported: false,
+            })
+            .unwrap();
+        assert!(matches!(
+            ignored_res,
+            SmartCaptureOutcome::IgnoredSensitiveSecret { .. }
+        ));
+        assert_eq!(rt.get_runtime_summary().unwrap().history_count, 2);
+
+        // 3. 一次性验证码（OTP）带 1 秒阅后即焚：到期后自动彻底销毁并返回内容哈希。
+        let otp_res = rt
+            .capture_external_smart(LocalCaptureInput {
+                boot_id: "boot-smart".to_string(),
+                change_count: 5,
+                payload: Some(ClipboardPayload::text("839201", true)),
+                is_startup: false,
+                is_hidden_or_unsupported: false,
+            })
+            .unwrap();
+        let otp_id = match otp_res {
+            SmartCaptureOutcome::Captured {
+                event_id,
+                ephemeral_expires_at_ms: Some(_),
+                ..
+            } => event_id,
+            other => panic!("OTP 应带有阅后即焚到期时间，实际: {other:?}"),
+        };
+        assert_eq!(rt.get_runtime_summary().unwrap().history_count, 3);
+        // 未到期前零清理。
+        assert!(rt.purge_expired_ephemeral_if_due().unwrap().is_empty());
+
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        let purged = rt.purge_expired_ephemeral_if_due().unwrap();
+        assert_eq!(purged.len(), 1);
+        assert_eq!(purged[0].0, otp_id);
+        assert_eq!(purged[0].1, Some(Digest32(zclip_crypto::sha256(b"839201"))));
+        assert!(rt.get_history_detail(&otp_id.to_hex()).unwrap().is_none());
+        assert_eq!(rt.get_runtime_summary().unwrap().history_count, 2);
+
+        rt.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn timed_pause_expiry_auto_resumes_and_notifies_hook() {
+        let tmp = TempDirGuard::new("timed_pause");
+        let hook_events = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let hook_clone = Arc::clone(&hook_events);
+        let hooks = ExternalHooks {
+            on_capture_paused_changed: Some(Arc::new(move |paused| {
+                hook_clone.lock().unwrap().push(paused);
+            })),
+            ..ExternalHooks::default()
+        };
+
+        let rt = DesktopRuntime::open_in_dir(tmp.0.clone(), hooks).unwrap();
+        // 日常无定时隐身时直接快路径返回 false。
+        assert!(!rt.check_timed_pause_expiry().unwrap());
+
+        let summary = rt.pause_sync_for_minutes(15).unwrap();
+        assert!(summary.paused);
+        assert!(summary.pause_until_ms.is_some());
+        assert_eq!(hook_events.lock().unwrap().as_slice(), &[true]);
+
+        // 传入 0 分钟应立即恢复并清除 pause_until_ms。
+        let resumed_now = rt.pause_sync_for_minutes(0).unwrap();
+        assert!(!resumed_now.paused);
+        assert!(resumed_now.pause_until_ms.is_none());
+        assert_eq!(hook_events.lock().unwrap().as_slice(), &[true, false]);
+
+        // 设定短到期时间，验证到期后自动恢复并通知监听器。
+        let shortly = current_unix_ms().saturating_add(40);
+        let _ = rt.pause_sync_until_ms(shortly).unwrap();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(rt.check_timed_pause_expiry().unwrap());
+        let after = rt.get_runtime_summary().unwrap();
+        assert!(!after.paused);
+        assert!(after.pause_until_ms.is_none());
+        assert_eq!(
+            hook_events.lock().unwrap().as_slice(),
+            &[true, false, true, false]
+        );
+
+        rt.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn paste_stack_enqueue_pop_auto_disable_and_clear() {
+        let tmp = TempDirGuard::new("paste_stack");
+        let rt = DesktopRuntime::open_in_dir(tmp.0.clone(), ExternalHooks::default()).unwrap();
+
+        assert!(!rt.get_paste_stack_state().unwrap().enabled);
+        let enabled_snap = rt.set_paste_stack_enabled(true).unwrap();
+        assert!(enabled_snap.enabled);
+        assert!(enabled_snap.items.is_empty());
+
+        // 开启队列态采集两条记录应自动按 FIFO 入队。
+        let _ = rt
+            .capture_external_smart(LocalCaptureInput {
+                boot_id: "boot-ps".to_string(),
+                change_count: 1,
+                payload: Some(ClipboardPayload::text("队列第一项", true)),
+                is_startup: false,
+                is_hidden_or_unsupported: false,
+            })
+            .unwrap();
+        let _ = rt
+            .capture_external_smart(LocalCaptureInput {
+                boot_id: "boot-ps".to_string(),
+                change_count: 2,
+                payload: Some(ClipboardPayload::text("队列第二项", true)),
+                is_startup: false,
+                is_hidden_or_unsupported: false,
+            })
+            .unwrap();
+
+        let summary = rt.get_runtime_summary().unwrap();
+        assert!(summary.paste_stack_enabled);
+        assert_eq!(summary.paste_stack_count, 2);
+
+        // FIFO 弹出第一项后仍保持开启且剩余 1 项。
+        let (first, rem1) = rt.pop_paste_stack_next().unwrap();
+        assert_eq!(first.unwrap().preview, "队列第一项");
+        assert_eq!(rem1, 1);
+        assert!(rt.get_paste_stack_state().unwrap().enabled);
+
+        // 弹出最后一项后剩余 0 项并自动优雅关闭队列模式。
+        let (second, rem2) = rt.pop_paste_stack_next().unwrap();
+        assert_eq!(second.unwrap().preview, "队列第二项");
+        assert_eq!(rem2, 0);
+        assert!(!rt.get_paste_stack_state().unwrap().enabled);
+
+        // 再次开启并验证 clear 仅清空条目不关闭模式。
+        rt.set_paste_stack_enabled(true).unwrap();
+        rt.push_paste_stack_if_enabled(EventId::random(), "待清空条目".to_string());
+        let cleared = rt.paste_stack_clear().unwrap();
+        assert!(cleared.enabled);
+        assert!(cleared.items.is_empty());
+
+        rt.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn load_history_image_png_guards_missing_and_non_image_entries() {
+        let tmp = TempDirGuard::new("ocr_guard");
+        let rt = DesktopRuntime::open_in_dir(tmp.0.clone(), ExternalHooks::default()).unwrap();
+
+        // 不存在的事件或非法 eventId 必须报错保护。
+        assert!(rt.load_history_image_png("not-hex").is_err());
+        assert!(rt
+            .load_history_image_png(&EventId::random().to_hex())
+            .is_err());
+
+        // 文本条目调用图片加载必须返回明确错误，不能传入空字节给 OCR。
+        let text_item = rt
+            .add_demo_clipboard_item(DemoClipboardRequest {
+                kind: Some(ContentKind::Text),
+                text: Some("纯文本条目不可 OCR".to_string()),
+            })
+            .unwrap();
+        assert!(rt.load_history_image_png(&text_item.event_id).is_err());
+
+        // 图片条目应返回合法 PNG 字节且可安全校验进入离线 OCR 入口。
+        let img_item = rt
+            .add_demo_clipboard_item(DemoClipboardRequest {
+                kind: Some(ContentKind::ImagePng),
+                text: None,
+            })
+            .unwrap();
+        let png = rt.load_history_image_png(&img_item.event_id).unwrap();
+        assert!(!png.is_empty());
+        assert!(zclip_clipboard::recognize_image_offline(&[]).is_err());
 
         rt.shutdown().await;
     }

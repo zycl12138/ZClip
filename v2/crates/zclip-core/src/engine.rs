@@ -31,12 +31,17 @@ use zclip_protocol::types::{
     MAX_CONTROL_TTL_MS, MAX_EVENT_TTL_MS, MAX_RECORD_DEPS,
 };
 use zclip_protocol::ProtocolError;
+use zclip_storage::__serde::{Deserialize, Serialize};
 use zclip_storage::{
-    ClipboardCheckpoint, DeviceRuntimeMeta, EventBlobRecord, HistoryEntry, HistoryPage,
-    HistoryQuery, OutboxStatus, OutboxTask, ReplayEntry, Store, StoreError,
+    compute_payload_content_hash, ClipboardCheckpoint, DeviceRuntimeMeta, EventBlobRecord,
+    HistoryEntry, HistoryPage, HistoryQuery, OutboxStatus, OutboxTask, ReplayEntry, Store,
+    StoreError,
 };
 
 use crate::clock::Clock;
+use crate::secret_guard::{
+    inspect_text_sensitivity, is_high_risk_secret, is_otp, SecretGuardPolicy, SensitiveMatchKind,
+};
 use crate::transport::{SendOutcome, Transport};
 
 /// 自身写入剪贴板后的默认回环抑制窗口（5 秒，单位毫秒）。
@@ -126,6 +131,75 @@ pub enum CaptureOutcome {
     },
 }
 
+/// 本机智能采集策略选项（`Default` 关闭所有附加策略以完全兼容既有采集行为）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "zclip_storage::__serde")]
+pub struct LocalCaptureOptions {
+    /// 重复折叠置顶时间窗（毫秒，如 24 小时 `86_400_000`；`None` 或 `Some(0)` 表示关闭）。
+    pub dedup_window_ms: Option<u64>,
+    /// 敏感凭据守卫处置策略（`Default` 为 `Off`；推荐按需启用 `LocalOnly` 或 `Ignore`）。
+    pub secret_guard: SecretGuardPolicy,
+    /// 识别到一次性验证码（OTP）时的自动焚毁秒数（`None` 或 `Some(0)` 表示关闭）。
+    pub otp_auto_expire_secs: Option<u32>,
+}
+
+impl Default for LocalCaptureOptions {
+    fn default() -> Self {
+        Self {
+            dedup_window_ms: None,
+            secret_guard: SecretGuardPolicy::Off,
+            otp_auto_expire_secs: None,
+        }
+    }
+}
+
+impl LocalCaptureOptions {
+    /// 返回桌面端推荐智能策略：24 小时重复折叠置顶、高危凭据仅存本机、OTP 90 秒阅后即焚。
+    pub fn recommended() -> Self {
+        Self {
+            dedup_window_ms: Some(24 * 60 * 60 * 1_000),
+            secret_guard: SecretGuardPolicy::LocalOnly,
+            otp_auto_expire_secs: Some(90),
+        }
+    }
+}
+
+/// 带重复折叠置顶、敏感凭据守卫与 OTP 阅后即焚的本机智能采集结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SmartCaptureOutcome {
+    /// 同步处于暂停状态，未读取或入库任何正文。
+    IgnoredPaused,
+    /// 与最近已持久化的 `(boot_id, change_count)` 一致，跳过重复采集。
+    IgnoredDuplicateCheckpoint,
+    /// 隐藏项、敏感项、不支持类型或空载荷，已抑制。
+    SuppressedHiddenOrUnsupported,
+    /// 匹配到最近由 ZClip 自身写入系统剪贴板的内容指纹，已抑制回环。
+    SuppressedSelfWrite,
+    /// 命中高危凭据且策略为 `SecretGuardPolicy::Ignore`，已直接跳过不入库不同步。
+    IgnoredSensitiveSecret {
+        /// 命中的高危凭据类别。
+        kind: SensitiveMatchKind,
+    },
+    /// 在去重时间窗内命中近期重复记录，已原地刷新时间戳置顶（保留收藏与加密备注）。
+    DeduplicatedBumped {
+        /// 被原地置顶复用的既有事件标识。
+        event_id: EventId,
+    },
+    /// 已作为全新剪贴板事件接纳并原子提交落盘。
+    Captured {
+        /// 生成的新事件标识。
+        event_id: EventId,
+        /// 为当前组有效对端成员生成的出站任务数量（单机或 `LocalOnly` 敏感项为 0）。
+        outbound_task_count: usize,
+        /// 若命中敏感凭据或一次性验证码，附带命中类别。
+        sensitive_match: Option<SensitiveMatchKind>,
+        /// 是否因 `SecretGuardPolicy::LocalOnly` 仅存本机而未跨设备同步。
+        local_only_secret: bool,
+        /// 若为阅后即焚条目，附带自动销毁时间戳（Unix 毫秒）。
+        ephemeral_expires_at_ms: Option<u64>,
+    },
+}
+
 /// 出站队列单轮批量派发汇总报告。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FlushReport {
@@ -207,6 +281,8 @@ struct EngineRuntimeState {
     self_write_guards: VecDeque<SelfWriteGuard>,
     cancelled_inbound_order: VecDeque<(MembershipId, EventId)>,
     cancelled_inbound_set: BTreeSet<(MembershipId, EventId)>,
+    /// 定时隐身（Timed Pause）到期恢复时间戳（Unix 毫秒，`None` 表示未启用定时隐身）。
+    pause_until_ms: Option<u64>,
 }
 
 /// ZClip v2 跨平台共享同步核心引擎。
@@ -365,12 +441,14 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
     /// 切换同步暂停或恢复状态。
     ///
     /// 恢复时若提供 `resume_checkpoint`，仅保存新的操作代次基线，绝不补采暂停期间的剪贴板内容。
+    /// 手动切换暂停状态会自动清除已设置的定时隐身截止时间。
     pub fn set_paused(
         &self,
         paused: bool,
         resume_checkpoint: Option<ClipboardCheckpoint>,
     ) -> CoreResult<DeviceRuntimeMeta> {
-        let _guard = self.lock_runtime()?;
+        let mut guard = self.lock_runtime()?;
+        guard.pause_until_ms = None;
         let mut meta = self.load_meta_required()?;
         meta.paused = paused;
         if !paused {
@@ -380,6 +458,29 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         }
         self.store.save_meta(&meta)?;
         Ok(meta)
+    }
+
+    /// 开启定时隐身（Timed Pause）：立即暂停同步并记录到期自动恢复时间戳（Unix 毫秒）。
+    pub fn set_paused_until(&self, until_ms: u64) -> CoreResult<DeviceRuntimeMeta> {
+        let mut guard = self.lock_runtime()?;
+        let mut meta = self.load_meta_required()?;
+        meta.paused = true;
+        guard.pause_until_ms = Some(until_ms);
+        self.store.save_meta(&meta)?;
+        Ok(meta)
+    }
+
+    /// 查询当前定时隐身的到期时间戳（Unix 毫秒，未设置或已恢复时返回 `None`）。
+    pub fn pause_until_ms(&self) -> CoreResult<Option<u64>> {
+        let guard = self.lock_runtime()?;
+        Ok(guard.pause_until_ms)
+    }
+
+    /// 检查定时隐身是否已到期；若到期则自动将 `paused` 恢复为 `false` 并返回 `Ok(true)`。
+    pub fn check_timed_pause_expiry(&self) -> CoreResult<bool> {
+        let mut guard = self.lock_runtime()?;
+        let now_ms = self.clock.now_ms();
+        self.check_timed_pause_expiry_locked(&mut guard, now_ms)
     }
 
     /// 登记一次刚由 ZClip 自身写入系统剪贴板的内容指纹（仅保存 32 字节摘要，防后续采集回环）。
@@ -433,40 +534,73 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         Ok(false)
     }
 
-    /// 处理本机系统剪贴板采集上报。
+    /// 处理本机系统剪贴板采集上报（保持既有兼容语义，不启用智能去重与敏感凭据拦截）。
     pub fn ingest_local_capture(&self, input: LocalCaptureInput) -> CoreResult<CaptureOutcome> {
+        match self.capture_local_smart(input, LocalCaptureOptions::default())? {
+            SmartCaptureOutcome::IgnoredPaused => Ok(CaptureOutcome::IgnoredPaused),
+            SmartCaptureOutcome::IgnoredDuplicateCheckpoint => {
+                Ok(CaptureOutcome::IgnoredDuplicateCheckpoint)
+            }
+            SmartCaptureOutcome::SuppressedHiddenOrUnsupported
+            | SmartCaptureOutcome::IgnoredSensitiveSecret { .. } => {
+                Ok(CaptureOutcome::SuppressedHiddenOrUnsupported)
+            }
+            SmartCaptureOutcome::SuppressedSelfWrite => Ok(CaptureOutcome::SuppressedSelfWrite),
+            SmartCaptureOutcome::DeduplicatedBumped { event_id } => Ok(CaptureOutcome::Captured {
+                event_id,
+                outbound_task_count: 0,
+            }),
+            SmartCaptureOutcome::Captured {
+                event_id,
+                outbound_task_count,
+                ..
+            } => Ok(CaptureOutcome::Captured {
+                event_id,
+                outbound_task_count,
+            }),
+        }
+    }
+
+    /// 处理带智能隐私守卫、OTP 阅后即焚与重复折叠置顶的本机剪贴板采集上报。
+    pub fn capture_local_smart(
+        &self,
+        input: LocalCaptureInput,
+        options: LocalCaptureOptions,
+    ) -> CoreResult<SmartCaptureOutcome> {
         let mut guard = self.lock_runtime()?;
+        let now_ms = self.clock.now_ms();
+        // 先检查定时隐身是否到期，到期后自动恢复采集与同步。
+        let _ = self.check_timed_pause_expiry_locked(&mut guard, now_ms)?;
         let mut meta = self.load_meta_required()?;
 
         // 1. 暂停期间直接忽略，不读取、不记录也不外发正文。
         if meta.paused {
-            return Ok(CaptureOutcome::IgnoredPaused);
+            return Ok(SmartCaptureOutcome::IgnoredPaused);
         }
 
-        // 2. 严格按操作系统 (boot_id, change_count) 操作代次判重，严禁按正文内容去重。
+        // 2. 严格按操作系统 (boot_id, change_count) 操作代次判重。
         let checkpoint = ClipboardCheckpoint {
             boot_id: input.boot_id,
             change_count: input.change_count,
         };
         if meta.checkpoint.as_ref() == Some(&checkpoint) {
-            return Ok(CaptureOutcome::IgnoredDuplicateCheckpoint);
+            return Ok(SmartCaptureOutcome::IgnoredDuplicateCheckpoint);
         }
 
         // 3. 隐藏敏感项、不支持类型或空载荷直接抑制，只推进检查点防止重复扫描。
         let Some(mut payload) = input.payload else {
             meta.checkpoint = Some(checkpoint);
             self.store.save_meta(&meta)?;
-            return Ok(CaptureOutcome::SuppressedHiddenOrUnsupported);
+            return Ok(SmartCaptureOutcome::SuppressedHiddenOrUnsupported);
         };
         if input.is_hidden_or_unsupported {
             meta.checkpoint = Some(checkpoint);
             self.store.save_meta(&meta)?;
-            return Ok(CaptureOutcome::SuppressedHiddenOrUnsupported);
+            return Ok(SmartCaptureOutcome::SuppressedHiddenOrUnsupported);
         }
 
         // 4. 自身写入剪贴板回环抑制（有界环形队列、5 秒 TTL；仅消费命中条目，不匹配时不清空整队列）。
-        let now_ms = self.clock.now_ms();
-        let fp = payload_content_fingerprint(&payload);
+        let content_hash = compute_payload_content_hash(&payload);
         let img_dims = (payload.kind == ContentKind::ImagePng)
             .then(|| payload.image_width.zip(payload.image_height))
             .flatten();
@@ -474,7 +608,7 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         let matched_idx = guard
             .self_write_guards
             .iter()
-            .position(|sw| sw.fingerprint == Some(fp))
+            .position(|sw| sw.fingerprint == Some(content_hash))
             .or_else(|| {
                 img_dims.and_then(|dims| {
                     guard.self_write_guards.iter().position(|sw| {
@@ -487,12 +621,70 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             meta.checkpoint = Some(checkpoint);
             self.store.save_meta(&meta)?;
             debug!("抑制本机自身写入触发的剪贴板回环采集");
-            return Ok(CaptureOutcome::SuppressedSelfWrite);
+            return Ok(SmartCaptureOutcome::SuppressedSelfWrite);
         }
 
         // 5. 启动时采集到的既有剪贴板内容永久不具备实时自动写入资格。
         if input.is_startup {
             payload.realtime_eligible = false;
+        }
+
+        // 6. 敏感凭据守卫与 OTP 阅后即焚检测（仅对文本/链接执行零明文日志扫描）。
+        let otp_ttl = options.otp_auto_expire_secs.filter(|&secs| secs > 0);
+        let need_scan = options.secret_guard != SecretGuardPolicy::Off || otp_ttl.is_some();
+        let mut sensitive_match = None;
+        let mut local_only_secret = false;
+        if need_scan && matches!(payload.kind, ContentKind::Text | ContentKind::Link) {
+            if let Some(text) = payload.text.as_deref() {
+                if let Some(kind) = inspect_text_sensitivity(text) {
+                    if is_high_risk_secret(kind) {
+                        match options.secret_guard {
+                            SecretGuardPolicy::Off => {}
+                            SecretGuardPolicy::Ignore => {
+                                meta.checkpoint = Some(checkpoint);
+                                self.store.save_meta(&meta)?;
+                                debug!(?kind, "命中高危凭据且策略为 Ignore，已跳过入库与同步");
+                                return Ok(SmartCaptureOutcome::IgnoredSensitiveSecret { kind });
+                            }
+                            SecretGuardPolicy::LocalOnly => {
+                                sensitive_match = Some(kind);
+                                local_only_secret = true;
+                                debug!(?kind, "命中高危凭据且策略为 LocalOnly，仅存本机加密库");
+                            }
+                        }
+                    } else if is_otp(kind) {
+                        sensitive_match = Some(kind);
+                        if let Some(ttl_secs) = otp_ttl {
+                            payload.ephemeral_ttl_secs = Some(ttl_secs);
+                        }
+                    }
+                }
+            }
+        }
+
+        let ephemeral_expires_at_ms = payload
+            .ephemeral_ttl_secs
+            .filter(|&secs| secs > 0)
+            .map(|secs| now_ms.saturating_add(u64::from(secs).saturating_mul(1_000)));
+
+        // 7. 重复折叠置顶：启用去重窗且非启动采集、非文件、非阅后即焚时，优先原地置顶近期同内容条目。
+        if let Some(dedup_window_ms) = options.dedup_window_ms.filter(|&w| w > 0) {
+            if !input.is_startup
+                && payload.kind != ContentKind::File
+                && ephemeral_expires_at_ms.is_none()
+            {
+                if let Some(bumped) =
+                    self.store
+                        .bump_recent_duplicate(&content_hash, now_ms, dedup_window_ms)?
+                {
+                    meta.checkpoint = Some(checkpoint);
+                    meta.last_local_op_ms = now_ms;
+                    self.store.save_meta(&meta)?;
+                    return Ok(SmartCaptureOutcome::DeduplicatedBumped {
+                        event_id: bumped.event_id,
+                    });
+                }
+            }
         }
 
         let group_state = self.evaluate_group(&meta.current_group_id)?;
@@ -502,8 +694,8 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         let source_seq = meta.next_source_seq;
         let expires_at_ms = now_ms.saturating_add(MAX_EVENT_TTL_MS);
 
-        // 若存在有效对端成员，则冻结本次目标并单次端到端加密载荷 + 逐目标封装内容密钥。
-        let (blob, tasks) = if peers.is_empty() {
+        // 若存在有效对端成员且非 LocalOnly 高危凭据，则冻结目标并端到端加密载荷。
+        let (blob, tasks) = if peers.is_empty() || local_only_secret {
             (None, Vec::new())
         } else {
             let envelope = seal_clipboard_envelope(
@@ -560,14 +752,20 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             is_startup: input.is_startup,
             is_backfill: false,
             pinned: false,
+            note: None,
+            ephemeral_expires_at_ms,
+            content_hash: Some(content_hash),
         };
 
         self.store
             .save_outbound_event_atomic(&meta, &entry, blob.as_ref(), &tasks)?;
 
-        Ok(CaptureOutcome::Captured {
+        Ok(SmartCaptureOutcome::Captured {
             event_id,
             outbound_task_count: tasks.len(),
+            sensitive_match,
+            local_only_secret,
+            ephemeral_expires_at_ms,
         })
     }
 
@@ -658,6 +856,11 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         meta.next_source_seq = meta.next_source_seq.saturating_add(1);
         meta.last_local_op_ms = now_ms;
 
+        let ephemeral_expires_at_ms = payload
+            .ephemeral_ttl_secs
+            .filter(|&secs| secs > 0)
+            .map(|secs| now_ms.saturating_add(u64::from(secs).saturating_mul(1_000)));
+        let content_hash = Some(compute_payload_content_hash(&payload));
         let entry = HistoryEntry {
             event_id,
             origin_group_id: meta.current_group_id,
@@ -672,6 +875,9 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             is_startup: false,
             is_backfill: false,
             pinned: false,
+            note: None,
+            ephemeral_expires_at_ms,
+            content_hash,
         };
 
         self.store
@@ -739,6 +945,11 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         meta.next_source_seq = meta.next_source_seq.saturating_add(1);
         meta.last_local_op_ms = now_ms;
 
+        let ephemeral_expires_at_ms = payload
+            .ephemeral_ttl_secs
+            .filter(|&secs| secs > 0)
+            .map(|secs| now_ms.saturating_add(u64::from(secs).saturating_mul(1_000)));
+        let content_hash = Some(compute_payload_content_hash(&payload));
         let entry = HistoryEntry {
             event_id,
             origin_group_id: meta.current_group_id,
@@ -753,6 +964,9 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             is_startup: false,
             is_backfill: false,
             pinned: false,
+            note: None,
+            ephemeral_expires_at_ms,
+            content_hash,
         };
 
         self.store
@@ -763,6 +977,17 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
     /// 设置或取消单条历史记录的收藏置顶状态。
     pub fn set_history_pinned(&self, event_id: &EventId, pinned: bool) -> CoreResult<bool> {
         Ok(self.store.set_history_pinned(event_id, pinned)?)
+    }
+
+    /// 更新单条历史记录的加密短备注（空白自动归一为 `None`，超长截断至 120 字符）。
+    pub fn set_history_note(&self, event_id: &EventId, note: Option<String>) -> CoreResult<bool> {
+        Ok(self.store.set_history_note(event_id, note)?)
+    }
+
+    /// 清理全部已到期的阅后即焚历史记录（哪怕被误标收藏也按安全策略彻底销毁），返回被销毁的事件 ID 列表。
+    pub fn purge_expired_ephemeral(&self) -> CoreResult<Vec<EventId>> {
+        let now_ms = self.clock.now_ms();
+        Ok(self.store.purge_expired_ephemeral(now_ms)?)
     }
 
     /// 按选项清空本地历史（`keep_pinned == true` 时保留全部收藏条目）。
@@ -1231,6 +1456,11 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             ReceiptPhase::Saved,
             now_ms,
         )?;
+        let ephemeral_expires_at_ms = payload
+            .ephemeral_ttl_secs
+            .filter(|&secs| secs > 0)
+            .map(|secs| now_ms.saturating_add(u64::from(secs).saturating_mul(1_000)));
+        let content_hash = Some(compute_payload_content_hash(&payload));
         let entry = HistoryEntry {
             event_id: desc.event_id,
             origin_group_id: desc.origin_group_id,
@@ -1245,6 +1475,9 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             is_startup: false,
             is_backfill,
             pinned: false,
+            note: None,
+            ephemeral_expires_at_ms,
+            content_hash,
         };
         let replay = ReplayEntry {
             source_membership_id: desc.source_membership_id,
@@ -1844,6 +2077,28 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             .retain(|sw| now_ms.saturating_sub(sw.recorded_at_ms) <= SELF_WRITE_SUPPRESS_WINDOW_MS);
     }
 
+    /// 在持锁前提下检查定时隐身是否到期；若到期则自动恢复 `paused = false`。
+    fn check_timed_pause_expiry_locked(
+        &self,
+        guard: &mut EngineRuntimeState,
+        now_ms: u64,
+    ) -> CoreResult<bool> {
+        let Some(until_ms) = guard.pause_until_ms else {
+            return Ok(false);
+        };
+        if now_ms < until_ms {
+            return Ok(false);
+        }
+        guard.pause_until_ms = None;
+        let mut meta = self.load_meta_required()?;
+        if meta.paused {
+            meta.paused = false;
+            self.store.save_meta(&meta)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// 在持锁前提下向有界环形队列追加自身写入回环指纹。
     fn record_self_write_locked(
         guard: &mut EngineRuntimeState,
@@ -1858,7 +2113,7 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
             .then(|| payload.image_width.zip(payload.image_height))
             .flatten();
         guard.self_write_guards.push_back(SelfWriteGuard {
-            fingerprint: Some(payload_content_fingerprint(payload)),
+            fingerprint: Some(compute_payload_content_hash(payload)),
             image_dims,
             image_rgba_digest: None,
             recorded_at_ms: now_ms,
@@ -1892,41 +2147,6 @@ fn extract_genesis_ids(record: &MembershipRecord) -> CoreResult<(GroupId, Member
         MembershipRecord::Genesis(g) => Ok((g.group_id, g.membership_id)),
         _ => Err(CoreError::InvalidState("期望创世成员记录".to_string())),
     }
-}
-
-/// 计算剪贴板载荷的内容指纹（仅覆盖实际剪贴板内容字段，排除 `realtime_eligible` 标记，零明文驻留）。
-fn payload_content_fingerprint(payload: &ClipboardPayload) -> Digest32 {
-    let mut buf = Vec::with_capacity(64);
-    buf.extend_from_slice(&payload.kind.as_code().to_be_bytes());
-    buf.extend_from_slice(&payload.image_width.unwrap_or(0).to_be_bytes());
-    buf.extend_from_slice(&payload.image_height.unwrap_or(0).to_be_bytes());
-    match payload.text.as_deref() {
-        Some(t) => {
-            buf.push(1);
-            buf.extend_from_slice(&(t.len() as u64).to_be_bytes());
-            buf.extend_from_slice(t.as_bytes());
-        }
-        None => buf.push(0),
-    }
-    match payload.image_png.as_deref() {
-        Some(img) => {
-            buf.push(1);
-            buf.extend_from_slice(&(img.len() as u64).to_be_bytes());
-            // 对图片字节先做一次摘要再拼入，避免大图片整块拷贝。
-            buf.extend_from_slice(&sha256(img));
-        }
-        None => buf.push(0),
-    }
-    if let Some(ref manifest) = payload.file_manifest {
-        buf.push(1);
-        buf.extend_from_slice(&manifest.total_size_bytes.to_be_bytes());
-        for f in &manifest.files {
-            buf.extend_from_slice(f.sha256.as_bytes());
-        }
-    } else {
-        buf.push(0);
-    }
-    Digest32(sha256(&buf))
 }
 
 /// 对传输错误原因做长度与字符脱敏，确保不将意外长文本写入持久化状态。

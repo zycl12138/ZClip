@@ -3,7 +3,7 @@
 # 构建上下文为仓库内的 v2/ 目录，例如：
 #   docker build -f server/Dockerfile -t zclip-server:latest .
 
-FROM rust:1.86-slim AS builder
+FROM rust:1-slim-bookworm AS builder
 
 WORKDIR /workspace
 
@@ -12,7 +12,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends gcc libc6-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
-# 复制完整工作区源码与锁文件，保证与共享协议 crate 编译期严格对齐
+# 复制工作区清单、锁文件与源码（v2/.dockerignore 已排除 target、node_modules、dist、mobile 等无关目录）
+# 注意：仅构建 -p zclip-server 时 Cargo 不会编译 zclip-desktop 或执行其 build.rs，无需 GTK/前端产物
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY server ./server
@@ -24,7 +25,7 @@ RUN cargo build --release --locked -p zclip-server \
 
 FROM debian:bookworm-slim AS runtime
 
-# 仅保留根证书与健康检查所需 curl，不安装多余运行时组件
+# 仅保留根证书与健康检查所需 curl，以非 root 用户 zclip(10001) 运行，杜绝多余运行时组件
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \

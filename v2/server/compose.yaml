@@ -4,10 +4,11 @@
 
 services:
   zclip-server:
+    # 默认优先拉取 GHCR 多架构预构建镜像，也可通过 --build 或覆盖 ZCLIP_SERVER_IMAGE 本地源码构建
+    image: ${ZCLIP_SERVER_IMAGE:-ghcr.io/zycl12138/zclip-server:latest}
     build:
       context: ..
       dockerfile: server/Dockerfile
-    image: zclip-server:latest
     container_name: zclip-server
     restart: unless-stopped
     ports:

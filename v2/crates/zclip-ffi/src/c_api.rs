@@ -690,6 +690,41 @@ pub unsafe extern "C" fn zclip_mobile_sync_now_json(handle: *mut ZClipMobileHand
     })
 }
 
+/// 面向 iOS 快捷指令与 Android 快捷磁贴的一键发送入口：加密入库文本/链接并立即执行一次有界快速出站同步。
+///
+/// # Safety
+/// - `handle` 必须为空指针或由 [`zclip_mobile_open`] 返回的有效句柄指针；
+/// - `text_utf8` 必须为空指针或合法的以 NUL 结尾的 UTF-8 字符串指针。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_quick_push_text_json(
+    handle: *mut ZClipMobileHandle,
+    text_utf8: *const c_char,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let text = read_required_utf8(text_utf8, "text_utf8")?;
+        core.quick_push_text_and_sync(&text)
+    })
+}
+
+/// 面向 iOS 快捷指令与 Android 快捷磁贴的用户显式拉取入口：
+/// 可选先执行一次轻量补收（`sync_first != 0`），再按用户显式动作解密返回最新一条非文件记录。
+///
+/// 安全约定：绝不自动覆写移动端系统剪贴板，由宿主快捷指令/磁贴在当前用户显式动作内决定是否写入剪贴板。
+///
+/// # Safety
+/// - `handle` 必须为空指针或由 [`zclip_mobile_open`] 返回的有效句柄指针。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_quick_pull_latest_json(
+    handle: *mut ZClipMobileHandle,
+    sync_first: i32,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        core.quick_pull_latest_for_explicit_copy(sync_first != 0)
+    })
+}
+
 /// 极低内存分享扩展文本加密入队入口（执行完毕立即释放句柄与密钥，返回 JSON 需由 [`zclip_string_free`] 释放）。
 ///
 /// # Safety

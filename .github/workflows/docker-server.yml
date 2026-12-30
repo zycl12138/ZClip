@@ -1,0 +1,126 @@
+# ZClip v2 轻量密文中转服务端多架构 Docker 镜像构建与 GHCR 发布工作流
+name: 发布服务端镜像 (GHCR Multi-Arch)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '自定义附加镜像标签（可选，例如 0.0.2 或 edge）'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-server-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  build-and-push:
+    name: 构建并推送多架构镜像 (linux/amd64, linux/arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v4
+
+      - name: 规范化小写 GHCR 镜像仓库名
+        id: repo
+        shell: bash
+        run: |
+          set -euo pipefail
+          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE_NAME="${REGISTRY}/${OWNER_LOWER}/zclip-server"
+          echo "image=${IMAGE_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "目标镜像仓库：${IMAGE_NAME}"
+
+      - name: 配置 QEMU 多架构模拟环境
+        uses: docker/setup-qemu-action@v3
+
+      - name: 配置 Docker Buildx 构建器
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 生成多架构镜像标签与 OCI 元数据
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.repo.outputs.image }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=ref,event=tag
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=${{ inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' }}
+
+      - name: 构建并推送 linux/amd64 与 linux/arm64 多架构镜像
+        id: build_push
+        uses: docker/build-push-action@v6
+        with:
+          context: v2
+          file: v2/server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 容器级 /healthz 冒烟验证 (linux/amd64)
+        shell: bash
+        env:
+          IMAGE_REF: ${{ steps.repo.outputs.image }}@${{ steps.build_push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          CONTAINER_NAME="zclip-server-smoke-$$"
+          cleanup() {
+            docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          echo "拉取并验证 linux/amd64 镜像：${IMAGE_REF}"
+          docker pull --platform linux/amd64 "${IMAGE_REF}"
+
+          docker run -d \
+            --name "${CONTAINER_NAME}" \
+            --platform linux/amd64 \
+            -p 127.0.0.1:18787:8787/tcp \
+            -e ZCLIP_SERVER_INSTANCE_PASSWORD='ci-smoke-test-password' \
+            -e ZCLIP_SERVER_DATA_DIR='/data' \
+            "${IMAGE_REF}"
+
+          # 轮询等待容器内 /healthz 就绪，最多等待 20 秒
+          HEALTH_BODY=""
+          for _ in $(seq 1 20); do
+            if HEALTH_BODY="$(curl -fsS http://127.0.0.1:18787/healthz 2>/dev/null)"; then
+              break
+            fi
+            sleep 1
+          done
+
+          if [ -z "${HEALTH_BODY}" ]; then
+            echo "错误：容器健康检查 /healthz 未在超时内返回成功响应" >&2
+            docker logs "${CONTAINER_NAME}" >&2 || true
+            exit 1
+          fi
+
+          echo "健康检查响应：${HEALTH_BODY}"
+          echo "${HEALTH_BODY}" | grep -q '"status":"ok"'
+          echo "${HEALTH_BODY}" | grep -q '"protocol":"zclip/v2"'
+          echo "容器级 /healthz 冒烟验证通过"

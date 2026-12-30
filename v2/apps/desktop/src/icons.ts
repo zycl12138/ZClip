@@ -1,5 +1,5 @@
 /**
- * ZClip v2 桌面端轻量化单色线性 SVG 图标库（零字体包、零 `innerHTML`、100% 符合严格 CSP）。
+ * ZClip v2 桌面端轻量化单色线性 SVG 图标库（零字体包、纯 DOM 节点创建、100% 符合严格 CSP）。
  *
  * 所有图标对齐原版 `doc/mocos/prototype.html` 的 1.6px 细腻线性 Apple 极简风格，
  * 并在 macOS 与 Windows 上保持完全一致的像素清晰度。
@@ -46,7 +46,11 @@ export type IconName =
   | 'restore'
   | 'keyboard'
   | 'dock-left'
-  | 'dock-right';
+  | 'dock-right'
+  | 'scan-text'
+  | 'layers'
+  | 'clock'
+  | 'tag';
 
 /** 每个图标的路径、圆或矩形声明（统一在 `0 0 24 24` 视口绘制）。 */
 interface SvgShape {
@@ -255,6 +259,31 @@ const ICON_SHAPES: Record<IconName, SvgShape[]> = {
   'dock-right': [
     { tag: 'rect', attrs: { x: '3.5', y: '4.5', width: '17', height: '15', rx: '2.5' } },
     { tag: 'line', attrs: { x1: '15', y1: '4.5', x2: '15', y2: '19.5' } },
+  ],
+  'scan-text': [
+    { tag: 'path', attrs: { d: 'M4 8V6a2 2 0 0 1 2-2h2' } },
+    { tag: 'path', attrs: { d: 'M16 4h2a2 2 0 0 1 2 2v2' } },
+    { tag: 'path', attrs: { d: 'M20 16v2a2 2 0 0 1-2 2h-2' } },
+    { tag: 'path', attrs: { d: 'M8 20H6a2 2 0 0 1-2-2v-2' } },
+    { tag: 'line', attrs: { x1: '7.5', y1: '9', x2: '16.5', y2: '9' } },
+    { tag: 'line', attrs: { x1: '7.5', y1: '12', x2: '16.5', y2: '12' } },
+    { tag: 'line', attrs: { x1: '7.5', y1: '15', x2: '13.5', y2: '15' } },
+  ],
+  layers: [
+    { tag: 'path', attrs: { d: 'M12 3.5L3.5 8 12 12.5 20.5 8z' } },
+    { tag: 'path', attrs: { d: 'M3.5 12.5L12 17l8.5-4.5' } },
+    { tag: 'path', attrs: { d: 'M3.5 16.5L12 21l8.5-4.5' } },
+  ],
+  clock: [
+    { tag: 'circle', attrs: { cx: '12', cy: '12', r: '8.5' } },
+    { tag: 'polyline', attrs: { points: '12 7.5 12 12 15 13.8' } },
+  ],
+  tag: [
+    {
+      tag: 'path',
+      attrs: { d: 'M11.6 3.8H6a2.2 2.2 0 0 0-2.2 2.2v5.6a2 2 0 0 0 .58 1.42l6.8 6.8a2 2 0 0 0 2.83 0l5.8-5.8a2 2 0 0 0 0-2.83l-6.8-6.8a2 2 0 0 0-1.41-.59z' },
+    },
+    { tag: 'circle', attrs: { cx: '8.2', cy: '8.2', r: '1.1', fill: 'currentColor' } },
   ],
 };
 

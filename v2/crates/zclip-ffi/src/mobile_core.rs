@@ -80,6 +80,22 @@ const BACKFILL_PAGE_LIMIT: usize = 50;
 /// 离线补收最多翻页轮次。
 const MAX_BACKFILL_PAGES: usize = 20;
 
+/// 快捷指令 / 快捷磁贴快速同步单次请求超时（毫秒）。
+const QUICK_RELAY_TIMEOUT_MS: u64 = 5_000;
+
+/// 快捷指令 / 快捷磁贴尝试建立 WS 连接的最大等待时间（毫秒）。
+const QUICK_WS_CONNECT_TIMEOUT_MS: u64 = 1_500;
+
+/// 快捷指令 / 快捷磁贴单次出站快速刷新最大任务数。
+const MAX_QUICK_FLUSH_BATCH: usize = 16;
+
+/// 快捷指令 / 快捷磁贴轻量补收最大翻页轮次。
+const MAX_QUICK_BACKFILL_PAGES: usize = 4;
+
+/// 快捷拉取查找最新非文件记录时的每页扫描条数与最大翻页次数。
+const QUICK_PULL_SCAN_PAGE_LIMIT: usize = 20;
+const MAX_QUICK_PULL_SCAN_PAGES: usize = 5;
+
 /// 默认跨网配对邀请有效期（秒）。
 pub const DEFAULT_MOBILE_PAIR_TTL_SECS: u64 = 300;
 
@@ -424,6 +440,80 @@ pub struct MobileSyncReport {
     pub revoked: usize,
     /// 分页离线补收新增落盘历史条数。
     pub backfilled: usize,
+}
+
+/// 移动端快捷指令 / 快捷磁贴一键加密发送并快速出站同步报告（严禁包含剪贴板明文）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileQuickPushReport {
+    /// 新建剪贴板事件的 32 位十六进制标识。
+    pub event_id_hex: String,
+    /// 自动识别并加密入库的内容类型（`text` 或 `link`）。
+    pub kind: ContentKind,
+    /// 本次写入 `outbox` 的待发对端设备数（单机模式下为 0）。
+    pub queued_targets: usize,
+    /// 是否执行了有界快速出站同步。
+    pub synced: bool,
+    /// 本次快速同步已获对端签名确认送达的任务数。
+    pub delivered: usize,
+    /// 本次快速同步已暂存至远程中转等待对端拉取的任务数。
+    pub staged_on_server: usize,
+    /// 本次快速同步因网络暂不可达需后续重试的任务数。
+    pub retryable_failed: usize,
+    /// 本次快速同步触发安全阻断的任务数。
+    pub security_blocked: usize,
+}
+
+/// 移动端快捷指令 / 快捷磁贴按用户显式触发拉取的最新非文件记录结果。
+///
+/// 安全约束：
+/// - `explicit_user_action` 固定为 `true`，明确标识明文仅随用户主动触发的快捷指令/磁贴返回；
+/// - Rust 共享内核绝不自动覆写移动端系统剪贴板，是否写入由宿主在当前用户显式动作内完成；
+/// - 自定义 [`fmt::Debug`] 隐藏 `text` 与 `image_png_base64`，防止任何调试日志意外泄露明文。
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileQuickPullResult {
+    /// 对应事件的 32 位十六进制标识。
+    pub event_id_hex: String,
+    /// 事件创建时间戳（Unix 毫秒）。
+    pub created_at_ms: u64,
+    /// 内容类型（仅非文件类型：`text` / `link` / `image_png`）。
+    pub kind: ContentKind,
+    /// 截断后的展示摘要。
+    pub preview_summary: String,
+    /// 按用户显式请求解密出的文本或链接正文（图片场景下为尺寸说明或空）。
+    pub text: Option<String>,
+    /// 图片类型的 Base64 PNG 数据（非图片为 `None`）。
+    pub image_png_base64: Option<String>,
+    /// 图片像素宽度（非图片为 `None`）。
+    pub image_width: Option<u32>,
+    /// 图片像素高度（非图片为 `None`）。
+    pub image_height: Option<u32>,
+    /// 脱敏后的来源设备标识。
+    pub source_device_id_masked: String,
+    /// 是否由本机产生。
+    pub is_local: bool,
+    /// 显式用户触发标记（恒为 `true`，与后台同步严格区分）。
+    pub explicit_user_action: bool,
+    /// 拉取前是否成功执行了轻量补收同步。
+    pub synced_before_pull: bool,
+    /// 拉取前本次补收新增落盘的记录数。
+    pub backfilled_count: usize,
+}
+
+impl fmt::Debug for MobileQuickPullResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MobileQuickPullResult")
+            .field("event_id_hex", &self.event_id_hex)
+            .field("created_at_ms", &self.created_at_ms)
+            .field("kind", &self.kind)
+            .field("has_text", &self.text.is_some())
+            .field("has_image_png", &self.image_png_base64.is_some())
+            .field("source_device_id_masked", &self.source_device_id_masked)
+            .field("is_local", &self.is_local)
+            .field("explicit_user_action", &self.explicit_user_action)
+            .field("synced_before_pull", &self.synced_before_pull)
+            .field("backfilled_count", &self.backfilled_count)
+            .finish()
+    }
 }
 
 /// 移动端主应用共享内核门面。
@@ -1343,6 +1433,274 @@ impl MobileCore {
         })
     }
 
+    /// 面向 iOS 快捷指令与 Android 快捷磁贴的极低内存一键发送入口：
+    /// 自动识别链接或纯文本并原子加密入库，存在对端成员时立即执行一次有界快速出站同步并在返回前释放运行时。
+    pub fn quick_push_text_and_sync(&self, text: &str) -> FfiResult<MobileQuickPushReport> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Err(FfiError::InvalidArgument("发送文本不能为空".to_string()));
+        }
+
+        let payload = if is_http_link(trimmed) {
+            build_link_payload(trimmed.to_string())?
+        } else {
+            build_text_payload(text.to_string())?
+        };
+        let kind = payload.kind;
+        let (event_id, queued_targets) = self.send_payload_serialized(payload)?;
+
+        // 单机模式无对端成员时直接返回，零网络与运行时开销。
+        if queued_targets == 0 {
+            return Ok(MobileQuickPushReport {
+                event_id_hex: event_id.to_hex(),
+                kind,
+                queued_targets: 0,
+                synced: false,
+                delivered: 0,
+                staged_on_server: 0,
+                retryable_failed: 0,
+                security_blocked: 0,
+            });
+        }
+
+        match self.quick_flush_outbound() {
+            Ok(report) => Ok(MobileQuickPushReport {
+                event_id_hex: event_id.to_hex(),
+                kind,
+                queued_targets,
+                synced: true,
+                delivered: report.delivered,
+                staged_on_server: report.staged_on_server,
+                retryable_failed: report.retryable_failed,
+                security_blocked: report.security_blocked,
+            }),
+            Err(err @ FfiError::SecurityInvariantViolation(_)) => Err(err),
+            Err(_) => {
+                // 密文与待发任务已原子落盘，网络暂不可达时不回滚本地记录，留待后续自动/手动重试。
+                Ok(MobileQuickPushReport {
+                    event_id_hex: event_id.to_hex(),
+                    kind,
+                    queued_targets,
+                    synced: false,
+                    delivered: 0,
+                    staged_on_server: 0,
+                    retryable_failed: queued_targets,
+                    security_blocked: 0,
+                })
+            }
+        }
+    }
+
+    /// 面向 iOS 快捷指令与 Android 快捷磁贴的用户显式拉取入口：
+    /// 可选先执行一次轻量有界补收，再按用户显式请求解密返回最新一条非文件记录的展示摘要与正文。
+    ///
+    /// 安全红线：本方法绝不自动覆写移动端系统剪贴板，返回的 `explicit_user_action` 恒为 `true`，
+    /// 仅允许宿主快捷指令或快捷磁贴在当前用户主动触发的动作中显式写入剪贴板。
+    pub fn quick_pull_latest_for_explicit_copy(
+        &self,
+        sync_first: bool,
+    ) -> FfiResult<Option<MobileQuickPullResult>> {
+        let (synced_before_pull, backfilled_count) = if sync_first {
+            self.quick_pull_backfill()?
+        } else {
+            (false, 0)
+        };
+
+        // 按时间倒序扫描轻量摘要，跳过文件类型并仅对命中的最新一条非文件记录执行按需解密。
+        let mut cursor: Option<HistoryCursor> = None;
+        let mut target_summary: Option<HistorySummary> = None;
+        for _ in 0..MAX_QUICK_PULL_SCAN_PAGES {
+            let page = self.query_history_with_options(
+                None,
+                None,
+                false,
+                cursor,
+                QUICK_PULL_SCAN_PAGE_LIMIT,
+            )?;
+            if let Some(found) = page
+                .items
+                .into_iter()
+                .find(|item| item.kind != ContentKind::File)
+            {
+                target_summary = Some(found);
+                break;
+            }
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+
+        let Some(summary) = target_summary else {
+            return Ok(None);
+        };
+        let Some(entry) = self.engine.get_history_entry(&summary.event_id)? else {
+            return Ok(None);
+        };
+        let image_png_base64 = entry
+            .payload
+            .image_png
+            .as_deref()
+            .map(|bytes| BASE64_STANDARD.encode(bytes));
+
+        Ok(Some(MobileQuickPullResult {
+            event_id_hex: entry.event_id.to_hex(),
+            created_at_ms: entry.created_at_ms,
+            kind: entry.kind,
+            preview_summary: summary.preview_summary,
+            text: entry.payload.text,
+            image_png_base64,
+            image_width: entry.payload.image_width,
+            image_height: entry.payload.image_height,
+            source_device_id_masked: mask_device_id(&entry.source_device_id),
+            is_local: entry.is_local,
+            explicit_user_action: true,
+            synced_before_pull,
+            backfilled_count,
+        }))
+    }
+
+    /// 执行一次有界快速出站刷新（专为快捷指令 / 快捷磁贴一键发送设计，使用短超时并在返回前释放运行时）。
+    fn quick_flush_outbound(&self) -> FfiResult<MobileSyncReport> {
+        let relay_cfg = self.relay_config();
+        let keys = self.load_identity_keys()?;
+        let meta = self.engine.current_meta()?;
+        let state = self.engine.active_group_state()?;
+        let engine = Arc::clone(&self.engine);
+        let vault = Arc::clone(&self.vault);
+
+        run_sync_runtime_async(async move {
+            let handle = tokio::runtime::Handle::current();
+
+            let relay_transport = if let Some(cfg) = relay_cfg {
+                let client = Arc::new(RelayClient::new(
+                    RelayClientConfig {
+                        base_url: cfg.url,
+                        instance_password: cfg.password,
+                        request_timeout_ms: QUICK_RELAY_TIMEOUT_MS,
+                    },
+                    Arc::clone(&keys),
+                )?);
+                let transport = Arc::new(RelayTransport::new(client, handle.clone()));
+                let handlers = build_mobile_relay_handlers(Arc::clone(&engine));
+                // 快捷发送阶段限制 WS 握手等待时间，握手超时即回退 HTTP 密文暂存，避免阻塞用户交互。
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(QUICK_WS_CONNECT_TIMEOUT_MS),
+                    transport.connect_ws(meta.current_group_id, meta.self_membership_id, handlers),
+                )
+                .await;
+                Some(transport)
+            } else {
+                None
+            };
+
+            let lan_handlers = build_mobile_lan_handlers(Arc::clone(&engine), Arc::clone(&vault));
+            let lan_node = Arc::new(
+                LanNode::bind(
+                    SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+                    Arc::clone(&keys),
+                    meta.self_membership_id,
+                    lan_handlers,
+                )
+                .await?,
+            );
+            for peer in state.peer_members(&meta.self_membership_id) {
+                lan_node.upsert_authorized_peer(peer.clone(), None);
+            }
+            let lan_transport: Arc<dyn Transport> =
+                Arc::new(LanTransport::new(Arc::clone(&lan_node), handle.clone()));
+            let relay_dyn = relay_transport
+                .as_ref()
+                .map(|r| Arc::clone(r) as Arc<dyn Transport>);
+            let hybrid = Arc::new(HybridTransport::new(Some(lan_transport), None, relay_dyn));
+
+            let eng_flush = Arc::clone(&engine);
+            let hybrid_flush = Arc::clone(&hybrid);
+            let flush = tokio::task::spawn_blocking(move || {
+                eng_flush.flush_outbox(hybrid_flush.as_ref(), MAX_QUICK_FLUSH_BATCH)
+            })
+            .await
+            .map_err(|e| FfiError::Io(format!("快捷发送出站刷新线程异常: {e}")))??;
+
+            if let Some(relay) = relay_transport {
+                relay.disconnect_ws();
+            }
+            lan_node.shutdown().await;
+
+            Ok(MobileSyncReport {
+                attempted: flush.attempted,
+                delivered: flush.delivered,
+                staged_on_server: flush.staged_on_server,
+                retryable_failed: flush.retryable_failed,
+                security_blocked: flush.security_blocked,
+                expired: flush.expired,
+                revoked: flush.revoked,
+                backfilled: 0,
+            })
+        })
+    }
+
+    /// 执行一次轻量有界远程补收（仅单线程运行时、短超时，并强制校验移动端绝不自动覆写剪贴板）。
+    fn quick_pull_backfill(&self) -> FfiResult<(bool, usize)> {
+        let Some(relay_cfg) = self.relay_config() else {
+            return Ok((false, 0));
+        };
+        let keys = self.load_identity_keys()?;
+        let self_mid = self.engine.self_membership_id()?;
+        let engine = Arc::clone(&self.engine);
+
+        run_current_thread_async(async move {
+            let client = RelayClient::new(
+                RelayClientConfig {
+                    base_url: relay_cfg.url,
+                    instance_password: relay_cfg.password,
+                    request_timeout_ms: QUICK_RELAY_TIMEOUT_MS,
+                },
+                keys,
+            )?;
+
+            let mut after_seq = 0u64;
+            let mut backfilled = 0usize;
+            for _ in 0..MAX_QUICK_BACKFILL_PAGES {
+                match client
+                    .fetch_backfill(self_mid, after_seq, BACKFILL_PAGE_LIMIT)
+                    .await
+                {
+                    Ok((envelopes, has_more)) => {
+                        if envelopes.is_empty() {
+                            return Ok((true, backfilled));
+                        }
+                        for (seq, env) in envelopes {
+                            after_seq = after_seq.max(seq);
+                            if let Ok(decision) = engine.receive_envelope(&env, true) {
+                                // 双重安全断言：补收过程绝不允许触发系统剪贴板自动写入。
+                                if decision.should_auto_write
+                                    || decision.auto_write_payload.is_some()
+                                {
+                                    return Err(FfiError::SecurityInvariantViolation(
+                                        "移动端快捷补收事件禁止触发系统剪贴板自动写入".to_string(),
+                                    ));
+                                }
+                                let _ = client.submit_receipt(&decision.receipt).await;
+                                if !decision.is_duplicate {
+                                    backfilled = backfilled.saturating_add(1);
+                                }
+                            }
+                        }
+                        if !has_more {
+                            return Ok((true, backfilled));
+                        }
+                    }
+                    Err(_) => {
+                        // 网络暂不可达时优雅降级为读取本地最新历史，不阻断用户显式拉取本地记录。
+                        return Ok((false, backfilled));
+                    }
+                }
+            }
+            Ok((true, backfilled))
+        })
+    }
+
     /// 串行化本机主动发送流程，避免单机模式下并发更新序号出现交错覆盖。
     fn send_payload_serialized(&self, payload: ClipboardPayload) -> FfiResult<(EventId, usize)> {
         let _guard = self
@@ -1695,6 +2053,9 @@ pub(crate) fn dispatch_mobile_outbound(
         is_startup: false,
         is_backfill: false,
         pinned: false,
+        note: None,
+        ephemeral_expires_at_ms: None,
+        content_hash: None,
     };
 
     engine
@@ -1712,6 +2073,12 @@ pub(crate) fn validate_display_name(name: String) -> FfiResult<String> {
         ));
     }
     Ok(trimmed.to_string())
+}
+
+/// 判断去空白后的单行字符串是否为 `http://` 或 `https://` 链接。
+fn is_http_link(raw: &str) -> bool {
+    (raw.starts_with("http://") || raw.starts_with("https://"))
+        && !raw.chars().any(char::is_whitespace)
 }
 
 /// 校验并构造移动端主动发送的纯文本载荷。

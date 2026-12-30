@@ -9,10 +9,60 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use zclip_crypto::CryptoError;
+use zclip_crypto::{sha256, CryptoError};
 use zclip_protocol::delivery::{ClipboardPayload, ContentKind, DeliveryDescriptor, SignedReceipt};
 use zclip_protocol::membership::MembershipRecord;
 use zclip_protocol::types::{DeviceId, Digest32, EventId, GroupId, MembershipId};
+
+/// 单条历史记录用户短备注的最大 Unicode 字符数上限。
+pub const MAX_HISTORY_NOTE_CHARS: usize = 120;
+
+/// 规范化用户短备注：去除首尾空白，空串归一为 `None`，超长截断至 120 字符。
+pub fn normalize_history_note(note: Option<String>) -> Option<String> {
+    note.and_then(|raw| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.chars().take(MAX_HISTORY_NOTE_CHARS).collect())
+        }
+    })
+}
+
+/// 计算剪贴板载荷的纯本地内容 SHA-256 哈希（排除实时资格与 TTL，不暴露任何明文）。
+pub fn compute_payload_content_hash(payload: &ClipboardPayload) -> Digest32 {
+    let mut buf = Vec::with_capacity(64);
+    buf.extend_from_slice(&payload.kind.as_code().to_be_bytes());
+    buf.extend_from_slice(&payload.image_width.unwrap_or(0).to_be_bytes());
+    buf.extend_from_slice(&payload.image_height.unwrap_or(0).to_be_bytes());
+    match payload.text.as_deref() {
+        Some(t) => {
+            buf.push(1);
+            buf.extend_from_slice(&(t.len() as u64).to_be_bytes());
+            buf.extend_from_slice(t.as_bytes());
+        }
+        None => buf.push(0),
+    }
+    match payload.image_png.as_deref() {
+        Some(img) => {
+            buf.push(1);
+            buf.extend_from_slice(&(img.len() as u64).to_be_bytes());
+            // 对图片字节先做一次摘要再拼入，避免大图片整块拷贝。
+            buf.extend_from_slice(&sha256(img));
+        }
+        None => buf.push(0),
+    }
+    if let Some(ref manifest) = payload.file_manifest {
+        buf.push(1);
+        buf.extend_from_slice(&manifest.total_size_bytes.to_be_bytes());
+        for f in &manifest.files {
+            buf.extend_from_slice(f.sha256.as_bytes());
+        }
+    } else {
+        buf.push(0);
+    }
+    Digest32(sha256(&buf))
+}
 
 /// 存储层统一错误类型。
 #[derive(Debug, Error)]
@@ -95,6 +145,15 @@ pub struct HistoryEntry {
     /// 是否已被用户收藏/置顶（收藏项受清空历史与自动容量清理保护）。
     #[serde(default)]
     pub pinned: bool,
+    /// 用户自定义加密短备注/别名（最长 120 字符，随加密载荷整体落盘，磁盘绝对零明文）。
+    #[serde(default)]
+    pub note: Option<String>,
+    /// 阅后即焚自动销毁时间戳（Unix 毫秒，`None` 表示常规记录）。
+    #[serde(default)]
+    pub ephemeral_expires_at_ms: Option<u64>,
+    /// 纯本地用于重复折叠匹配的明文内容 SHA-256 哈希（不暴露任何明文；为空时可由载荷计算）。
+    #[serde(default)]
+    pub content_hash: Option<Digest32>,
 }
 
 impl HistoryEntry {
@@ -129,6 +188,8 @@ impl HistoryEntry {
             is_startup: self.is_startup,
             is_backfill: self.is_backfill,
             pinned: self.pinned,
+            note: self.note.clone(),
+            ephemeral_expires_at_ms: self.ephemeral_expires_at_ms,
             image_width: self.payload.image_width,
             image_height: self.payload.image_height,
             file_count,
@@ -136,6 +197,12 @@ impl HistoryEntry {
             primary_file_name,
             file_chunk_digests,
         }
+    }
+
+    /// 返回当前记录的内容 SHA-256 哈希（若未预填则基于载荷即时计算）。
+    pub fn effective_content_hash(&self) -> Digest32 {
+        self.content_hash
+            .unwrap_or_else(|| compute_payload_content_hash(&self.payload))
     }
 }
 
@@ -163,6 +230,12 @@ pub struct HistorySummary {
     /// 是否已收藏置顶。
     #[serde(default)]
     pub pinned: bool,
+    /// 用户自定义加密短备注/别名（最长 120 字符，仅内存中解密可见）。
+    #[serde(default)]
+    pub note: Option<String>,
+    /// 阅后即焚自动销毁时间戳（Unix 毫秒，`None` 表示常规记录）。
+    #[serde(default)]
+    pub ephemeral_expires_at_ms: Option<u64>,
     /// 图片宽度（若为图片或照片缩略图）。
     pub image_width: Option<u32>,
     /// 图片高度（若为图片或照片缩略图）。
@@ -379,6 +452,24 @@ pub trait Store: Send + Sync {
 
     /// 设置或取消单条历史记录的收藏置顶状态（存在并更新时返回 `true`）。
     fn set_history_pinned(&self, event_id: &EventId, pinned: bool) -> StoreResult<bool>;
+
+    /// 更新单条历史记录的加密短备注（空白自动归一为 `None`，超长截断至 120 字符；存在并更新时返回 `true`）。
+    fn set_history_note(&self, event_id: &EventId, note: Option<String>) -> StoreResult<bool>;
+
+    /// 在最近 `dedup_window_ms` 时间窗内查找同 `content_hash` 且非阅后即焚的最近一条历史记录。
+    ///
+    /// 若命中，在单次短事务内将其 `created_at_ms` 刷新为 `new_created_at_ms`（顶到最前），
+    /// 保留原有 `pinned` 与 `note` 不丢失并返回更新后的轻量摘要；未命中返回 `Ok(None)`。
+    fn bump_recent_duplicate(
+        &self,
+        content_hash: &Digest32,
+        new_created_at_ms: u64,
+        dedup_window_ms: u64,
+    ) -> StoreResult<Option<HistorySummary>>;
+
+    /// 删除所有 `ephemeral_expires_at_ms <= Some(now_ms)` 的阅后即焚记录（哪怕被收藏也按安全要求销毁），
+    /// 返回被销毁的 `EventId` 列表。
+    fn purge_expired_ephemeral(&self, now_ms: u64) -> StoreResult<Vec<EventId>>;
 
     /// 按选项清空本地历史记录（`keep_pinned == true` 时保留所有收藏条目）。
     fn clear_history_with_options(&self, keep_pinned: bool) -> StoreResult<usize>;

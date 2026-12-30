@@ -9,10 +9,12 @@ use std::time::Duration;
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use tokio::time::timeout;
 use zclip_clipboard::{
-    classify_and_normalize, decode_png_to_rgba, encode_image_bytes_to_png, encode_rgba_to_png,
-    is_app_excluded, is_valid_http_link, ClipboardBackend, ClipboardError, ClipboardSnapshot,
-    ClipboardWatchEvent, ClipboardWatcher, MockClipboardBackend, RawRgbaImage, WatcherConfig,
-    DEFAULT_EXCLUDED_APPS, MAX_CLIPBOARD_PNG_BYTES,
+    capture_foreground_target, classify_and_normalize, decode_png_to_rgba,
+    encode_image_bytes_to_png, encode_rgba_to_png, has_auto_paste_permission, is_app_excluded,
+    is_valid_http_link, recognize_image_offline, strip_for_plain_text_paste, AutoPasteOutcome,
+    ClipboardBackend, ClipboardError, ClipboardSnapshot, ClipboardWatchEvent, ClipboardWatcher,
+    ImageOcrResult, MockClipboardBackend, RawRgbaImage, WatcherConfig, DEFAULT_EXCLUDED_APPS,
+    MAX_CLIPBOARD_PNG_BYTES,
 };
 use zclip_protocol::delivery::{ClipboardPayload, ContentKind};
 
@@ -1035,4 +1037,185 @@ async fn watcher_retries_after_occupied_error_without_dropping_copy() {
     );
 
     watcher.stop().await;
+}
+
+#[test]
+fn strip_for_plain_text_paste_normalizes_newlines_zero_width_and_blank_edges() {
+    // 1. 统一 CRLF、独立 CR 及 Unicode 行/段分隔符，同时剥离零宽字符并去除首尾多余空行。
+    let raw = "\r\n  \u{200B} \r\n\u{FEFF}    fn main() {\r\n        println!(\"hi\u{200C}\u{200D}\u{2060}\");\r    }\u{2028}\n\u{00AD}尾行\u{200E}\u{200F}\u{2029}   \r\n\t\n";
+    let cleaned = strip_for_plain_text_paste(raw);
+    assert_eq!(
+        cleaned,
+        "    fn main() {\n        println!(\"hi\");\n    }\n\n尾行"
+    );
+
+    // 2. 空串、纯空白及仅含零宽字符的多行文本应返回空串。
+    assert_eq!(strip_for_plain_text_paste(""), "");
+    assert_eq!(
+        strip_for_plain_text_paste("  \r\n\t\n\u{200B}\u{FEFF} "),
+        ""
+    );
+
+    // 3. 普通单行中英文文本应保持原样不破坏内部空格。
+    assert_eq!(
+        strip_for_plain_text_paste("你好 ZClip  纯文本"),
+        "你好 ZClip  纯文本"
+    );
+}
+
+#[test]
+fn auto_paste_permission_and_foreground_target_smoke_without_prompt() {
+    // 静默查询辅助功能权限不应阻塞、不弹窗、不崩溃。
+    let permitted = has_auto_paste_permission();
+    #[cfg(target_os = "windows")]
+    assert!(permitted, "Windows 桌面环境应返回具备直贴权限");
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    assert!(!permitted);
+    #[cfg(target_os = "macos")]
+    {
+        // 若当前测试宿主未授权辅助功能，应优雅降级为 PermissionRequired 且绝不报错。
+        if !permitted {
+            let outcome = zclip_clipboard::trigger_system_paste(None)
+                .expect("未授权场景应返回 Ok(PermissionRequired)");
+            assert_eq!(outcome, AutoPasteOutcome::PermissionRequired);
+        }
+    }
+
+    // 捕获前台目标仅做只读查询，返回任意合法句柄或 None 均不应崩溃。
+    let _target = capture_foreground_target();
+
+    // 验证枚举序列化/反序列化契约稳定。
+    for outcome in [
+        AutoPasteOutcome::Pasted,
+        AutoPasteOutcome::PermissionRequired,
+        AutoPasteOutcome::Unsupported,
+    ] {
+        let json = serde_json::to_string(&outcome).expect("AutoPasteOutcome 序列化失败");
+        let back: AutoPasteOutcome =
+            serde_json::from_str(&json).expect("AutoPasteOutcome 反序列化失败");
+        assert_eq!(back, outcome);
+    }
+}
+
+#[test]
+fn offline_ocr_rejects_empty_oversized_and_malformed_inputs() {
+    // 1. 空字节直接拒收。
+    assert!(matches!(
+        recognize_image_offline(&[]),
+        Err(ClipboardError::InvalidPayload(_))
+    ));
+
+    // 2. 超过 MAX_CLIPBOARD_PNG_BYTES 硬上限直接拒收。
+    let oversized = vec![0u8; MAX_CLIPBOARD_PNG_BYTES + 1];
+    assert!(matches!(
+        recognize_image_offline(&oversized),
+        Err(ClipboardError::PayloadTooLarge { .. })
+    ));
+
+    // 3. 非图像随机字节应在前置校验拦截。
+    assert!(matches!(
+        recognize_image_offline(b"not-a-png-at-all"),
+        Err(ClipboardError::ImageCodec(_))
+    ));
+
+    // 4. 宣称超大尺寸的畸形头应在进入系统 OCR 引擎前被拦截。
+    let forged = forged_oversized_bmp_header(40_000, 40_000);
+    assert!(matches!(
+        recognize_image_offline(&forged),
+        Err(ClipboardError::InvalidImageDimensions { .. })
+    ));
+
+    // 5. ImageOcrResult JSON 契约往返校验。
+    let sample = ImageOcrResult {
+        text: "第一行\n第二行".to_string(),
+        qr_codes: vec!["https://zclip.example".to_string()],
+        engine: "apple_vision".to_string(),
+    };
+    let json = serde_json::to_string(&sample).expect("ImageOcrResult 序列化失败");
+    let decoded: ImageOcrResult = serde_json::from_str(&json).expect("ImageOcrResult 反序列化失败");
+    assert_eq!(decoded, sample);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_apple_vision_offline_ocr_runs_in_memory_without_crash() {
+    /// 生成白底黑字清晰点阵文字 PNG（用于在内存中实测 Apple Vision 离线识别）。
+    fn render_banner_png() -> Vec<u8> {
+        // 5x7 点阵字模：Z, C, L, I, P
+        const GLYPHS: &[[&str; 7]] = &[
+            [
+                "#####", "....#", "...#.", "..#..", ".#...", "#....", "#####",
+            ],
+            [
+                ".###.", "#...#", "#....", "#....", "#....", "#...#", ".###.",
+            ],
+            [
+                "#....", "#....", "#....", "#....", "#....", "#....", "#####",
+            ],
+            [
+                ".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###.",
+            ],
+            [
+                "####.", "#...#", "#...#", "####.", "#....", "#....", "#....",
+            ],
+        ];
+        let scale: u32 = 10;
+        let margin: u32 = 40;
+        let gap: u32 = 16;
+        let glyph_w = 5 * scale;
+        let glyph_h = 7 * scale;
+        let width = margin * 2 + (GLYPHS.len() as u32) * glyph_w + (GLYPHS.len() as u32 - 1) * gap;
+        let height = margin * 2 + glyph_h;
+
+        let mut img = RgbaImage::from_pixel(width, height, Rgba([255, 255, 255, 255]));
+        for (idx, glyph) in GLYPHS.iter().enumerate() {
+            let base_x = margin + (idx as u32) * (glyph_w + gap);
+            for (row, line) in glyph.iter().enumerate() {
+                for (col, ch) in line.chars().enumerate() {
+                    if ch == '#' {
+                        for dy in 0..scale {
+                            for dx in 0..scale {
+                                img.put_pixel(
+                                    base_x + (col as u32) * scale + dx,
+                                    margin + (row as u32) * scale + dy,
+                                    Rgba([0, 0, 0, 255]),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut out = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(img)
+            .write_to(&mut out, ImageFormat::Png)
+            .expect("编码合成测试文字 PNG 失败");
+        out.into_inner()
+    }
+
+    // 1. 合成高对比度清晰文字图：应成功执行 Apple Vision 且返回 `"apple_vision"` 引擎标识。
+    let text_png = render_banner_png();
+    let result = recognize_image_offline(&text_png).expect("macOS Apple Vision 离线识别不应失败");
+    assert_eq!(result.engine, "apple_vision");
+    assert!(
+        result.text.to_ascii_uppercase().contains("ZCLIP"),
+        "合成清晰文字 PNG 应被 Apple Vision 正确识别（实际识别字符数: {}）",
+        result.text.len()
+    );
+
+    // 2. 黑白几何块合成图：验证无文字/无二维码图片同样稳定返回 `"apple_vision"` 且不崩溃。
+    let mut blocks = RgbaImage::from_pixel(128, 128, Rgba([255, 255, 255, 255]));
+    for y in 32..96 {
+        for x in 32..96 {
+            blocks.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+        }
+    }
+    let mut block_png = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(blocks)
+        .write_to(&mut block_png, ImageFormat::Png)
+        .expect("编码黑白块 PNG 失败");
+    let block_result =
+        recognize_image_offline(&block_png.into_inner()).expect("黑白块离线识别不应失败");
+    assert_eq!(block_result.engine, "apple_vision");
 }

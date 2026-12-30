@@ -1,0 +1,61 @@
+# ZClip v2 自动 HTTPS / WSS 反向代理配置（Caddy v2）
+# 通过环境变量 {$ZCLIP_DOMAIN} 指定公网域名，由 Caddy 自动向 Let's Encrypt / ZeroSSL 申请并续签 TLS 1.3 证书。
+{
+	# 禁用管理 API，减少容器攻击面
+	admin off
+}
+
+{$ZCLIP_DOMAIN} {
+	# 优先协商 TLS 1.3，最低允许 TLS 1.2 兼容常规现代客户端
+	tls {
+		protocols tls1.2 tls1.3
+	}
+
+	# 限制单次请求体最大 64MB，兼容 50 MiB 文件分块中转及常规加密载荷上传
+	request_body {
+		max_size 64MB
+	}
+
+	# 访问日志严格禁止记录敏感请求头（会话令牌、上传令牌、鉴权与 Cookie），防止凭据泄露
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Zclip-Session delete
+				request>headers>X-Zclip-Upload-Token delete
+				request>headers>X-Zclip-Event-Id delete
+				request>headers>X-Zclip-Target-Membership delete
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				resp_headers>Set-Cookie delete
+			}
+		}
+	}
+
+	# 安全响应头：强制 HSTS、禁止 MIME 嗅探并隐藏反向代理标识
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+
+	# WebSocket 实时密文中转通道：禁用缓冲与读写超时，完整透传 Upgrade / Connection 与鉴权头
+	@ws path /v1/ws
+	handle @ws {
+		reverse_proxy zclip-server:8787 {
+			flush_interval -1
+			transport http {
+				read_timeout 0
+				write_timeout 0
+			}
+		}
+	}
+
+	# 其余 HTTP / CBOR 控制接口与密文 Blob 上传下载接口反向代理至内部 zclip-server
+	handle {
+		reverse_proxy zclip-server:8787 {
+			flush_interval -1
+		}
+	}
+}

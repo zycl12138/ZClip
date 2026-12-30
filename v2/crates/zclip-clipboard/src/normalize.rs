@@ -349,3 +349,59 @@ pub fn is_valid_http_link(trimmed: &str) -> bool {
     let has_non_empty_host = parsed.host_str().is_some_and(|host| !host.is_empty());
     is_http_scheme && has_non_empty_host
 }
+
+/// 判断字符是否为需要从纯文本粘贴中剥离的不可见零宽或格式控制字符。
+#[inline]
+fn is_invisible_zero_width_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}' // 软连字符（Soft Hyphen）
+            | '\u{200B}' // 零宽空格（Zero Width Space）
+            | '\u{200C}' // 零宽非连接符（Zero Width Non-Joiner）
+            | '\u{200D}' // 零宽连接符（Zero Width Joiner）
+            | '\u{200E}' // 从左到右标记（LTR Mark）
+            | '\u{200F}' // 从右到左标记（RTL Mark）
+            | '\u{2060}' // 词连接符（Word Joiner）
+            | '\u{FEFF}' // 零宽无断空格 / BOM
+    )
+}
+
+/// 将富文本或网页复制来源的文本清洗为干净的纯文本粘贴内容。
+///
+/// 清洗规则：
+/// - 统一换行符：将 `\r\n`、独立 `\r` 及 Unicode 行/段分隔符（`\u{2028}`、`\u{2029}`）统一为 `\n`；
+/// - 剥离常见不可见零宽字符（如 BOM `\u{FEFF}`、零宽空格 `\u{200B}`、零宽连接符等）；
+/// - 去除首尾多余的空行（含仅由空白字符组成的行），同时完整保留正文各行的缩进与正文内部的空行结构。
+pub fn strip_for_plain_text_paste(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+
+    let mut normalized = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                // 将 CRLF 折叠为单个 LF，独立 CR 同样转换为 LF。
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                normalized.push('\n');
+            }
+            '\u{2028}' | '\u{2029}' => normalized.push('\n'),
+            c if is_invisible_zero_width_char(c) => {}
+            c => normalized.push(c),
+        }
+    }
+
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let Some(first_non_blank) = lines.iter().position(|line| !line.trim().is_empty()) else {
+        return String::new();
+    };
+    let last_non_blank = lines
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .unwrap_or(first_non_blank);
+
+    lines[first_non_blank..=last_non_blank].join("\n")
+}

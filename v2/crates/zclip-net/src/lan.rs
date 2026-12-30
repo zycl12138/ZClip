@@ -287,7 +287,8 @@ pub struct DiscoveredPeer {
 pub struct LanDiscovery {
     daemon: ServiceDaemon,
     peers: Arc<RwLock<HashMap<String, DiscoveredPeer>>>,
-    registered_fullname: RwLock<Option<String>>,
+    /// 已注册的本机广播元数据：`(device_id, port, fullname)`，供切网或唤醒后刷新广播地址。
+    registered_service: RwLock<Option<(DeviceId, u16, String)>>,
     browse_thread: RwLock<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -300,7 +301,7 @@ impl LanDiscovery {
         Ok(Self {
             daemon,
             peers: Arc::new(RwLock::new(HashMap::new())),
-            registered_fullname: RwLock::new(None),
+            registered_service: RwLock::new(None),
             browse_thread: RwLock::new(None),
         })
     }
@@ -310,35 +311,95 @@ impl LanDiscovery {
         hex::encode(&device_id.as_bytes()[..8])
     }
 
-    /// 在局域网广播本机的 `_zclip._tcp.local.` 服务（TXT 仅携带 `did` 短指纹与 `ver=zclip/v2`）。
-    pub fn advertise(&self, device_id: &DeviceId, port: u16) -> NetResult<String> {
+    /// 按当前最新有效局域网 IPv4 地址集合构造并注册本机 mDNS 服务记录。
+    fn register_service_with_current_addrs(
+        &self,
+        device_id: &DeviceId,
+        port: u16,
+    ) -> NetResult<String> {
         let short_fp = Self::device_short_fingerprint(device_id);
         let instance_name = format!("zclip-{short_fp}");
         let host_name = format!("{instance_name}.local.");
         let properties = [("did", short_fp.as_str()), ("ver", PROTOCOL_VERSION)];
 
-        let service_info = ServiceInfo::new(
-            MDNS_SERVICE_TYPE,
-            &instance_name,
-            &host_name,
-            "",
-            port,
-            &properties[..],
-        )
-        .map_err(|e| NetError::Mdns(format!("构造 mDNS ServiceInfo 失败: {e}")))?
-        .enable_addr_auto();
+        let valid_ips: Vec<IpAddr> = detect_local_lan_ipv4_addrs()
+            .into_iter()
+            .filter(|ip| !is_filtered_lan_ip(IpAddr::V4(*ip)))
+            .map(IpAddr::V4)
+            .collect();
+
+        let service_info = if valid_ips.is_empty() {
+            ServiceInfo::new(
+                MDNS_SERVICE_TYPE,
+                &instance_name,
+                &host_name,
+                "",
+                port,
+                &properties[..],
+            )
+            .map_err(|e| NetError::Mdns(format!("构造 mDNS ServiceInfo 失败: {e}")))?
+            .enable_addr_auto()
+        } else {
+            ServiceInfo::new(
+                MDNS_SERVICE_TYPE,
+                &instance_name,
+                &host_name,
+                valid_ips.as_slice(),
+                port,
+                &properties[..],
+            )
+            .map_err(|e| NetError::Mdns(format!("构造 mDNS ServiceInfo 失败: {e}")))?
+        };
 
         let fullname = service_info.get_fullname().to_string();
         self.daemon
             .register(service_info)
             .map_err(|e| NetError::Mdns(format!("注册 mDNS 广播失败: {e}")))?;
 
-        *self
-            .registered_fullname
-            .write()
-            .expect("mDNS 注册名写锁异常") = Some(fullname.clone());
-        info!(fingerprint = %short_fp, port, "已启动局域网 mDNS 服务广播");
         Ok(fullname)
+    }
+
+    /// 在局域网广播本机的 `_zclip._tcp.local.` 服务（TXT 仅携带 `did` 短指纹与 `ver=zclip/v2`）。
+    pub fn advertise(&self, device_id: &DeviceId, port: u16) -> NetResult<String> {
+        let fullname = self.register_service_with_current_addrs(device_id, port)?;
+        *self
+            .registered_service
+            .write()
+            .expect("mDNS 注册信息写锁异常") = Some((*device_id, port, fullname.clone()));
+        info!(
+            fingerprint = %Self::device_short_fingerprint(device_id),
+            port,
+            "已启动局域网 mDNS 服务广播"
+        );
+        Ok(fullname)
+    }
+
+    /// 切网或系统唤醒后，按最新本机局域网 IPv4 地址重新注册并刷新 mDNS 广播，防止旧 IP 卡死发现。
+    ///
+    /// 若尚未开启过 mDNS 广播，则幂等返回 `Ok(())`。
+    pub fn refresh_local_broadcast(&self) -> NetResult<()> {
+        let current = self
+            .registered_service
+            .read()
+            .map_err(|_| NetError::Mdns("mDNS 注册信息读锁异常".to_string()))?
+            .clone();
+        let Some((device_id, port, old_fullname)) = current else {
+            return Ok(());
+        };
+
+        let _ = self.daemon.unregister(&old_fullname);
+        let fullname = self.register_service_with_current_addrs(&device_id, port)?;
+        *self
+            .registered_service
+            .write()
+            .map_err(|_| NetError::Mdns("mDNS 注册信息写锁异常".to_string()))? =
+            Some((device_id, port, fullname));
+        info!(
+            fingerprint = %Self::device_short_fingerprint(&device_id),
+            port,
+            "已按最新本机局域网 IPv4 地址刷新 mDNS 广播"
+        );
+        Ok(())
     }
 
     /// 开始浏览局域网内 `_zclip._tcp.local.` 候选节点并实时更新候选表（幂等复用，杜绝重复启动泄漏线程）。
@@ -430,8 +491,8 @@ impl LanDiscovery {
 
     /// 停止广播与浏览并关闭 mDNS 守护线程。
     pub fn shutdown(&self) {
-        if let Some(fullname) = self
-            .registered_fullname
+        if let Some((_, _, fullname)) = self
+            .registered_service
             .write()
             .ok()
             .and_then(|mut g| g.take())

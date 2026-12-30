@@ -1,0 +1,85 @@
+# ZClip v2 公网自动 HTTPS / WSS 一键部署编排（zclip-server + Caddy 2）
+# 公网仅暴露 80/tcp（ACME 验证与跳转）、443/tcp（TLS 1.3 HTTPS/WSS）与 8787/udp（内置 STUN 打洞反射），
+# zclip-server 的 8787/tcp 仅在内部 Docker 网络中向 Caddy 开放，不直接暴露给公网。
+#
+# 使用示例（在 v2/server 目录下执行）：
+#   ZCLIP_DOMAIN='relay.example.com' \
+#   ZCLIP_SERVER_INSTANCE_PASSWORD='请替换为高强度随机密码' \
+#     docker compose -f compose.caddy.yaml up -d
+
+services:
+  zclip-server:
+    # 默认优先拉取 GHCR 多架构预构建镜像，也可配合 --build 使用本地源码构建
+    image: ${ZCLIP_SERVER_IMAGE:-ghcr.io/zycl12138/zclip-server:latest}
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    container_name: zclip-server
+    restart: unless-stopped
+    ports:
+      # 仅向公网暴露 UDP 8787 供内置 STUN / 地址反射辅助跨网 P2P 打洞；TCP 8787 仅对 Caddy 内网可见
+      - "8787:8787/udp"
+    environment:
+      # 容器内监听地址（仅由同网段 Caddy 通过 zclip-server:8787 反向代理）
+      ZCLIP_SERVER_BIND_ADDR: "0.0.0.0:8787"
+      # 内置 UDP STUN / 地址反射监听地址（设为 off/none/disabled 可关闭）
+      ZCLIP_SERVER_UDP_BIND_ADDR: "${ZCLIP_SERVER_UDP_BIND_ADDR:-0.0.0.0:8787}"
+      # 自动向 /healthz 对外宣告公网 STUN 域名与端口，供跨网客户端执行 NAT 探测与 P2P 打洞
+      ZCLIP_SERVER_PUBLIC_STUN_ADDR: "${ZCLIP_DOMAIN:?请在环境变量或 .env 中设置 ZCLIP_DOMAIN}:8787"
+      # 必填：实例接入密码（仅用于接入中转实例，绝不授予任何同步组权限）
+      ZCLIP_SERVER_INSTANCE_PASSWORD: "${ZCLIP_SERVER_INSTANCE_PASSWORD:?请在环境变量或 .env 中设置 ZCLIP_SERVER_INSTANCE_PASSWORD}"
+      # 持久化目录（存放 SQLite 元数据与密文 Blob 文件，均无任何明文正文）
+      ZCLIP_SERVER_DATA_DIR: "/data"
+      # 资源配额（默认对齐 ZClip 架构基准，按需调整）
+      ZCLIP_SERVER_MAX_GROUPS: "${ZCLIP_SERVER_MAX_GROUPS:-10}"
+      ZCLIP_SERVER_MAX_STAGED_EVENTS_PER_GROUP: "${ZCLIP_SERVER_MAX_STAGED_EVENTS_PER_GROUP:-1000}"
+      ZCLIP_SERVER_STAGING_RETENTION_MS: "${ZCLIP_SERVER_STAGING_RETENTION_MS:-604800000}"
+      ZCLIP_SERVER_MAX_GROUP_BLOB_BYTES: "${ZCLIP_SERVER_MAX_GROUP_BLOB_BYTES:-536870912}"
+      ZCLIP_SERVER_MAX_INSTANCE_BLOB_BYTES: "${ZCLIP_SERVER_MAX_INSTANCE_BLOB_BYTES:-5368709120}"
+      ZCLIP_SERVER_MAX_RELAY_FILE_BYTES: "${ZCLIP_SERVER_MAX_RELAY_FILE_BYTES:-52428800}"
+      ZCLIP_SERVER_CLEANUP_INTERVAL_SECS: "${ZCLIP_SERVER_CLEANUP_INTERVAL_SECS:-300}"
+      RUST_LOG: "${RUST_LOG:-info}"
+    volumes:
+      - zclip_server_data:/data
+    networks:
+      - zclip_net
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8787/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: zclip-caddy
+    restart: unless-stopped
+    depends_on:
+      zclip-server:
+        condition: service_healthy
+    ports:
+      # 仅向公网暴露 HTTP(80/tcp，用于 ACME 证书签发与自动跳转) 与 HTTPS/WSS(443/tcp)
+      - "80:80/tcp"
+      - "443:443/tcp"
+    environment:
+      # 必填：已解析到当前服务器公网 IP 的域名（例如 relay.example.com）
+      ZCLIP_DOMAIN: "${ZCLIP_DOMAIN:?请在环境变量或 .env 中设置 ZCLIP_DOMAIN}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - zclip_net
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  zclip_net:
+    driver: bridge
+
+volumes:
+  zclip_server_data:
+  caddy_data:
+  caddy_config:

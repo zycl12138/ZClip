@@ -32,6 +32,67 @@ data class ZClipShareResult(
 )
 
 /**
+ * Android 快捷磁贴 / 一键推送结果模型（不含剪贴板明文）。
+ *
+ * @property ok 是否执行成功。
+ * @property eventIdHex 成功时生成的 32 位十六进制事件标识。
+ * @property kind 识别的内容类型（`text` 或 `link`）。
+ * @property queuedTargets 写入待发队列的对端设备数。
+ * @property synced 是否执行了有界快速出站同步。
+ * @property delivered 已获对端签收送达的任务数。
+ * @property stagedOnServer 已暂存至远程中转的任务数。
+ * @property retryableFailed 需后续重试的任务数。
+ * @property error 失败时的脱敏中文错误说明。
+ */
+data class ZClipQuickPushResult(
+    val ok: Boolean,
+    val eventIdHex: String? = null,
+    val kind: String? = null,
+    val queuedTargets: Int = 0,
+    val synced: Boolean = false,
+    val delivered: Int = 0,
+    val stagedOnServer: Int = 0,
+    val retryableFailed: Int = 0,
+    val error: String? = null,
+)
+
+/**
+ * Android 快捷磁贴按用户显式触发拉取最新非文件记录的结果模型。
+ *
+ * 注意：覆写 `toString()` 隐藏明文与图片数据，防止日志意外泄露敏感内容。
+ *
+ * @property ok 是否执行成功。
+ * @property hasRecord 是否命中可用的非文件历史记录。
+ * @property eventIdHex 命中记录的 32 位十六进制事件标识。
+ * @property kind 内容类型（`text` / `link` / `image_png`）。
+ * @property previewSummary 脱敏截断摘要。
+ * @property text 解密后的文本或链接正文（仅用于用户本次显式复制，严禁写入日志或 Toast）。
+ * @property imagePngBase64 图片类型对应的 Base64 PNG 数据。
+ * @property explicitUserAction 显式用户操作标记（来自 Rust 内核，恒为 true 才允许宿主写剪贴板）。
+ * @property syncedBeforePull 拉取前是否成功执行了轻量补收。
+ * @property backfilledCount 本次补收新增落盘条数。
+ * @property error 失败时的脱敏中文错误说明。
+ */
+data class ZClipQuickPullResult(
+    val ok: Boolean,
+    val hasRecord: Boolean = false,
+    val eventIdHex: String? = null,
+    val kind: String? = null,
+    val previewSummary: String? = null,
+    val text: String? = null,
+    val imagePngBase64: String? = null,
+    val explicitUserAction: Boolean = false,
+    val syncedBeforePull: Boolean = false,
+    val backfilledCount: Int = 0,
+    val error: String? = null,
+) {
+    override fun toString(): String =
+        "ZClipQuickPullResult(ok=$ok, hasRecord=$hasRecord, kind=$kind, " +
+            "explicitUserAction=$explicitUserAction, syncedBeforePull=$syncedBeforePull, " +
+            "backfilledCount=$backfilledCount, hasText=${!text.isNullOrEmpty()})"
+}
+
+/**
  * Android 原生 `libzclip_ffi_jni.so` JNI 绑定声明（与 `jni/zclip_ffi_jni.c` 100% 符号对齐）。
  */
 object ZClipNativeFfi {
@@ -164,6 +225,14 @@ object ZClipNativeFfi {
     @JvmStatic
     external fun syncNow(handle: Long): String
 
+    /** 面向快捷磁贴的一键加密推送并执行有界快速出站同步。 */
+    @JvmStatic
+    external fun quickPushText(handle: Long, text: String): String
+
+    /** 面向快捷磁贴的用户显式拉取最新非文件记录（可选先执行一次轻量远程补收）。 */
+    @JvmStatic
+    external fun quickPullLatest(handle: Long, syncFirst: Boolean): String
+
     /**
      * 调用原生 `zclip_share_enqueue_text_json` 完成一次性端到端加密纯文本入队。
      *
@@ -256,6 +325,138 @@ object ZClipShareBridge {
             )
         }
         return parseResultJson(rawJson)
+    }
+
+    /**
+     * 面向 Android 快捷磁贴与界面一键按钮的极低内存推送封装：
+     * 单次打开共享目录句柄 -> 加密入库并快速出站同步 -> 在 `finally` 中立即释放句柄与密钥内存。
+     *
+     * @param context Android 上下文（内部自动转为 `applicationContext` 避免内存泄漏）。
+     * @param text 用户显式触发发送的文本或链接内容。
+     * @return 解析后的脱敏推送报告。
+     */
+    fun quickPushText(context: Context, text: String): ZClipQuickPushResult {
+        if (text.isBlank()) {
+            return ZClipQuickPushResult(ok = false, error = "当前剪贴板内容为空")
+        }
+        val handle = openSharedHandle(context)
+        if (handle == 0L) {
+            return ZClipQuickPushResult(ok = false, error = "初始化 ZClip 加密内核失败")
+        }
+        return try {
+            val rawJson = ZClipNativeFfi.quickPushText(handle, text)
+            parseQuickPushJson(rawJson)
+        } finally {
+            ZClipNativeFfi.close(handle)
+        }
+    }
+
+    /**
+     * 面向 Android 快捷磁贴与界面一键按钮的用户显式拉取封装：
+     * 单次打开共享目录句柄 -> 可选先轻量补收并解密最新一条非文件记录 -> 在 `finally` 中立即释放句柄。
+     *
+     * 安全约定：本方法绝不写入 Android 系统剪贴板；仅当返回 `explicitUserAction == true` 时，
+     * 由发起本次用户显式交互的 Activity / UI 决定写入剪贴板。
+     *
+     * @param context Android 上下文。
+     * @param syncFirst 是否在拉取前先执行一次轻量远程补收（默认 `true`）。
+     * @return 解析后的拉取结果。
+     */
+    fun quickPullLatest(context: Context, syncFirst: Boolean = true): ZClipQuickPullResult {
+        val handle = openSharedHandle(context)
+        if (handle == 0L) {
+            return ZClipQuickPullResult(ok = false, error = "初始化 ZClip 加密内核失败")
+        }
+        return try {
+            val rawJson = ZClipNativeFfi.quickPullLatest(handle, syncFirst)
+            parseQuickPullJson(rawJson)
+        } finally {
+            ZClipNativeFfi.close(handle)
+        }
+    }
+
+    /**
+     * 打开与主应用共享的私有数据目录原生内核句柄（调用方必须在 `finally` 中调用 `ZClipNativeFfi.close`）。
+     */
+    private fun openSharedHandle(context: Context): Long {
+        val sharedDir = File(context.applicationContext.filesDir, SHARED_DATA_SUBDIR).apply {
+            if (!exists()) {
+                mkdirs()
+            }
+        }
+        val displayName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android-Device"
+        return ZClipNativeFfi.open(
+            dataDir = sharedDir.absolutePath,
+            platformCode = ZClipNativeFfi.PLATFORM_ANDROID,
+            displayName = displayName,
+        )
+    }
+
+    /**
+     * 解析 `quickPushText` 返回的统一 JSON 信封。
+     */
+    private fun parseQuickPushJson(rawJson: String): ZClipQuickPushResult {
+        return try {
+            val root = JSONObject(rawJson)
+            if (root.optBoolean("ok", false)) {
+                val data = root.optJSONObject("data")
+                ZClipQuickPushResult(
+                    ok = true,
+                    eventIdHex = data?.optString("event_id_hex"),
+                    kind = data?.optString("kind"),
+                    queuedTargets = data?.optInt("queued_targets", 0) ?: 0,
+                    synced = data?.optBoolean("synced", false) ?: false,
+                    delivered = data?.optInt("delivered", 0) ?: 0,
+                    stagedOnServer = data?.optInt("staged_on_server", 0) ?: 0,
+                    retryableFailed = data?.optInt("retryable_failed", 0) ?: 0,
+                )
+            } else {
+                ZClipQuickPushResult(
+                    ok = false,
+                    error = root.optString("error", "快捷推送失败"),
+                )
+            }
+        } catch (_: Exception) {
+            ZClipQuickPushResult(ok = false, error = "解析推送响应 JSON 失败")
+        }
+    }
+
+    /**
+     * 解析 `quickPullLatest` 返回的统一 JSON 信封。
+     */
+    private fun parseQuickPullJson(rawJson: String): ZClipQuickPullResult {
+        return try {
+            val root = JSONObject(rawJson)
+            if (!root.optBoolean("ok", false)) {
+                return ZClipQuickPullResult(
+                    ok = false,
+                    error = root.optString("error", "拉取最新同步记录失败"),
+                )
+            }
+            if (root.isNull("data")) {
+                return ZClipQuickPullResult(ok = true, hasRecord = false)
+            }
+            val data = root.optJSONObject("data")
+                ?: return ZClipQuickPullResult(ok = true, hasRecord = false)
+            ZClipQuickPullResult(
+                ok = true,
+                hasRecord = true,
+                eventIdHex = data.optString("event_id_hex").takeIf { it.isNotEmpty() },
+                kind = data.optString("kind").takeIf { it.isNotEmpty() },
+                previewSummary = data.optString("preview_summary").takeIf { it.isNotEmpty() },
+                text = if (data.isNull("text")) null else data.optString("text"),
+                imagePngBase64 = if (data.isNull("image_png_base64")) {
+                    null
+                } else {
+                    data.optString("image_png_base64")
+                },
+                explicitUserAction = data.optBoolean("explicit_user_action", false),
+                syncedBeforePull = data.optBoolean("synced_before_pull", false),
+                backfilledCount = data.optInt("backfilled_count", 0),
+            )
+        } catch (_: Exception) {
+            ZClipQuickPullResult(ok = false, error = "解析拉取响应 JSON 失败")
+        }
     }
 
     /**

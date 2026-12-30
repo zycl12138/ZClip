@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use zclip_clipboard::default_excluded_apps;
+use zclip_core::SecretGuardPolicy;
 use zclip_crypto::canonical::{from_canonical_cbor, to_canonical_cbor};
 use zclip_crypto::e2ee::LocalStorageCipher;
 use zclip_crypto::{random_bytes, CryptoError};
@@ -71,6 +72,9 @@ pub const DEFAULT_QUICK_WIDTH: u16 = 380;
 
 /// 默认快捷浮窗展开高度（逻辑像素）。
 pub const DEFAULT_QUICK_HEIGHT: u16 = 520;
+
+/// 默认 OTP 一次性验证码自动焚毁秒数（60 秒；0 表示关闭）。
+pub const DEFAULT_OTP_AUTO_EXPIRE_SECS: u32 = 60;
 
 /// 返回默认开启的布尔值（供 serde 向下兼容反序列化旧配置使用）。
 fn default_true() -> bool {
@@ -130,6 +134,16 @@ fn default_max_cache_mb() -> u64 {
 /// 返回默认跨网自动下载阈值（MiB）。
 fn default_auto_download_relay_file_mb() -> u64 {
     DEFAULT_AUTO_DOWNLOAD_RELAY_FILE_MB
+}
+
+/// 返回默认敏感凭据守卫策略（仅存本机加密库，绝不跨设备外发）。
+fn default_secret_guard_policy() -> SecretGuardPolicy {
+    SecretGuardPolicy::LocalOnly
+}
+
+/// 返回默认 OTP 一次性验证码自动焚毁秒数。
+fn default_otp_auto_expire_secs() -> u32 {
+    DEFAULT_OTP_AUTO_EXPIRE_SECS
 }
 
 /// 返回默认备用公共 STUN 服务器列表。
@@ -223,6 +237,21 @@ pub struct DesktopSettings {
     /// 是否在磁吸接近边缘时请求系统对齐触感反馈（仅 macOS 生效）。
     #[serde(default = "default_true")]
     pub docking_haptics: bool,
+    /// 点击或回车复制历史条目后是否自动向原前台应用发送系统粘贴快捷键（默认关闭）。
+    #[serde(default)]
+    pub auto_paste_enabled: bool,
+    /// 是否默认以纯文本清洗模式粘贴文本与链接（去除零宽字符与冗余格式，默认关闭）。
+    #[serde(default)]
+    pub plain_text_paste_default: bool,
+    /// 是否启用 24 小时重复复制内容折叠置顶（默认开启）。
+    #[serde(default = "default_true")]
+    pub dedup_enabled: bool,
+    /// 高危敏感凭据守卫策略（`"off"` / `"local_only"` / `"ignore"`，默认仅存本机）。
+    #[serde(default = "default_secret_guard_policy")]
+    pub secret_guard_policy: SecretGuardPolicy,
+    /// 识别到一次性验证码（OTP）时的自动焚毁秒数（范围 `0..=600`，`0` 表示关闭）。
+    #[serde(default = "default_otp_auto_expire_secs")]
+    pub otp_auto_expire_secs: u32,
 }
 
 impl fmt::Debug for DesktopSettings {
@@ -264,6 +293,11 @@ impl fmt::Debug for DesktopSettings {
             .field("quick_width", &self.quick_width)
             .field("quick_height", &self.quick_height)
             .field("docking_haptics", &self.docking_haptics)
+            .field("auto_paste_enabled", &self.auto_paste_enabled)
+            .field("plain_text_paste_default", &self.plain_text_paste_default)
+            .field("dedup_enabled", &self.dedup_enabled)
+            .field("secret_guard_policy", &self.secret_guard_policy)
+            .field("otp_auto_expire_secs", &self.otp_auto_expire_secs)
             .finish()
     }
 }
@@ -301,6 +335,11 @@ impl Default for DesktopSettings {
             quick_width: DEFAULT_QUICK_WIDTH,
             quick_height: DEFAULT_QUICK_HEIGHT,
             docking_haptics: true,
+            auto_paste_enabled: false,
+            plain_text_paste_default: false,
+            dedup_enabled: true,
+            secret_guard_policy: SecretGuardPolicy::LocalOnly,
+            otp_auto_expire_secs: DEFAULT_OTP_AUTO_EXPIRE_SECS,
         }
     }
 }
@@ -427,6 +466,7 @@ impl DesktopSettings {
         };
         self.quick_width = self.quick_width.clamp(300, 560);
         self.quick_height = self.quick_height.clamp(340, 780);
+        self.otp_auto_expire_secs = self.otp_auto_expire_secs.min(600);
 
         Ok(())
     }
@@ -463,6 +503,11 @@ impl DesktopSettings {
             quick_width: self.quick_width,
             quick_height: self.quick_height,
             docking_haptics: self.docking_haptics,
+            auto_paste_enabled: self.auto_paste_enabled,
+            plain_text_paste_default: self.plain_text_paste_default,
+            dedup_enabled: self.dedup_enabled,
+            secret_guard_policy: self.secret_guard_policy,
+            otp_auto_expire_secs: self.otp_auto_expire_secs,
         }
     }
 }
@@ -529,6 +574,21 @@ pub struct DesktopSettingsView {
     pub quick_height: u16,
     /// 吸附对齐触感开关（macOS）。
     pub docking_haptics: bool,
+    /// 是否默认开启复制后自动粘贴回原应用。
+    #[serde(default)]
+    pub auto_paste_enabled: bool,
+    /// 是否默认以纯文本清洗模式粘贴。
+    #[serde(default)]
+    pub plain_text_paste_default: bool,
+    /// 是否启用 24 小时重复复制折叠置顶。
+    #[serde(default = "default_true")]
+    pub dedup_enabled: bool,
+    /// 敏感凭据守卫策略（`"off"` / `"local_only"` / `"ignore"`）。
+    #[serde(default = "default_secret_guard_policy")]
+    pub secret_guard_policy: SecretGuardPolicy,
+    /// 一次性验证码（OTP）自动焚毁秒数（`0..=600`，`0` 表示关闭）。
+    #[serde(default = "default_otp_auto_expire_secs")]
+    pub otp_auto_expire_secs: u32,
 }
 
 /// 前端提交的部分设置更新请求。
@@ -594,6 +654,21 @@ pub struct UpdateSettingsRequest {
     pub quick_height: Option<u16>,
     /// 可选的吸附触感反馈开关（macOS）。
     pub docking_haptics: Option<bool>,
+    /// 可选的一键直贴默认开关。
+    #[serde(default)]
+    pub auto_paste_enabled: Option<bool>,
+    /// 可选的默认纯文本粘贴开关。
+    #[serde(default)]
+    pub plain_text_paste_default: Option<bool>,
+    /// 可选的 24 小时重复内容折叠置顶开关。
+    #[serde(default)]
+    pub dedup_enabled: Option<bool>,
+    /// 可选的敏感凭据守卫策略。
+    #[serde(default)]
+    pub secret_guard_policy: Option<SecretGuardPolicy>,
+    /// 可选的 OTP 一次性验证码自动焚毁秒数（0 表示关闭，上限 600）。
+    #[serde(default)]
+    pub otp_auto_expire_secs: Option<u32>,
 }
 
 /// 偏好设置读写错误集合。
@@ -923,5 +998,67 @@ mod tests {
         assert_eq!(settings.quick_width, 560);
         assert_eq!(settings.quick_height, 340);
         assert!(!settings.docking_haptics);
+    }
+
+    #[test]
+    fn smart_paste_and_privacy_settings_normalize_serialize_and_roundtrip() {
+        let mut settings = DesktopSettings::default();
+        assert!(!settings.auto_paste_enabled);
+        assert!(!settings.plain_text_paste_default);
+        assert!(settings.dedup_enabled);
+        assert_eq!(settings.secret_guard_policy, SecretGuardPolicy::LocalOnly);
+        assert_eq!(settings.otp_auto_expire_secs, 60);
+
+        // 超过 600 秒的 OTP 自动焚毁值应裁剪至 600。
+        settings.auto_paste_enabled = true;
+        settings.plain_text_paste_default = true;
+        settings.dedup_enabled = false;
+        settings.secret_guard_policy = SecretGuardPolicy::Ignore;
+        settings.otp_auto_expire_secs = 9999;
+        settings
+            .normalize_and_validate()
+            .expect("智能粘贴与隐私字段规范化应成功");
+        assert_eq!(settings.otp_auto_expire_secs, 600);
+
+        // 0 秒表示关闭 OTP 自动焚毁，应原样保留。
+        let mut disabled_otp = settings.clone();
+        disabled_otp.otp_auto_expire_secs = 0;
+        disabled_otp.normalize_and_validate().unwrap();
+        assert_eq!(disabled_otp.otp_auto_expire_secs, 0);
+
+        // 校验视图 JSON 严格满足冻结的 camelCase + snake_case 枚举命名契约。
+        let view = settings.to_sanitized_view();
+        let json = serde_json::to_value(&view).expect("序列化 DesktopSettingsView 应成功");
+        assert_eq!(json["autoPasteEnabled"], serde_json::json!(true));
+        assert_eq!(json["plainTextPasteDefault"], serde_json::json!(true));
+        assert_eq!(json["dedupEnabled"], serde_json::json!(false));
+        assert_eq!(json["secretGuardPolicy"], serde_json::json!("ignore"));
+        assert_eq!(json["otpAutoExpireSecs"], serde_json::json!(600));
+
+        assert_eq!(
+            serde_json::to_value(SecretGuardPolicy::Off).unwrap(),
+            serde_json::json!("off")
+        );
+        assert_eq!(
+            serde_json::to_value(SecretGuardPolicy::LocalOnly).unwrap(),
+            serde_json::json!("local_only")
+        );
+
+        // 验证加密 CBOR 持久化往返不丢新字段。
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "zclip_desktop_settings_smart_{}",
+            hex::encode(random_bytes::<6>())
+        ));
+        let path = tmp_dir.join("settings.cbor");
+        let keys = DeviceKeyMaterial::generate();
+        let store = SettingsStore::new(path, keys.storage_master_key()).unwrap();
+        store.save(&settings).unwrap();
+        let loaded = store.load().unwrap();
+        assert!(loaded.auto_paste_enabled);
+        assert!(loaded.plain_text_paste_default);
+        assert!(!loaded.dedup_enabled);
+        assert_eq!(loaded.secret_guard_policy, SecretGuardPolicy::Ignore);
+        assert_eq!(loaded.otp_auto_expire_secs, 600);
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
 }

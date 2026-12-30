@@ -10,8 +10,9 @@ use zclip_protocol::membership::MembershipRecord;
 use zclip_protocol::types::{Digest32, EventId, GroupId, MembershipId, OperationId};
 
 use crate::traits::{
-    DeviceRuntimeMeta, EventBlobRecord, HistoryCursor, HistoryEntry, HistoryPage, HistoryQuery,
-    OutboxStatus, OutboxTask, ReplayEntry, Store, StoreError, StoreResult,
+    normalize_history_note, DeviceRuntimeMeta, EventBlobRecord, HistoryCursor, HistoryEntry,
+    HistoryPage, HistoryQuery, HistorySummary, OutboxStatus, OutboxTask, ReplayEntry, Store,
+    StoreError, StoreResult,
 };
 
 /// 纯内存状态容器。
@@ -121,8 +122,10 @@ impl Store for MemoryStore {
             .inner
             .write()
             .map_err(|_| StoreError::Corrupted("内存存储写锁中毒".to_string()))?;
+        let mut stored_entry = entry.clone();
+        stored_entry.note = normalize_history_note(stored_entry.note);
         guard.meta = Some(meta.clone());
-        guard.history.insert(entry.event_id, entry.clone());
+        guard.history.insert(stored_entry.event_id, stored_entry);
         if let Some(b) = blob {
             guard.blobs.insert(b.event_id, b.clone());
             if let Some(ref manifest) = entry.payload.file_manifest {
@@ -153,7 +156,9 @@ impl Store for MemoryStore {
             .inner
             .write()
             .map_err(|_| StoreError::Corrupted("内存存储写锁中毒".to_string()))?;
-        guard.history.insert(entry.event_id, entry.clone());
+        let mut stored_entry = entry.clone();
+        stored_entry.note = normalize_history_note(stored_entry.note);
+        guard.history.insert(stored_entry.event_id, stored_entry);
         let key = (replay.source_membership_id, replay.event_id);
         guard.replay.insert(key, replay.clone());
         guard.replay_expires.insert(key, entry.expires_at_ms);
@@ -211,7 +216,12 @@ impl Store for MemoryStore {
                     .preview_summary(160)
                     .to_lowercase()
                     .contains(kw);
-                if !text_match && !summary_match {
+                let note_match = entry
+                    .note
+                    .as_deref()
+                    .map(|n| n.to_lowercase().contains(kw))
+                    .unwrap_or(false);
+                if !text_match && !summary_match && !note_match {
                     continue;
                 }
             }
@@ -271,6 +281,81 @@ impl Store for MemoryStore {
         } else {
             Ok(false)
         }
+    }
+
+    fn set_history_note(&self, event_id: &EventId, note: Option<String>) -> StoreResult<bool> {
+        let normalized = normalize_history_note(note);
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| StoreError::Corrupted("内存存储写锁中毒".to_string()))?;
+        if let Some(entry) = guard.history.get_mut(event_id) {
+            entry.note = normalized;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn bump_recent_duplicate(
+        &self,
+        content_hash: &Digest32,
+        new_created_at_ms: u64,
+        dedup_window_ms: u64,
+    ) -> StoreResult<Option<HistorySummary>> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| StoreError::Corrupted("内存存储写锁中毒".to_string()))?;
+        let cutoff = new_created_at_ms.saturating_sub(dedup_window_ms);
+        // 在去重时间窗内寻找最近一条非阅后即焚的同内容哈希记录。
+        let best_id = guard
+            .history
+            .values()
+            .filter(|entry| {
+                entry.ephemeral_expires_at_ms.is_none()
+                    && entry.created_at_ms >= cutoff
+                    && entry.created_at_ms <= new_created_at_ms
+                    && entry.effective_content_hash() == *content_hash
+            })
+            .max_by(|a, b| {
+                a.created_at_ms
+                    .cmp(&b.created_at_ms)
+                    .then_with(|| a.event_id.cmp(&b.event_id))
+            })
+            .map(|entry| entry.event_id);
+
+        let Some(target_id) = best_id else {
+            return Ok(None);
+        };
+        if let Some(entry) = guard.history.get_mut(&target_id) {
+            entry.created_at_ms = new_created_at_ms;
+            Ok(Some(entry.to_summary()))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn purge_expired_ephemeral(&self, now_ms: u64) -> StoreResult<Vec<EventId>> {
+        let mut guard = self
+            .inner
+            .write()
+            .map_err(|_| StoreError::Corrupted("内存存储写锁中毒".to_string()))?;
+        // 阅后即焚到期后无条件销毁（即使被误标收藏也按安全策略彻底删除）。
+        let expired: Vec<EventId> = guard
+            .history
+            .values()
+            .filter(|entry| {
+                entry
+                    .ephemeral_expires_at_ms
+                    .is_some_and(|exp| exp <= now_ms)
+            })
+            .map(|entry| entry.event_id)
+            .collect();
+        for eid in &expired {
+            guard.history.remove(eid);
+        }
+        Ok(expired)
     }
 
     fn clear_history_with_options(&self, keep_pinned: bool) -> StoreResult<usize> {

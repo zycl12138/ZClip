@@ -420,6 +420,9 @@ pub struct ClipboardPayload {
     pub file_manifest: Option<FileTransferManifest>,
     /// 是否具备桌面实时自动写入资格（启动采集、手动补发与大文件永久为 `false`）。
     pub realtime_eligible: bool,
+    /// 可选阅后即焚自动销毁秒数（用于短信验证码 OTP 或临时同步条目，跨设备加密传输后对端同样按期销毁）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ephemeral_ttl_secs: Option<u32>,
 }
 
 impl ClipboardPayload {
@@ -433,6 +436,7 @@ impl ClipboardPayload {
             image_height: None,
             file_manifest: None,
             realtime_eligible,
+            ephemeral_ttl_secs: None,
         }
     }
 
@@ -446,6 +450,7 @@ impl ClipboardPayload {
             image_height: None,
             file_manifest: None,
             realtime_eligible,
+            ephemeral_ttl_secs: None,
         }
     }
 
@@ -459,6 +464,7 @@ impl ClipboardPayload {
             image_height: Some(height),
             file_manifest: None,
             realtime_eligible,
+            ephemeral_ttl_secs: None,
         }
     }
 
@@ -485,7 +491,14 @@ impl ClipboardPayload {
             image_height: h,
             file_manifest: Some(manifest),
             realtime_eligible,
+            ephemeral_ttl_secs: None,
         }
+    }
+
+    /// 为载荷附加可选阅后即焚自动销毁秒数（0 秒自动归一为 `None`）。
+    pub fn with_ephemeral_ttl(mut self, ttl_secs: Option<u32>) -> Self {
+        self.ephemeral_ttl_secs = ttl_secs.filter(|&s| s > 0);
+        self
     }
 
     /// 生成不超过指定字符数的安全摘要（仅限本地界面展示，严禁写入网络明文或日志）。
@@ -1241,20 +1254,22 @@ impl SignedCancel {
 
 /// 将剪贴板明文载荷编码为内部二进制字节（加密后进入密文体，不直接暴露于网络）。
 pub fn encode_payload_bytes(payload: &ClipboardPayload, out: &mut Vec<u8>) -> ProtocolResult<()> {
-    // 含文件传输清单时采用 v3 帧（支持 500 MiB 分块清单不受 64 KiB 规范 CBOR 限制）。
-    if payload.file_manifest.is_some() || payload.text.as_ref().is_some_and(|t| t.len() > 32 * 1024)
+    // 含文件传输清单、超长文本或带阅后即焚的大图时采用 v3 扩展帧（避免破坏 v2 固定布局）。
+    let is_large_image = payload
+        .image_png
+        .as_ref()
+        .is_some_and(|img| img.len() > 32 * 1024);
+    if payload.file_manifest.is_some()
+        || payload.text.as_ref().is_some_and(|t| t.len() > 32 * 1024)
+        || (is_large_image && payload.ephemeral_ttl_secs.is_some())
     {
         out.push(0x03);
         ciborium::into_writer(payload, out)
             .map_err(|e| ProtocolError::BindingMismatch(format!("编码扩展剪贴板载荷失败: {e}")))?;
         return Ok(());
     }
-    // 超 32KiB 的纯图片载荷采用 v2 快速二进制帧，零额外拷贝。
-    if payload
-        .image_png
-        .as_ref()
-        .is_some_and(|img| img.len() > 32 * 1024)
-    {
+    // 超 32KiB 的常规纯图片载荷采用 v2 快速二进制帧，零额外拷贝。
+    if is_large_image {
         out.push(0x02); // 大载荷快速二进制标记
         out.push(payload.kind.as_code() as u8);
         out.push(u8::from(payload.realtime_eligible));
@@ -1330,6 +1345,7 @@ pub fn decode_payload_bytes(bytes: &[u8]) -> ProtocolResult<ClipboardPayload> {
                 image_height: (image_height > 0).then_some(image_height),
                 file_manifest: None,
                 realtime_eligible,
+                ephemeral_ttl_secs: None,
             })
         }
         other => Err(ProtocolError::VersionIncompatible(format!(
@@ -1640,5 +1656,55 @@ mod tests {
             .descriptor
             .verify_source_signature(&alice.public_identity().signing_public_key, 12_000)
             .is_err());
+    }
+
+    #[test]
+    fn ephemeral_ttl_backward_compat_and_roundtrip() {
+        // 1. 常规载荷带 ephemeral_ttl_secs 编解码往返一致，0 秒自动归一为 None。
+        let otp = ClipboardPayload::text("验证码 482910", true).with_ephemeral_ttl(Some(90));
+        assert_eq!(otp.ephemeral_ttl_secs, Some(90));
+        let mut encoded = Vec::new();
+        encode_payload_bytes(&otp, &mut encoded).unwrap();
+        let decoded = decode_payload_bytes(&encoded).unwrap();
+        assert_eq!(decoded, otp);
+
+        let zero_ttl = ClipboardPayload::text("normal", true).with_ephemeral_ttl(Some(0));
+        assert_eq!(zero_ttl.ephemeral_ttl_secs, None);
+
+        // 2. 模拟旧版 CBOR（不含 ephemeral_ttl_secs 键）应向后兼容默认解码为 None。
+        #[derive(Serialize)]
+        struct LegacyClipboardPayload {
+            kind: ContentKind,
+            text: Option<String>,
+            #[serde(with = "serde_bytes")]
+            image_png: Option<Vec<u8>>,
+            image_width: Option<u32>,
+            image_height: Option<u32>,
+            file_manifest: Option<FileTransferManifest>,
+            realtime_eligible: bool,
+        }
+        let legacy = LegacyClipboardPayload {
+            kind: ContentKind::Text,
+            text: Some("旧版客户端正文".to_string()),
+            image_png: None,
+            image_width: None,
+            image_height: None,
+            file_manifest: None,
+            realtime_eligible: true,
+        };
+        let mut legacy_bytes = vec![0x01];
+        legacy_bytes.extend_from_slice(&to_canonical_cbor(&legacy).unwrap());
+        let parsed = decode_payload_bytes(&legacy_bytes).unwrap();
+        assert_eq!(parsed.text.as_deref(), Some("旧版客户端正文"));
+        assert_eq!(parsed.ephemeral_ttl_secs, None);
+
+        // 3. 大图附带 ephemeral_ttl_secs 时应无损保留该字段。
+        let ephemeral_img = ClipboardPayload::image_png(vec![0x89u8; 64 * 1024], 800, 600, false)
+            .with_ephemeral_ttl(Some(45));
+        let mut img_buf = Vec::new();
+        encode_payload_bytes(&ephemeral_img, &mut img_buf).unwrap();
+        let img_decoded = decode_payload_bytes(&img_buf).unwrap();
+        assert_eq!(img_decoded.ephemeral_ttl_secs, Some(45));
+        assert_eq!(img_decoded.image_png.as_ref().unwrap().len(), 64 * 1024);
     }
 }

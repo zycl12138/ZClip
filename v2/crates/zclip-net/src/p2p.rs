@@ -934,6 +934,42 @@ impl P2pNode {
         Some(self.probe_nat(stun_addrs, DEFAULT_STUN_PROBE_TIMEOUT).await)
     }
 
+    /// 切网或系统唤醒后立即失效本地 NAT 映射缓存、清除对称 NAT 冷却，并关闭清理旧 QUIC 连接。
+    ///
+    /// 仅清理陈旧网络状态以便重新打洞直连，严格保留已授权组成员白名单与身份密钥。
+    pub fn invalidate_nat_cache(&self) {
+        self.inner.last_nat_probe_at_ms.store(0, Ordering::Release);
+        if let Ok(mut state) = self.inner.nat_state.write() {
+            *state = (None, NatKind::Unknown);
+        }
+        if let Ok(mut cooldowns) = self.inner.symmetric_cooldowns.write() {
+            cooldowns.clear();
+        }
+        let closed_count = if let Ok(mut conns) = self.inner.connections.write() {
+            let drained = std::mem::take(&mut *conns);
+            let count = drained.len();
+            for (_, conn) in drained {
+                if conn.close_reason().is_none() {
+                    conn.close(VarInt::from_u32(0), b"network_changed");
+                }
+            }
+            count
+        } else {
+            0
+        };
+        info!(
+            closed_connections = closed_count,
+            "已失效 P2P NAT 缓存并清理旧 QUIC 连接，准备重新探测与打洞"
+        );
+    }
+
+    /// 切网或系统唤醒后绕过缓存 TTL 强制刷新本地 NAT 映射并清理旧 QUIC 连接。
+    pub async fn force_refresh_nat(&self, stun_servers: &[SocketAddr]) -> NatProbeResult {
+        self.invalidate_nat_cache();
+        self.probe_nat(stun_servers, DEFAULT_STUN_PROBE_TIMEOUT)
+            .await
+    }
+
     /// 向指定已授权目标发起双向同时 UDP 打洞，打通后在同一端口建立 QUIC + 双向 Ed25519 鉴权连接。
     pub async fn initiate_hole_punch(
         &self,

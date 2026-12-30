@@ -8,10 +8,12 @@
 //! - [`p2p`]：单端口复用 [`MuxUdpSocket`]、QUIC over UDP 双向打洞、通道绑定双向 Ed25519 鉴权与 [`P2pNode`]/[`P2pTransport`]；
 //! - [`relay_client`]：复用 `zclip_protocol::relay::*` 的远程密文中转客户端 [`RelayClient`] 与 [`RelayTransport`]；
 //! - [`relay_pairing`]：经中转引导信箱完成的端到端加密双签跨网配对（`zclip-relay://`）；
+//! - [`network_monitor`]：跨平台轻量网络拓扑变化与系统休眠唤醒监控器 [`NetworkMonitor`]；
 //! - [`router`]：逐目标三层自动择路器 [`HybridTransport`]（`LanDirect` -> `P2pDirect` -> `RelayServer`，安全失败绝不回退）。
 
 pub mod error;
 pub mod lan;
+pub mod network_monitor;
 pub mod p2p;
 pub mod pairing;
 pub mod relay_client;
@@ -27,6 +29,12 @@ pub use lan::{
     LanPairingAcceptCallback, LanPairingCompleted, LanTlsConfig, LanTransport,
     DEFAULT_LAN_IO_TIMEOUT, DEFAULT_PAIRING_INVITE_TTL_MS, LAN_INVITE_PREFIX,
     MAX_INBOUND_CONNECTIONS, MAX_LAN_FRAME_BYTES, MAX_PRE_AUTH_FRAME_BYTES, MDNS_SERVICE_TYPE,
+};
+pub use network_monitor::{
+    detect_system_wake, normalize_local_ipv4_snapshot, snapshot_local_ipv4_addrs, NetworkAddrProbe,
+    NetworkChangeDetector, NetworkChangeEvent, NetworkChangeKind, NetworkMonitor,
+    NetworkMonitorConfig, DEFAULT_NETWORK_DEBOUNCE_WINDOW, DEFAULT_NETWORK_POLL_INTERVAL,
+    DEFAULT_WAKE_JUMP_THRESHOLD,
 };
 pub use p2p::{
     decode_zcp1_punch, encode_zcp1_punch, MuxUdpSocket, P2pDiagnostics, P2pHandlers, P2pNode,

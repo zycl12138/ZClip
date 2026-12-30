@@ -5515,7 +5515,7 @@ dependencies = [
 
 [[package]]
 name = "zclip-cli"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "ciborium",
  "dirs 5.0.1",
@@ -5534,13 +5534,16 @@ dependencies = [
 
 [[package]]
 name = "zclip-clipboard"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "arboard",
+ "base64 0.22.1",
  "image",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "serde",
+ "serde_json",
  "thiserror 2.0.24",
  "tokio",
  "tracing",
@@ -5553,7 +5556,7 @@ dependencies = [
 
 [[package]]
 name = "zclip-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "thiserror 2.0.24",
  "tokio",
@@ -5565,7 +5568,7 @@ dependencies = [
 
 [[package]]
 name = "zclip-crypto"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "chacha20poly1305",
  "ciborium",
@@ -5583,7 +5586,7 @@ dependencies = [
 
 [[package]]
 name = "zclip-desktop"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
@@ -5615,7 +5618,7 @@ dependencies = [
 
 [[package]]
 name = "zclip-ffi"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "base64 0.22.1",
  "ciborium",
@@ -5633,7 +5636,7 @@ dependencies = [
 
 [[package]]
 name = "zclip-net"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "base64 0.22.1",
  "ciborium",
@@ -5661,7 +5664,7 @@ dependencies = [
 
 [[package]]
 name = "zclip-protocol"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "ciborium",
  "hex",
@@ -5673,7 +5676,7 @@ dependencies = [
 
 [[package]]
 name = "zclip-server"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "axum",
  "ciborium",
@@ -5697,7 +5700,7 @@ dependencies = [
 
 [[package]]
 name = "zclip-storage"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "ciborium",
  "hex",

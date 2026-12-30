@@ -9,6 +9,7 @@ description = "ZClip v2 跨平台桌面剪贴板监听、内容标准化与写�
 [dependencies]
 arboard.workspace = true
 image.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -23,4 +24,9 @@ objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
+base64.workspace = true
+serde_json.workspace = true
 windows-sys.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

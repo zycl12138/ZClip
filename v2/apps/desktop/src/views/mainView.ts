@@ -26,8 +26,10 @@ import {
   exitDeviceGroup,
   formatChannelLabel,
   formatContentKindLabel,
+  formatEphemeralRemaining,
   formatHumanBytes,
   formatNatKindLabel,
+  formatPauseRemaining,
   formatRelativeTime,
   formatRouteLabel,
   formatShortcutKeycaps,
@@ -44,16 +46,21 @@ import {
   listNearbyDevices,
   minimizeCurrentWindow,
   openLinkInBrowser,
+  parseClipboardColor,
+  pauseSyncForMinutes,
   pickFilesAndSend,
   previewWindowAppearance,
   probeNatNow,
   pruneHistoryNow,
   queryHistory,
+  recognizeHistoryImageOcr,
   removeGroupMember,
   respondPairingConfirmation,
   saveAndRevealHistoryFiles,
   sendFiles,
+  setHistoryNote,
   setHistoryPinned,
+  setPasteStackEnabled,
   setSyncPaused,
   subscribeFilesDragHover,
   subscribeFilesDropped,
@@ -68,6 +75,7 @@ import {
   triggerP2pPunchAll,
   triggerSyncNow,
   updateDesktopSettings,
+  writePlainTextClipboard,
   type CacheUsageDto,
   type ContentKind,
   type DesktopSettingsView,
@@ -77,12 +85,14 @@ import {
   type HistoryDetailDto,
   type HistorySummaryDto,
   type HostPlatform,
+  type ImageOcrResultDto,
   type LanPairingInviteDto,
   type NearbyDeviceDto,
   type NetworkDiagnosticsDto,
   type PairingConfirmRequestDto,
   type QuickWindowSleepMode,
   type RuntimeSummaryDto,
+  type SecretGuardPolicy,
   type ThemeMode,
   type TransferProgressDto,
 } from '../api';
@@ -108,6 +118,8 @@ interface ConfirmDialogState {
 const HISTORY_PAGE_SIZE = 30;
 const HISTORY_MAX_LOADED = 300;
 const IMAGE_THUMB_CACHE_MAX = 24;
+const OCR_CACHE_MAX = 16;
+const NOTE_MAX_LENGTH = 120;
 const PROGRESS_THROTTLE_MS = 100;
 const PROGRESS_ERROR_CLEANUP_MS = 4000;
 const MIN_CACHE_MB = 64;
@@ -293,6 +305,16 @@ export function mountMainView(
   // 有界图片卡片缩略图缓存（最多缓存 24 条，卸载时释放防内存增长）
   const imageThumbCache = new Map<string, string>();
   const imageThumbInflight = new Set<string>();
+
+  // 按需图片 OCR 与二维码有界缓存（最多保留 16 条，避免常驻内存膨胀）
+  const ocrResultCache = new Map<string, ImageOcrResultDto>();
+  const ocrLoadingIds = new Set<string>();
+  const ocrErrorMap = new Map<string, string>();
+
+  // 共享轻量秒级倒计时刷新句柄（仅在存在活跃隐身或阅后即焚条目时启动）
+  let liveCountdownTimer: number | null = null;
+  let snoozeMenuOpen = false;
+  let pasteStackToggleBusy = false;
 
   // 流式传输进度 100ms 节流队列
   const transferProgressMap = new Map<string, TransferProgressDto>();
@@ -529,6 +551,76 @@ export function mountMainView(
     void handleTogglePause();
   });
 
+  // 侧栏底部定时隐身与顺序粘贴队列克制微入口（收起态自动隐藏）
+  const sidebarMicroRow = document.createElement('div');
+  sidebarMicroRow.className = 'sidebar-micro-row';
+
+  const snoozeToggleBtn = document.createElement('button');
+  snoozeToggleBtn.type = 'button';
+  snoozeToggleBtn.className = 'sidebar-micro-btn';
+  snoozeToggleBtn.title = '定时隐身快捷切换';
+  snoozeToggleBtn.append(createIcon('clock', 12));
+  const snoozeToggleText = document.createElement('span');
+  snoozeToggleText.textContent = '隐身';
+  snoozeToggleBtn.append(snoozeToggleText);
+
+  const sidebarStackBtn = document.createElement('button');
+  sidebarStackBtn.type = 'button';
+  sidebarStackBtn.className = 'sidebar-micro-btn';
+  sidebarStackBtn.title = '切换顺序粘贴队列（Paste Stack）';
+  sidebarStackBtn.append(createIcon('layers', 12));
+  const sidebarStackText = document.createElement('span');
+  sidebarStackText.textContent = '队列';
+  sidebarStackBtn.append(sidebarStackText);
+  sidebarStackBtn.addEventListener('click', () => {
+    void handleTogglePasteStack();
+  });
+
+  sidebarMicroRow.append(snoozeToggleBtn, sidebarStackBtn);
+
+  const snoozeMenu = document.createElement('div');
+  snoozeMenu.className = 'sidebar-snooze-menu hidden';
+  const snooze5Btn = document.createElement('button');
+  snooze5Btn.type = 'button';
+  snooze5Btn.className = 'sidebar-snooze-chip';
+  snooze5Btn.textContent = '暂停 5 分钟';
+  snooze5Btn.addEventListener('click', () => {
+    snoozeMenuOpen = false;
+    syncSnoozeMenu();
+    void handlePauseForMinutes(5);
+  });
+  const snooze15Btn = document.createElement('button');
+  snooze15Btn.type = 'button';
+  snooze15Btn.className = 'sidebar-snooze-chip';
+  snooze15Btn.textContent = '暂停 15 分钟';
+  snooze15Btn.addEventListener('click', () => {
+    snoozeMenuOpen = false;
+    syncSnoozeMenu();
+    void handlePauseForMinutes(15);
+  });
+  const snoozeResumeBtn = document.createElement('button');
+  snoozeResumeBtn.type = 'button';
+  snoozeResumeBtn.className = 'sidebar-snooze-chip';
+  snoozeResumeBtn.textContent = '立即恢复';
+  snoozeResumeBtn.addEventListener('click', () => {
+    snoozeMenuOpen = false;
+    syncSnoozeMenu();
+    void handlePauseForMinutes(0);
+  });
+  snoozeMenu.append(snooze5Btn, snooze15Btn, snoozeResumeBtn);
+
+  function syncSnoozeMenu(): void {
+    snoozeMenu.classList.toggle('hidden', !snoozeMenuOpen || sidebarCollapsed);
+    snoozeToggleBtn.className = `sidebar-micro-btn${
+      snoozeMenuOpen || Boolean(formatPauseRemaining(summary?.pauseUntilMs ?? null)) ? ' active' : ''
+    }`;
+  }
+
+  snoozeToggleBtn.addEventListener('click', () => {
+    snoozeMenuOpen = !snoozeMenuOpen;
+    syncSnoozeMenu();
+  });
+
   const collapseBtn = document.createElement('button');
   collapseBtn.type = 'button';
   collapseBtn.className = 'sidebar-collapse-btn';
@@ -555,7 +647,7 @@ export function mountMainView(
     }
   });
 
-  sidebarBottom.append(statusBtn, collapseBtn);
+  sidebarBottom.append(statusBtn, sidebarMicroRow, snoozeMenu, collapseBtn);
   aside.append(brandRow, wsPill, nav, sidebarBottom);
 
   const workspace = document.createElement('main');
@@ -600,6 +692,7 @@ export function mountMainView(
 
   interface SettingsTabHandles {
     patchReadOnly: () => void;
+    updatePauseCountdownText: () => void;
   }
 
   let historyHandles: HistoryTabHandles | null = null;
@@ -621,6 +714,10 @@ export function mountMainView(
   function syncSidebarCollapse(): void {
     aside.classList.toggle('collapsed', sidebarCollapsed);
     collapseBtn.title = sidebarCollapsed ? '展开导航栏' : '收起导航栏';
+    if (sidebarCollapsed) {
+      snoozeMenuOpen = false;
+    }
+    syncSnoozeMenu();
   }
 
   /** 渲染顶部独立提示条。 */
@@ -687,8 +784,12 @@ export function mountMainView(
     }
 
     const paused = Boolean(summary?.paused);
+    const pauseRem = formatPauseRemaining(summary?.pauseUntilMs ?? null);
     const channel = summary?.channelStatus ?? 'local_only';
-    if (paused) {
+    if (pauseRem) {
+      statusDot.className = 'status-dot waiting';
+      statusText.textContent = `隐身中 · 剩余 ${pauseRem}`;
+    } else if (paused) {
       statusDot.className = 'status-dot waiting';
       statusText.textContent = '同步已暂停';
     } else if (channel === 'lan_direct' || channel === 'p2p_direct') {
@@ -702,7 +803,19 @@ export function mountMainView(
       statusText.textContent = '仅本机';
     }
     statusBtn.title = `${statusText.textContent}（点击${paused ? '恢复' : '暂停'}同步）`;
+
+    const stackOn = Boolean(summary?.pasteStackEnabled);
+    const stackCount = summary?.pasteStackCount ?? 0;
+    sidebarStackBtn.className = `sidebar-micro-btn${stackOn ? ' active' : ''}`;
+    sidebarStackText.textContent = stackOn ? `队列 ${stackCount}` : '队列';
+    sidebarStackBtn.title = stackOn
+      ? `顺序粘贴队列开启中（剩余 ${stackCount} 项，点击关闭）`
+      : '开启顺序粘贴队列（Paste Stack）';
+
+    snoozeResumeBtn.disabled = !paused && !pauseRem;
+    syncSnoozeMenu();
     syncSidebarCollapse();
+    ensureLiveCountdownTimer();
   }
 
   /** 局部渲染文件拖拽遮罩。 */
@@ -794,6 +907,344 @@ export function mountMainView(
     if (pairingConfirmReq) {
       pairingConfirmTimer = window.setInterval(tickPairingConfirmCountdown, 1000);
     }
+  }
+
+  // ==================== 共享轻量秒级倒计时（定时隐身 + 阅后即焚） ====================
+
+  function hasActiveLiveCountdown(): boolean {
+    const now = Date.now();
+    if (summary?.pauseUntilMs && summary.pauseUntilMs > now) {
+      return true;
+    }
+    if (selectedDetail?.ephemeralExpiresAtMs && selectedDetail.ephemeralExpiresAtMs > now) {
+      return true;
+    }
+    if (previewModalDetail?.ephemeralExpiresAtMs && previewModalDetail.ephemeralExpiresAtMs > now) {
+      return true;
+    }
+    return historyItems.some((it) => it.ephemeralExpiresAtMs !== null && it.ephemeralExpiresAtMs > now);
+  }
+
+  function stopLiveCountdownTimer(): void {
+    if (liveCountdownTimer !== null) {
+      window.clearInterval(liveCountdownTimer);
+      liveCountdownTimer = null;
+    }
+  }
+
+  function tickLiveCountdowns(): void {
+    if (disposed) {
+      stopLiveCountdownTimer();
+      return;
+    }
+    const now = Date.now();
+
+    // 1. 原地更新侧栏与设置页定时隐身倒计时文字
+    const pauseUntil = summary?.pauseUntilMs ?? null;
+    if (pauseUntil !== null) {
+      const pauseRem = formatPauseRemaining(pauseUntil, now);
+      if (pauseRem) {
+        statusText.textContent = `隐身中 · 剩余 ${pauseRem}`;
+      } else if (summary && summary.pauseUntilMs !== null) {
+        // 倒计时自然归零，刷新运行时摘要
+        summary = { ...summary, pauseUntilMs: null };
+        void loadCoreMeta();
+      }
+      settingsHandles?.updatePauseCountdownText();
+    }
+
+    // 2. 原地更新全部可见的阅后即焚倒计时徽标（零重建 DOM）
+    const nodes = rootShell.querySelectorAll<HTMLElement>('[data-ephemeral-expires]');
+    for (const node of nodes) {
+      const raw = Number(node.dataset.ephemeralExpires);
+      if (!Number.isFinite(raw)) {
+        continue;
+      }
+      const prefix = node.dataset.ephemeralPrefix ?? '';
+      const text = formatEphemeralRemaining(raw, now) ?? '即将焚毁';
+      node.textContent = prefix ? `${prefix}${text}` : text;
+    }
+
+    if (!hasActiveLiveCountdown()) {
+      stopLiveCountdownTimer();
+    }
+  }
+
+  function ensureLiveCountdownTimer(): void {
+    if (disposed) {
+      stopLiveCountdownTimer();
+      return;
+    }
+    if (hasActiveLiveCountdown()) {
+      if (liveCountdownTimer === null) {
+        liveCountdownTimer = window.setInterval(tickLiveCountdowns, 1000);
+      }
+    } else {
+      stopLiveCountdownTimer();
+    }
+  }
+
+  // ==================== 颜色预览条与图片原生 OCR 复用组件 ====================
+
+  /** 构造紧凑颜色色块预览条（带 HEX / RGB 一键复制按钮）。 */
+  function buildColorSwatchBar(text: string): HTMLElement | null {
+    const parsed = parseClipboardColor(text);
+    if (!parsed) {
+      return null;
+    }
+    const bar = document.createElement('div');
+    bar.className = 'detail-color-bar';
+
+    const swatch = document.createElement('span');
+    swatch.className = 'color-swatch-preview';
+    swatch.style.setProperty('--swatch-color', parsed.css);
+
+    const vals = document.createElement('div');
+    vals.className = 'detail-color-values';
+    const hexLine = document.createElement('div');
+    hexLine.className = 'detail-color-hex';
+    hexLine.textContent = parsed.hex;
+    const rgbLine = document.createElement('div');
+    rgbLine.className = 'detail-color-rgb';
+    rgbLine.textContent = parsed.rgb;
+    vals.append(hexLine, rgbLine);
+
+    const actions = document.createElement('div');
+    actions.className = 'detail-color-actions';
+
+    const copyHexBtn = document.createElement('button');
+    copyHexBtn.type = 'button';
+    copyHexBtn.className = 'mini-action-btn';
+    copyHexBtn.textContent = '复制 HEX';
+    copyHexBtn.addEventListener('click', () => {
+      void writePlainTextClipboard(parsed.hex).then((ok) => {
+        if (!disposed) {
+          showNotice(ok ? 'success' : 'error', ok ? `已复制色值 ${parsed.hex}` : '写入剪贴板失败');
+        }
+      });
+    });
+
+    const copyRgbBtn = document.createElement('button');
+    copyRgbBtn.type = 'button';
+    copyRgbBtn.className = 'mini-action-btn';
+    copyRgbBtn.textContent = '复制 RGB';
+    copyRgbBtn.addEventListener('click', () => {
+      void writePlainTextClipboard(parsed.rgb).then((ok) => {
+        if (!disposed) {
+          showNotice(ok ? 'success' : 'error', ok ? `已复制色值 ${parsed.rgb}` : '写入剪贴板失败');
+        }
+      });
+    });
+
+    actions.append(copyHexBtn, copyRgbBtn);
+    bar.append(swatch, vals, actions);
+    return bar;
+  }
+
+  /** 按需调用原生 OCR 引擎识别图片文字与二维码并缓存结果。 */
+  async function handleRecognizeImageOcr(eventId: string): Promise<void> {
+    if (!isTauriRuntime() || ocrLoadingIds.has(eventId)) {
+      return;
+    }
+    ocrLoadingIds.add(eventId);
+    ocrErrorMap.delete(eventId);
+    if (activeTab === 'history' && selectedDetail?.eventId === eventId) {
+      historyHandles?.renderDetailPanel();
+    }
+    if (previewModalDetail?.eventId === eventId) {
+      renderModals();
+    }
+
+    try {
+      const result = await recognizeHistoryImageOcr(eventId);
+      if (disposed) {
+        return;
+      }
+      if (ocrResultCache.size >= OCR_CACHE_MAX && !ocrResultCache.has(eventId)) {
+        const oldestKey = ocrResultCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          ocrResultCache.delete(oldestKey);
+        }
+      }
+      ocrResultCache.set(eventId, result);
+      if (!result.text.trim() && result.qrCodes.length === 0) {
+        showNotice('info', '已完成识别，未检测到文字或二维码');
+      }
+    } catch (err) {
+      if (!disposed) {
+        const msg = toErrorMessage(err);
+        ocrErrorMap.set(eventId, msg);
+        showNotice('error', msg);
+      }
+    } finally {
+      ocrLoadingIds.delete(eventId);
+      if (!disposed) {
+        if (activeTab === 'history' && selectedDetail?.eventId === eventId) {
+          historyHandles?.renderDetailPanel();
+        }
+        if (previewModalDetail?.eventId === eventId) {
+          renderModals();
+        }
+      }
+    }
+  }
+
+  /** 构造图片条目的原生 OCR & 二维码识别按钮与折叠结果盒（详情面板与预览弹窗共享）。 */
+  function buildImageOcrSection(detail: HistoryDetailDto): HTMLElement | null {
+    if (detail.kind !== 'image_png') {
+      return null;
+    }
+    const section = document.createElement('div');
+    section.className = 'ocr-section';
+
+    const loading = ocrLoadingIds.has(detail.eventId);
+    const result = ocrResultCache.get(detail.eventId);
+    const errMsg = ocrErrorMap.get(detail.eventId);
+
+    const triggerBtn = document.createElement('button');
+    triggerBtn.type = 'button';
+    triggerBtn.className = 'btn btn-sm ocr-trigger-btn';
+    triggerBtn.disabled = loading;
+    triggerBtn.append(
+      createIcon('scan-text', 14),
+      document.createTextNode(loading ? '识别中…' : '提取文字 / 二维码'),
+    );
+    triggerBtn.addEventListener('click', () => {
+      void handleRecognizeImageOcr(detail.eventId);
+    });
+    section.append(triggerBtn);
+
+    if (errMsg) {
+      const errEl = document.createElement('div');
+      errEl.className = 'ocr-error-text';
+      errEl.textContent = errMsg;
+      section.append(errEl);
+    }
+
+    if (result) {
+      const detailsEl = document.createElement('details');
+      detailsEl.className = 'ocr-result-box';
+      detailsEl.open = true;
+
+      const summaryEl = document.createElement('summary');
+      summaryEl.className = 'ocr-result-summary';
+      const hasText = result.text.trim().length > 0;
+      const qrCount = result.qrCodes.length;
+      const parts: string[] = [];
+      if (hasText) {
+        parts.push(`${result.text.trim().length} 字`);
+      }
+      if (qrCount > 0) {
+        parts.push(`${qrCount} 个二维码`);
+      }
+      summaryEl.textContent =
+        parts.length > 0
+          ? `识别结果（${parts.join(' · ')}）`
+          : `识别完成（${result.engine || '原生引擎'}）`;
+      detailsEl.append(summaryEl);
+
+      if (!hasText && qrCount === 0) {
+        const emptyEl = document.createElement('div');
+        emptyEl.className = 'ocr-empty-text';
+        emptyEl.textContent = '未在图片中检测到可读文字或二维码';
+        detailsEl.append(emptyEl);
+      }
+
+      if (hasText) {
+        const textPre = document.createElement('div');
+        textPre.className = 'ocr-text-content';
+        textPre.textContent = result.text;
+        detailsEl.append(textPre);
+
+        const textActions = document.createElement('div');
+        textActions.className = 'ocr-actions';
+
+        const copyOcrBtn = document.createElement('button');
+        copyOcrBtn.type = 'button';
+        copyOcrBtn.className = 'mini-action-btn';
+        copyOcrBtn.textContent = '复制识别文本';
+        copyOcrBtn.addEventListener('click', () => {
+          void writePlainTextClipboard(result.text).then((ok) => {
+            if (!disposed) {
+              showNotice(ok ? 'success' : 'error', ok ? '已复制识别文本' : '复制识别文本失败');
+            }
+          });
+        });
+
+        const syncOcrBtn = document.createElement('button');
+        syncOcrBtn.type = 'button';
+        syncOcrBtn.className = 'mini-action-btn';
+        syncOcrBtn.textContent = '作为新文本同步';
+        syncOcrBtn.addEventListener('click', () => {
+          const text = result.text.trim();
+          if (!text) {
+            return;
+          }
+          const isLink = /^https?:\/\/\S+$/i.test(text);
+          void addDemoItem({ kind: isLink ? 'link' : 'text', text })
+            .then(() => {
+              if (!disposed) {
+                showNotice('success', '已将识别文本写入历史并同步');
+                void refreshCurrentTab(true);
+              }
+            })
+            .catch((err) => showNotice('error', toErrorMessage(err)));
+        });
+
+        textActions.append(copyOcrBtn, syncOcrBtn);
+        detailsEl.append(textActions);
+      }
+
+      if (qrCount > 0) {
+        const qrList = document.createElement('div');
+        qrList.className = 'ocr-qr-list';
+        result.qrCodes.forEach((qr, idx) => {
+          const row = document.createElement('div');
+          row.className = 'ocr-qr-row';
+          const content = document.createElement('div');
+          content.className = 'ocr-qr-value';
+          content.title = qr;
+          content.textContent = qrCount > 1 ? `QR #${idx + 1}: ${qr}` : qr;
+
+          const qrBtns = document.createElement('div');
+          qrBtns.className = 'ocr-qr-actions';
+
+          const copyQrBtn = document.createElement('button');
+          copyQrBtn.type = 'button';
+          copyQrBtn.className = 'mini-action-btn';
+          copyQrBtn.textContent = '复制';
+          copyQrBtn.addEventListener('click', () => {
+            void writePlainTextClipboard(qr).then((ok) => {
+              if (!disposed) {
+                showNotice(ok ? 'success' : 'error', ok ? '已复制二维码内容' : '复制失败');
+              }
+            });
+          });
+          qrBtns.append(copyQrBtn);
+
+          if (/^https?:\/\/\S+$/i.test(qr.trim())) {
+            const openQrBtn = document.createElement('button');
+            openQrBtn.type = 'button';
+            openQrBtn.className = 'mini-action-btn';
+            openQrBtn.textContent = '打开链接';
+            openQrBtn.addEventListener('click', () => {
+              void openLinkInBrowser(qr.trim()).catch((err) =>
+                showNotice('error', toErrorMessage(err)),
+              );
+            });
+            qrBtns.append(openQrBtn);
+          }
+
+          row.append(content, qrBtns);
+          qrList.append(row);
+        });
+        detailsEl.append(qrList);
+      }
+
+      section.append(detailsEl);
+    }
+
+    return section;
   }
 
   // ==================== 数据拉取与业务操作 ====================
@@ -1153,6 +1604,95 @@ export function mountMainView(
     }
   }
 
+  /** 定时隐身指定分钟数（0 表示立即恢复同步）。 */
+  async function handlePauseForMinutes(minutes: number): Promise<void> {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    try {
+      summary = await pauseSyncForMinutes(minutes);
+      if (!disposed) {
+        syncChrome();
+        settingsHandles?.patchReadOnly();
+        showNotice(
+          'info',
+          minutes > 0 ? `已开启定时隐身 ${minutes} 分钟，期间不采集不同步` : '已恢复剪贴板同步',
+        );
+      }
+    } catch (err) {
+      if (!disposed) {
+        showNotice('error', toErrorMessage(err));
+      }
+    }
+  }
+
+  /** 切换顺序粘贴队列（Paste Stack）开关并同步状态。 */
+  async function handleTogglePasteStack(targetEnabled?: boolean): Promise<void> {
+    if (!isTauriRuntime() || pasteStackToggleBusy) {
+      return;
+    }
+    const nextEnabled = targetEnabled ?? !(summary?.pasteStackEnabled ?? false);
+    pasteStackToggleBusy = true;
+    try {
+      const snap = await setPasteStackEnabled(nextEnabled);
+      if (!disposed) {
+        if (summary) {
+          summary = {
+            ...summary,
+            pasteStackEnabled: snap.enabled,
+            pasteStackCount: snap.items.length,
+          };
+        }
+        syncChrome();
+        settingsHandles?.patchReadOnly();
+        showNotice(
+          'info',
+          snap.enabled ? '已开启顺序粘贴队列（Paste Stack）' : '已关闭顺序粘贴队列',
+        );
+      }
+    } catch (err) {
+      if (!disposed) {
+        showNotice('error', toErrorMessage(err));
+      }
+    } finally {
+      pasteStackToggleBusy = false;
+    }
+  }
+
+  /** 保存单条历史记录的加密短备注并局部同步列表与详情。 */
+  async function handleSaveHistoryNote(eventId: string, rawNote: string): Promise<boolean> {
+    if (!isTauriRuntime()) {
+      return false;
+    }
+    const normalized = rawNote.trim().slice(0, NOTE_MAX_LENGTH);
+    const nextNote = normalized.length > 0 ? normalized : null;
+    try {
+      const ok = await setHistoryNote(eventId, nextNote);
+      if (!disposed && ok) {
+        const hit = historyItems.find((i) => i.eventId === eventId);
+        if (hit) {
+          hit.note = nextNote;
+        }
+        if (selectedDetail && selectedDetail.eventId === eventId) {
+          selectedDetail.note = nextNote;
+        }
+        if (previewModalDetail && previewModalDetail.eventId === eventId) {
+          previewModalDetail.note = nextNote;
+          renderModals();
+        }
+        historyHandles?.renderList();
+        showNotice('success', nextNote ? '已加密保存短备注' : '已清除短备注');
+        return true;
+      }
+      return false;
+    } catch (err) {
+      if (!disposed) {
+        showNotice('error', toErrorMessage(err));
+      }
+      return false;
+    }
+  }
+
   // ==================== 100ms 节流进度更新 ====================
 
   function flushDirtyProgressUpdates(): void {
@@ -1293,6 +1833,55 @@ export function mountMainView(
     const detailPanel = document.createElement('aside');
     detailPanel.className = 'detail-panel';
 
+    // 持久加密短备注输入框（保护聚焦态与中文 IME 组词不被后台刷新清空）
+    let noteBoundEventId: string | null = null;
+    let noteComposing = false;
+    let noteSaving = false;
+    const noteSection = document.createElement('div');
+    noteSection.className = 'detail-note-row';
+    const noteInputWrap = document.createElement('div');
+    noteInputWrap.className = 'detail-note-input-wrap';
+    noteInputWrap.append(createIcon('tag', 13));
+    const noteInput = document.createElement('input');
+    noteInput.type = 'text';
+    noteInput.className = 'detail-note-input';
+    noteInput.maxLength = NOTE_MAX_LENGTH;
+    noteInput.placeholder = '添加加密短备注（回车保存，最多 120 字）';
+    const noteSaveBtn = document.createElement('button');
+    noteSaveBtn.type = 'button';
+    noteSaveBtn.className = 'mini-action-btn';
+    noteSaveBtn.textContent = '保存';
+    noteInputWrap.append(noteInput);
+    noteSection.append(noteInputWrap, noteSaveBtn);
+
+    const submitNote = (): void => {
+      if (!noteBoundEventId || noteSaving || noteComposing) {
+        return;
+      }
+      const targetId = noteBoundEventId;
+      noteSaving = true;
+      noteSaveBtn.disabled = true;
+      void handleSaveHistoryNote(targetId, noteInput.value).finally(() => {
+        noteSaving = false;
+        noteSaveBtn.disabled = false;
+      });
+    };
+    noteInput.addEventListener('compositionstart', () => {
+      noteComposing = true;
+    });
+    noteInput.addEventListener('compositionend', () => {
+      noteComposing = false;
+    });
+    noteInput.addEventListener('keydown', (evt) => {
+      if (evt.key === 'Enter' && !evt.isComposing && evt.keyCode !== 229 && !noteComposing) {
+        evt.preventDefault();
+        submitNote();
+      }
+    });
+    noteSaveBtn.addEventListener('click', () => {
+      submitNote();
+    });
+
     split.append(leftCol, detailPanel);
     tabHost.append(heading, searchBar, filterBar, split);
 
@@ -1372,6 +1961,15 @@ export function mountMainView(
     }
 
     function renderDetailPanel(): void {
+      // 正在聚焦编辑同一条记录的短备注（或中文 IME 组词中）时，跳过重建防打断输入
+      const editingSameNote =
+        selectedDetail !== null &&
+        noteBoundEventId === selectedDetail.eventId &&
+        (document.activeElement === noteInput || noteComposing);
+      if (editingSameNote) {
+        return;
+      }
+
       detailPanel.replaceChildren();
 
       const head = document.createElement('div');
@@ -1394,6 +1992,7 @@ export function mountMainView(
       detailPanel.append(head);
 
       if (selectedDetailLoading) {
+        noteBoundEventId = null;
         const loadingBox = document.createElement('div');
         loadingBox.className = 'detail-empty';
         loadingBox.textContent = '正在解密加载详情…';
@@ -1402,6 +2001,7 @@ export function mountMainView(
       }
 
       if (!selectedDetail) {
+        noteBoundEventId = null;
         const empty = document.createElement('div');
         empty.className = 'detail-empty';
         empty.textContent = '选择左侧任意一条剪贴板记录以查看完整内容与投递状态';
@@ -1421,6 +2021,14 @@ export function mountMainView(
       h2.className = 'detail-title';
       h2.textContent = headingText;
       body.append(h2);
+
+      // 纯颜色文本：顶部紧凑色块预览条与 HEX / RGB 快捷复制
+      if (detail.kind === 'text' && detail.text) {
+        const colorBar = buildColorSwatchBar(detail.text);
+        if (colorBar) {
+          body.append(colorBar);
+        }
+      }
 
       // 正文 / 图片 / 文件清单预览盒
       const box = document.createElement('div');
@@ -1448,6 +2056,20 @@ export function mountMainView(
         box.textContent = detail.text ?? '（空内容）';
       }
       body.append(box);
+
+      // 图片条目按需原生 OCR & 二维码识别区
+      const ocrSection = buildImageOcrSection(detail);
+      if (ocrSection) {
+        body.append(ocrSection);
+      }
+
+      // 加密短备注单行编辑区（仅未聚焦时同步值，完整保护输入与中文 IME）
+      const switchedRecord = noteBoundEventId !== detail.eventId;
+      noteBoundEventId = detail.eventId;
+      if (switchedRecord || (document.activeElement !== noteInput && !noteComposing)) {
+        noteInput.value = detail.note ?? '';
+      }
+      body.append(noteSection);
 
       // 主操作胶囊按钮
       if (detail.kind === 'file' && !detail.filesReadyLocally) {
@@ -1494,7 +2116,7 @@ export function mountMainView(
         }
       }
 
-      // 来源与时间元信息
+      // 来源、阅后即焚与时间元信息
       const metaBlock = document.createElement('div');
       metaBlock.className = 'detail-meta-block';
       const srcLine = document.createElement('div');
@@ -1508,6 +2130,17 @@ export function mountMainView(
           ? '启动基线采集 · 端到端加密保存'
           : '实时事件 · 逐目标独立端到端加密';
       metaBlock.append(srcLine, attrLine);
+
+      if (detail.ephemeralExpiresAtMs !== null) {
+        const ephLine = document.createElement('div');
+        ephLine.className = 'detail-ephemeral-line';
+        ephLine.append(createIcon('clock', 12));
+        const ephText = document.createElement('span');
+        ephText.dataset.ephemeralExpires = String(detail.ephemeralExpiresAtMs);
+        ephText.textContent = formatEphemeralRemaining(detail.ephemeralExpiresAtMs) ?? '即将焚毁';
+        ephLine.append(ephText);
+        metaBlock.append(ephLine);
+      }
       body.append(metaBlock);
 
       // 逐设备路由/投递状态列表（复刻截图右下角）
@@ -1540,6 +2173,7 @@ export function mountMainView(
       }
 
       detailPanel.append(body);
+      ensureLiveCountdownTimer();
     }
 
     function renderList(): void {
@@ -1587,7 +2221,20 @@ export function mountMainView(
 
         const titleEl = document.createElement('div');
         titleEl.className = 'clip-title';
-        titleEl.textContent = cardTitle;
+        if (item.kind === 'text') {
+          const parsedColor = parseClipboardColor(item.previewSummary);
+          if (parsedColor) {
+            const swatchDot = document.createElement('span');
+            swatchDot.className = 'color-swatch-dot';
+            swatchDot.style.setProperty('--swatch-color', parsedColor.css);
+            swatchDot.title = `${parsedColor.hex} · ${parsedColor.rgb}`;
+            titleEl.append(swatchDot);
+          }
+        }
+        const titleTextSpan = document.createElement('span');
+        titleTextSpan.className = 'clip-title-text';
+        titleTextSpan.textContent = cardTitle;
+        titleEl.append(titleTextSpan);
 
         // 右上角操作区 + 等宽“已复制”占位（防卡片高度跳动）
         const actionsSlot = document.createElement('div');
@@ -1726,12 +2373,42 @@ export function mountMainView(
         const band = document.createElement('div');
         band.className = 'clip-band';
 
+        const bandLeft = document.createElement('div');
+        bandLeft.className = 'clip-band-left';
+
         const sourceSpan = document.createElement('span');
         sourceSpan.className = 'clip-band-source';
         const srcLabel = item.isLocal
           ? settings?.deviceName ?? '本机'
           : item.sourceDeviceShortId;
         sourceSpan.textContent = `${srcLabel} · ${formatRelativeTime(item.createdAtMs)}`;
+        bandLeft.append(sourceSpan);
+
+        const noteText = item.note?.trim();
+        if (noteText) {
+          const noteBadge = document.createElement('span');
+          noteBadge.className = 'note-pill';
+          noteBadge.title = noteText;
+          noteBadge.append(createIcon('tag', 10));
+          const noteLabel = document.createElement('span');
+          noteLabel.textContent = noteText;
+          noteBadge.append(noteLabel);
+          bandLeft.append(noteBadge);
+        }
+
+        const bandRight = document.createElement('div');
+        bandRight.className = 'clip-band-right';
+
+        if (item.ephemeralExpiresAtMs !== null) {
+          const ephBadge = document.createElement('span');
+          ephBadge.className = 'badge badge-warn ephemeral-badge';
+          ephBadge.append(createIcon('clock', 10));
+          const ephText = document.createElement('span');
+          ephText.dataset.ephemeralExpires = String(item.ephemeralExpiresAtMs);
+          ephText.textContent = formatEphemeralRemaining(item.ephemeralExpiresAtMs) ?? '即将焚毁';
+          ephBadge.append(ephText);
+          bandRight.append(ephBadge);
+        }
 
         const stateBadge = document.createElement('span');
         if (item.kind === 'file' && !item.filesReadyLocally) {
@@ -1747,8 +2424,9 @@ export function mountMainView(
           stateBadge.className = 'badge badge-ok';
           stateBadge.textContent = formatChannelLabel(summary?.channelStatus ?? 'lan_direct');
         }
+        bandRight.append(stateBadge);
 
-        band.append(sourceSpan, stateBadge);
+        band.append(bandLeft, bandRight);
         card.append(body, band);
 
         // 单击卡片主体：选中展示右侧详情并立即串行复制到系统剪贴板
@@ -1775,6 +2453,7 @@ export function mountMainView(
 
       workspaceBody.scrollTop = savedScroll;
       renderDetailPanel();
+      ensureLiveCountdownTimer();
     }
 
     renderList();
@@ -2454,6 +3133,51 @@ export function mountMainView(
     });
     autoStartRow.append(autoStartLabel, autoStartSwitch);
 
+    const dedupRow = document.createElement('div');
+    dedupRow.className = 'setting-row';
+    const dedupLeft = document.createElement('div');
+    const dedupLabel = document.createElement('div');
+    dedupLabel.className = 'setting-label';
+    dedupLabel.textContent = '智能重复折叠置顶';
+    const dedupDesc = document.createElement('div');
+    dedupDesc.className = 'setting-desc';
+    dedupDesc.textContent = '重复复制相同内容时自动置顶既有记录，保持历史列表清爽';
+    dedupLeft.append(dedupLabel, dedupDesc);
+    const dedupSwitch = buildSwitch(settings?.dedupEnabled ?? true, (next) => {
+      void savePatch({ dedupEnabled: next });
+    });
+    dedupRow.append(dedupLeft, dedupSwitch);
+
+    const pauseQuickRow = document.createElement('div');
+    pauseQuickRow.className = 'setting-row setting-row-wrap';
+    const pauseQuickLeft = document.createElement('div');
+    const pauseQuickLabel = document.createElement('div');
+    pauseQuickLabel.className = 'setting-label';
+    pauseQuickLabel.textContent = '定时隐身';
+    const pauseQuickDesc = document.createElement('div');
+    pauseQuickDesc.className = 'setting-desc';
+    pauseQuickDesc.textContent = '临时暂停采集与同步，到期自动恢复';
+    pauseQuickLeft.append(pauseQuickLabel, pauseQuickDesc);
+    const pauseQuickBtns = document.createElement('div');
+    pauseQuickBtns.className = 'compact-action-group';
+    const pause5Btn = document.createElement('button');
+    pause5Btn.type = 'button';
+    pause5Btn.className = 'btn btn-sm';
+    pause5Btn.textContent = '暂停 5 分钟';
+    pause5Btn.addEventListener('click', () => void handlePauseForMinutes(5));
+    const pause15Btn = document.createElement('button');
+    pause15Btn.type = 'button';
+    pause15Btn.className = 'btn btn-sm';
+    pause15Btn.textContent = '暂停 15 分钟';
+    pause15Btn.addEventListener('click', () => void handlePauseForMinutes(15));
+    const pauseResumeBtn = document.createElement('button');
+    pauseResumeBtn.type = 'button';
+    pauseResumeBtn.className = 'btn btn-sm';
+    pauseResumeBtn.textContent = '恢复同步';
+    pauseResumeBtn.addEventListener('click', () => void handlePauseForMinutes(0));
+    pauseQuickBtns.append(pause5Btn, pause15Btn, pauseResumeBtn);
+    pauseQuickRow.append(pauseQuickLeft, pauseQuickBtns);
+
     const bgRow = document.createElement('div');
     bgRow.className = 'setting-row';
     const bgLabel = document.createElement('div');
@@ -2495,7 +3219,16 @@ export function mountMainView(
     nameInline.append(nameInput, saveNameBtn);
     nameRow.append(nameLabel, nameInline);
 
-    syncCard.append(syncHead, syncEnableRow, notifyRow, autoStartRow, bgRow, nameRow);
+    syncCard.append(
+      syncHead,
+      syncEnableRow,
+      notifyRow,
+      autoStartRow,
+      dedupRow,
+      pauseQuickRow,
+      bgRow,
+      nameRow,
+    );
 
     // ==================== 卡片 2：外观与历史（含独立主窗/浮窗通透度双滑杆！） ====================
     const appearCard = document.createElement('section');
@@ -2726,6 +3459,54 @@ export function mountMainView(
     scRight.append(scInput, scSaveBtn);
     shortcutRow.append(scLeft, scRight);
 
+    // 选中后自动粘贴到原窗口开关
+    const autoPasteRow = document.createElement('div');
+    autoPasteRow.className = 'setting-row';
+    const autoPasteLeft = document.createElement('div');
+    const autoPasteLabel = document.createElement('div');
+    autoPasteLabel.className = 'setting-label';
+    autoPasteLabel.textContent = '选中后自动粘贴到原窗口';
+    const autoPasteDesc = document.createElement('div');
+    autoPasteDesc.className = 'setting-desc';
+    autoPasteDesc.textContent = '在快捷浮窗选中条目后自动贴入原焦点应用';
+    autoPasteLeft.append(autoPasteLabel, autoPasteDesc);
+    const autoPasteSwitch = buildSwitch(settings?.autoPasteEnabled ?? false, (next) => {
+      void savePatch({ autoPasteEnabled: next });
+    });
+    autoPasteRow.append(autoPasteLeft, autoPasteSwitch);
+
+    // 默认以纯文本格式粘贴开关
+    const plainTextRow = document.createElement('div');
+    plainTextRow.className = 'setting-row';
+    const plainTextLeft = document.createElement('div');
+    const plainTextLabel = document.createElement('div');
+    plainTextLabel.className = 'setting-label';
+    plainTextLabel.textContent = '默认以纯文本格式粘贴';
+    const plainTextDesc = document.createElement('div');
+    plainTextDesc.className = 'setting-desc';
+    plainTextDesc.textContent = '去除字体、颜色与富文本格式（也可随时按 Shift+Enter 临时触发）';
+    plainTextLeft.append(plainTextLabel, plainTextDesc);
+    const plainTextSwitch = buildSwitch(settings?.plainTextPasteDefault ?? false, (next) => {
+      void savePatch({ plainTextPasteDefault: next });
+    });
+    plainTextRow.append(plainTextLeft, plainTextSwitch);
+
+    // 顺序粘贴队列（Paste Stack）开关
+    const pasteStackRow = document.createElement('div');
+    pasteStackRow.className = 'setting-row';
+    const pasteStackLeft = document.createElement('div');
+    const pasteStackLabel = document.createElement('div');
+    pasteStackLabel.className = 'setting-label';
+    pasteStackLabel.textContent = '顺序粘贴队列（Paste Stack）';
+    const pasteStackDesc = document.createElement('div');
+    pasteStackDesc.className = 'setting-desc';
+    pasteStackDesc.textContent = '开启后新复制的内容按 FIFO 顺序入队，可在快捷浮窗依次弹出贴入';
+    pasteStackLeft.append(pasteStackLabel, pasteStackDesc);
+    const pasteStackSwitch = buildSwitch(summary?.pasteStackEnabled ?? false, (next) => {
+      void handleTogglePasteStack(next);
+    });
+    pasteStackRow.append(pasteStackLeft, pasteStackSwitch);
+
     // 桌面边缘磁吸自动收起开关
     const edgeDockRow = document.createElement('div');
     edgeDockRow.className = 'setting-row';
@@ -2884,6 +3665,9 @@ export function mountMainView(
     dockCard.append(
       dockHead,
       shortcutRow,
+      autoPasteRow,
+      plainTextRow,
+      pasteStackRow,
       edgeDockRow,
       sideRow,
       stripWidthRow,
@@ -2932,6 +3716,70 @@ export function mountMainView(
       void savePatch({ p2pEnabled: next });
     });
     p2pRow.append(p2pLabel, p2pSwitch);
+
+    // 高危凭据特征守卫分段选择器
+    const secretGuardRow = document.createElement('div');
+    secretGuardRow.className = 'setting-row setting-row-wrap';
+    const secretGuardLeft = document.createElement('div');
+    const secretGuardLabel = document.createElement('div');
+    secretGuardLabel.className = 'setting-label';
+    secretGuardLabel.textContent = '高危凭据特征守卫';
+    const secretGuardDesc = document.createElement('div');
+    secretGuardDesc.className = 'setting-desc';
+    secretGuardDesc.textContent = '识别私钥、API Token 等高危凭据特征时的防护策略';
+    secretGuardLeft.append(secretGuardLabel, secretGuardDesc);
+    const secretGuardTrack = document.createElement('div');
+    secretGuardTrack.className = 'segmented-track compact-segmented';
+    const secretGuardDefs: Array<{ policy: SecretGuardPolicy; label: string }> = [
+      { policy: 'off', label: '关闭' },
+      { policy: 'local_only', label: '仅存本机' },
+      { policy: 'ignore', label: '直接忽略' },
+    ];
+    const secretGuardBtns = new Map<SecretGuardPolicy, HTMLButtonElement>();
+    for (const gd of secretGuardDefs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'segmented-option';
+      btn.textContent = gd.label;
+      btn.addEventListener('click', () => {
+        void savePatch({ secretGuardPolicy: gd.policy });
+      });
+      secretGuardBtns.set(gd.policy, btn);
+      secretGuardTrack.append(btn);
+    }
+    secretGuardRow.append(secretGuardLeft, secretGuardTrack);
+
+    // 验证码自动焚毁时长分段选择器
+    const otpRow = document.createElement('div');
+    otpRow.className = 'setting-row setting-row-wrap';
+    const otpLeft = document.createElement('div');
+    const otpLabel = document.createElement('div');
+    otpLabel.className = 'setting-label';
+    otpLabel.textContent = '验证码自动焚毁时长';
+    const otpDesc = document.createElement('div');
+    otpDesc.className = 'setting-desc';
+    otpDesc.textContent = '识别到 4–8 位短信/邮箱验证码后，到期自动从本机历史焚毁';
+    otpLeft.append(otpLabel, otpDesc);
+    const otpTrack = document.createElement('div');
+    otpTrack.className = 'segmented-track compact-segmented';
+    const otpDefs: Array<{ secs: number; label: string }> = [
+      { secs: 0, label: '关闭' },
+      { secs: 60, label: '60 秒' },
+      { secs: 120, label: '120 秒' },
+    ];
+    const otpBtns = new Map<number, HTMLButtonElement>();
+    for (const od of otpDefs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'segmented-option';
+      btn.textContent = od.label;
+      btn.addEventListener('click', () => {
+        void savePatch({ otpAutoExpireSecs: od.secs });
+      });
+      otpBtns.set(od.secs, btn);
+      otpTrack.append(btn);
+    }
+    otpRow.append(otpLeft, otpTrack);
 
     const quotaGrid = document.createElement('div');
     quotaGrid.className = 'compact-field-grid';
@@ -3039,7 +3887,16 @@ export function mountMainView(
       );
     });
 
-    advCard.append(advHead, p2pRow, quotaGrid, appsWrap, stunWrap, saveAdvBtn);
+    advCard.append(
+      advHead,
+      p2pRow,
+      secretGuardRow,
+      otpRow,
+      quotaGrid,
+      appsWrap,
+      stunWrap,
+      saveAdvBtn,
+    );
 
     grid.append(syncCard, appearCard, dockCard, advCard);
     tabHost.append(heading, hero, grid);
@@ -3070,10 +3927,26 @@ export function mountMainView(
       }
     }
 
+    function updatePauseCountdownText(): void {
+      const pauseRem = formatPauseRemaining(summary?.pauseUntilMs ?? null);
+      if (pauseRem) {
+        pauseQuickDesc.textContent = `隐身中 · 剩余 ${pauseRem}（到期自动恢复同步）`;
+      } else if (summary?.paused) {
+        pauseQuickDesc.textContent = '当前同步已手动暂停，可随时恢复';
+      } else {
+        pauseQuickDesc.textContent = '临时暂停采集与同步，到期自动恢复';
+      }
+      pauseResumeBtn.disabled = !summary?.paused && !pauseRem;
+    }
+
     function patchReadOnly(): void {
       const paused = Boolean(summary?.paused);
+      const pauseRem = formatPauseRemaining(summary?.pauseUntilMs ?? null);
       const channel = summary?.channelStatus ?? 'local_only';
-      if (paused) {
+      if (pauseRem) {
+        heroDot.className = 'status-dot waiting';
+        heroTitleText.textContent = `定时隐身中 · ${pauseRem}`;
+      } else if (paused) {
         heroDot.className = 'status-dot waiting';
         heroTitleText.textContent = '同步已暂停';
       } else if (channel === 'lan_direct') {
@@ -3097,12 +3970,26 @@ export function mountMainView(
         : formatChannelLabel(channel);
 
       updateSwitchState(syncEnableSwitch, !paused);
+      updateSwitchState(pasteStackSwitch, Boolean(summary?.pasteStackEnabled));
+      pasteStackDesc.textContent = summary?.pasteStackEnabled
+        ? `队列模式已开启 · 当前剩余 ${summary.pasteStackCount} 项待弹出`
+        : '开启后新复制的内容按 FIFO 顺序入队，可在快捷浮窗依次弹出贴入';
+      updatePauseCountdownText();
+
+      if (platform === 'macos' && summary && !summary.autoPastePermissionGranted) {
+        autoPasteDesc.textContent = '当前系统未授辅助功能权限，将自动降级为仅复制';
+      } else {
+        autoPasteDesc.textContent = '在快捷浮窗选中条目后自动贴入原焦点应用';
+      }
 
       if (!settings) {
         return;
       }
       updateSwitchState(notifySwitch, settings.notificationsEnabled);
       updateSwitchState(autoStartSwitch, settings.autoStart);
+      updateSwitchState(dedupSwitch, settings.dedupEnabled);
+      updateSwitchState(autoPasteSwitch, settings.autoPasteEnabled);
+      updateSwitchState(plainTextSwitch, settings.plainTextPasteDefault);
       updateSwitchState(glassSwitch, settings.glassEnabled);
       updateSwitchState(edgeDockSwitch, settings.edgeDockEnabled);
       updateSwitchState(pinDefaultSwitch, settings.quickPinned);
@@ -3122,6 +4009,12 @@ export function mountMainView(
       }
       for (const [mode, btn] of sleepBtns) {
         btn.className = `sleep-card${settings.sleepMode.mode === mode ? ' active' : ''}`;
+      }
+      for (const [policy, btn] of secretGuardBtns) {
+        btn.className = `segmented-option${settings.secretGuardPolicy === policy ? ' active' : ''}`;
+      }
+      for (const [secs, btn] of otpBtns) {
+        btn.className = `segmented-option${settings.otpAutoExpireSecs === secs ? ' active' : ''}`;
       }
 
       // 毛玻璃关闭时禁用滑杆但保留已保存数值（对齐规范 F-27）
@@ -3172,7 +4065,7 @@ export function mountMainView(
     }
 
     patchReadOnly();
-    return { patchReadOnly };
+    return { patchReadOnly, updatePauseCountdownText };
   }
 
   /** 挂载当前激活页并释放旧页局部句柄。 */
@@ -3322,6 +4215,14 @@ export function mountMainView(
 
     if (previewModalDetail) {
       const detail = previewModalDetail;
+
+      if (detail.kind === 'text' && detail.text) {
+        const colorBar = buildColorSwatchBar(detail.text);
+        if (colorBar) {
+          scroll.append(colorBar);
+        }
+      }
+
       const box = document.createElement('div');
       box.className = 'detail-preview-box';
       box.style.maxHeight = 'none';
@@ -3353,12 +4254,40 @@ export function mountMainView(
       }
       scroll.append(box);
 
+      // 预览弹窗同步提供图片按需原生 OCR 与二维码提取
+      const ocrSection = buildImageOcrSection(detail);
+      if (ocrSection) {
+        scroll.append(ocrSection);
+      }
+
+      if (detail.note?.trim()) {
+        const noteEl = document.createElement('div');
+        noteEl.className = 'quick-look-note modal-note-row';
+        noteEl.append(createIcon('tag', 12));
+        const nSpan = document.createElement('span');
+        nSpan.textContent = detail.note.trim();
+        noteEl.append(nSpan);
+        scroll.append(noteEl);
+      }
+
       const meta = document.createElement('div');
       meta.className = 'detail-meta-block';
       meta.style.marginTop = '12px';
-      meta.textContent = `来自 ${
+      const metaMain = document.createElement('div');
+      metaMain.textContent = `来自 ${
         detail.isLocal ? settings?.deviceName ?? '本机' : detail.sourceDeviceShortId
       } · ${formatTimestamp(detail.createdAtMs)}`;
+      meta.append(metaMain);
+      if (detail.ephemeralExpiresAtMs !== null) {
+        const ephLine = document.createElement('div');
+        ephLine.className = 'detail-ephemeral-line';
+        ephLine.append(createIcon('clock', 12));
+        const ephText = document.createElement('span');
+        ephText.dataset.ephemeralExpires = String(detail.ephemeralExpiresAtMs);
+        ephText.textContent = formatEphemeralRemaining(detail.ephemeralExpiresAtMs) ?? '即将焚毁';
+        ephLine.append(ephText);
+        meta.append(ephLine);
+      }
       scroll.append(meta);
 
       const peers = deviceGroup?.members.filter((m) => !m.isSelf) ?? [];
@@ -3743,6 +4672,10 @@ export function mountMainView(
     }
     imageThumbCache.clear();
     imageThumbInflight.clear();
+    ocrResultCache.clear();
+    ocrLoadingIds.clear();
+    ocrErrorMap.clear();
+    stopLiveCountdownTimer();
     stopInviteCountdown();
     stopPairingConfirmTimer();
     if (noticeTimer !== null) {

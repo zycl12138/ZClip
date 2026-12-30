@@ -19,6 +19,11 @@ use zclip_protocol::delivery::{EncryptedEnvelope, SignedCancel};
 use zclip_protocol::membership::MembershipRecord;
 use zclip_protocol::types::{GroupId, MembershipId};
 
+use crate::lan::LanDiscovery;
+use crate::network_monitor::NetworkChangeEvent;
+use crate::p2p::P2pNode;
+use crate::relay_client::RelayTransport;
+
 /// 局域网不可达回退后的默认初始探测退避时间（5 秒）。
 pub const DEFAULT_INITIAL_LAN_PROBE_BACKOFF_MS: u64 = 5_000;
 
@@ -206,6 +211,70 @@ impl HybridTransport {
     pub fn clear_route_state(&self, target_membership_id: &MembershipId) {
         if let Ok(mut guard) = self.routes.write() {
             guard.remove(target_membership_id);
+        }
+    }
+
+    /// 立即重置全部目标设备的 LAN 与 P2P 探测退避状态（网络切换或休眠唤醒快路径）。
+    ///
+    /// 清零连续失败计数并将下一次探测时间戳置为可立即探测，但保留既有路由条目与身份信息，
+    /// 绝不放松或绕过任何安全校验（后续直连若返回 `SecurityBlocked` 仍将严格阻断）。
+    pub fn reset_all_probe_backoffs(&self) {
+        if let Ok(mut guard) = self.routes.write() {
+            let mut reset_count = 0usize;
+            for entry in guard.values_mut() {
+                if entry.state.consecutive_lan_failures > 0
+                    || entry.state.next_lan_probe_at_ms > 0
+                    || entry.state.consecutive_p2p_failures > 0
+                    || entry.state.next_p2p_probe_at_ms > 0
+                {
+                    reset_count += 1;
+                }
+                entry.state.consecutive_lan_failures = 0;
+                entry.state.next_lan_probe_at_ms = 0;
+                entry.state.consecutive_p2p_failures = 0;
+                entry.state.next_p2p_probe_at_ms = 0;
+            }
+            if reset_count > 0 {
+                info!(
+                    reset_count,
+                    total_targets = guard.len(),
+                    "已重置全部目标的 LAN/P2P 探测退避状态，准备立即恢复直连探测"
+                );
+            }
+        }
+    }
+
+    /// 响应网络变化或系统唤醒事件，一行编排全通道快路径恢复。
+    ///
+    /// 执行顺序（全部为轻量非阻塞操作，不会产生锁跨 `await` 问题）：
+    /// 1. 立即重置全部目标设备的 LAN/P2P 探测退避（绝不绕过安全校验）；
+    /// 2. 刷新局域网 mDNS 广播地址（若提供 `lan_discovery`）；
+    /// 3. 失效 P2P 本地 NAT 缓存并清理已失效旧 QUIC 连接（若提供 `p2p_node`，如需立即重探 STUN 可随后调用 `force_refresh_nat`）；
+    /// 4. 唤醒远程中转 WS 重连循环，打断长指数退避等待并触发重连后离线补收（若提供 `relay_transport`）。
+    pub fn on_network_changed(
+        &self,
+        event: &NetworkChangeEvent,
+        lan_discovery: Option<&LanDiscovery>,
+        p2p_node: Option<&P2pNode>,
+        relay_transport: Option<&RelayTransport>,
+    ) {
+        info!(
+            kind = ?event.kind,
+            detected_at_ms = event.detected_at_ms,
+            local_addr_count = event.local_addrs.len(),
+            "触发全通道网络快路径恢复编排"
+        );
+        self.reset_all_probe_backoffs();
+        if let Some(discovery) = lan_discovery {
+            if let Err(err) = discovery.refresh_local_broadcast() {
+                warn!(error = %err, "刷新局域网 mDNS 广播地址失败，将继续恢复其余通道");
+            }
+        }
+        if let Some(p2p) = p2p_node {
+            p2p.invalidate_nat_cache();
+        }
+        if let Some(relay) = relay_transport {
+            relay.trigger_reconnect_now();
         }
     }
 

@@ -18,6 +18,7 @@ use tauri::{
     WindowEvent,
 };
 use tracing::warn;
+use zclip_clipboard::{capture_foreground_target, SavedForegroundTarget};
 
 use crate::commands::SharedDesktopRuntime;
 use crate::geometry::{
@@ -226,6 +227,32 @@ static DRAWER_PREFS: Mutex<DrawerRuntimePrefs> = Mutex::new(DrawerRuntimePrefs {
 static DRAG_ANCHOR: Mutex<(f64, f64)> = Mutex::new((DRAWER_EXPANDED_WIDTH * 0.5, 22.0));
 static LAST_PROXIMITY_STATE: Mutex<Option<(DockSide, i32, Instant)>> = Mutex::new(None);
 static RESIZE_STATE: Mutex<Option<ActiveDrawerResize>> = Mutex::new(None);
+static SAVED_FOREGROUND_TARGET: Mutex<Option<SavedForegroundTarget>> = Mutex::new(None);
+
+/// 在切焦展开快捷浮窗前静默捕获当前外部前台应用/窗口句柄，供一键直贴切回原应用。
+fn capture_and_store_foreground_target() {
+    if let Some(target) = capture_foreground_target() {
+        if let Ok(mut guard) = SAVED_FOREGROUND_TARGET.lock() {
+            *guard = Some(target);
+        }
+    }
+}
+
+/// 取出并消费先前捕获的前台目标应用/窗口句柄（供一键直贴切换焦点使用）。
+pub fn take_saved_foreground_target() -> Option<SavedForegroundTarget> {
+    SAVED_FOREGROUND_TARGET
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take())
+}
+
+/// 只读查看先前捕获的前台目标应用/窗口句柄快照（不消费缓存）。
+pub fn peek_saved_foreground_target() -> Option<SavedForegroundTarget> {
+    SAVED_FOREGROUND_TARGET
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+}
 
 /// 查询当前是否处于抽屉拖动中。
 pub fn is_drawer_dragging() -> bool {
@@ -564,6 +591,7 @@ pub fn drawer_expand(
     app: &AppHandle,
     runtime: &SharedDesktopRuntime,
 ) -> Result<DrawerStateDto, String> {
+    capture_and_store_foreground_target();
     DRAWER_PEEKING.store(false, Ordering::SeqCst);
     let prefs = cached_prefs();
     let window = ensure_quick_window(app, runtime, false)?;
@@ -626,6 +654,7 @@ pub fn drawer_expand_at_cursor(
     app: &AppHandle,
     runtime: &SharedDesktopRuntime,
 ) -> Result<DrawerStateDto, String> {
+    capture_and_store_foreground_target();
     let prefs = cached_prefs();
     let prev = get_drawer_state(runtime);
     if !prefs.edge_dock_enabled || (!prev.collapsed && !prev.docked) {

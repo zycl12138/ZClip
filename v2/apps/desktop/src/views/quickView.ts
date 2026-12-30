@@ -12,7 +12,7 @@
  */
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import {
-  copyHistoryItem,
+  copyAndPasteItem,
   drawerCollapse,
   drawerDragEnd,
   drawerDragMove,
@@ -25,16 +25,24 @@ import {
   drawerSetPeek,
   drawerSetPinned,
   formatContentKindLabel,
+  formatEphemeralRemaining,
   formatHumanBytes,
   formatRelativeTime,
+  formatTimestamp,
   getDesktopSettings,
   getDrawerState,
+  getHistoryDetail,
+  getPasteStackState,
   getRuntimeSummary,
   hideQuickAfterCopy,
   hideQuickWindow,
   isTauriRuntime,
   openMainWindowTab,
+  parseClipboardColor,
+  pasteStackClear,
+  pasteStackPopAndCopy,
   queryHistory,
+  setPasteStackEnabled,
   subscribeAppearanceSync,
   subscribeDockProximity,
   subscribeDrawerFocus,
@@ -43,14 +51,18 @@ import {
   subscribeQuickShown,
   subscribeStateChanged,
   toErrorMessage,
+  writePlainTextClipboard,
   type ContentKind,
+  type CopyAndPasteResultDto,
   type DockProximityEvent,
   type DockSide,
   type DrawerResizeEdge,
   type DrawerStateDto,
+  type HistoryDetailDto,
   type HistorySummaryDto,
   type HostPlatform,
   type NativeHoverEvent,
+  type PasteStackSnapshotDto,
   type ThemeMode,
 } from '../api';
 import { createIcon, type IconName } from '../icons';
@@ -63,7 +75,8 @@ const PEEK_MAX_Y = 136;
 const EXPAND_ANIM_MS = 240;
 const COLLAPSE_ANIM_MS = 170;
 const STRIP_POP_MS = 120;
-const DEFAULT_QUICK_HINT = '↑↓ 选择 · Enter / Alt+1-9 复制 · Esc 收起';
+const QUICK_HINT_AUTO_PASTE = 'Enter 贴入 · Shift+Enter 纯文本 · Space 快览 · Esc 收起';
+const QUICK_HINT_COPY_ONLY = 'Enter 复制 · Shift+Enter 纯文本 · Space 快览 · Esc 收起';
 
 const ALL_RESIZE_EDGES: readonly DrawerResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
 const DOCKED_RIGHT_EDGES: readonly DrawerResizeEdge[] = ['w', 'n', 's', 'nw', 'sw'];
@@ -180,6 +193,19 @@ export function mountQuickView(
   let quickWidth = 380;
   let quickHeight = 520;
   let historyTotalCount = 0;
+  let autoPasteEnabled = false;
+  let plainTextPasteDefault = false;
+
+  // 顺序粘贴队列（Paste Stack）状态
+  let pasteStack: PasteStackSnapshotDto = { enabled: false, items: [] };
+  let pasteStackBusy = false;
+
+  // 空格键快速预览浮层（Space Quick Look）状态
+  let quickLookOpen = false;
+  let quickLookEventId: string | null = null;
+  let quickLookDetail: HistoryDetailDto | null = null;
+  let quickLookLoading = false;
+  let quickLookSeq = 0;
 
   // 悬停水滴、展开/收起过渡与磁吸状态
   let isPeeking = false;
@@ -221,7 +247,8 @@ export function mountQuickView(
   let pinnedOnly = false;
   let keyword = '';
   let copiedEventId: string | null = null;
-  let statusHint = DEFAULT_QUICK_HINT;
+  let copiedWasPasted = false;
+  let statusHintOverride: string | null = null;
   let loading = false;
   let querySeq = 0;
 
@@ -343,6 +370,12 @@ export function mountQuickView(
   const headerActions = document.createElement('div');
   headerActions.className = 'quick-header-actions';
 
+  const stackBtn = document.createElement('button');
+  stackBtn.type = 'button';
+  stackBtn.className = 'icon-btn';
+  stackBtn.title = '开启顺序粘贴队列（Paste Stack）';
+  stackBtn.append(createIcon('layers', 15));
+
   const pinBtn = document.createElement('button');
   pinBtn.type = 'button';
   pinBtn.className = 'icon-btn';
@@ -359,7 +392,7 @@ export function mountQuickView(
   closeBtn.title = '收起浮窗 (Esc)';
   closeBtn.append(createIcon('close', 16));
 
-  headerActions.append(pinBtn, settingsBtn, closeBtn);
+  headerActions.append(stackBtn, pinBtn, settingsBtn, closeBtn);
   header.append(brand, headerActions);
 
   // 搜索框
@@ -375,6 +408,29 @@ export function mountQuickView(
   searchInput.autocomplete = 'off';
   searchBox.append(searchInput);
   searchWrap.append(searchBox);
+
+  // 极简顺序粘贴队列条（未开启时隐藏，零高度占用）
+  const pasteStackBar = document.createElement('div');
+  pasteStackBar.className = 'paste-stack-bar hidden';
+  const pasteStackInfo = document.createElement('div');
+  pasteStackInfo.className = 'paste-stack-info';
+  pasteStackInfo.append(createIcon('layers', 13));
+  const pasteStackCountText = document.createElement('span');
+  pasteStackCountText.textContent = '队列模式 · 剩余 0 项';
+  pasteStackInfo.append(pasteStackCountText);
+
+  const pasteStackActions = document.createElement('div');
+  pasteStackActions.className = 'paste-stack-actions';
+  const pasteStackPopBtn = document.createElement('button');
+  pasteStackPopBtn.type = 'button';
+  pasteStackPopBtn.className = 'paste-stack-btn primary';
+  pasteStackPopBtn.textContent = '弹出下一项';
+  const pasteStackClearBtn = document.createElement('button');
+  pasteStackClearBtn.type = 'button';
+  pasteStackClearBtn.className = 'paste-stack-btn';
+  pasteStackClearBtn.textContent = '清空';
+  pasteStackActions.append(pasteStackPopBtn, pasteStackClearBtn);
+  pasteStackBar.append(pasteStackInfo, pasteStackActions);
 
   // 筛选胶囊栏（全部 / 文本 / 链接 / 图片 / 文件 / 收藏）
   const filtersBar = document.createElement('div');
@@ -412,19 +468,273 @@ export function mountQuickView(
     filtersBar.append(btn);
   }
 
-  // 列表与脚栏
+  // 列表、空格快速预览浮层与脚栏
   const listEl = document.createElement('div');
   listEl.className = 'quick-list';
+
+  const quickLookPopover = document.createElement('div');
+  quickLookPopover.className = 'quick-look-popover hidden';
+  quickLookPopover.setAttribute('role', 'dialog');
+  quickLookPopover.setAttribute('aria-label', '快速预览');
 
   const footer = document.createElement('footer');
   footer.className = 'quick-footer';
   const hintSpan = document.createElement('span');
+  hintSpan.className = 'quick-footer-hint';
   const stateSpan = document.createElement('span');
+  stateSpan.className = 'quick-footer-state';
   footer.append(hintSpan, stateSpan);
 
-  shell.append(veil, dockRim, resizeSizePill, resizeLayer, header, searchWrap, filtersBar, listEl, footer);
+  shell.append(
+    veil,
+    dockRim,
+    resizeSizePill,
+    resizeLayer,
+    header,
+    searchWrap,
+    pasteStackBar,
+    filtersBar,
+    listEl,
+    quickLookPopover,
+    footer,
+  );
   viewport.append(stripBtn, shell);
   container.append(viewport);
+
+  /** 返回当前底栏默认快捷键提示文案。 */
+  function getDefaultQuickHint(): string {
+    return autoPasteEnabled ? QUICK_HINT_AUTO_PASTE : QUICK_HINT_COPY_ONLY;
+  }
+
+  /** 同步顶栏顺序队列按钮与搜索栏下方的极简队列条。 */
+  function syncPasteStackBar(): void {
+    stackBtn.className = `icon-btn${pasteStack.enabled ? ' active' : ''}`;
+    stackBtn.title = pasteStack.enabled
+      ? '关闭顺序粘贴队列（Paste Stack）'
+      : '开启顺序粘贴队列（Paste Stack）';
+    if (!pasteStack.enabled) {
+      pasteStackBar.classList.add('hidden');
+      return;
+    }
+    pasteStackBar.classList.remove('hidden');
+    const count = pasteStack.items.length;
+    pasteStackCountText.textContent = `队列模式 · 剩余 ${count} 项`;
+    pasteStackPopBtn.disabled = pasteStackBusy || count === 0;
+    pasteStackClearBtn.disabled = pasteStackBusy || count === 0;
+  }
+
+  /** 渲染覆盖在列表上方的空格键快速预览毛玻璃浮层（严守浮窗边界内）。 */
+  function renderQuickLook(): void {
+    if (!quickLookOpen) {
+      quickLookPopover.classList.add('hidden');
+      quickLookPopover.replaceChildren();
+      return;
+    }
+
+    quickLookPopover.classList.remove('hidden');
+    quickLookPopover.replaceChildren();
+
+    const summaryItem =
+      items.find((it) => it.eventId === quickLookEventId) ?? items[selectedIndex] ?? null;
+    const detail = quickLookDetail;
+    const kind = detail?.kind ?? summaryItem?.kind ?? 'text';
+
+    // 顶栏：类型图标 + 标题 + 关闭按钮
+    const head = document.createElement('div');
+    head.className = 'quick-look-head';
+    const headTitle = document.createElement('div');
+    headTitle.className = 'quick-look-title';
+    headTitle.append(createIcon(kindIconName(kind), 14));
+    const headText = document.createElement('span');
+    headText.textContent =
+      kind === 'file' && summaryItem?.primaryFileName
+        ? summaryItem.primaryFileName
+        : `${formatContentKindLabel(kind)}快览`;
+    headTitle.append(headText);
+
+    const closePopBtn = document.createElement('button');
+    closePopBtn.type = 'button';
+    closePopBtn.className = 'icon-btn';
+    closePopBtn.title = '关闭快览 (Space / Esc)';
+    closePopBtn.append(createIcon('close', 14));
+    closePopBtn.addEventListener('click', (evt) => {
+      evt.stopPropagation();
+      closeQuickLook();
+    });
+    head.append(headTitle, closePopBtn);
+    quickLookPopover.append(head);
+
+    if (quickLookLoading && !detail) {
+      const loadingEl = document.createElement('div');
+      loadingEl.className = 'quick-look-loading';
+      loadingEl.textContent = '正在解密加载完整内容…';
+      quickLookPopover.append(loadingEl);
+      return;
+    }
+
+    // 短备注（如有）
+    const noteText = (detail?.note ?? summaryItem?.note ?? '').trim();
+    if (noteText) {
+      const noteRow = document.createElement('div');
+      noteRow.className = 'quick-look-note';
+      noteRow.append(createIcon('tag', 12));
+      const noteSpan = document.createElement('span');
+      noteSpan.textContent = noteText;
+      noteRow.append(noteSpan);
+      quickLookPopover.append(noteRow);
+    }
+
+    // 颜色色块及 HEX / RGB 一键复制条（仅纯颜色文本）
+    const rawColorCandidate = kind === 'text' ? (detail?.text ?? summaryItem?.previewSummary ?? '') : '';
+    const parsedColor = rawColorCandidate ? parseClipboardColor(rawColorCandidate) : null;
+    if (parsedColor) {
+      const colorBar = document.createElement('div');
+      colorBar.className = 'detail-color-bar quick-look-color-bar';
+
+      const swatch = document.createElement('span');
+      swatch.className = 'color-swatch-preview';
+      swatch.style.setProperty('--swatch-color', parsedColor.css);
+
+      const vals = document.createElement('div');
+      vals.className = 'detail-color-values';
+      const hexLine = document.createElement('div');
+      hexLine.className = 'detail-color-hex';
+      hexLine.textContent = parsedColor.hex;
+      const rgbLine = document.createElement('div');
+      rgbLine.className = 'detail-color-rgb';
+      rgbLine.textContent = parsedColor.rgb;
+      vals.append(hexLine, rgbLine);
+
+      const btnRow = document.createElement('div');
+      btnRow.className = 'detail-color-actions';
+      const copyHexBtn = document.createElement('button');
+      copyHexBtn.type = 'button';
+      copyHexBtn.className = 'mini-action-btn';
+      copyHexBtn.textContent = 'HEX';
+      copyHexBtn.title = `复制 ${parsedColor.hex}`;
+      copyHexBtn.addEventListener('click', (evt) => {
+        evt.stopPropagation();
+        void writePlainTextClipboard(parsedColor.hex).then((ok) => {
+          if (!disposed) {
+            statusHintOverride = ok ? `已复制 ${parsedColor.hex}` : '复制色值失败';
+            syncChrome();
+          }
+        });
+      });
+
+      const copyRgbBtn = document.createElement('button');
+      copyRgbBtn.type = 'button';
+      copyRgbBtn.className = 'mini-action-btn';
+      copyRgbBtn.textContent = 'RGB';
+      copyRgbBtn.title = `复制 ${parsedColor.rgb}`;
+      copyRgbBtn.addEventListener('click', (evt) => {
+        evt.stopPropagation();
+        void writePlainTextClipboard(parsedColor.rgb).then((ok) => {
+          if (!disposed) {
+            statusHintOverride = ok ? `已复制 ${parsedColor.rgb}` : '复制色值失败';
+            syncChrome();
+          }
+        });
+      });
+      btnRow.append(copyHexBtn, copyRgbBtn);
+      colorBar.append(swatch, vals, btnRow);
+      quickLookPopover.append(colorBar);
+    }
+
+    // 主内容区（完整解密正文 / 大图 / 文件清单）
+    const body = document.createElement('div');
+    body.className = 'quick-look-body';
+    if (kind === 'image_png' && detail?.imageDataUrl) {
+      const img = document.createElement('img');
+      img.className = 'quick-look-image';
+      img.src = detail.imageDataUrl;
+      img.alt = '快捷浮窗图片预览';
+      body.append(img);
+    } else if (kind === 'file') {
+      if (detail?.imageDataUrl) {
+        const thumb = document.createElement('img');
+        thumb.className = 'quick-look-image';
+        thumb.src = detail.imageDataUrl;
+        thumb.alt = '照片文件预览';
+        body.append(thumb);
+      }
+      const files = detail?.files ?? [];
+      if (files.length > 0) {
+        for (const f of files) {
+          const line = document.createElement('div');
+          line.className = 'quick-look-file-line';
+          line.textContent = `${f.relativeName} · ${formatHumanBytes(f.sizeBytes)}`;
+          body.append(line);
+        }
+      } else {
+        body.textContent = summaryItem?.previewSummary || '共享文件';
+      }
+    } else {
+      body.textContent = detail?.text ?? summaryItem?.previewSummary ?? '（空内容）';
+    }
+    quickLookPopover.append(body);
+
+    // 底部元信息行
+    const meta = document.createElement('div');
+    meta.className = 'quick-look-meta';
+    const createdMs = detail?.createdAtMs ?? summaryItem?.createdAtMs ?? Date.now();
+    const isLocal = detail?.isLocal ?? summaryItem?.isLocal ?? true;
+    const srcId = detail?.sourceDeviceShortId ?? summaryItem?.sourceDeviceShortId ?? '';
+    const leftMeta = document.createElement('span');
+    leftMeta.textContent = `${isLocal ? '本机' : srcId} · ${formatTimestamp(createdMs)}`;
+    const rightMeta = document.createElement('span');
+    const expMs = detail?.ephemeralExpiresAtMs ?? summaryItem?.ephemeralExpiresAtMs ?? null;
+    const expText = formatEphemeralRemaining(expMs);
+    rightMeta.textContent = expText ?? 'Space / Esc 关闭';
+    if (expText) {
+      rightMeta.className = 'ephemeral-text';
+    }
+    meta.append(leftMeta, rightMeta);
+    quickLookPopover.append(meta);
+  }
+
+  /** 打开空格键快速预览并按需异步解密完整条目内容。 */
+  function openQuickLook(item: HistorySummaryDto): void {
+    quickLookOpen = true;
+    quickLookEventId = item.eventId;
+    quickLookDetail = null;
+    quickLookLoading = isTauriRuntime();
+    const seq = ++quickLookSeq;
+    renderQuickLook();
+
+    if (!isTauriRuntime()) {
+      return;
+    }
+    void getHistoryDetail(item.eventId)
+      .then((detail) => {
+        if (disposed || seq !== quickLookSeq || !quickLookOpen) {
+          return;
+        }
+        quickLookDetail = detail;
+        quickLookLoading = false;
+        renderQuickLook();
+      })
+      .catch(() => {
+        if (disposed || seq !== quickLookSeq || !quickLookOpen) {
+          return;
+        }
+        quickLookLoading = false;
+        renderQuickLook();
+      });
+  }
+
+  /** 关闭空格键快速预览浮层（不收起整个快捷抽屉）。 */
+  function closeQuickLook(): void {
+    if (!quickLookOpen) {
+      return;
+    }
+    quickLookOpen = false;
+    quickLookEventId = null;
+    quickLookDetail = null;
+    quickLookLoading = false;
+    quickLookSeq += 1;
+    renderQuickLook();
+  }
 
   /** 更新水滴 SVG 路径与计数徽章坐标。 */
   function syncDropletSvg(): void {
@@ -547,7 +857,9 @@ export function mountQuickView(
       ? '已固定（点击取消固定）'
       : '固定浮窗（移出与失焦不自动收起）';
 
-    hintSpan.textContent = statusHint;
+    syncPasteStackBar();
+
+    hintSpan.textContent = statusHintOverride ?? getDefaultQuickHint();
     if (drawerState.pinned) {
       stateSpan.textContent = '已固定';
     } else if (drawerState.docked) {
@@ -627,7 +939,36 @@ export function mountQuickView(
         kbd.textContent = String(idx + 1);
         titleEl.append(kbd);
       }
-      titleEl.append(document.createTextNode(`${item.pinned ? '★ ' : ''}${titleText}`));
+
+      // 极简 10px 颜色圆点（仅纯颜色文本条目展示）
+      if (item.kind === 'text') {
+        const parsedColor = parseClipboardColor(item.previewSummary);
+        if (parsedColor) {
+          const swatchDot = document.createElement('span');
+          swatchDot.className = 'color-swatch-dot';
+          swatchDot.style.setProperty('--swatch-color', parsedColor.css);
+          swatchDot.title = `${parsedColor.hex} · ${parsedColor.rgb}`;
+          titleEl.append(swatchDot);
+        }
+      }
+
+      const titleMainSpan = document.createElement('span');
+      titleMainSpan.className = 'quick-item-title-text';
+      titleMainSpan.textContent = `${item.pinned ? '★ ' : ''}${titleText}`;
+      titleEl.append(titleMainSpan);
+
+      // 短备注胶囊（克制灰色，有备注时展示）
+      const noteText = item.note?.trim();
+      if (noteText) {
+        const notePill = document.createElement('span');
+        notePill.className = 'note-pill quick-note-pill';
+        notePill.title = noteText;
+        notePill.append(createIcon('tag', 10));
+        const noteSpan = document.createElement('span');
+        noteSpan.textContent = noteText;
+        notePill.append(noteSpan);
+        titleEl.append(notePill);
+      }
 
       const excerptEl = document.createElement('div');
       excerptEl.className = 'quick-item-excerpt';
@@ -639,11 +980,23 @@ export function mountQuickView(
       const leftSub = document.createElement('span');
       leftSub.textContent = sourceText;
       const rightSub = document.createElement('span');
+      rightSub.className = 'quick-item-sub-right';
       if (isCopied) {
         rightSub.className = 'quick-item-copied';
-        rightSub.textContent = '✓ 已复制';
+        rightSub.textContent = copiedWasPasted ? '✓ 已粘贴' : '✓ 已复制';
       } else {
-        rightSub.textContent = formatContentKindLabel(item.kind);
+        if (item.ephemeralExpiresAtMs !== null) {
+          const eph = document.createElement('span');
+          eph.className = 'ephemeral-pill';
+          eph.append(createIcon('clock', 10));
+          const ephText = document.createElement('span');
+          ephText.textContent = formatEphemeralRemaining(item.ephemeralExpiresAtMs) ?? '阅后即焚';
+          eph.append(ephText);
+          rightSub.append(eph);
+        }
+        const kindLabel = document.createElement('span');
+        kindLabel.textContent = formatContentKindLabel(item.kind);
+        rightSub.append(kindLabel);
       }
       subEl.append(leftSub, rightSub);
 
@@ -671,10 +1024,10 @@ export function mountQuickView(
           syncSelectionClass();
         }
       });
-      card.addEventListener('click', () => {
+      card.addEventListener('click', (evt) => {
         selectedIndex = idx;
         syncSelectionClass();
-        void triggerCopyAtIndex(idx);
+        void triggerCopyAtIndex(idx, evt.shiftKey ? true : plainTextPasteDefault);
       });
 
       listEl.append(card);
@@ -730,7 +1083,7 @@ export function mountQuickView(
       }
     } catch (err) {
       if (!disposed && seq === querySeq) {
-        statusHint = toErrorMessage(err);
+        statusHintOverride = toErrorMessage(err);
       }
     } finally {
       if (!disposed && seq === querySeq) {
@@ -762,7 +1115,27 @@ export function mountQuickView(
       leaveCollapseDelayMs = settings.leaveCollapseDelayMs;
       quickWidth = settings.quickWidth;
       quickHeight = settings.quickHeight;
+      autoPasteEnabled = settings.autoPasteEnabled;
+      plainTextPasteDefault = settings.plainTextPasteDefault;
       drawerState = dState;
+
+      // 同步顺序粘贴队列状态（启用时拉取精确快照，未启用时零额外调用）
+      if (summary.pasteStackEnabled) {
+        try {
+          pasteStack = await getPasteStackState();
+        } catch {
+          pasteStack = {
+            enabled: summary.pasteStackEnabled,
+            items: pasteStack.items,
+          };
+        }
+      } else {
+        pasteStack = { enabled: false, items: [] };
+      }
+
+      if (disposed) {
+        return;
+      }
       applyAppearance(settings.theme, settings.glassEnabled, settings.quickWindowTranslucency);
       syncResizeHandles();
       syncChrome();
@@ -1017,6 +1390,7 @@ export function mountQuickView(
       searchInput.select();
       void loadQuickHistory({ silent: true, preserveSelection: true });
     } else if (!wasCollapsed && next.collapsed) {
+      closeQuickLook();
       if (expandAnimTimer !== null) {
         window.clearTimeout(expandAnimTimer);
         expandAnimTimer = null;
@@ -1059,6 +1433,7 @@ export function mountQuickView(
       !drawerState.docked ||
       drawerState.collapsed ||
       drawerState.pinned ||
+      quickLookOpen ||
       isDraggingDrawer ||
       isResizing ||
       isComposingInput ||
@@ -1082,6 +1457,7 @@ export function mountQuickView(
         !drawerState.docked ||
         drawerState.collapsed ||
         drawerState.pinned ||
+        quickLookOpen ||
         isDraggingDrawer ||
         isResizing ||
         isComposingInput ||
@@ -1400,54 +1776,194 @@ export function mountQuickView(
 
   // ==================== 按钮、搜索框与串行复制 ====================
 
-  /** 串行复制指定下标条目，非固定态短暂展示“已复制”后收起。 */
-  async function triggerCopyAtIndex(index: number): Promise<void> {
+  /** 统一处理直贴 / 复制结果的底栏提示与非固定态收起节奏。 */
+  function applyCopyAndPasteFeedback(
+    res: CopyAndPasteResultDto,
+    eventId: string,
+    kind: ContentKind | null,
+    plainText: boolean,
+    requestGen: number,
+  ): void {
+    if (!res.ok) {
+      statusHintOverride = res.error ?? '复制失败';
+      syncChrome();
+      return;
+    }
+
+    copiedEventId = eventId;
+    copiedWasPasted = res.pasted;
+    if (res.pasted) {
+      statusHintOverride = '已自动粘贴';
+    } else if (res.permissionRequired) {
+      statusHintOverride = '已复制（开启辅助功能权限后可自动直贴）';
+    } else if (kind === 'file') {
+      statusHintOverride = '已将文件写入剪贴板';
+    } else {
+      statusHintOverride = plainText ? '已复制纯文本到剪贴板' : '已复制到剪贴板';
+    }
+    renderList();
+
+    if (copyFeedbackTimer !== null) {
+      window.clearTimeout(copyFeedbackTimer);
+    }
+    const feedbackMs = drawerState.pinned
+      ? 1400
+      : res.permissionRequired
+        ? 1500
+        : 320;
+    copyFeedbackTimer = window.setTimeout(() => {
+      copyFeedbackTimer = null;
+      if (disposed) {
+        return;
+      }
+      copiedEventId = null;
+      copiedWasPasted = false;
+      statusHintOverride = null;
+      renderList();
+      if (!drawerState.pinned && requestGen === Math.max(1, drawerState.generation)) {
+        if (drawerState.edgeDockEnabled) {
+          void collapseWithAnimation();
+        } else {
+          void hideQuickAfterCopy(requestGen);
+        }
+      }
+    }, feedbackMs);
+  }
+
+  /** 串行复制或自动直贴指定下标条目（支持强制纯文本）。 */
+  async function triggerCopyAtIndex(index: number, plainText: boolean): Promise<void> {
     const target = items[index];
     if (!target || !isTauriRuntime() || disposed) {
       return;
     }
+    closeQuickLook();
     const requestGen = Math.max(1, drawerState.generation);
     try {
-      const res = await copyHistoryItem(target.eventId, requestGen);
+      const res = await copyAndPasteItem(
+        target.eventId,
+        requestGen,
+        plainText,
+        autoPasteEnabled,
+      );
       if (disposed) {
         return;
       }
-      if (!res.ok) {
-        statusHint = res.error ?? '复制失败';
-        syncChrome();
-        return;
-      }
-      copiedEventId = target.eventId;
-      statusHint = target.kind === 'file' ? '已将文件写入剪贴板' : '已复制到剪贴板';
-      renderList();
-
-      if (copyFeedbackTimer !== null) {
-        window.clearTimeout(copyFeedbackTimer);
-      }
-      const feedbackMs = drawerState.pinned ? 1100 : 320;
-      copyFeedbackTimer = window.setTimeout(() => {
-        copyFeedbackTimer = null;
-        if (disposed) {
-          return;
-        }
-        copiedEventId = null;
-        statusHint = DEFAULT_QUICK_HINT;
-        renderList();
-        if (!drawerState.pinned && requestGen === Math.max(1, drawerState.generation)) {
-          if (drawerState.edgeDockEnabled) {
-            void collapseWithAnimation();
-          } else {
-            void hideQuickAfterCopy(requestGen);
-          }
-        }
-      }, feedbackMs);
+      applyCopyAndPasteFeedback(res, target.eventId, target.kind, plainText, requestGen);
     } catch (err) {
       if (!disposed) {
-        statusHint = toErrorMessage(err);
+        statusHintOverride = toErrorMessage(err);
         syncChrome();
       }
     }
   }
+
+  stackBtn.addEventListener('click', () => {
+    if (!isTauriRuntime() || pasteStackBusy) {
+      return;
+    }
+    const nextEnabled = !pasteStack.enabled;
+    pasteStackBusy = true;
+    syncPasteStackBar();
+    void setPasteStackEnabled(nextEnabled)
+      .then((snap) => {
+        if (!disposed) {
+          pasteStack = snap;
+          statusHintOverride = snap.enabled ? '已开启顺序粘贴队列' : '已关闭顺序粘贴队列';
+          syncChrome();
+        }
+      })
+      .catch((err) => {
+        if (!disposed) {
+          statusHintOverride = toErrorMessage(err);
+          syncChrome();
+        }
+      })
+      .finally(() => {
+        pasteStackBusy = false;
+        if (!disposed) {
+          syncPasteStackBar();
+        }
+      });
+  });
+
+  pasteStackPopBtn.addEventListener('click', () => {
+    if (!isTauriRuntime() || pasteStackBusy || pasteStack.items.length === 0) {
+      return;
+    }
+    pasteStackBusy = true;
+    syncPasteStackBar();
+    const requestGen = Math.max(1, drawerState.generation);
+    void pasteStackPopAndCopy(plainTextPasteDefault, autoPasteEnabled)
+      .then((popRes) => {
+        if (disposed) {
+          return;
+        }
+        if (popRes.entry && popRes.copyResult) {
+          pasteStack = {
+            enabled: pasteStack.enabled,
+            items: pasteStack.items.filter((it) => it.eventId !== popRes.entry?.eventId),
+          };
+          applyCopyAndPasteFeedback(
+            popRes.copyResult,
+            popRes.entry.eventId,
+            null,
+            plainTextPasteDefault,
+            requestGen,
+          );
+        } else {
+          statusHintOverride = '顺序粘贴队列已为空';
+          syncChrome();
+        }
+        void getPasteStackState()
+          .then((snap) => {
+            if (!disposed) {
+              pasteStack = snap;
+              syncPasteStackBar();
+            }
+          })
+          .catch(() => {});
+      })
+      .catch((err) => {
+        if (!disposed) {
+          statusHintOverride = toErrorMessage(err);
+          syncChrome();
+        }
+      })
+      .finally(() => {
+        pasteStackBusy = false;
+        if (!disposed) {
+          syncPasteStackBar();
+        }
+      });
+  });
+
+  pasteStackClearBtn.addEventListener('click', () => {
+    if (!isTauriRuntime() || pasteStackBusy || pasteStack.items.length === 0) {
+      return;
+    }
+    pasteStackBusy = true;
+    syncPasteStackBar();
+    void pasteStackClear()
+      .then((snap) => {
+        if (!disposed) {
+          pasteStack = snap;
+          statusHintOverride = '已清空顺序粘贴队列';
+          syncChrome();
+        }
+      })
+      .catch((err) => {
+        if (!disposed) {
+          statusHintOverride = toErrorMessage(err);
+          syncChrome();
+        }
+      })
+      .finally(() => {
+        pasteStackBusy = false;
+        if (!disposed) {
+          syncPasteStackBar();
+        }
+      });
+  });
 
   pinBtn.addEventListener('click', () => {
     const nextPinned = !drawerState.pinned;
@@ -1466,7 +1982,7 @@ export function mountQuickView(
       .catch((err) => {
         if (!disposed) {
           drawerState = { ...drawerState, pinned: !nextPinned };
-          statusHint = toErrorMessage(err);
+          statusHintOverride = toErrorMessage(err);
           syncChrome();
         }
       });
@@ -1503,7 +2019,7 @@ export function mountQuickView(
     }, 200);
   });
 
-  /** 键盘导航、Alt+1-9 速选与 Esc 收起（不劫持输入框纯数字输入、兼容中文 IME）。 */
+  /** 键盘导航、Enter / Shift+Enter 直贴、Space 快览、Alt+1-9 速选与 Esc 收起（兼容中文 IME）。 */
   const onKeyDown = (event: KeyboardEvent): void => {
     if (drawerState.collapsed || event.isComposing || event.keyCode === 229) {
       return;
@@ -1511,7 +2027,11 @@ export function mountQuickView(
 
     if (event.key === 'Escape') {
       event.preventDefault();
-      void collapseWithAnimation();
+      if (quickLookOpen) {
+        closeQuickLook();
+      } else {
+        void collapseWithAnimation();
+      }
       return;
     }
 
@@ -1521,12 +2041,32 @@ export function mountQuickView(
       activeEl === searchInput ||
       activeEl instanceof HTMLInputElement ||
       activeEl instanceof HTMLTextAreaElement;
+
+    // 空格键快速预览：打开态按 Space 关闭；非输入态、搜索框为空或随时 Alt+Space 打开当前项快览
+    const isSpaceKey = event.key === ' ' || event.code === 'Space';
+    if (isSpaceKey) {
+      if (quickLookOpen) {
+        event.preventDefault();
+        closeQuickLook();
+        return;
+      }
+      const canTriggerSpace =
+        event.altKey ||
+        !focusInInput ||
+        (activeEl === searchInput && searchInput.value.length === 0);
+      if (canTriggerSpace && items[selectedIndex]) {
+        event.preventDefault();
+        openQuickLook(items[selectedIndex]);
+        return;
+      }
+    }
+
     const digitIndex = parseQuickDigitIndex(event, withModifier);
     if (digitIndex !== null && (withModifier || !focusInInput) && digitIndex < items.length) {
       event.preventDefault();
       selectedIndex = digitIndex;
       syncSelectionClass();
-      void triggerCopyAtIndex(digitIndex);
+      void triggerCopyAtIndex(digitIndex, event.shiftKey ? true : plainTextPasteDefault);
       return;
     }
 
@@ -1535,6 +2075,9 @@ export function mountQuickView(
       if (items.length > 0) {
         selectedIndex = (selectedIndex + 1) % items.length;
         syncSelectionClass();
+        if (quickLookOpen && items[selectedIndex]) {
+          openQuickLook(items[selectedIndex]);
+        }
       }
       return;
     }
@@ -1543,12 +2086,15 @@ export function mountQuickView(
       if (items.length > 0) {
         selectedIndex = (selectedIndex - 1 + items.length) % items.length;
         syncSelectionClass();
+        if (quickLookOpen && items[selectedIndex]) {
+          openQuickLook(items[selectedIndex]);
+        }
       }
       return;
     }
     if (event.key === 'Enter') {
       event.preventDefault();
-      void triggerCopyAtIndex(selectedIndex);
+      void triggerCopyAtIndex(selectedIndex, event.shiftKey ? true : plainTextPasteDefault);
     }
   };
   window.addEventListener('keydown', onKeyDown);
@@ -1604,6 +2150,7 @@ export function mountQuickView(
         drawerState.docked &&
         !drawerState.collapsed &&
         !drawerState.pinned &&
+        !quickLookOpen &&
         !isDraggingDrawer &&
         !isResizing &&
         !isComposingInput &&
@@ -1622,6 +2169,7 @@ export function mountQuickView(
             !drawerState.docked ||
             drawerState.collapsed ||
             drawerState.pinned ||
+            quickLookOpen ||
             isDraggingDrawer ||
             isResizing ||
             isComposingInput ||
@@ -1647,7 +2195,9 @@ export function mountQuickView(
         pinned: payload.pinned,
       };
       copiedEventId = null;
-      statusHint = DEFAULT_QUICK_HINT;
+      copiedWasPasted = false;
+      statusHintOverride = null;
+      closeQuickLook();
       syncChrome();
       if (!drawerState.collapsed) {
         searchInput.focus();

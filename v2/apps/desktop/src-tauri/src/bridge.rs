@@ -27,15 +27,16 @@ use zclip_clipboard::{
     decode_png_to_rgba, ClipboardBackend, ClipboardWatcher, SystemClipboard, WatcherConfig,
 };
 use zclip_core::{
-    CaptureOutcome, DeliveryRoute, LocalCaptureInput, PeerDispatchError, SyncEngine, SystemClock,
-    Transport,
+    DeliveryRoute, LocalCaptureInput, PeerDispatchError, SmartCaptureOutcome, SyncEngine,
+    SystemClock, Transport,
 };
 use zclip_crypto::identity::DeviceKeyMaterial;
 use zclip_net::{
     file_chunk_handler_from_vault, invitee_run_relay_pairing,
     inviter_run_relay_pairing_with_confirm, open_relay_pairing_invite, HybridTransport,
-    LanDiscovery, LanHandlers, LanInviteCode, LanNode, LanTransport, P2pHandlers, P2pNode,
-    P2pTransport, PairingConfirmPrompt, PairingSasConfirmCallback, RelayClient, RelayClientConfig,
+    LanDiscovery, LanHandlers, LanInviteCode, LanNode, LanTransport, NetworkChangeEvent,
+    NetworkChangeKind, NetworkMonitor, NetworkMonitorConfig, P2pHandlers, P2pNode, P2pTransport,
+    PairingConfirmPrompt, PairingSasConfirmCallback, RelayClient, RelayClientConfig,
     RelayInboundHandlers, RelayInviteCode, RelayTransport, DEFAULT_P2P_PUNCH_TIMEOUT,
     DEFAULT_PAIRING_INVITE_TTL_MS, DEFAULT_RELAY_PAIRING_POLL_INTERVAL,
     DEFAULT_RELAY_PAIRING_TTL_MS, DEFAULT_RELAY_TIMEOUT_MS, DEFAULT_STUN_PROBE_TIMEOUT,
@@ -58,6 +59,9 @@ use crate::runtime::{
 
 /// 后台网络同步轮询与 mDNS 地址刷新基础间隔（3 秒，空闲时零数据库/网络开销）。
 const NET_SYNC_TICK_SECS: u64 = 3;
+
+/// 低功耗后台定时维护间隔（5 秒；无活跃定时隐身或阅后即焚条目时仅读内存原子标记，零 SQLite 唤醒）。
+const MAINTENANCE_TICK_SECS: u64 = 5;
 
 /// 后台历史保留策略与密文仓孤儿分块自动清理间隔（约每 10 分钟，200 个 tick）。
 const AUTO_PRUNE_TICK_INTERVAL: u64 = 200;
@@ -324,6 +328,7 @@ pub struct DesktopBridge {
     shutdown_tx: watch::Sender<bool>,
     relay_reload_notify: Arc<Notify>,
     watcher: Arc<std::sync::Mutex<Option<ClipboardWatcher>>>,
+    network_monitor: std::sync::Mutex<Option<NetworkMonitor>>,
     lan_discovery: std::sync::Mutex<Option<LanDiscovery>>,
     lan_node: Arc<RwLock<Option<Arc<LanNode>>>>,
     lan_authorized_mids: Arc<std::sync::Mutex<HashSet<MembershipId>>>,
@@ -420,9 +425,13 @@ impl DesktopBridge {
                                 .await;
                                 match sealed_res {
                                     Ok(Ok(Some((summary, outbound_count)))) => {
-                                        emit_state_changed(&app_for_clip, &rt_for_clip);
-                                        if outbound_count > 0 {
-                                            if let Some(eid) = EventId::from_hex(&summary.event_id) {
+                                        if let Some(eid) = EventId::from_hex(&summary.event_id) {
+                                            rt_for_clip.push_paste_stack_if_enabled(
+                                                eid,
+                                                summary.preview_summary.clone(),
+                                            );
+                                            emit_state_changed(&app_for_clip, &rt_for_clip);
+                                            if outbound_count > 0 {
                                                 stage_file_chunks_or_enqueue_retry(
                                                     Arc::clone(&rt_for_clip),
                                                     Arc::clone(&relay_for_clip),
@@ -430,12 +439,14 @@ impl DesktopBridge {
                                                     eid,
                                                 )
                                                 .await;
+                                                trigger_flush_blocking(
+                                                    Arc::clone(&rt_for_clip),
+                                                    Arc::clone(&hybrid_for_clip),
+                                                )
+                                                .await;
                                             }
-                                            trigger_flush_blocking(
-                                                Arc::clone(&rt_for_clip),
-                                                Arc::clone(&hybrid_for_clip),
-                                            )
-                                            .await;
+                                        } else {
+                                            emit_state_changed(&app_for_clip, &rt_for_clip);
                                         }
                                     }
                                     Ok(Ok(None)) => {
@@ -492,8 +503,11 @@ impl DesktopBridge {
                                 is_startup: evt.is_startup,
                                 is_hidden_or_unsupported: evt.is_hidden_or_unsupported,
                             };
-                            match rt_for_clip.ingest_external_capture(input) {
-                                Ok(CaptureOutcome::Captured { outbound_task_count, .. }) => {
+                            match rt_for_clip.capture_external_smart(input) {
+                                Ok(SmartCaptureOutcome::Captured {
+                                    outbound_task_count,
+                                    ..
+                                }) => {
                                     emit_state_changed(&app_for_clip, &rt_for_clip);
                                     if outbound_task_count > 0 {
                                         trigger_flush_blocking(
@@ -503,9 +517,16 @@ impl DesktopBridge {
                                         .await;
                                     }
                                 }
+                                Ok(SmartCaptureOutcome::DeduplicatedBumped { .. }) => {
+                                    // 重复折叠置顶仅刷新前端展示，不重复推送出站网络流量。
+                                    emit_state_changed(&app_for_clip, &rt_for_clip);
+                                }
+                                Ok(SmartCaptureOutcome::IgnoredSensitiveSecret { kind }) => {
+                                    debug!(?kind, "高危凭据已被隐私守卫忽略，未入库且未外发");
+                                }
                                 Ok(_) => {}
                                 Err(err) => {
-                                    warn!(error = %err, "接入本机剪贴板采集事件失败");
+                                    warn!(error = %err, "接入本机智能剪贴板采集事件失败");
                                 }
                             }
                         }
@@ -515,7 +536,83 @@ impl DesktopBridge {
             tasks.push(clip_task);
         }
 
-        // 2. 构造并注入 ExternalHooks（与 DesktopBridge 共享同一份 watcher_holder，确保黑名单与暂停态实时热生效）。
+        // 2. 启动每 5 秒极轻后台定时维护循环（日常无活跃定时隐身与阅后即焚条目时零 SQLite 唤醒）。
+        {
+            let rt_maint = Arc::clone(&runtime);
+            let app_maint = app.clone();
+            let hybrid_maint = Arc::clone(&hybrid_slot);
+            let cb_maint = clipboard_backend.clone();
+            let mut maint_shutdown_rx = shutdown_rx.clone();
+            let maint_task = tauri::async_runtime::spawn(async move {
+                let mut ticker = tokio::time::interval(Duration::from_secs(MAINTENANCE_TICK_SECS));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                // 跳过立即触发的首拍，避免与冷启动初始化重复。
+                ticker.tick().await;
+
+                loop {
+                    tokio::select! {
+                        biased;
+                        changed = maint_shutdown_rx.changed() => {
+                            if changed.is_err() || *maint_shutdown_rx.borrow() {
+                                break;
+                            }
+                        }
+                        _ = ticker.tick() => {
+                            // 1. 定时隐身到期自动恢复同步、恢复监听、刷新托盘文案并冲刷积压队列。
+                            match rt_maint.check_timed_pause_expiry() {
+                                Ok(true) => {
+                                    info!("定时隐身已到期，自动恢复剪贴板采集与同步");
+                                    crate::refresh_tray_pause_label(&app_maint, false);
+                                    emit_state_changed(&app_maint, &rt_maint);
+                                    trigger_flush_blocking(
+                                        Arc::clone(&rt_maint),
+                                        Arc::clone(&hybrid_maint),
+                                    )
+                                    .await;
+                                }
+                                Ok(false) => {}
+                                Err(err) => {
+                                    warn!(error = %err, "后台检查定时隐身到期状态失败");
+                                }
+                            }
+
+                            // 2. 阅后即焚 OTP 到期自动销毁，并按脱敏哈希比对按需清空残留的系统剪贴板验证码。
+                            match rt_maint.purge_expired_ephemeral_if_due() {
+                                Ok(purged) if !purged.is_empty() => {
+                                    info!(
+                                        purged_count = purged.len(),
+                                        "已自动销毁到期的阅后即焚条目"
+                                    );
+                                    let hashes: Vec<Digest32> = purged
+                                        .into_iter()
+                                        .filter_map(|(_, h)| h)
+                                        .collect();
+                                    if !hashes.is_empty() {
+                                        if let Some(cb) = cb_maint.clone() {
+                                            let rt_clear = Arc::clone(&rt_maint);
+                                            let _ = tauri::async_runtime::spawn_blocking(move || {
+                                                clear_clipboard_if_matching_ephemeral(
+                                                    &cb, &rt_clear, &hashes,
+                                                );
+                                            })
+                                            .await;
+                                        }
+                                    }
+                                    emit_state_changed(&app_maint, &rt_maint);
+                                }
+                                Ok(_) => {}
+                                Err(err) => {
+                                    warn!(error = %err, "后台销毁到期阅后即焚条目失败");
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            tasks.push(maint_task);
+        }
+
+        // 3. 构造并注入 ExternalHooks（与 DesktopBridge 共享同一份 watcher_holder，确保黑名单与暂停态实时热生效）。
         let hooks = build_external_hooks(
             clipboard_backend.clone(),
             Arc::clone(&runtime),
@@ -539,6 +636,7 @@ impl DesktopBridge {
             shutdown_tx,
             relay_reload_notify: Arc::clone(&relay_reload_notify),
             watcher: watcher_holder,
+            network_monitor: std::sync::Mutex::new(None),
             lan_discovery: std::sync::Mutex::new(None),
             lan_node: Arc::clone(&lan_node_slot),
             lan_authorized_mids: Arc::clone(&lan_authorized_mids),
@@ -1253,6 +1351,7 @@ impl DesktopBridge {
         reject_all_pending_pairing_confirms(&self.pending_pairing_confirms);
 
         let watcher = self.watcher.lock().ok().and_then(|mut g| g.take());
+        let net_monitor = self.network_monitor.lock().ok().and_then(|mut g| g.take());
         let relay = self.relay_transport.write().ok().and_then(|mut g| g.take());
         let discovery = self.lan_discovery.lock().ok().and_then(|mut g| g.take());
         let p2p_node = self.p2p_node.write().ok().and_then(|mut g| g.take());
@@ -1263,6 +1362,9 @@ impl DesktopBridge {
             .map(|mut g| std::mem::take(&mut *g))
             .unwrap_or_default();
 
+        if let Some(monitor) = net_monitor {
+            monitor.shutdown();
+        }
         if let Some(r) = relay {
             r.disconnect_ws();
         }
@@ -1822,7 +1924,14 @@ async fn run_network_supervisor(
     // 启动时静默执行一次历史保留策略与孤立密文分块清理。
     let _ = runtime.prune_history_and_gc();
 
-    // 5. 低频后台同步、待补传文件重试、NAT 映射保活、P2P 探测与热重载循环。
+    // 启动跨平台轻量网络拓扑与系统休眠唤醒监控器（退出时统一 shutdown()，绝不泄漏）。
+    let net_monitor = NetworkMonitor::start(NetworkMonitorConfig::default());
+    let mut net_change_rx = net_monitor.subscribe();
+    if let Ok(mut guard) = bridge.network_monitor.lock() {
+        *guard = Some(net_monitor);
+    }
+
+    // 5. 低频后台同步、网络切换/唤醒秒级恢复、待补传文件重试、NAT 映射保活、P2P 探测与热重载循环。
     let mut ticker = tokio::time::interval(Duration::from_secs(NET_SYNC_TICK_SECS));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut tick_count: u64 = 0;
@@ -1833,6 +1942,31 @@ async fn run_network_supervisor(
             changed = shutdown_rx.changed() => {
                 if changed.is_err() || *shutdown_rx.borrow() {
                     break;
+                }
+            }
+            net_evt = net_change_rx.recv() => {
+                let change_event = match net_evt {
+                    Ok(ev) => Some(ev),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => Some(NetworkChangeEvent {
+                        kind: NetworkChangeKind::InterfacesChanged,
+                        detected_at_ms: current_unix_ms(),
+                        local_addrs: Vec::new(),
+                    }),
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => None,
+                };
+                if let Some(event) = change_event {
+                    handle_network_topology_changed(
+                        &bridge,
+                        &runtime,
+                        &app,
+                        &lan_node_slot,
+                        &p2p_node_slot,
+                        &relay_slot,
+                        &hybrid_slot,
+                        &inflight_downloads,
+                        &event,
+                    )
+                    .await;
                 }
             }
             _ = relay_reload_notify.notified() => {
@@ -1951,6 +2085,101 @@ async fn run_network_supervisor(
                     let _ = runtime.prune_history_and_gc();
                 }
             }
+        }
+    }
+}
+
+/// 响应网卡切换或系统休眠唤醒事件：触发全通道快路径恢复、刷新 mDNS、强制重探 STUN、冲刷出站并拉取离线补收。
+#[allow(clippy::too_many_arguments)]
+async fn handle_network_topology_changed(
+    bridge: &Arc<DesktopBridge>,
+    runtime: &SharedDesktopRuntime,
+    app: &AppHandle,
+    lan_slot: &Arc<RwLock<Option<Arc<LanNode>>>>,
+    p2p_slot: &Arc<RwLock<Option<Arc<P2pNode>>>>,
+    relay_slot: &Arc<RwLock<Option<Arc<RelayTransport>>>>,
+    hybrid_slot: &Arc<RwLock<Option<Arc<HybridTransport>>>>,
+    inflight_downloads: &Arc<std::sync::Mutex<HashSet<EventId>>>,
+    event: &NetworkChangeEvent,
+) {
+    let hybrid = hybrid_slot.read().ok().and_then(|g| g.clone());
+    let p2p = p2p_slot.read().ok().and_then(|g| g.clone());
+    let relay = relay_slot.read().ok().and_then(|g| g.clone());
+
+    // 1. 立即执行轻量非阻塞通道恢复（重置探测退避、刷新 mDNS 广播、失效 NAT 缓存、唤醒中转重连）。
+    {
+        let disc_guard = bridge.lan_discovery.lock().ok();
+        let disc_ref = disc_guard.as_ref().and_then(|g| g.as_ref());
+        if let Some(ref h) = hybrid {
+            h.on_network_changed(event, disc_ref, p2p.as_deref(), relay.as_deref());
+        } else if let Some(disc) = disc_ref {
+            let _ = disc.refresh_local_broadcast();
+        }
+    }
+
+    // 2. 若启用了 P2P，异步强制重探 STUN 刷新新网卡公网映射并在完成后通知前端刷新诊断。
+    if let Some(p2p_node) = p2p {
+        if let Ok(settings) = runtime.current_settings() {
+            if settings.p2p_enabled {
+                let app_probe = app.clone();
+                let rt_probe = Arc::clone(runtime);
+                let relay_url = settings.relay_server_url;
+                let stun_list = settings.stun_servers;
+                tauri::async_runtime::spawn(async move {
+                    let addrs = resolve_stun_targets(relay_url.as_deref(), &stun_list).await;
+                    if !addrs.is_empty() {
+                        let _ = p2p_node.force_refresh_nat(&addrs).await;
+                        emit_state_changed(&app_probe, &rt_probe);
+                    }
+                });
+            }
+        }
+    }
+
+    // 3. 若当前未暂停同步，立即冲刷待发队列并拉取远程离线补收。
+    if !runtime.is_paused().unwrap_or(false) {
+        trigger_flush_blocking(Arc::clone(runtime), Arc::clone(hybrid_slot)).await;
+        if let Some(r) = relay {
+            if let Ok(self_mid) = runtime.engine().self_membership_id() {
+                let _ = fetch_all_backfill(
+                    app.clone(),
+                    Arc::clone(runtime),
+                    Arc::clone(lan_slot),
+                    Arc::clone(p2p_slot),
+                    Arc::clone(relay_slot),
+                    Arc::clone(inflight_downloads),
+                    r.client(),
+                    self_mid,
+                )
+                .await;
+            }
+        }
+    }
+
+    emit_state_changed(app, runtime);
+}
+
+/// 若系统剪贴板当前仍停留在刚被销毁的阅后即焚 OTP 内容，则登记空串自写守卫后覆写清空（绝不输出任何明文日志）。
+fn clear_clipboard_if_matching_ephemeral(
+    clipboard: &SystemClipboard,
+    runtime: &SharedDesktopRuntime,
+    expired_trimmed_hashes: &[Digest32],
+) {
+    let Ok(snapshot) = clipboard.read_snapshot() else {
+        return;
+    };
+    let Some(text) = snapshot.text.as_deref() else {
+        return;
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let current_hash = Digest32(zclip_crypto::sha256(trimmed.as_bytes()));
+    if expired_trimmed_hashes.contains(&current_hash) {
+        runtime.record_empty_clipboard_self_write();
+        if let Err(err) = clipboard.write_text("") {
+            debug!(error = %err, "清空已过期阅后即焚系统剪贴板内容失败");
         }
     }
 }

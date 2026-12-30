@@ -11,11 +11,14 @@ pub mod memory;
 pub mod sqlite;
 pub mod traits;
 
+#[doc(hidden)]
+pub use serde as __serde;
+
 pub use file_vault::{EncryptedFileVault, SealedFilesOutcome, DEFAULT_GC_GRACE_SECS};
 pub use memory::MemoryStore;
 pub use sqlite::SqliteStore;
 pub use traits::{
-    ClipboardCheckpoint, DeviceRuntimeMeta, EventBlobRecord, HistoryCursor, HistoryEntry,
-    HistoryPage, HistoryQuery, HistorySummary, OutboxStatus, OutboxTask, ReplayEntry, Store,
-    StoreError, StoreResult,
+    compute_payload_content_hash, normalize_history_note, ClipboardCheckpoint, DeviceRuntimeMeta,
+    EventBlobRecord, HistoryCursor, HistoryEntry, HistoryPage, HistoryQuery, HistorySummary,
+    OutboxStatus, OutboxTask, ReplayEntry, Store, StoreError, StoreResult, MAX_HISTORY_NOTE_CHARS,
 };

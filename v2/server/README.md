@@ -70,3 +70,58 @@ ZCLIP_SERVER_DATA_DIR='./data' \
 - `POST /v1/receipts`、`POST /v1/cancel`：目标签名回执确认与精确任务取消（同步撤销对应文件分块授权并回收孤儿密文，同时尝试在线转发）。
 - `GET /v1/ws`：二进制 CBOR `RelayWsFrame` 实时密文中转通道（仅接受 `x-zclip-session` 请求头鉴权，杜绝反代访问日志泄露会话令牌；内置 30s Ping 心跳与 75s 僵尸连接清理；`BindRoute` 强制校验设备归属防路由劫持；`P2pSignal` 强制校验连接路由绑定、身份一致性与 Ed25519 签名后再转发）。
 - 内置 UDP STUN / 地址反射服务（默认同端口 UDP，内置按源 IP 分桶限流）：兼容标准 RFC 5389 STUN Binding Request（返回 `XOR-MAPPED-ADDRESS`，支持 IPv4/IPv6）与 ZClip `ZCP1` 轻量反射探针。
+
+## 预构建 GHCR 镜像拉取
+
+仓库已配置 `.github/workflows/docker-server.yml`，每次发布 `v*` 标签或更新 `main` 分支服务端相关代码时，会自动构建并推送支持 `linux/amd64` 与 `linux/arm64` 的多架构镜像至 GitHub Container Registry（`ghcr.io/zycl12138/zclip-server`），并附带容器级 `/healthz` 冒烟验证。
+
+无需本机安装 Rust 工具链，直接在 `v2/server` 目录拉取预构建镜像启动：
+
+```sh
+ZCLIP_SERVER_INSTANCE_PASSWORD='请替换为高强度随机密码' \
+  docker compose -f compose.yaml pull && \
+ZCLIP_SERVER_INSTANCE_PASSWORD='请替换为高强度随机密码' \
+  docker compose -f compose.yaml up -d
+```
+
+如需固定特定版本或切换私有镜像源，可通过 `ZCLIP_SERVER_IMAGE` 覆盖默认镜像名：
+
+```sh
+ZCLIP_SERVER_IMAGE='ghcr.io/zycl12138/zclip-server:v0.0.1' \
+ZCLIP_SERVER_INSTANCE_PASSWORD='请替换为高强度随机密码' \
+  docker compose -f compose.yaml up -d
+```
+
+若希望从当前仓库本地源码重新构建（自动应用 `v2/.dockerignore` 压小上下文），追加 `--build` 即可：
+
+```sh
+ZCLIP_SERVER_INSTANCE_PASSWORD='请替换为高强度随机密码' \
+  docker compose -f compose.yaml up -d --build
+```
+
+## Caddy 一键自动 HTTPS/WSS 公网部署
+
+仓库提供开箱即用的 `compose.caddy.yaml` 与 `Caddyfile`，内置 `caddy:2-alpine` 自动申请并续签 Let's Encrypt / ZeroSSL 的 TLS 1.3 HTTPS/WSS 证书：
+
+- **最小公网端口暴露**：仅向公网开放 `80/tcp`（ACME 证书签发与跳转）、`443/tcp`（HTTPS 与 `/v1/ws` WSS）与 `8787/udp`（内置 STUN / NAT 反射打洞）；`zclip-server` 的 `8787/tcp` 仅在内部 Docker 网络向 Caddy 开放；
+- **自动宣告公网 STUN**：`compose.caddy.yaml` 自动向服务端注入 `ZCLIP_SERVER_PUBLIC_STUN_ADDR=${ZCLIP_DOMAIN}:8787`，跨网客户端请求 `/healthz` 即可发现公网打洞地址；
+- **反代安全与大文件兼容**：`Caddyfile` 已针对 `/v1/ws` 保持 WebSocket 长连接零缓冲透传，在访问日志中强制剔除 `X-Zclip-Session` / `X-Zclip-Upload-Token` / `Authorization` / `Cookie` 等敏感头，并将请求体上限配置为 `64MB` 以兼容 50 MiB 文件分块与常规上传。
+
+### 启动步骤
+
+1. 将域名（例如 `relay.example.com`）的 `A` / `AAAA` 记录解析至服务器公网 IP，并在防火墙/安全组放行 `80/tcp`、`443/tcp`、`8787/udp`；
+2. 在 `v2/server` 目录执行一键启动：
+
+```sh
+ZCLIP_DOMAIN='relay.example.com' \
+ZCLIP_SERVER_INSTANCE_PASSWORD='请替换为高强度随机密码' \
+  docker compose -f compose.caddy.yaml up -d
+```
+
+3. 验证自动 HTTPS 与公网 STUN 宣告是否就绪：
+
+```sh
+curl -fsS https://relay.example.com/healthz
+```
+
+客户端（桌面端、CLI 与移动端）随后直接将中转地址配置为 `https://relay.example.com` 即可（WebSocket 自动沿同域名升级为 `wss://relay.example.com/v1/ws`）。

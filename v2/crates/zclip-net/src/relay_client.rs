@@ -18,7 +18,7 @@ use reqwest::StatusCode;
 use serde::{de::DeserializeOwned, Serialize};
 use tokio::net::TcpStream;
 use tokio::runtime::Handle;
-use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, RwLock};
+use tokio::sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, Notify, RwLock};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderName;
@@ -903,6 +903,8 @@ impl Default for RelayInboundHandlers {
 /// 活跃 WS 传输监督运行时句柄（托管独立读/写双协程与断线指数退避自动重连循环）。
 struct ActiveWsHandle {
     connected: Arc<AtomicBool>,
+    reconnecting: Arc<AtomicBool>,
+    reconnect_now: Arc<Notify>,
     outbound_tx: Arc<StdMutex<Option<mpsc::Sender<WsOutboundItem>>>>,
     pending_receipts: PendingReceiptMap,
     shutdown_tx: watch::Sender<bool>,
@@ -1005,6 +1007,8 @@ impl RelayTransport {
     ) -> NetResult<()> {
         let initial_conn = self.client.connect_ws(group_id, membership_id).await?;
         let connected = Arc::new(AtomicBool::new(true));
+        let reconnecting = Arc::new(AtomicBool::new(false));
+        let reconnect_now = Arc::new(Notify::new());
         let outbound_tx_slot: Arc<StdMutex<Option<mpsc::Sender<WsOutboundItem>>>> =
             Arc::new(StdMutex::new(None));
         let pending_receipts: PendingReceiptMap = Arc::new(StdMutex::new(HashMap::new()));
@@ -1012,6 +1016,8 @@ impl RelayTransport {
 
         let client = Arc::clone(&self.client);
         let connected_sup = Arc::clone(&connected);
+        let reconnecting_sup = Arc::clone(&reconnecting);
+        let reconnect_now_sup = Arc::clone(&reconnect_now);
         let outbound_slot_sup = Arc::clone(&outbound_tx_slot);
         let pending_sup = Arc::clone(&pending_receipts);
         let on_reconnected_sup = Arc::clone(&self.on_reconnected);
@@ -1027,6 +1033,7 @@ impl RelayTransport {
         let supervisor_task = tokio::spawn(async move {
             let mut current_session = Some((initial_conn, first_tx, first_rx));
             let mut backoff = reconnect_initial;
+            let mut fast_reconnect = false;
 
             loop {
                 let (conn, session_tx, mut session_rx) = match current_session.take() {
@@ -1035,21 +1042,40 @@ impl RelayTransport {
                         if *shutdown_rx.borrow() {
                             break;
                         }
-                        // 等待指数退避后自动重连（显式 disconnect_ws 时立即中断）。
-                        tokio::select! {
-                            biased;
-                            changed = shutdown_rx.changed() => {
-                                if changed.is_err() || *shutdown_rx.borrow() {
-                                    break;
+                        if fast_reconnect {
+                            fast_reconnect = false;
+                            backoff = reconnect_initial;
+                        } else {
+                            // 等待指数退避后自动重连（显式 disconnect_ws 或网络恢复信号立即中断）。
+                            tokio::select! {
+                                biased;
+                                changed = shutdown_rx.changed() => {
+                                    if changed.is_err() || *shutdown_rx.borrow() {
+                                        break;
+                                    }
                                 }
+                                _ = reconnect_now_sup.notified() => {
+                                    backoff = reconnect_initial;
+                                    info!(membership_id = %membership_id, "收到网络快路径恢复信号，立即打断 WS 指数退避并重连");
+                                }
+                                _ = tokio::time::sleep(backoff) => {}
                             }
-                            _ = tokio::time::sleep(backoff) => {}
                         }
                         if *shutdown_rx.borrow() {
                             break;
                         }
 
-                        match client.connect_ws(group_id, membership_id).await {
+                        // 标记进入重连单飞态，并排空本次重连前可能并发合并进来的冗余唤醒 permit。
+                        reconnecting_sup.store(true, Ordering::Release);
+                        tokio::select! {
+                            biased;
+                            _ = reconnect_now_sup.notified() => {}
+                            _ = std::future::ready(()) => {}
+                        }
+                        let connect_res = client.connect_ws(group_id, membership_id).await;
+                        reconnecting_sup.store(false, Ordering::Release);
+
+                        match connect_res {
                             Ok(new_conn) => {
                                 backoff = reconnect_initial;
                                 let (tx, rx) = mpsc::channel::<WsOutboundItem>(128);
@@ -1214,7 +1240,24 @@ impl RelayTransport {
                     let _ = reader_stop_notify.send(true);
                 });
 
-                let _ = tokio::join!(writer_task, reader_task);
+                let both_tasks = async {
+                    let _ = tokio::join!(writer_task, reader_task);
+                };
+                tokio::pin!(both_tasks);
+
+                tokio::select! {
+                    biased;
+                    _ = &mut both_tasks => {}
+                    _ = reconnect_now_sup.notified() => {
+                        if !*shutdown_rx.borrow() {
+                            info!(membership_id = %membership_id, "活跃 WS 会话收到网络快路径恢复信号，主动关闭旧连接并立即重建");
+                            reconnecting_sup.store(true, Ordering::Release);
+                            fast_reconnect = true;
+                            let _ = session_stop_tx.send(true);
+                        }
+                        both_tasks.await;
+                    }
+                }
 
                 // 本轮连接已断开：立刻标记离线、清空出站通道并唤醒所有在途等待回执转入 HTTP 离线暂存。
                 connected_sup.store(false, Ordering::Release);
@@ -1224,6 +1267,7 @@ impl RelayTransport {
                 fail_all_pending_as_offline(&pending_sup);
 
                 if *shutdown_rx.borrow() {
+                    reconnecting_sup.store(false, Ordering::Release);
                     break;
                 }
             }
@@ -1232,12 +1276,35 @@ impl RelayTransport {
         let mut guard = self.ws_handle.lock().expect("WS 句柄锁异常");
         *guard = Some(ActiveWsHandle {
             connected,
+            reconnecting,
+            reconnect_now,
             outbound_tx: outbound_tx_slot,
             pending_receipts,
             shutdown_tx,
             supervisor_task,
         });
         Ok(())
+    }
+
+    /// 网络切换或系统唤醒快路径：立刻唤醒后台 WS 重连循环。
+    ///
+    /// - 若 WS 正处于长指数退避休眠等待，立刻打断等待并重置退避尝试重连；
+    /// - 若 WS 处于疑似半开连接状态，主动安全终止旧读写会话并零延迟重建长连接；
+    /// - 重连成功后自动复用 `on_reconnected` 回调触发离线补收；
+    /// - 内置单飞保护，正在重连途中重复调用不会触发并发或冗余重连。
+    pub fn trigger_reconnect_now(&self) {
+        if let Ok(guard) = self.ws_handle.lock() {
+            if let Some(handle) = guard.as_ref() {
+                if !handle.supervisor_task.is_finished()
+                    && handle
+                        .reconnecting
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                {
+                    handle.reconnect_now.notify_one();
+                }
+            }
+        }
     }
 
     /// 断开并释放当前活跃的 WS 在线通道，并停止后台自动重连循环。

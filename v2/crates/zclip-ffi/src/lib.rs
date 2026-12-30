@@ -22,8 +22,9 @@ pub use mobile_core::{
     MobileActiveMemberView, MobileCore, MobileDeviceSummary, MobileHistoryDetail,
     MobileMaterializeFileReport, MobileMembersReport, MobileMembershipActionReport,
     MobilePairInviteCompleted, MobilePairJoinReport, MobilePlatform, MobilePruneReport,
-    MobileQuarantinedMemberView, MobileRelayConfig, MobileRelayInviteInfo, MobileSendFileReport,
-    MobileSyncReport, IDENTITY_KEY_FILE, MOBILE_RELAY_CONFIG_FILE, STORE_DB_FILE,
+    MobileQuarantinedMemberView, MobileQuickPullResult, MobileQuickPushReport, MobileRelayConfig,
+    MobileRelayInviteInfo, MobileSendFileReport, MobileSyncReport, IDENTITY_KEY_FILE,
+    MOBILE_RELAY_CONFIG_FILE, STORE_DB_FILE,
 };
 pub use share_ext::{ShareEnqueueReceipt, ShareExtensionBridge};
 

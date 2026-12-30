@@ -490,6 +490,41 @@ Java_dev_zclip_mobile_share_ZClipNativeFfi_syncNow(
 }
 
 /**
+ * @brief 快捷磁贴 / 快捷操作一键加密推送文本或链接并立即执行有界快速出站同步。
+ */
+JNIEXPORT jstring JNICALL
+Java_dev_zclip_mobile_share_ZClipNativeFfi_quickPushText(
+    JNIEnv* env,
+    jclass clazz,
+    jlong handle,
+    jstring text
+) {
+    (void)clazz;
+    const char* text_c = (text != NULL) ? (*env)->GetStringUTFChars(env, text, NULL) : NULL;
+    char* raw = zclip_mobile_quick_push_text_json(jlong_to_handle(handle), text_c);
+    release_optional_utf8(env, text, text_c);
+    return consume_rust_json_to_jstring(env, raw);
+}
+
+/**
+ * @brief 快捷磁贴 / 快捷操作按用户显式触发拉取最新非文件记录（可选先执行轻量补收）。
+ */
+JNIEXPORT jstring JNICALL
+Java_dev_zclip_mobile_share_ZClipNativeFfi_quickPullLatest(
+    JNIEnv* env,
+    jclass clazz,
+    jlong handle,
+    jboolean sync_first
+) {
+    (void)clazz;
+    char* raw = zclip_mobile_quick_pull_latest_json(
+        jlong_to_handle(handle),
+        (sync_first == JNI_TRUE) ? 1 : 0
+    );
+    return consume_rust_json_to_jstring(env, raw);
+}
+
+/**
  * @brief 极低内存分享扩展文本加密入队入口。
  */
 JNIEXPORT jstring JNICALL

@@ -25,8 +25,9 @@ use zclip_protocol::membership::MembershipRecord;
 use zclip_protocol::types::{DeviceId, Digest32, EventId, GroupId, MembershipId, OperationId};
 
 use crate::traits::{
-    DeviceRuntimeMeta, EventBlobRecord, HistoryCursor, HistoryEntry, HistoryPage, HistoryQuery,
-    HistorySummary, OutboxStatus, OutboxTask, ReplayEntry, Store, StoreError, StoreResult,
+    normalize_history_note, DeviceRuntimeMeta, EventBlobRecord, HistoryCursor, HistoryEntry,
+    HistoryPage, HistoryQuery, HistorySummary, OutboxStatus, OutboxTask, ReplayEntry, Store,
+    StoreError, StoreResult,
 };
 
 /// 历史游标流式扫描的单批行数上限，兼顾 SQLite 读取吞吐与内存峰值控制。
@@ -68,6 +69,8 @@ CREATE TABLE IF NOT EXISTS history (
     created_at_ms INTEGER NOT NULL,
     content_kind INTEGER NOT NULL,
     pinned INTEGER NOT NULL DEFAULT 0,
+    ephemeral_expires_at_ms INTEGER,
+    content_hash BLOB,
     header_blob BLOB,
     encrypted_blob BLOB NOT NULL
 );
@@ -236,16 +239,25 @@ impl SqliteStore {
         Ok(record)
     }
 
-    /// 将历史记录编码为无 64 KiB 限制的二进制帧并加密。
-    fn encrypt_history(&self, entry: &HistoryEntry) -> StoreResult<Vec<u8>> {
-        let plain = encode_history_frame(entry)?;
+    /// 将历史记录编码为无 64 KiB 限制的二进制帧并加密（零大图拷贝，支持外部规范化备注）。
+    fn encrypt_history_with_meta(
+        &self,
+        entry: &HistoryEntry,
+        normalized_note: Option<&str>,
+    ) -> StoreResult<Vec<u8>> {
+        let plain = encode_history_frame(entry, normalized_note)?;
         let aad = history_aad(&entry.event_id);
         Ok(self.ciphers.history.encrypt(&plain, &aad)?)
     }
 
-    /// 将历史记录的轻量头部摘要（含 `file_chunk_digests`）独立加密存入 `history.header_blob`。
-    fn encrypt_history_header(&self, entry: &HistoryEntry) -> StoreResult<Vec<u8>> {
-        let summary = entry.to_summary();
+    /// 将历史记录的轻量头部摘要（含加密备注与 `file_chunk_digests`）独立加密存入 `history.header_blob`。
+    fn encrypt_history_header_with_note(
+        &self,
+        entry: &HistoryEntry,
+        normalized_note: Option<&str>,
+    ) -> StoreResult<Vec<u8>> {
+        let mut summary = entry.to_summary();
+        summary.note = normalized_note.map(str::to_string);
         let search_snippet = match entry.kind {
             ContentKind::Text | ContentKind::Link => entry.payload.text.as_deref().and_then(|t| {
                 if t.chars().count() > 160 {
@@ -751,10 +763,17 @@ impl Store for SqliteStore {
         tasks: &[OutboxTask],
     ) -> StoreResult<()> {
         // 事务前完成全部序列化、加密与整数边界校验，事务内仅做快速写入。
+        let normalized_note = normalize_history_note(entry.note.clone());
+        let content_hash = entry.effective_content_hash();
         let meta_blob = self.encrypt_meta(meta)?;
-        let history_header_blob = self.encrypt_history_header(entry)?;
-        let history_blob = self.encrypt_history(entry)?;
+        let history_header_blob =
+            self.encrypt_history_header_with_note(entry, normalized_note.as_deref())?;
+        let history_blob = self.encrypt_history_with_meta(entry, normalized_note.as_deref())?;
         let history_created_at = u64_to_i64(entry.created_at_ms, "history.created_at_ms")?;
+        let history_ephemeral_exp = entry
+            .ephemeral_expires_at_ms
+            .map(|v| u64_to_i64(v, "history.ephemeral_expires_at_ms"))
+            .transpose()?;
         let history_kind = entry.kind.as_code();
         let entry_file_digests: Vec<Digest32> = entry
             .payload
@@ -809,12 +828,16 @@ impl Store for SqliteStore {
 
         {
             let mut stmt = tx.prepare_cached(
-                "INSERT INTO history (event_id, created_at_ms, content_kind, pinned, header_blob, encrypted_blob) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+                "INSERT INTO history ( \
+                     event_id, created_at_ms, content_kind, pinned, \
+                     ephemeral_expires_at_ms, content_hash, header_blob, encrypted_blob \
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
                  ON CONFLICT(event_id) DO UPDATE SET \
                      created_at_ms = excluded.created_at_ms, \
                      content_kind = excluded.content_kind, \
                      pinned = excluded.pinned, \
+                     ephemeral_expires_at_ms = excluded.ephemeral_expires_at_ms, \
+                     content_hash = excluded.content_hash, \
                      header_blob = excluded.header_blob, \
                      encrypted_blob = excluded.encrypted_blob",
             )?;
@@ -823,6 +846,8 @@ impl Store for SqliteStore {
                 history_created_at,
                 history_kind,
                 i64::from(entry.pinned),
+                history_ephemeral_exp,
+                content_hash.as_bytes().as_slice(),
                 history_header_blob,
                 history_blob
             ])?;
@@ -882,9 +907,16 @@ impl Store for SqliteStore {
         replay: &ReplayEntry,
     ) -> StoreResult<()> {
         // 事务前完成加密序列化，缩短事务耗时。
-        let history_header_blob = self.encrypt_history_header(entry)?;
-        let history_blob = self.encrypt_history(entry)?;
+        let normalized_note = normalize_history_note(entry.note.clone());
+        let content_hash = entry.effective_content_hash();
+        let history_header_blob =
+            self.encrypt_history_header_with_note(entry, normalized_note.as_deref())?;
+        let history_blob = self.encrypt_history_with_meta(entry, normalized_note.as_deref())?;
         let history_created_at = u64_to_i64(entry.created_at_ms, "history.created_at_ms")?;
+        let history_ephemeral_exp = entry
+            .ephemeral_expires_at_ms
+            .map(|v| u64_to_i64(v, "history.ephemeral_expires_at_ms"))
+            .transpose()?;
         let history_kind = entry.kind.as_code();
         let replay_expires_at = u64_to_i64(entry.expires_at_ms, "replay_guard.expires_at_ms")?;
         let replay_blob = self.encrypt_replay(replay)?;
@@ -894,12 +926,16 @@ impl Store for SqliteStore {
 
         {
             let mut stmt = tx.prepare_cached(
-                "INSERT INTO history (event_id, created_at_ms, content_kind, pinned, header_blob, encrypted_blob) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+                "INSERT INTO history ( \
+                     event_id, created_at_ms, content_kind, pinned, \
+                     ephemeral_expires_at_ms, content_hash, header_blob, encrypted_blob \
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
                  ON CONFLICT(event_id) DO UPDATE SET \
                      created_at_ms = excluded.created_at_ms, \
                      content_kind = excluded.content_kind, \
                      pinned = excluded.pinned, \
+                     ephemeral_expires_at_ms = excluded.ephemeral_expires_at_ms, \
+                     content_hash = excluded.content_hash, \
                      header_blob = excluded.header_blob, \
                      encrypted_blob = excluded.encrypted_blob",
             )?;
@@ -908,6 +944,8 @@ impl Store for SqliteStore {
                 history_created_at,
                 history_kind,
                 i64::from(entry.pinned),
+                history_ephemeral_exp,
+                content_hash.as_bytes().as_slice(),
                 history_header_blob,
                 history_blob
             ])?;
@@ -997,7 +1035,12 @@ impl Store for SqliteStore {
                         .map(|t| t.to_lowercase().contains(kw))
                         .unwrap_or(false);
                     let summary_match = summary.preview_summary.to_lowercase().contains(kw);
-                    if !text_match && !summary_match {
+                    let note_match = summary
+                        .note
+                        .as_deref()
+                        .map(|n| n.to_lowercase().contains(kw))
+                        .unwrap_or(false);
+                    if !text_match && !summary_match && !note_match {
                         continue;
                     }
                 }
@@ -1068,6 +1111,135 @@ impl Store for SqliteStore {
         let mut stmt = conn.prepare_cached("UPDATE history SET pinned = ?1 WHERE event_id = ?2")?;
         let affected = stmt.execute(params![i64::from(pinned), event_id.as_bytes().as_slice()])?;
         Ok(affected > 0)
+    }
+
+    fn set_history_note(&self, event_id: &EventId, note: Option<String>) -> StoreResult<bool> {
+        let normalized = normalize_history_note(note);
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+
+        let found: Option<(bool, Vec<u8>)> = {
+            let mut stmt = tx
+                .prepare_cached("SELECT pinned, encrypted_blob FROM history WHERE event_id = ?1")?;
+            stmt.query_row(params![event_id.as_bytes().as_slice()], |row| {
+                Ok((row.get::<_, i64>(0)? != 0, row.get::<_, Vec<u8>>(1)?))
+            })
+            .optional()?
+        };
+
+        let Some((pinned, encrypted_blob)) = found else {
+            return Ok(false);
+        };
+
+        // 备注仅存入加密头与加密正文帧，严禁建立明文备注列。
+        let mut entry = self.decrypt_history_full(event_id, &encrypted_blob)?;
+        entry.pinned = pinned;
+        entry.note = normalized;
+        let new_header_blob =
+            self.encrypt_history_header_with_note(&entry, entry.note.as_deref())?;
+        let new_encrypted_blob = self.encrypt_history_with_meta(&entry, entry.note.as_deref())?;
+
+        {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE history SET header_blob = ?1, encrypted_blob = ?2 WHERE event_id = ?3",
+            )?;
+            stmt.execute(params![
+                new_header_blob,
+                new_encrypted_blob,
+                event_id.as_bytes().as_slice()
+            ])?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    fn bump_recent_duplicate(
+        &self,
+        content_hash: &Digest32,
+        new_created_at_ms: u64,
+        dedup_window_ms: u64,
+    ) -> StoreResult<Option<HistorySummary>> {
+        let cutoff = new_created_at_ms.saturating_sub(dedup_window_ms);
+        let cutoff_i64 = u64_to_i64(cutoff, "history.dedup_cutoff")?;
+        let new_ts_i64 = u64_to_i64(new_created_at_ms, "history.new_created_at_ms")?;
+
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+
+        // 走 idx_history_content_hash_order 局部索引快速定位最近一条非阅后即焚匹配项。
+        let found: Option<(EventId, bool, Vec<u8>)> = {
+            let mut stmt = tx.prepare_cached(
+                "SELECT event_id, pinned, encrypted_blob \
+                 FROM history \
+                 WHERE content_hash = ?1 \
+                   AND ephemeral_expires_at_ms IS NULL \
+                   AND created_at_ms >= ?2 \
+                   AND created_at_ms <= ?3 \
+                 ORDER BY created_at_ms DESC, event_id DESC \
+                 LIMIT 1",
+            )?;
+            stmt.query_row(
+                params![content_hash.as_bytes().as_slice(), cutoff_i64, new_ts_i64],
+                |row| {
+                    let eid_bytes: Vec<u8> = row.get(0)?;
+                    let pinned = row.get::<_, i64>(1)? != 0;
+                    let blob: Vec<u8> = row.get(2)?;
+                    Ok((eid_bytes, pinned, blob))
+                },
+            )
+            .optional()?
+            .map(|(eid_bytes, pinned, blob)| -> StoreResult<_> {
+                let eid = EventId(bytes_to_fixed::<16>(&eid_bytes, "history.event_id")?);
+                Ok((eid, pinned, blob))
+            })
+            .transpose()?
+        };
+
+        let Some((event_id, pinned, encrypted_blob)) = found else {
+            return Ok(None);
+        };
+
+        // 单次短事务内原地刷新 created_at_ms，保留 pinned 与加密 note，并同步重加密头与正文帧。
+        let mut entry = self.decrypt_history_full(&event_id, &encrypted_blob)?;
+        entry.pinned = pinned;
+        entry.created_at_ms = new_created_at_ms;
+        let new_header_blob =
+            self.encrypt_history_header_with_note(&entry, entry.note.as_deref())?;
+        let new_encrypted_blob = self.encrypt_history_with_meta(&entry, entry.note.as_deref())?;
+
+        {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE history \
+                 SET created_at_ms = ?1, header_blob = ?2, encrypted_blob = ?3 \
+                 WHERE event_id = ?4",
+            )?;
+            stmt.execute(params![
+                new_ts_i64,
+                new_header_blob,
+                new_encrypted_blob,
+                event_id.as_bytes().as_slice()
+            ])?;
+        }
+        tx.commit()?;
+        Ok(Some(entry.to_summary()))
+    }
+
+    fn purge_expired_ephemeral(&self, now_ms: u64) -> StoreResult<Vec<EventId>> {
+        let now_i64 = u64_to_i64(now_ms, "history.ephemeral_now_ms")?;
+        let conn = self.lock_conn()?;
+        // 走 idx_history_ephemeral_expires 索引单条 SQL 彻底删除到期阅后即焚记录（哪怕被收藏亦销毁）。
+        let mut stmt = conn.prepare_cached(
+            "DELETE FROM history \
+             WHERE ephemeral_expires_at_ms IS NOT NULL AND ephemeral_expires_at_ms <= ?1 \
+             RETURNING event_id",
+        )?;
+        let mut rows = stmt.query(params![now_i64])?;
+        let mut removed = Vec::new();
+        while let Some(row) = rows.next()? {
+            let bytes: Vec<u8> = row.get(0)?;
+            removed.push(EventId(bytes_to_fixed::<16>(&bytes, "history.event_id")?));
+        }
+        Ok(removed)
     }
 
     fn clear_history_with_options(&self, keep_pinned: bool) -> StoreResult<usize> {
@@ -1633,6 +1805,14 @@ struct HistoryFrameHeader {
     realtime_eligible: bool,
     image_width: Option<u32>,
     image_height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ephemeral_ttl_secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ephemeral_expires_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content_hash: Option<Digest32>,
 }
 
 /// 独立加密存储于 `history.header_blob` 的轻量历史头结构（避免列表查询加载重型图片正文）。
@@ -1816,6 +1996,15 @@ fn ensure_schema_migrations(conn: &Connection) -> StoreResult<()> {
     if !table_has_column(conn, "history", "header_blob")? {
         conn.execute("ALTER TABLE history ADD COLUMN header_blob BLOB", [])?;
     }
+    if !table_has_column(conn, "history", "ephemeral_expires_at_ms")? {
+        conn.execute(
+            "ALTER TABLE history ADD COLUMN ephemeral_expires_at_ms INTEGER",
+            [],
+        )?;
+    }
+    if !table_has_column(conn, "history", "content_hash")? {
+        conn.execute("ALTER TABLE history ADD COLUMN content_hash BLOB", [])?;
+    }
     if !table_has_column(conn, "event_blobs", "file_digests_blob")? {
         conn.execute(
             "ALTER TABLE event_blobs ADD COLUMN file_digests_blob BLOB",
@@ -1833,6 +2022,12 @@ fn ensure_schema_migrations(conn: &Connection) -> StoreResult<()> {
              ON history (pinned, created_at_ms DESC, event_id DESC); \
          CREATE INDEX IF NOT EXISTS idx_history_pinned_kind_order \
              ON history (pinned DESC, content_kind, created_at_ms DESC, event_id DESC); \
+         CREATE INDEX IF NOT EXISTS idx_history_content_hash_order \
+             ON history (content_hash, created_at_ms DESC, event_id DESC) \
+             WHERE content_hash IS NOT NULL; \
+         CREATE INDEX IF NOT EXISTS idx_history_ephemeral_expires \
+             ON history (ephemeral_expires_at_ms) \
+             WHERE ephemeral_expires_at_ms IS NOT NULL; \
          CREATE INDEX IF NOT EXISTS idx_outbox_status_updated \
              ON outbox (status, updated_at_ms, created_at_ms); \
          CREATE INDEX IF NOT EXISTS idx_replay_expires \
@@ -1842,7 +2037,10 @@ fn ensure_schema_migrations(conn: &Connection) -> StoreResult<()> {
 }
 
 /// 将 `HistoryEntry` 编码为紧凑本地二进制帧（支持大图片、超长文本与文件清单，无 64 KiB 限制）。
-fn encode_history_frame(entry: &HistoryEntry) -> StoreResult<Vec<u8>> {
+fn encode_history_frame(
+    entry: &HistoryEntry,
+    normalized_note: Option<&str>,
+) -> StoreResult<Vec<u8>> {
     let header = HistoryFrameHeader {
         event_id: entry.event_id,
         origin_group_id: entry.origin_group_id,
@@ -1858,6 +2056,10 @@ fn encode_history_frame(entry: &HistoryEntry) -> StoreResult<Vec<u8>> {
         realtime_eligible: entry.payload.realtime_eligible,
         image_width: entry.payload.image_width,
         image_height: entry.payload.image_height,
+        ephemeral_ttl_secs: entry.payload.ephemeral_ttl_secs,
+        note: normalized_note.map(str::to_string),
+        ephemeral_expires_at_ms: entry.ephemeral_expires_at_ms,
+        content_hash: entry.content_hash,
     };
     let header_bytes = to_canonical_cbor(&header)?;
     let header_len = u32::try_from(header_bytes.len())
@@ -2048,11 +2250,15 @@ fn decode_history_frame(bytes: &[u8]) -> StoreResult<HistoryEntry> {
             image_height: header.image_height,
             file_manifest: manifest,
             realtime_eligible: header.realtime_eligible,
+            ephemeral_ttl_secs: header.ephemeral_ttl_secs,
         },
         is_local: header.is_local,
         is_startup: header.is_startup,
         is_backfill: header.is_backfill,
         pinned: false,
+        note: header.note,
+        ephemeral_expires_at_ms: header.ephemeral_expires_at_ms,
+        content_hash: header.content_hash,
     })
 }
 
@@ -2110,6 +2316,8 @@ fn decode_history_frame_for_summary(bytes: &[u8]) -> StoreResult<HistorySummaryV
             is_startup: header.is_startup,
             is_backfill: header.is_backfill,
             pinned: false,
+            note: header.note,
+            ephemeral_expires_at_ms: header.ephemeral_expires_at_ms,
             image_width: header.image_width,
             image_height: header.image_height,
             file_count,
@@ -2354,6 +2562,9 @@ mod tests {
             is_startup: false,
             is_backfill: false,
             pinned: false,
+            note: None,
+            ephemeral_expires_at_ms: None,
+            content_hash: None,
         }
     }
 
@@ -3888,5 +4099,243 @@ mod tests {
         assert!(store.get_history_entry(&f_pinned).unwrap().is_some());
         assert!(store.get_history_entry(&f_new).unwrap().is_some());
         assert!(store.get_history_entry(&f_old).unwrap().is_none());
+    }
+
+    #[test]
+    fn sqlite_encrypted_note_search_and_zero_plaintext_on_disk() {
+        let guard = TempDbGuard::new("encrypted_note_zero_plain");
+        let (alice, _, gid, mid_a, _, _) = build_two_member_group();
+        let meta = sample_meta(gid, mid_a, "Mac-Alice");
+        let store = SqliteStore::open(guard.path(), alice.storage_master_key()).unwrap();
+
+        let eid = EventId::random();
+        let secret_body = "SUPER_SECRET_CLIPBOARD_BODY_TOKEN_9911";
+        let secret_note = "ProdRedisMasterPasswordAlias_8822";
+        let entry = sample_history_entry(
+            eid,
+            gid,
+            DeviceId(alice.device_id()),
+            mid_a,
+            10_000,
+            ClipboardPayload::text(secret_body, true),
+        );
+        store
+            .save_outbound_event_atomic(&meta, &entry, None, &[])
+            .unwrap();
+
+        // 更新备注（前后空白自动修剪，超 120 字符自动截断）。
+        assert!(store
+            .set_history_note(&eid, Some(format!("  {secret_note}  ")))
+            .unwrap());
+        let fetched = store.get_history_entry(&eid).unwrap().unwrap();
+        assert_eq!(fetched.note.as_deref(), Some(secret_note));
+
+        // 不区分大小写按备注关键词检索应命中。
+        let hit = store
+            .query_history(&HistoryQuery {
+                kind: None,
+                keyword: Some("prodredismaster".to_string()),
+                pinned_only: false,
+                cursor: None,
+                limit: 10,
+            })
+            .unwrap();
+        assert_eq!(hit.items.len(), 1);
+        assert_eq!(hit.items[0].event_id, eid);
+        assert_eq!(hit.items[0].note.as_deref(), Some(secret_note));
+
+        // 测试超长备注截断为 120 字符与纯空白清空为 None。
+        let long_note = "备".repeat(150);
+        assert!(store.set_history_note(&eid, Some(long_note)).unwrap());
+        assert_eq!(
+            store
+                .get_history_entry(&eid)
+                .unwrap()
+                .unwrap()
+                .note
+                .as_deref()
+                .map(|s| s.chars().count()),
+            Some(120)
+        );
+        assert!(store
+            .set_history_note(&eid, Some("   \t\n  ".to_string()))
+            .unwrap());
+        assert_eq!(store.get_history_entry(&eid).unwrap().unwrap().note, None);
+
+        // 重新设置敏感备注并检查磁盘主库及 WAL 文件绝不含任何正文或备注明文。
+        assert!(store
+            .set_history_note(&eid, Some(secret_note.to_string()))
+            .unwrap());
+        drop(store);
+
+        let mut all_disk_bytes = std::fs::read(guard.path()).unwrap();
+        let mut wal_path = guard.path().as_os_str().to_os_string();
+        wal_path.push("-wal");
+        if let Ok(wal_bytes) = std::fs::read(wal_path) {
+            all_disk_bytes.extend_from_slice(&wal_bytes);
+        }
+        assert!(
+            !all_disk_bytes
+                .windows(secret_body.len())
+                .any(|w| w == secret_body.as_bytes()),
+            "磁盘数据库或 WAL 中绝不能出现剪贴板明文"
+        );
+        assert!(
+            !all_disk_bytes
+                .windows(secret_note.len())
+                .any(|w| w == secret_note.as_bytes()),
+            "磁盘数据库或 WAL 中绝不能出现短备注明文"
+        );
+    }
+
+    #[test]
+    fn sqlite_bump_recent_duplicate_and_purge_expired_ephemeral() {
+        let (alice, _, gid, mid_a, _, _) = build_two_member_group();
+        let meta = sample_meta(gid, mid_a, "Mac-Alice");
+        let store = SqliteStore::open_in_memory(alice.storage_master_key()).unwrap();
+
+        let e_dup = EventId::random();
+        let e_other = EventId::random();
+        let e_ephemeral_pinned = EventId::random();
+        let e_ephemeral_fresh = EventId::random();
+
+        let dup_payload = ClipboardPayload::text("重复折叠置顶文本", true);
+        let dup_hash = crate::compute_payload_content_hash(&dup_payload);
+
+        let entry_dup = sample_history_entry(
+            e_dup,
+            gid,
+            DeviceId(alice.device_id()),
+            mid_a,
+            10_000,
+            dup_payload,
+        );
+        let entry_other = sample_history_entry(
+            e_other,
+            gid,
+            DeviceId(alice.device_id()),
+            mid_a,
+            20_000,
+            ClipboardPayload::text("中间插入的新文本", true),
+        );
+        let mut entry_eph_pinned = sample_history_entry(
+            e_ephemeral_pinned,
+            gid,
+            DeviceId(alice.device_id()),
+            mid_a,
+            25_000,
+            ClipboardPayload::text("482910", true).with_ephemeral_ttl(Some(30)),
+        );
+        entry_eph_pinned.ephemeral_expires_at_ms = Some(55_000);
+        let mut entry_eph_fresh = sample_history_entry(
+            e_ephemeral_fresh,
+            gid,
+            DeviceId(alice.device_id()),
+            mid_a,
+            30_000,
+            ClipboardPayload::text("992211", true).with_ephemeral_ttl(Some(90)),
+        );
+        entry_eph_fresh.ephemeral_expires_at_ms = Some(120_000);
+
+        for e in [
+            &entry_dup,
+            &entry_other,
+            &entry_eph_pinned,
+            &entry_eph_fresh,
+        ] {
+            store
+                .save_outbound_event_atomic(&meta, e, None, &[])
+                .unwrap();
+        }
+        store.set_history_pinned(&e_dup, true).unwrap();
+        store
+            .set_history_note(&e_dup, Some("保留的备注".to_string()))
+            .unwrap();
+        // 故意收藏阅后即焚记录，验证到期后依然被安全销毁。
+        store.set_history_pinned(&e_ephemeral_pinned, true).unwrap();
+
+        // 1. 窗口外（dedup_window=5_000, new=40_000 -> cutoff=35_000 > 10_000）不命中。
+        assert!(store
+            .bump_recent_duplicate(&dup_hash, 40_000, 5_000)
+            .unwrap()
+            .is_none());
+
+        // 2. 阅后即焚记录不参与重复折叠置顶。
+        let eph_hash = entry_eph_pinned.effective_content_hash();
+        assert!(store
+            .bump_recent_duplicate(&eph_hash, 40_000, 60_000)
+            .unwrap()
+            .is_none());
+
+        // 3. 窗口内命中常规记录：原地顶到最前且完整保留 pinned 与 note。
+        let bumped = store
+            .bump_recent_duplicate(&dup_hash, 40_000, 60_000)
+            .unwrap()
+            .expect("应命中近期重复项");
+        assert_eq!(bumped.event_id, e_dup);
+        assert_eq!(bumped.created_at_ms, 40_000);
+        assert!(bumped.pinned);
+        assert_eq!(bumped.note.as_deref(), Some("保留的备注"));
+
+        let page = store.query_history(&HistoryQuery::default()).unwrap();
+        assert_eq!(page.items[0].event_id, e_dup);
+        assert_eq!(page.items[0].created_at_ms, 40_000);
+        assert!(page.items[0].pinned);
+        assert_eq!(page.items[0].note.as_deref(), Some("保留的备注"));
+
+        // 4. 到期清理阅后即焚：即便被收藏也必须销毁，未到期与常规记录保持不变。
+        let purged = store.purge_expired_ephemeral(60_000).unwrap();
+        assert_eq!(purged, vec![e_ephemeral_pinned]);
+        assert!(store
+            .get_history_entry(&e_ephemeral_pinned)
+            .unwrap()
+            .is_none());
+        assert!(store
+            .get_history_entry(&e_ephemeral_fresh)
+            .unwrap()
+            .is_some());
+        assert!(store.get_history_entry(&e_dup).unwrap().is_some());
+    }
+
+    #[test]
+    fn sqlite_migrates_legacy_history_schema_idempotently() {
+        let guard = TempDbGuard::new("legacy_migration");
+        let (alice, _, gid, mid_a, _, _) = build_two_member_group();
+        let meta = sample_meta(gid, mid_a, "Mac-Alice");
+
+        // 手工创建不含 ephemeral_expires_at_ms 与 content_hash 列的旧版 history 表。
+        {
+            let conn = Connection::open(guard.path()).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (id INTEGER PRIMARY KEY CHECK(id = 1), encrypted_blob BLOB NOT NULL);
+                 CREATE TABLE members (group_id BLOB NOT NULL, op_id BLOB NOT NULL, encrypted_blob BLOB NOT NULL, PRIMARY KEY (group_id, op_id));
+                 CREATE TABLE history (
+                     event_id BLOB PRIMARY KEY,
+                     created_at_ms INTEGER NOT NULL,
+                     content_kind INTEGER NOT NULL,
+                     pinned INTEGER NOT NULL DEFAULT 0,
+                     header_blob BLOB,
+                     encrypted_blob BLOB NOT NULL
+                 );",
+            )
+            .unwrap();
+        }
+
+        // 用新版 SqliteStore 打开旧库应自动幂等迁移新列且正常读写。
+        let store = SqliteStore::open(guard.path(), alice.storage_master_key()).unwrap();
+        let eid = EventId::random();
+        let mut entry = sample_history_entry(
+            eid,
+            gid,
+            DeviceId(alice.device_id()),
+            mid_a,
+            10_000,
+            ClipboardPayload::text("迁移后新条目", true),
+        );
+        entry.ephemeral_expires_at_ms = Some(20_000);
+        store
+            .save_outbound_event_atomic(&meta, &entry, None, &[])
+            .unwrap();
+        assert_eq!(store.purge_expired_ephemeral(25_000).unwrap(), vec![eid]);
     }
 }
