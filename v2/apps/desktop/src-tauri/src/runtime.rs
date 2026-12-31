@@ -33,6 +33,7 @@ use zclip_protocol::delivery::{
     ClipboardPayload, ContentKind, EncryptedEnvelope, FileTransferManifest,
 };
 use zclip_protocol::membership::MembershipRecord;
+use zclip_protocol::relay::ENROLLMENT_TOKEN_PREFIX;
 use zclip_protocol::types::{
     Digest32, EventId, GroupId, MembershipId, PlatformKind, MAX_DIRECT_FILE_BYTES,
 };
@@ -1750,7 +1751,7 @@ impl DesktopRuntime {
         patch: &UpdateSettingsRequest,
     ) -> RuntimeResult<DesktopSettings> {
         let mut next = self.current_settings()?;
-        apply_settings_patch(&mut next, patch);
+        let _ = next.apply_patch(patch);
         next.normalize_and_validate()?;
         Ok(next)
     }
@@ -1762,9 +1763,66 @@ impl DesktopRuntime {
         &self,
         patch: UpdateSettingsRequest,
     ) -> RuntimeResult<(DesktopSettingsView, QuickHideAction)> {
+        self.update_settings_inner(patch, true)
+    }
+
+    /// 首次 TOFU 观测到服务端长期 Ed25519 公钥后原子落盘钉扎（不触发中转重连钩子，防止重建死循环）。
+    ///
+    /// 仅当当前配置中的 `relay_server_url` 仍匹配 `expected_relay_url` 且尚未锁定 `relay_server_pubkey` 时写入，
+    /// 实际落盘返回 `Ok(true)`，无需改动返回 `Ok(false)`。
+    pub fn persist_tofu_server_pubkey(
+        &self,
+        expected_relay_url: &str,
+        pubkey: [u8; 32],
+    ) -> RuntimeResult<bool> {
+        let current = self.current_settings()?;
+        let same_url =
+            current.relay_server_url.as_deref().map(str::trim) == Some(expected_relay_url.trim());
+        if !same_url || current.relay_server_pubkey.is_some() {
+            return Ok(false);
+        }
+        let _ = self.update_settings_inner(
+            UpdateSettingsRequest {
+                relay_server_pubkey: Some(hex::encode(pubkey)),
+                ..Default::default()
+            },
+            false,
+        )?;
+        Ok(true)
+    }
+
+    /// 当设备已入服务端持久白名单且本地保存的凭据为一次性注册码（`zc_enroll_` 开头）时自动清空该注册码。
+    ///
+    /// 不触发中转重连钩子，确保当前已建立的长连接不被打断；普通实例密码保持不动。
+    pub fn clear_consumed_enrollment_token(&self, expected_relay_url: &str) -> RuntimeResult<bool> {
+        let current = self.current_settings()?;
+        let same_url =
+            current.relay_server_url.as_deref().map(str::trim) == Some(expected_relay_url.trim());
+        let is_enrollment_token = current
+            .relay_password
+            .as_deref()
+            .is_some_and(|pw| pw.trim().starts_with(ENROLLMENT_TOKEN_PREFIX));
+        if !same_url || !is_enrollment_token {
+            return Ok(false);
+        }
+        let _ = self.update_settings_inner(
+            UpdateSettingsRequest {
+                clear_relay_password: true,
+                ..Default::default()
+            },
+            false,
+        )?;
+        Ok(true)
+    }
+
+    /// 内部统一设置持久化实现，允许调用方控制是否通知中转重连钩子。
+    fn update_settings_inner(
+        &self,
+        patch: UpdateSettingsRequest,
+        notify_relay_reload: bool,
+    ) -> RuntimeResult<(DesktopSettingsView, QuickHideAction)> {
         let mut next = self.current_settings()?;
-        let (relay_changed, excluded_changed, p2p_changed) =
-            apply_settings_patch(&mut next, &patch);
+        let effects = next.apply_patch(&patch);
 
         next.normalize_and_validate()?;
         self.settings_store.save(&next)?;
@@ -1795,7 +1853,7 @@ impl DesktopRuntime {
             lc.set_sleep_mode(next.sleep_mode())
         };
 
-        if excluded_changed {
+        if effects.excluded_changed {
             let hook = self
                 .hooks
                 .read()
@@ -1807,7 +1865,7 @@ impl DesktopRuntime {
             }
         }
 
-        if p2p_changed {
+        if effects.p2p_changed {
             let hook = self
                 .hooks
                 .read()
@@ -1819,7 +1877,7 @@ impl DesktopRuntime {
             }
         }
 
-        if relay_changed {
+        if effects.relay_changed && notify_relay_reload {
             let hook = self
                 .hooks
                 .read()
@@ -1979,154 +2037,6 @@ impl DesktopRuntime {
             Ok(SyncChannelStatus::LanDirect)
         }
     }
-}
-
-/// 将补丁字段合并到配置副本，并返回 `(relay_changed, excluded_changed, p2p_changed)`。
-fn apply_settings_patch(
-    next: &mut DesktopSettings,
-    patch: &UpdateSettingsRequest,
-) -> (bool, bool, bool) {
-    let mut relay_changed = false;
-    let mut excluded_changed = false;
-    let mut p2p_changed = false;
-
-    if let Some(ref name) = patch.device_name {
-        next.device_name = name.clone();
-    }
-    if let Some(theme) = patch.theme {
-        next.theme = theme;
-    }
-    if let Some(glass) = patch.glass_enabled {
-        next.glass_enabled = glass;
-    }
-    if let Some(ref shortcut) = patch.quick_shortcut {
-        next.quick_shortcut = shortcut.clone();
-    }
-    if let Some(pinned) = patch.quick_pinned {
-        next.quick_pinned = pinned;
-    }
-    if let Some(mode) = patch.sleep_mode {
-        next.apply_sleep_mode(mode);
-    }
-    if let Some(ref url) = patch.relay_server_url {
-        next.relay_server_url = if url.trim().is_empty() {
-            None
-        } else {
-            Some(url.clone())
-        };
-        relay_changed = true;
-    }
-    if patch.clear_relay_password {
-        next.relay_password = None;
-        relay_changed = true;
-    } else if let Some(ref pw) = patch.relay_password {
-        if !pw.trim().is_empty() {
-            next.relay_password = Some(pw.clone());
-            relay_changed = true;
-        }
-    }
-    if let Some(auto_start) = patch.auto_start {
-        next.auto_start = auto_start;
-    }
-    if let Some(notifications_enabled) = patch.notifications_enabled {
-        next.notifications_enabled = notifications_enabled;
-    }
-    if let Some(ref excluded_apps) = patch.excluded_apps {
-        next.excluded_apps = excluded_apps.clone();
-        excluded_changed = true;
-    }
-    if let Some(max_history_items) = patch.max_history_items {
-        next.max_history_items = max_history_items;
-    }
-    if let Some(max_history_days) = patch.max_history_days {
-        next.max_history_days = max_history_days;
-    }
-    if let Some(max_cache_mb) = patch.max_cache_mb {
-        next.max_cache_mb = max_cache_mb;
-    }
-    if let Some(p2p_enabled) = patch.p2p_enabled {
-        next.p2p_enabled = p2p_enabled;
-        p2p_changed = true;
-    }
-    if let Some(ref stun_servers) = patch.stun_servers {
-        next.stun_servers = stun_servers.clone();
-        p2p_changed = true;
-    }
-    if let Some(auto_dl_mb) = patch.auto_download_relay_file_mb {
-        next.auto_download_relay_file_mb = auto_dl_mb;
-    }
-    if let Some(sidebar_collapsed) = patch.sidebar_collapsed {
-        next.sidebar_collapsed = sidebar_collapsed;
-    }
-    if let Some(main_t) = patch.main_window_translucency {
-        next.main_window_translucency = main_t;
-    }
-    if let Some(quick_t) = patch.quick_window_translucency {
-        next.quick_window_translucency = quick_t;
-    }
-    if let Some(edge_dock) = patch.edge_dock_enabled {
-        next.edge_dock_enabled = edge_dock;
-    }
-    if let Some(ref side) = patch.dock_side {
-        next.dock_side = side.clone();
-    }
-    if let Some(hover_ms) = patch.hover_expand_delay_ms {
-        next.hover_expand_delay_ms = hover_ms;
-    }
-    if let Some(leave_ms) = patch.leave_collapse_delay_ms {
-        next.leave_collapse_delay_ms = leave_ms;
-    }
-    if let Some(strip_w) = patch.collapsed_strip_width {
-        next.collapsed_strip_width = strip_w;
-    }
-    if let Some(w) = patch.quick_width {
-        next.quick_width = w;
-    }
-    if let Some(h) = patch.quick_height {
-        next.quick_height = h;
-    }
-    if let Some(haptics) = patch.docking_haptics {
-        next.docking_haptics = haptics;
-    }
-    if let Some(auto_paste) = patch.auto_paste_enabled {
-        next.auto_paste_enabled = auto_paste;
-    }
-    if let Some(plain_default) = patch.plain_text_paste_default {
-        next.plain_text_paste_default = plain_default;
-    }
-    if let Some(dedup) = patch.dedup_enabled {
-        next.dedup_enabled = dedup;
-    }
-    if let Some(policy) = patch.secret_guard_policy {
-        next.secret_guard_policy = policy;
-    }
-    if let Some(otp_secs) = patch.otp_auto_expire_secs {
-        next.otp_auto_expire_secs = otp_secs;
-    }
-    if let Some(auto_check) = patch.auto_check_updates {
-        next.auto_check_updates = auto_check;
-    }
-    if let Some(interval_mins) = patch.update_check_interval_minutes {
-        next.update_check_interval_minutes = interval_mins;
-    }
-    if let Some(auto_install) = patch.auto_install_updates {
-        next.auto_install_updates = auto_install;
-    }
-    if let Some(ref mode) = patch.update_mirror_mode {
-        next.update_mirror_mode = mode.clone();
-    }
-    if let Some(ref mirror_url) = patch.update_mirror_url {
-        next.update_mirror_url = mirror_url.clone();
-    }
-    if let Some(ref seen) = patch.last_seen_version {
-        next.last_seen_version = if seen.trim().is_empty() {
-            None
-        } else {
-            Some(seen.clone())
-        };
-    }
-
-    (relay_changed, excluded_changed, p2p_changed)
 }
 
 /// 返回某文件事件对应的 `received/<event_id_hex>` 临时明文还原目录。
@@ -3320,6 +3230,87 @@ mod tests {
         let png = rt.load_history_image_png(&img_item.event_id).unwrap();
         assert!(!png.is_empty());
         assert!(zclip_clipboard::recognize_image_offline(&[]).is_err());
+
+        rt.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn tofu_persist_and_enrollment_token_cleanup_do_not_trigger_relay_reload() {
+        use std::sync::atomic::AtomicUsize;
+        use zclip_crypto::auth::ServerIdentityKey;
+
+        let tmp = TempDirGuard::new("tofu_and_enroll");
+        let reload_calls = Arc::new(AtomicUsize::new(0));
+        let reload_counter = Arc::clone(&reload_calls);
+        let hooks = ExternalHooks {
+            on_relay_config_changed: Some(Arc::new(move |_url, _has_pw| {
+                reload_counter.fetch_add(1, Ordering::SeqCst);
+            })),
+            ..ExternalHooks::default()
+        };
+
+        let rt = DesktopRuntime::open_in_dir(tmp.0.clone(), hooks).unwrap();
+        let url = "https://relay.zero-trust.example.com";
+        let enroll_token = format!("{ENROLLMENT_TOKEN_PREFIX}one-time-secret");
+
+        // 1. 用户配置中转地址与一次性注册码，正常触发 1 次重连钩子。
+        let _ = rt
+            .update_settings(UpdateSettingsRequest {
+                relay_server_url: Some(url.to_string()),
+                relay_password: Some(enroll_token),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(reload_calls.load(Ordering::SeqCst), 1);
+
+        // 2. TOFU 首次观测到服务端公钥：落盘成功且严禁再次触发中转重连钩子。
+        let server_key1 = ServerIdentityKey::generate();
+        let server_key2 = ServerIdentityKey::generate();
+        assert!(rt
+            .persist_tofu_server_pubkey(url, server_key1.public_key_bytes())
+            .unwrap());
+        assert_eq!(reload_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            rt.current_settings()
+                .unwrap()
+                .relay_server_pubkey
+                .as_deref(),
+            Some(server_key1.public_key_hex().as_str())
+        );
+
+        // 已锁定后不得被二次 TOFU 静默覆盖，且不匹配 URL 亦忽略。
+        assert!(!rt
+            .persist_tofu_server_pubkey(url, server_key2.public_key_bytes())
+            .unwrap());
+        assert!(!rt
+            .persist_tofu_server_pubkey("https://other.example.com", server_key2.public_key_bytes())
+            .unwrap());
+        assert_eq!(
+            rt.current_settings()
+                .unwrap()
+                .relay_server_pubkey
+                .as_deref(),
+            Some(server_key1.public_key_hex().as_str())
+        );
+
+        // 3. 入白名单后清理一次性注册码：清空密码且不触发中转重连钩子。
+        assert!(rt.clear_consumed_enrollment_token(url).unwrap());
+        assert_eq!(reload_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(rt.current_settings().unwrap().relay_password, None);
+
+        // 4. 普通实例密码不应被注册码清理逻辑误删。
+        let _ = rt
+            .update_settings(UpdateSettingsRequest {
+                relay_password: Some("regular-instance-password".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(reload_calls.load(Ordering::SeqCst), 2);
+        assert!(!rt.clear_consumed_enrollment_token(url).unwrap());
+        assert_eq!(
+            rt.current_settings().unwrap().relay_password.as_deref(),
+            Some("regular-instance-password")
+        );
 
         rt.shutdown().await;
     }

@@ -1632,6 +1632,81 @@ html[data-glass='true'] .btn-danger {
   gap: 10px;
 }
 
+.form-stack-spaced {
+  margin-top: 10px;
+}
+
+.relay-pin-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface2);
+}
+
+.relay-pin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.relay-pin-title {
+  margin-bottom: 0;
+}
+
+.relay-pin-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.relay-pubkey-input {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.relay-test-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.relay-test-result.is-ok {
+  border-color: var(--green-soft);
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.relay-test-result.is-err {
+  border-color: var(--red-soft);
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.relay-test-msg {
+  word-break: break-word;
+}
+
+.relay-test-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hidden {
+  display: none;
+}
+
 .compact-field-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

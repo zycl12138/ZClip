@@ -204,6 +204,8 @@ export interface DeviceGroupInfoDto {
   quarantinedMembers: QuarantinedMemberDto[];
   relayServerUrl: string | null;
   hasRelayPassword: boolean;
+  relayServerPubkey: string | null;
+  relayServerFingerprint: string | null;
 }
 
 /** 主窗与快捷浮窗生命周期摘要。 */
@@ -258,6 +260,8 @@ export interface DesktopSettingsView {
   sleepMode: QuickWindowSleepMode;
   relayServerUrl: string | null;
   hasRelayPassword: boolean;
+  relayServerPubkey: string | null;
+  relayServerFingerprint: string | null;
   autoStart: boolean;
   notificationsEnabled: boolean;
   excludedApps: string[];
@@ -302,6 +306,8 @@ export interface UpdateSettingsRequest {
   relayServerUrl?: string;
   relayPassword?: string;
   clearRelayPassword?: boolean;
+  relayServerPubkey?: string | null;
+  clearRelayServerPubkey?: boolean;
   autoStart?: boolean;
   notificationsEnabled?: boolean;
   excludedApps?: string[];
@@ -404,6 +410,9 @@ export interface NearbyDeviceDto {
 export interface RelayTestResultDto {
   ok: boolean;
   message: string;
+  serverFingerprint?: string | null;
+  authMode?: string | null;
+  deviceEnrolled?: boolean | null;
 }
 
 /** 手工触发立即同步的汇总结果 DTO。 */

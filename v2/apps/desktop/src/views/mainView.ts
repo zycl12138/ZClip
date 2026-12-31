@@ -1798,6 +1798,7 @@ export function mountMainView(
       sidebarCollapsed = rtSettings.sidebarCollapsed;
       applyAppearance(rtSettings.theme, rtSettings.glassEnabled, rtSettings.mainWindowTranslucency);
       syncChrome();
+      devicesHandles?.patchReadOnly();
       settingsHandles?.patchReadOnly();
       reconcileUpdateScheduler();
       evaluatePostUpdateWhatsNew();
@@ -3191,7 +3192,8 @@ export function mountMainView(
 
     const joinDesc = document.createElement('div');
     joinDesc.className = 'setting-desc';
-    joinDesc.textContent = '粘贴另一台设备生成的 zclip-lan:// 或 zclip-relay:// 邀请码，双端确认 6 位核对码后加密入组。';
+    joinDesc.textContent =
+      '粘贴另一台设备生成的 zclip-lan:// 或 zclip-relay:// 邀请码，双端确认 6 位核对码后加密入组。跨网 zclip-relay:// 邀请码留空密码即可通过配对票据自动准入。';
 
     const joinCodeInput = document.createElement('input');
     joinCodeInput.type = 'text';
@@ -3201,7 +3203,7 @@ export function mountMainView(
     const joinPwInput = document.createElement('input');
     joinPwInput.type = 'password';
     joinPwInput.className = 'input';
-    joinPwInput.placeholder = '跨网中转连接密码（局域网配对可留空）';
+    joinPwInput.placeholder = '可选：中转实例密码（zclip-relay:// 白名单配对留空自动准入）';
 
     const joinBtn = document.createElement('button');
     joinBtn.type = 'button';
@@ -3222,6 +3224,7 @@ export function mountMainView(
             joinPwInput.value = '';
             patchReadOnly();
             void loadCoreMeta();
+            void loadDeviceGroupAndDiag();
             showNotice('success', '已成功加入端到端加密同步组');
           }
         })
@@ -3232,13 +3235,11 @@ export function mountMainView(
     });
 
     const joinForm = document.createElement('div');
-    joinForm.className = 'form-stack';
-    joinForm.style.marginTop = '10px';
+    joinForm.className = 'form-stack form-stack-spaced';
     joinForm.append(joinCodeInput, joinPwInput, joinBtn);
 
     const nearbyHost = document.createElement('div');
-    nearbyHost.className = 'form-stack';
-    nearbyHost.style.marginTop = '12px';
+    nearbyHost.className = 'form-stack form-stack-spaced';
 
     joinCard.append(joinHead, joinDesc, joinForm, nearbyHost);
 
@@ -3259,20 +3260,130 @@ export function mountMainView(
 
     const relayDesc = document.createElement('div');
     relayDesc.className = 'setting-desc';
-    relayDesc.textContent = '用于公网 NAT 打洞、信令与离线暂存；服务端全程零明文接触。';
+    relayDesc.textContent =
+      '用于公网 NAT 打洞、信令与离线暂存；服务端全程零明文接触，支持白名单免密与防伪造指纹钉扎。';
 
+    const relayUrlField = document.createElement('div');
+    const relayUrlLabel = document.createElement('label');
+    relayUrlLabel.className = 'field-label';
+    relayUrlLabel.textContent = '中转服务器地址';
     const relayUrlInput = document.createElement('input');
     relayUrlInput.type = 'url';
     relayUrlInput.className = 'input';
     relayUrlInput.placeholder = 'https://relay.example.com';
     relayUrlInput.value = settings?.relayServerUrl ?? '';
+    relayUrlField.append(relayUrlLabel, relayUrlInput);
 
+    const relayPwField = document.createElement('div');
+    const relayPwLabel = document.createElement('label');
+    relayPwLabel.className = 'field-label';
+    relayPwLabel.textContent = '实例密码 / 一次性注册码（入白名单后可留空）';
     const relayPwInput = document.createElement('input');
     relayPwInput.type = 'password';
     relayPwInput.className = 'input';
     relayPwInput.placeholder = settings?.hasRelayPassword
-      ? '已保存连接密码（留空不修改）'
-      : '输入中转实例访问密码';
+      ? '已保存凭据（留空不修改；入白名单后一次性注册码将自动清理）'
+      : '实例密码 / 一次性注册码（入白名单后可留空）';
+    relayPwField.append(relayPwLabel, relayPwInput);
+
+    // 服务端公钥指纹（防伪造钉扎状态与重置操作）
+    const relayPinBox = document.createElement('div');
+    relayPinBox.className = 'relay-pin-box';
+    const relayPinHead = document.createElement('div');
+    relayPinHead.className = 'relay-pin-head';
+    const relayPinTitle = document.createElement('span');
+    relayPinTitle.className = 'field-label relay-pin-title';
+    relayPinTitle.textContent = '服务端公钥指纹（防伪造钉扎）';
+    const relayPinResetBtn = document.createElement('button');
+    relayPinResetBtn.type = 'button';
+    relayPinResetBtn.className = 'btn btn-sm';
+    relayPinResetBtn.textContent = '重置指纹';
+    relayPinHead.append(relayPinTitle, relayPinResetBtn);
+
+    const relayPinStatus = document.createElement('div');
+    relayPinStatus.className = 'relay-pin-status';
+
+    const relayPubkeyInput = document.createElement('input');
+    relayPubkeyInput.type = 'text';
+    relayPubkeyInput.className = 'input relay-pubkey-input';
+    relayPubkeyInput.maxLength = 64;
+    relayPubkeyInput.placeholder = '可选：手动粘贴 64 位服务端 Ed25519 公钥（留空则首次连接自动锁定）';
+
+    relayPinResetBtn.addEventListener('click', () => {
+      relayPinResetBtn.disabled = true;
+      void updateDesktopSettings({ clearRelayServerPubkey: true })
+        .then((updated) => {
+          if (!disposed) {
+            settings = updated;
+            relayPubkeyInput.value = '';
+            patchReadOnly();
+            void loadDeviceGroupAndDiag();
+            showNotice('info', '已重置服务端公钥指纹，下次连接将重新自动锁定（TOFU）');
+          }
+        })
+        .catch((err) => showNotice('error', toErrorMessage(err)))
+        .finally(() => {
+          relayPinResetBtn.disabled = false;
+        });
+    });
+
+    relayPinBox.append(relayPinHead, relayPinStatus, relayPubkeyInput);
+
+    // 测试连接详细状态回显区（展示服务端指纹、鉴权模式与白名单准入状态）
+    const relayTestResultEl = document.createElement('div');
+    relayTestResultEl.className = 'relay-test-result hidden';
+
+    function formatAuthModeBadge(mode: string | null | undefined): string {
+      if (mode === 'allowlist') {
+        return '白名单模式';
+      }
+      if (mode === 'hybrid') {
+        return '混合模式';
+      }
+      if (mode === 'password') {
+        return '密码模式';
+      }
+      return mode ? mode : '未知模式';
+    }
+
+    function renderRelayTestResult(res: {
+      ok: boolean;
+      message: string;
+      serverFingerprint?: string | null;
+      authMode?: string | null;
+      deviceEnrolled?: boolean | null;
+    }): void {
+      relayTestResultEl.replaceChildren();
+      relayTestResultEl.className = `relay-test-result ${res.ok ? 'is-ok' : 'is-err'}`;
+      const msgEl = document.createElement('div');
+      msgEl.className = 'relay-test-msg';
+      msgEl.textContent = res.message;
+      relayTestResultEl.append(msgEl);
+
+      if (res.ok && (res.serverFingerprint || res.authMode || res.deviceEnrolled !== undefined)) {
+        const metaRow = document.createElement('div');
+        metaRow.className = 'relay-test-meta';
+        if (res.serverFingerprint) {
+          const fpBadge = document.createElement('span');
+          fpBadge.className = 'badge badge-ok';
+          fpBadge.textContent = `指纹：${res.serverFingerprint}`;
+          metaRow.append(fpBadge);
+        }
+        if (res.authMode) {
+          const modeBadge = document.createElement('span');
+          modeBadge.className = 'badge';
+          modeBadge.textContent = `鉴权：${formatAuthModeBadge(res.authMode)}`;
+          metaRow.append(modeBadge);
+        }
+        if (res.deviceEnrolled !== null && res.deviceEnrolled !== undefined) {
+          const enrollBadge = document.createElement('span');
+          enrollBadge.className = res.deviceEnrolled ? 'badge badge-ok' : 'badge';
+          enrollBadge.textContent = res.deviceEnrolled ? '白名单：已准入（免密）' : '白名单：未入组';
+          metaRow.append(enrollBadge);
+        }
+        relayTestResultEl.append(metaRow);
+      }
+    }
 
     const relayBtnRow = document.createElement('div');
     relayBtnRow.className = 'form-inline';
@@ -3281,17 +3392,20 @@ export function mountMainView(
     saveRelayBtn.className = 'btn btn-primary';
     saveRelayBtn.textContent = '保存中转';
     saveRelayBtn.addEventListener('click', () => {
+      const nextUrl = relayUrlInput.value.trim();
+      const nextPw = relayPwInput.value.trim();
+      const nextPubkey = relayPubkeyInput.value.trim();
       void updateDesktopSettings({
-        relayServerUrl: relayUrlInput.value.trim(),
-        relayPassword: relayPwInput.value.trim() || undefined,
+        relayServerUrl: nextUrl,
+        relayPassword: nextPw || undefined,
+        relayServerPubkey: nextPubkey || undefined,
       })
         .then((updated) => {
           if (!disposed) {
             settings = updated;
             relayPwInput.value = '';
-            relayPwInput.placeholder = updated.hasRelayPassword
-              ? '已保存连接密码（留空不修改）'
-              : '输入中转实例访问密码';
+            relayPubkeyInput.value = '';
+            patchReadOnly();
             showNotice('success', '已加密保存远程中转配置');
             void loadDeviceGroupAndDiag();
           }
@@ -3308,7 +3422,10 @@ export function mountMainView(
       void testRelayConnection()
         .then((res) => {
           if (!disposed) {
+            renderRelayTestResult(res);
             showNotice(res.ok ? 'success' : 'error', res.message);
+            void loadCoreMeta();
+            void loadDeviceGroupAndDiag();
           }
         })
         .catch((err) => showNotice('error', toErrorMessage(err)))
@@ -3341,9 +3458,14 @@ export function mountMainView(
 
     relayBtnRow.append(saveRelayBtn, testRelayBtn, exitGroupBtn);
     const relayForm = document.createElement('div');
-    relayForm.className = 'form-stack';
-    relayForm.style.marginTop = '10px';
-    relayForm.append(relayUrlInput, relayPwInput, relayBtnRow);
+    relayForm.className = 'form-stack form-stack-spaced';
+    relayForm.append(
+      relayUrlField,
+      relayPwField,
+      relayPinBox,
+      relayTestResultEl,
+      relayBtnRow,
+    );
     relayCard.append(relayHead, relayDesc, relayForm);
 
     toolsGrid.append(joinCard, relayCard);
@@ -3461,6 +3583,29 @@ export function mountMainView(
       if (document.activeElement !== relayUrlInput && settings) {
         relayUrlInput.value = settings.relayServerUrl ?? '';
       }
+      if (settings) {
+        relayPwInput.placeholder = settings.hasRelayPassword
+          ? '已保存凭据（留空不修改；入白名单后一次性注册码将自动清理）'
+          : '实例密码 / 一次性注册码（入白名单后可留空）';
+      }
+
+      // 刷新服务端公钥指纹钉扎状态（TOFU 锁定徽章或未锁定说明）
+      relayPinStatus.replaceChildren();
+      const pinnedFp = settings?.relayServerFingerprint ?? null;
+      if (pinnedFp) {
+        const fpBadge = document.createElement('span');
+        fpBadge.className = 'badge badge-ok';
+        fpBadge.textContent = `已锁定：${pinnedFp}`;
+        relayPinStatus.append(fpBadge);
+        relayPinResetBtn.classList.remove('hidden');
+      } else {
+        const hint = document.createElement('span');
+        hint.className = 'setting-desc';
+        hint.textContent = '首次连接将自动锁定（TOFU），也可手动粘贴 64 位公钥';
+        relayPinStatus.append(hint);
+        relayPinResetBtn.classList.add('hidden');
+      }
+
       relayStatusBadge.className = `badge${diagnostics?.relayWsConnected ? ' badge-ok' : ''}`;
       relayStatusBadge.textContent = diagnostics?.relayWsConnected
         ? '已在线'

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use zclip_clipboard::default_excluded_apps;
 use zclip_core::SecretGuardPolicy;
+use zclip_crypto::auth::{format_server_pubkey_short_fingerprint, parse_server_pubkey_hex};
 use zclip_crypto::canonical::{from_canonical_cbor, to_canonical_cbor};
 use zclip_crypto::e2ee::LocalStorageCipher;
 use zclip_crypto::{random_bytes, CryptoError};
@@ -253,8 +254,11 @@ pub struct DesktopSettings {
     pub quick_keep_warm: bool,
     /// 可选的远程自建密文中转服务器地址。
     pub relay_server_url: Option<String>,
-    /// 可选的远程中转服务访问密码（严禁明文落盘或写入日志）。
+    /// 可选的远程中转服务访问密码或一次性注册码（严禁明文落盘或写入日志；白名单模式入组后可留空）。
     pub relay_password: Option<String>,
+    /// 可选的已钉扎远程中转服务端长期 Ed25519 公钥（64 位小写十六进制；兼容旧版配置默认 `None`）。
+    #[serde(default)]
+    pub relay_server_pubkey: Option<String>,
     /// 是否开启登录时静默后台自启动。
     #[serde(default)]
     pub auto_start: bool,
@@ -366,6 +370,7 @@ impl fmt::Debug for DesktopSettings {
                 "relay_password",
                 &self.relay_password.as_ref().map(|_| "[REDACTED]"),
             )
+            .field("relay_server_fingerprint", &self.relay_server_fingerprint())
             .field("auto_start", &self.auto_start)
             .field("notifications_enabled", &self.notifications_enabled)
             .field("excluded_apps_count", &self.excluded_apps.len())
@@ -420,6 +425,7 @@ impl Default for DesktopSettings {
             quick_keep_warm: false,
             relay_server_url: None,
             relay_password: None,
+            relay_server_pubkey: None,
             auto_start: false,
             notifications_enabled: true,
             excluded_apps: default_excluded_apps(),
@@ -528,6 +534,18 @@ impl DesktopSettings {
             }
         }
 
+        if let Some(pubkey_hex) = self.relay_server_pubkey.take() {
+            let trimmed = pubkey_hex.trim();
+            if !trimmed.is_empty() {
+                let parsed = parse_server_pubkey_hex(trimmed).map_err(|_| {
+                    SettingsError::InvalidInput(
+                        "服务端公钥格式无效，必须为 64 位合法十六进制 Ed25519 公钥".to_string(),
+                    )
+                })?;
+                self.relay_server_pubkey = Some(hex::encode(parsed));
+            }
+        }
+
         // 清洗并去重排除应用黑名单（最多 64 项）。
         let mut clean_apps = Vec::new();
         for app in self.excluded_apps.drain(..) {
@@ -598,6 +616,202 @@ impl DesktopSettings {
         Ok(())
     }
 
+    /// 解析当前已保存的 32 字节服务端 Ed25519 长期身份公钥（未设置或非法时返回 `None`）。
+    pub fn relay_server_pubkey_bytes(&self) -> Option<[u8; 32]> {
+        self.relay_server_pubkey
+            .as_deref()
+            .and_then(|hex_str| parse_server_pubkey_hex(hex_str).ok())
+    }
+
+    /// 返回当前已钉扎服务端公钥的可读短指纹（`XXXX-XXXX-XXXX-XXXX`）。
+    pub fn relay_server_fingerprint(&self) -> Option<String> {
+        self.relay_server_pubkey_bytes()
+            .as_ref()
+            .map(format_server_pubkey_short_fingerprint)
+    }
+
+    /// 将前端或后台提交的设置补丁应用到当前配置副本，返回受影响的外部子系统变更标记。
+    ///
+    /// 关键安全联动：当 `relay_server_url` 发生实质变更且本次补丁未显式指定新的
+    /// `relay_server_pubkey` 时，自动清空旧服务端公钥，避免旧指纹卡死新服务器的首次 TOFU 钉扎。
+    pub fn apply_patch(&mut self, patch: &UpdateSettingsRequest) -> SettingsPatchEffects {
+        let mut effects = SettingsPatchEffects::default();
+
+        if let Some(ref name) = patch.device_name {
+            self.device_name = name.clone();
+        }
+        if let Some(theme) = patch.theme {
+            self.theme = theme;
+        }
+        if let Some(glass) = patch.glass_enabled {
+            self.glass_enabled = glass;
+        }
+        if let Some(ref shortcut) = patch.quick_shortcut {
+            self.quick_shortcut = shortcut.clone();
+        }
+        if let Some(pinned) = patch.quick_pinned {
+            self.quick_pinned = pinned;
+        }
+        if let Some(mode) = patch.sleep_mode {
+            self.apply_sleep_mode(mode);
+        }
+
+        let old_url = self
+            .relay_server_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let explicit_new_pubkey = patch
+            .relay_server_pubkey
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        if let Some(ref url) = patch.relay_server_url {
+            let trimmed = url.trim();
+            let next_url = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+            let url_changed = old_url != next_url;
+            self.relay_server_url = next_url;
+            effects.relay_changed = true;
+            if url_changed && explicit_new_pubkey.is_none() {
+                self.relay_server_pubkey = None;
+            }
+        }
+        if patch.clear_relay_password {
+            self.relay_password = None;
+            effects.relay_changed = true;
+        } else if let Some(ref pw) = patch.relay_password {
+            let trimmed = pw.trim();
+            if !trimmed.is_empty() {
+                self.relay_password = Some(trimmed.to_string());
+                effects.relay_changed = true;
+            }
+        }
+        if patch.clear_relay_server_pubkey {
+            if self.relay_server_pubkey.is_some() {
+                self.relay_server_pubkey = None;
+                effects.relay_changed = true;
+            }
+        } else if let Some(new_pk) = explicit_new_pubkey {
+            let changed = !self
+                .relay_server_pubkey
+                .as_deref()
+                .is_some_and(|old| old.eq_ignore_ascii_case(&new_pk));
+            self.relay_server_pubkey = Some(new_pk);
+            if changed {
+                effects.relay_changed = true;
+            }
+        }
+        if let Some(auto_start) = patch.auto_start {
+            self.auto_start = auto_start;
+        }
+        if let Some(notifications_enabled) = patch.notifications_enabled {
+            self.notifications_enabled = notifications_enabled;
+        }
+        if let Some(ref excluded_apps) = patch.excluded_apps {
+            self.excluded_apps = excluded_apps.clone();
+            effects.excluded_changed = true;
+        }
+        if let Some(max_history_items) = patch.max_history_items {
+            self.max_history_items = max_history_items;
+        }
+        if let Some(max_history_days) = patch.max_history_days {
+            self.max_history_days = max_history_days;
+        }
+        if let Some(max_cache_mb) = patch.max_cache_mb {
+            self.max_cache_mb = max_cache_mb;
+        }
+        if let Some(p2p_enabled) = patch.p2p_enabled {
+            self.p2p_enabled = p2p_enabled;
+            effects.p2p_changed = true;
+        }
+        if let Some(ref stun_servers) = patch.stun_servers {
+            self.stun_servers = stun_servers.clone();
+            effects.p2p_changed = true;
+        }
+        if let Some(auto_dl_mb) = patch.auto_download_relay_file_mb {
+            self.auto_download_relay_file_mb = auto_dl_mb;
+        }
+        if let Some(sidebar_collapsed) = patch.sidebar_collapsed {
+            self.sidebar_collapsed = sidebar_collapsed;
+        }
+        if let Some(main_t) = patch.main_window_translucency {
+            self.main_window_translucency = main_t;
+        }
+        if let Some(quick_t) = patch.quick_window_translucency {
+            self.quick_window_translucency = quick_t;
+        }
+        if let Some(edge_dock) = patch.edge_dock_enabled {
+            self.edge_dock_enabled = edge_dock;
+        }
+        if let Some(ref side) = patch.dock_side {
+            self.dock_side = side.clone();
+        }
+        if let Some(hover_ms) = patch.hover_expand_delay_ms {
+            self.hover_expand_delay_ms = hover_ms;
+        }
+        if let Some(leave_ms) = patch.leave_collapse_delay_ms {
+            self.leave_collapse_delay_ms = leave_ms;
+        }
+        if let Some(strip_w) = patch.collapsed_strip_width {
+            self.collapsed_strip_width = strip_w;
+        }
+        if let Some(w) = patch.quick_width {
+            self.quick_width = w;
+        }
+        if let Some(h) = patch.quick_height {
+            self.quick_height = h;
+        }
+        if let Some(haptics) = patch.docking_haptics {
+            self.docking_haptics = haptics;
+        }
+        if let Some(auto_paste) = patch.auto_paste_enabled {
+            self.auto_paste_enabled = auto_paste;
+        }
+        if let Some(plain_default) = patch.plain_text_paste_default {
+            self.plain_text_paste_default = plain_default;
+        }
+        if let Some(dedup) = patch.dedup_enabled {
+            self.dedup_enabled = dedup;
+        }
+        if let Some(policy) = patch.secret_guard_policy {
+            self.secret_guard_policy = policy;
+        }
+        if let Some(otp_secs) = patch.otp_auto_expire_secs {
+            self.otp_auto_expire_secs = otp_secs;
+        }
+        if let Some(auto_check) = patch.auto_check_updates {
+            self.auto_check_updates = auto_check;
+        }
+        if let Some(interval_mins) = patch.update_check_interval_minutes {
+            self.update_check_interval_minutes = interval_mins;
+        }
+        if let Some(auto_install) = patch.auto_install_updates {
+            self.auto_install_updates = auto_install;
+        }
+        if let Some(ref mode) = patch.update_mirror_mode {
+            self.update_mirror_mode = mode.clone();
+        }
+        if let Some(ref mirror_url) = patch.update_mirror_url {
+            self.update_mirror_url = mirror_url.clone();
+        }
+        if let Some(ref seen) = patch.last_seen_version {
+            self.last_seen_version = if seen.trim().is_empty() {
+                None
+            } else {
+                Some(seen.clone())
+            };
+        }
+
+        effects
+    }
+
     /// 生成面向前端界面的脱敏配置视图（不向界面回传明文密码）。
     pub fn to_sanitized_view(&self) -> DesktopSettingsView {
         DesktopSettingsView {
@@ -610,6 +824,8 @@ impl DesktopSettings {
             sleep_mode: self.sleep_mode(),
             relay_server_url: self.relay_server_url.clone(),
             has_relay_password: self.relay_password.is_some(),
+            relay_server_pubkey: self.relay_server_pubkey.clone(),
+            relay_server_fingerprint: self.relay_server_fingerprint(),
             auto_start: self.auto_start,
             notifications_enabled: self.notifications_enabled,
             excluded_apps: self.excluded_apps.clone(),
@@ -665,8 +881,14 @@ pub struct DesktopSettingsView {
     pub sleep_mode: QuickWindowSleepMode,
     /// 远程中转服务器地址。
     pub relay_server_url: Option<String>,
-    /// 是否已配置远程中转连接密码。
+    /// 是否已配置远程中转连接密码或一次性注册码。
     pub has_relay_password: bool,
+    /// 已锁定的远程中转服务端 Ed25519 公钥（64 位小写十六进制，供核对或复制）。
+    #[serde(default)]
+    pub relay_server_pubkey: Option<String>,
+    /// 已锁定的远程中转服务端公钥短指纹（`XXXX-XXXX-XXXX-XXXX`）。
+    #[serde(default)]
+    pub relay_server_fingerprint: Option<String>,
     /// 是否开启登录静默自启。
     pub auto_start: bool,
     /// 是否开启脱敏系统通知。
@@ -765,6 +987,12 @@ pub struct UpdateSettingsRequest {
     /// 是否显式清空已保存的远程中转连接密码。
     #[serde(default)]
     pub clear_relay_password: bool,
+    /// 可选的新远程中转服务端 Ed25519 公钥（64 位十六进制；空串不改动既有公钥）。
+    #[serde(default)]
+    pub relay_server_pubkey: Option<String>,
+    /// 是否显式清空已锁定的远程中转服务端公钥（用于更换/重装服务器后重新 TOFU）。
+    #[serde(default)]
+    pub clear_relay_server_pubkey: bool,
     /// 可选的开机静默自启开关。
     pub auto_start: Option<bool>,
     /// 可选的脱敏系统通知开关。
@@ -838,6 +1066,17 @@ pub struct UpdateSettingsRequest {
     /// 可选的已读更新亮点版本号（空串清空）。
     #[serde(default)]
     pub last_seen_version: Option<String>,
+}
+
+/// 设置补丁应用后的外部子系统联动变更标记。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SettingsPatchEffects {
+    /// 远程中转配置（地址、凭据或钉扎公钥）是否发生变更。
+    pub relay_changed: bool,
+    /// 排除采集应用黑名单是否发生变更。
+    pub excluded_changed: bool,
+    /// P2P 开关或 STUN 列表是否发生变更。
+    pub p2p_changed: bool,
 }
 
 /// 偏好设置读写错误集合。
@@ -1299,6 +1538,196 @@ mod tests {
         assert_eq!(loaded.update_mirror_url, "https://mirror.example.com/gh/");
         assert_eq!(loaded.last_seen_version.as_deref(), Some("0.0.2"));
         assert!(loaded.auto_install_updates);
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn relay_server_pubkey_validates_normalizes_and_formats_fingerprint() {
+        use zclip_crypto::auth::ServerIdentityKey;
+
+        let server_key = ServerIdentityKey::generate();
+        let pub_hex_lower = server_key.public_key_hex();
+        let pub_hex_upper = format!("  {}  ", pub_hex_lower.to_ascii_uppercase());
+
+        // 1. 合法大写带空白公钥应规范化为 64 位小写十六进制，并在视图与 Debug 中安全展示短指纹。
+        let mut settings = DesktopSettings {
+            relay_server_url: Some("https://relay.example.com".to_string()),
+            relay_password: Some("SecretRelayPass!123".to_string()),
+            relay_server_pubkey: Some(pub_hex_upper),
+            ..Default::default()
+        };
+        settings
+            .normalize_and_validate()
+            .expect("合法服务端 Ed25519 公钥应通过校验");
+        assert_eq!(
+            settings.relay_server_pubkey.as_deref(),
+            Some(pub_hex_lower.as_str())
+        );
+        let expected_fp = server_key.short_fingerprint();
+        assert_eq!(
+            settings.relay_server_fingerprint().as_deref(),
+            Some(expected_fp.as_str())
+        );
+
+        let view = settings.to_sanitized_view();
+        assert_eq!(
+            view.relay_server_pubkey.as_deref(),
+            Some(pub_hex_lower.as_str())
+        );
+        assert_eq!(
+            view.relay_server_fingerprint.as_deref(),
+            Some(expected_fp.as_str())
+        );
+        let view_json = serde_json::to_value(&view).expect("序列化视图应成功");
+        assert_eq!(
+            view_json["relayServerPubkey"],
+            serde_json::json!(pub_hex_lower)
+        );
+        assert_eq!(
+            view_json["relayServerFingerprint"],
+            serde_json::json!(expected_fp)
+        );
+
+        let debug_text = format!("{settings:?}");
+        assert!(debug_text.contains("[REDACTED]"));
+        assert!(!debug_text.contains("SecretRelayPass!123"));
+        assert!(debug_text.contains(&expected_fp));
+
+        // 2. 纯空白公钥应归一为 None。
+        let mut blank = DesktopSettings {
+            relay_server_pubkey: Some("   \t ".to_string()),
+            ..Default::default()
+        };
+        blank
+            .normalize_and_validate()
+            .expect("空白服务端公钥应归一为 None");
+        assert_eq!(blank.relay_server_pubkey, None);
+
+        // 3. 长度非法或非十六进制字符的公钥必须被拒绝。
+        for bad in ["abcd", "zz".repeat(32).as_str(), &"0".repeat(63)] {
+            let mut invalid = DesktopSettings {
+                relay_server_pubkey: Some(bad.to_string()),
+                ..Default::default()
+            };
+            assert!(
+                matches!(
+                    invalid.normalize_and_validate(),
+                    Err(SettingsError::InvalidInput(_))
+                ),
+                "应拒绝非法服务端公钥: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn relay_server_pubkey_patch_clear_and_url_change_linkage() {
+        use zclip_crypto::auth::ServerIdentityKey;
+
+        let key1 = ServerIdentityKey::generate();
+        let key2 = ServerIdentityKey::generate();
+
+        let mut settings = DesktopSettings {
+            relay_server_url: Some("https://relay-a.example.com".to_string()),
+            relay_server_pubkey: Some(key1.public_key_hex()),
+            ..Default::default()
+        };
+        settings.normalize_and_validate().unwrap();
+
+        // 1. 仅保存相同中转地址（未提供新公钥）时保留原有已锁定公钥。
+        let same_url_effects = settings.apply_patch(&UpdateSettingsRequest {
+            relay_server_url: Some("https://relay-a.example.com".to_string()),
+            ..Default::default()
+        });
+        assert!(same_url_effects.relay_changed);
+        assert_eq!(
+            settings.relay_server_pubkey.as_deref(),
+            Some(key1.public_key_hex().as_str())
+        );
+
+        // 2. 更换为不同的中转地址且补丁未指定新公钥时，必须自动清空旧公钥允许重新 TOFU。
+        let switch_effects = settings.apply_patch(&UpdateSettingsRequest {
+            relay_server_url: Some("https://relay-b.example.com".to_string()),
+            ..Default::default()
+        });
+        assert!(switch_effects.relay_changed);
+        assert_eq!(settings.relay_server_pubkey, None);
+
+        // 3. 更换中转地址同时显式指定新公钥时，应应用并校验新公钥。
+        let switch_with_pk = settings.apply_patch(&UpdateSettingsRequest {
+            relay_server_url: Some("https://relay-c.example.com".to_string()),
+            relay_server_pubkey: Some(key2.public_key_hex()),
+            ..Default::default()
+        });
+        assert!(switch_with_pk.relay_changed);
+        settings.normalize_and_validate().unwrap();
+        assert_eq!(
+            settings.relay_server_pubkey.as_deref(),
+            Some(key2.public_key_hex().as_str())
+        );
+
+        // 4. 显式重置指纹（clear_relay_server_pubkey）应清空公钥并标记中转变更。
+        let clear_effects = settings.apply_patch(&UpdateSettingsRequest {
+            clear_relay_server_pubkey: true,
+            ..Default::default()
+        });
+        assert!(clear_effects.relay_changed);
+        assert_eq!(settings.relay_server_pubkey, None);
+    }
+
+    #[test]
+    fn legacy_settings_cbor_without_relay_server_pubkey_loads_as_none() {
+        /// 模拟未包含 `relay_server_pubkey` 字段的旧版 `settings.cbor` 载荷。
+        #[derive(Serialize)]
+        struct LegacyDesktopSettings {
+            version: u64,
+            device_name: String,
+            theme: ThemeMode,
+            glass_enabled: bool,
+            quick_shortcut: String,
+            quick_pinned: bool,
+            quick_sleep_secs: u64,
+            quick_keep_warm: bool,
+            relay_server_url: Option<String>,
+            relay_password: Option<String>,
+        }
+
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "zclip_desktop_settings_legacy_pubkey_{}",
+            hex::encode(random_bytes::<6>())
+        ));
+        fs::create_dir_all(&tmp_dir).unwrap();
+        let settings_path = tmp_dir.join("settings.cbor");
+        let keys = DeviceKeyMaterial::generate();
+        let store = SettingsStore::new(settings_path.clone(), keys.storage_master_key()).unwrap();
+
+        let legacy = LegacyDesktopSettings {
+            version: SETTINGS_VERSION,
+            device_name: "旧版工作站".to_string(),
+            theme: ThemeMode::Dark,
+            glass_enabled: true,
+            quick_shortcut: DEFAULT_QUICK_SHORTCUT.to_string(),
+            quick_pinned: false,
+            quick_sleep_secs: 300,
+            quick_keep_warm: false,
+            relay_server_url: Some("https://legacy-relay.example.com".to_string()),
+            relay_password: None,
+        };
+        let cipher =
+            LocalStorageCipher::derive(keys.storage_master_key(), "desktop_settings").unwrap();
+        let plain = to_canonical_cbor(&legacy).unwrap();
+        let encrypted = cipher.encrypt(&plain, SETTINGS_AAD).unwrap();
+        write_private_file_bytes(&settings_path, &encrypted).unwrap();
+
+        let loaded = store.load().expect("旧版 settings.cbor 应向下兼容反序列化");
+        assert_eq!(loaded.device_name, "旧版工作站");
+        assert_eq!(
+            loaded.relay_server_url.as_deref(),
+            Some("https://legacy-relay.example.com")
+        );
+        assert_eq!(loaded.relay_password, None);
+        assert_eq!(loaded.relay_server_pubkey, None);
+        assert_eq!(loaded.relay_server_fingerprint(), None);
+
         let _ = fs::remove_dir_all(&tmp_dir);
     }
 }

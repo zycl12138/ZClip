@@ -30,20 +30,21 @@ use zclip_core::{
     DeliveryRoute, LocalCaptureInput, PeerDispatchError, SmartCaptureOutcome, SyncEngine,
     SystemClock, Transport,
 };
+use zclip_crypto::auth::parse_server_pubkey_hex;
 use zclip_crypto::identity::DeviceKeyMaterial;
 use zclip_net::{
     file_chunk_handler_from_vault, invitee_run_relay_pairing,
     inviter_run_relay_pairing_with_confirm, open_relay_pairing_invite, HybridTransport,
-    LanDiscovery, LanHandlers, LanInviteCode, LanNode, LanTransport, NetworkChangeEvent,
+    LanDiscovery, LanHandlers, LanInviteCode, LanNode, LanTransport, NetError, NetworkChangeEvent,
     NetworkChangeKind, NetworkMonitor, NetworkMonitorConfig, P2pHandlers, P2pNode, P2pTransport,
     PairingConfirmPrompt, PairingSasConfirmCallback, RelayClient, RelayClientConfig,
-    RelayInboundHandlers, RelayInviteCode, RelayTransport, DEFAULT_P2P_PUNCH_TIMEOUT,
+    RelayInboundHandlers, RelayInviteCode, RelaySession, RelayTransport, DEFAULT_P2P_PUNCH_TIMEOUT,
     DEFAULT_PAIRING_INVITE_TTL_MS, DEFAULT_RELAY_PAIRING_POLL_INTERVAL,
     DEFAULT_RELAY_PAIRING_TTL_MS, DEFAULT_RELAY_TIMEOUT_MS, DEFAULT_STUN_PROBE_TIMEOUT,
     LAN_INVITE_PREFIX, RELAY_INVITE_PREFIX,
 };
 use zclip_protocol::delivery::{ClipboardPayload, ContentKind, FileTransferManifest};
-use zclip_protocol::relay::StageFileChunkSpec;
+use zclip_protocol::relay::{StageFileChunkSpec, ENROLLMENT_TOKEN_PREFIX};
 use zclip_protocol::types::{
     DeviceId, Digest32, EventId, MembershipId, DEFAULT_RELAY_MAX_FILE_BYTES,
 };
@@ -252,13 +253,22 @@ pub struct NearbyDeviceDto {
 }
 
 /// 面向前端的远程中转连通性检测结果 DTO。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RelayTestResultDto {
     /// 是否认证连通成功。
     pub ok: bool,
     /// 脱敏状态说明。
     pub message: String,
+    /// 服务端长期 Ed25519 公钥短指纹（`XXXX-XXXX-XXXX-XXXX`）。
+    #[serde(default)]
+    pub server_fingerprint: Option<String>,
+    /// 服务端当前启用的准入模式（`"allowlist"` / `"hybrid"` / `"password"`）。
+    #[serde(default)]
+    pub auth_mode: Option<String>,
+    /// 当前设备是否已被纳入服务端持久白名单（入白名单后可免密接入）。
+    #[serde(default)]
+    pub device_enrolled: Option<bool>,
 }
 
 /// 面向前端的手工立即同步结果 DTO。
@@ -836,7 +846,7 @@ impl DesktopBridge {
             DEFAULT_RELAY_PAIRING_TTL_MS,
         )
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format_relay_net_error(&e))?;
 
         let invite_code = invite.encode_string().map_err(|e| e.to_string())?;
         let qr_svg = render_qr_svg(&invite_code).unwrap_or_default();
@@ -1034,7 +1044,7 @@ impl DesktopBridge {
             .join_group_with_records(&completed.group_records, completed.assigned_membership_id)
             .map_err(|e| e.to_string())?;
 
-        // 立刻刷新局域网/P2P 白名单与邀请方地址，并通知远程中转重新绑定新入组 ID。
+        // 立刻刷新局域网/P2P 白名单与邀请方地址，并通知远程中转携带最新成员归属证明重新绑定路由。
         sync_authorized_peers_to_nodes(
             &self.runtime,
             &lan_node,
@@ -1042,7 +1052,12 @@ impl DesktopBridge {
             self.p2p_node.read().ok().and_then(|g| g.clone()).as_deref(),
         );
         lan_node.update_peer_addr(completed.inviter_membership_id, completed.inviter_addr);
-        self.relay_reload_notify.notify_one();
+        rebind_or_reload_relay_membership(
+            &self.runtime,
+            &self.relay_transport,
+            &self.relay_reload_notify,
+        )
+        .await;
 
         emit_state_changed(&self.app, &self.runtime);
         self.runtime
@@ -1050,33 +1065,26 @@ impl DesktopBridge {
             .map_err(|e| e.to_string())
     }
 
-    /// 经自建中转引导信箱执行端到端加密双签跨网配对入组。
+    /// 经自建中转引导信箱执行端到端加密双签跨网配对入组（支持 `PairingGrant` 无密码准入与服务端公钥继承钉扎）。
     async fn join_by_relay_pairing_code(
         &self,
         raw_code: &str,
         relay_password_override: Option<&str>,
     ) -> Result<DeviceGroupInfoDto, String> {
-        let invite = RelayInviteCode::decode_string(raw_code).map_err(|e| e.to_string())?;
+        let invite =
+            RelayInviteCode::decode_string(raw_code).map_err(|e| format_relay_net_error(&e))?;
         let settings = self.runtime.current_settings().map_err(|e| e.to_string())?;
         let override_pw = relay_password_override
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        let password = override_pw
-            .clone()
-            .or_else(|| settings.relay_password.clone())
-            .ok_or_else(|| "请先在远程中转配置中填写实例连接密码（或在加入时输入）".to_string())?;
+        let same_relay_url =
+            settings.relay_server_url.as_deref().map(str::trim) == Some(invite.relay_url.trim());
 
+        let config = build_relay_invitee_config(&invite, &settings, relay_password_override);
         let keys = self.load_device_keys()?;
-        let client = RelayClient::new(
-            RelayClientConfig {
-                base_url: invite.relay_url.clone(),
-                instance_password: password.clone(),
-                request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-            },
-            Arc::clone(&keys),
-        )
-        .map_err(|e| e.to_string())?;
+        let client =
+            RelayClient::new(config, Arc::clone(&keys)).map_err(|e| format_relay_net_error(&e))?;
 
         let completed = invitee_run_relay_pairing(
             &client,
@@ -1087,23 +1095,50 @@ impl DesktopBridge {
             Duration::from_secs(60),
         )
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format_relay_net_error(&e))?;
 
         self.runtime
             .engine()
             .join_group_with_records(&completed.group_records, completed.assigned_membership_id)
             .map_err(|e| e.to_string())?;
 
-        // 若地址不同、本机尚未保存密码、或本次跨网配对显式携带了新密码，则更新保存以便立即建立跨网与 P2P 通道。
-        let url_changed = settings.relay_server_url.as_deref() != Some(invite.relay_url.as_str());
-        let password_changed =
-            override_pw.is_some() && settings.relay_password.as_deref() != Some(password.as_str());
-        if url_changed || settings.relay_password.is_none() || password_changed {
+        // 配对成功后自动继承中转地址与服务端公钥指纹（优先采用邀请码带外公钥，兼容旧邀请码则取握手已验签公钥）。
+        let resolved_server_pubkey_hex = invite
+            .server_identity_pub
+            .or_else(|| client.pinned_server_pubkey())
+            .map(hex::encode);
+        let device_enrolled = client
+            .ensure_session()
+            .await
+            .map(|s| s.server_capabilities.device_enrolled)
+            .unwrap_or(false);
+        let password_to_save = override_pw
+            .clone()
+            .filter(|pw| !(device_enrolled && pw.starts_with(ENROLLMENT_TOKEN_PREFIX)));
+
+        let url_changed = !same_relay_url;
+        let pubkey_changed = resolved_server_pubkey_hex.is_some()
+            && settings.relay_server_pubkey != resolved_server_pubkey_hex;
+        let password_changed = password_to_save.is_some()
+            && settings.relay_password.as_deref() != password_to_save.as_deref();
+        let clear_old_password = (url_changed && password_to_save.is_none())
+            || (device_enrolled
+                && same_relay_url
+                && settings
+                    .relay_password
+                    .as_deref()
+                    .is_some_and(|pw| pw.trim().starts_with(ENROLLMENT_TOKEN_PREFIX)));
+
+        let settings_updated =
+            url_changed || pubkey_changed || password_changed || clear_old_password;
+        if settings_updated {
             let _ = self
                 .runtime
                 .update_settings(crate::settings::UpdateSettingsRequest {
                     relay_server_url: Some(invite.relay_url.clone()),
-                    relay_password: Some(password),
+                    relay_password: password_to_save,
+                    clear_relay_password: clear_old_password,
+                    relay_server_pubkey: resolved_server_pubkey_hex,
                     ..Default::default()
                 });
         }
@@ -1116,7 +1151,16 @@ impl DesktopBridge {
                 self.p2p_node.read().ok().and_then(|g| g.clone()).as_deref(),
             );
         }
-        self.relay_reload_notify.notify_one();
+        if settings_updated {
+            self.relay_reload_notify.notify_one();
+        } else {
+            rebind_or_reload_relay_membership(
+                &self.runtime,
+                &self.relay_transport,
+                &self.relay_reload_notify,
+            )
+            .await;
+        }
         emit_state_changed(&self.app, &self.runtime);
 
         self.runtime
@@ -1223,7 +1267,7 @@ impl DesktopBridge {
         })
     }
 
-    /// 立即测试当前已保存的远程中转服务器地址与实例连接密码是否可用。
+    /// 立即测试当前已保存的远程中转服务器地址与零信任准入状态（支持白名单免密、一次性注册码与普通密码）。
     pub async fn test_relay_connection(&self) -> RelayTestResultDto {
         let client = match self.build_configured_relay_client() {
             Ok(c) => c,
@@ -1231,18 +1275,47 @@ impl DesktopBridge {
                 return RelayTestResultDto {
                     ok: false,
                     message: msg,
+                    server_fingerprint: None,
+                    auth_mode: None,
+                    device_enrolled: None,
                 };
             }
         };
 
+        let base_url = client.config().base_url.clone();
         match client.authenticate().await {
-            Ok(_) => RelayTestResultDto {
-                ok: true,
-                message: "已成功通过 Ed25519 挑战认证连接自建中转服务端".to_string(),
-            },
+            Ok(session) => {
+                clear_consumed_enrollment_token_if_needed(
+                    &self.runtime,
+                    &self.app,
+                    &base_url,
+                    &session,
+                );
+                let fp = session.server_fingerprint();
+                let auth_mode = session.server_capabilities.auth_mode.clone();
+                let enrolled = session.server_capabilities.device_enrolled;
+                let mode_cn = format_auth_mode_cn(&auth_mode);
+                let enroll_cn = if enrolled {
+                    "本机已入白名单（后续免密接入）"
+                } else {
+                    "当前按实例密码鉴权"
+                };
+                RelayTestResultDto {
+                    ok: true,
+                    message: format!(
+                        "已通过零信任双向认证连接中转服务端 · 指纹 {fp} · {mode_cn} · {enroll_cn}"
+                    ),
+                    server_fingerprint: Some(fp),
+                    auth_mode: Some(auth_mode),
+                    device_enrolled: Some(enrolled),
+                }
+            }
             Err(e) => RelayTestResultDto {
                 ok: false,
-                message: format!("连接或认证失败: {e}"),
+                message: format_relay_net_error(&e),
+                server_fingerprint: None,
+                auth_mode: None,
+                device_enrolled: None,
             },
         }
     }
@@ -1281,8 +1354,7 @@ impl DesktopBridge {
             p2p_connected_peers: p2p_diag.as_ref().map_or(0, |d| d.connected_peers.len()),
             p2p_punch_attempts: p2p_diag.as_ref().map_or(0, |d| d.punch_attempts),
             p2p_punch_successes: p2p_diag.as_ref().map_or(0, |d| d.punch_successes),
-            relay_configured: settings.relay_server_url.is_some()
-                && settings.relay_password.is_some(),
+            relay_configured: settings.relay_server_url.is_some(),
             relay_ws_connected,
             cache_usage,
         })
@@ -1417,35 +1489,14 @@ impl DesktopBridge {
             .map_err(|e| format!("加载设备身份失败: {e}"))
     }
 
-    /// 根据当前加密设置构造远程中转客户端。
+    /// 根据当前加密设置构造远程中转客户端（支持白名单免密、服务端公钥钉扎与首次 TOFU 自动落盘）。
     fn build_configured_relay_client(&self) -> Result<Arc<RelayClient>, String> {
         let settings = self
             .runtime
             .current_settings()
             .map_err(|_| "读取桌面设置失败".to_string())?;
-        let base_url = settings
-            .relay_server_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| "尚未配置远程中转服务器地址".to_string())?;
-        let password = settings
-            .relay_password
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| "尚未配置实例连接密码".to_string())?;
         let keys = self.load_device_keys()?;
-        RelayClient::new(
-            RelayClientConfig {
-                base_url: base_url.to_string(),
-                instance_password: password.to_string(),
-                request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-            },
-            keys,
-        )
-        .map(Arc::new)
-        .map_err(|e| format!("中转客户端配置无效: {e}"))
+        build_relay_client_from_settings(&self.runtime, &self.app, keys, &settings)
     }
 }
 
@@ -1583,6 +1634,7 @@ fn build_external_hooks(
     let lan_for_bcast = Arc::clone(&lan_slot);
     let lan_mids_for_bcast = Arc::clone(&lan_authorized_mids);
     let p2p_for_bcast = Arc::clone(&p2p_slot);
+    let relay_for_bcast = Arc::clone(&relay_slot);
     let hybrid_for_bcast = Arc::clone(&hybrid_slot);
     let reload_for_bcast = Arc::clone(&relay_reload_notify);
     let on_membership_broadcast: crate::runtime::MembershipBroadcastHook =
@@ -1591,6 +1643,7 @@ fn build_external_hooks(
             let lan_inner = Arc::clone(&lan_for_bcast);
             let lan_mids_inner = Arc::clone(&lan_mids_for_bcast);
             let p2p_inner = Arc::clone(&p2p_for_bcast);
+            let relay_inner = Arc::clone(&relay_for_bcast);
             let hybrid_inner = Arc::clone(&hybrid_for_bcast);
             let reload_inner = Arc::clone(&reload_for_bcast);
 
@@ -1616,15 +1669,15 @@ fn build_external_hooks(
                     );
                 }
 
-                // 3. 若本机所在同步组发生切换（如主动退组回到全新单机创世组），立即重建中转 WS 绝不留在旧组身份上。
+                // 3. 若本机所在同步组发生切换（如主动退组回到全新单机创世组），立即携带最新归属证明重绑或重建中转 WS。
                 let group_changed = rt_inner
                     .engine()
                     .current_group_id()
                     .map(|cur| cur != group_id)
                     .unwrap_or(false);
                 if group_changed {
-                    info!("检测到本机已切换同步组，立即通知中转 WS 重连并重绑新组身份");
-                    reload_inner.notify_one();
+                    info!("检测到本机已切换同步组，立即携带最新成员归属证明重绑中转 WS 路由");
+                    rebind_or_reload_relay_membership(&rt_inner, &relay_inner, &reload_inner).await;
                 }
             });
         });
@@ -2364,6 +2417,7 @@ fn build_inbound_handlers(
     let lan_for_mem = Arc::clone(&lan_slot);
     let lan_mids_for_mem = Arc::clone(&lan_authorized_mids);
     let p2p_for_mem = Arc::clone(&p2p_slot);
+    let relay_for_mem = Arc::clone(&relay_slot);
     let reload_for_mem = Arc::clone(&relay_reload_notify);
     let on_membership = Arc::new(
         move |_gid, records: &[zclip_protocol::membership::MembershipRecord]| match rt_mem
@@ -2381,8 +2435,13 @@ fn build_inbound_handlers(
                     );
                 }
                 if outcome.self_reset_to_standalone {
-                    info!("直连入站成员变更触发本机退回单机组，立即重建中转 WS 与授权表");
-                    reload_for_mem.notify_one();
+                    info!("直连入站成员变更触发本机退回单机组，立即重绑或重建中转 WS 与授权表");
+                    let rt_rb = Arc::clone(&rt_mem);
+                    let relay_rb = Arc::clone(&relay_for_mem);
+                    let reload_rb = Arc::clone(&reload_for_mem);
+                    tauri::async_runtime::spawn(async move {
+                        rebind_or_reload_relay_membership(&rt_rb, &relay_rb, &reload_rb).await;
+                    });
                 }
                 emit_state_changed(&app_mem, &rt_mem);
                 true
@@ -2442,30 +2501,26 @@ async fn maybe_connect_relay(
     handle: tokio::runtime::Handle,
 ) -> Option<Arc<RelayTransport>> {
     let settings = runtime.current_settings().ok()?;
-    let base_url = settings.relay_server_url?.trim().to_string();
-    let password = settings.relay_password?.trim().to_string();
-    if base_url.is_empty() || password.is_empty() {
+    let base_url = settings.relay_server_url.as_deref()?.trim().to_string();
+    if base_url.is_empty() {
         return None;
     }
 
-    let client = match RelayClient::new(
-        RelayClientConfig {
-            base_url,
-            instance_password: password,
-            request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-        },
-        keys,
-    ) {
-        Ok(c) => Arc::new(c),
+    let client = match build_relay_client_from_settings(runtime, &app, keys, &settings) {
+        Ok(c) => c,
         Err(err) => {
             warn!(error = %err, "初始化远程中转客户端失败");
             return None;
         }
     };
 
-    let transport = Arc::new(RelayTransport::new(Arc::clone(&client), handle));
+    let membership_proof = runtime.engine().self_membership_record().ok();
+    let transport = Arc::new(
+        RelayTransport::new(Arc::clone(&client), handle)
+            .with_membership_proof(membership_proof.clone()),
+    );
 
-    // 注册 WS 断线自动重连成功回调：重连后立刻分页拉全离线补收、补传待上传中转文件并刷新出站队列。
+    // 注册 WS 断线自动重连成功回调：重连后清理已消费注册码、分页拉全离线补收、补传待上传中转文件并刷新出站队列。
     {
         let app_rc = app.clone();
         let rt_rc = Arc::clone(runtime);
@@ -2476,6 +2531,7 @@ async fn maybe_connect_relay(
         let stages_rc = Arc::clone(&pending_file_stages);
         let inflight_rc = Arc::clone(&inflight_downloads);
         let client_rc = Arc::clone(&client);
+        let base_url_rc = base_url.clone();
         transport.set_on_reconnected(Some(Arc::new(move || {
             let app_t = app_rc.clone();
             let rt_t = Arc::clone(&rt_rc);
@@ -2486,8 +2542,12 @@ async fn maybe_connect_relay(
             let stages_t = Arc::clone(&stages_rc);
             let inflight_t = Arc::clone(&inflight_rc);
             let client_t = Arc::clone(&client_rc);
+            let base_url_t = base_url_rc.clone();
             tauri::async_runtime::spawn(async move {
                 info!("远程中转 WS 自动重连成功，立即触发离线分页补收与待发队列刷新");
+                if let Ok(session) = client_t.ensure_session().await {
+                    clear_consumed_enrollment_token_if_needed(&rt_t, &app_t, &base_url_t, &session);
+                }
                 if let Ok(cur_mid) = rt_t.engine().self_membership_id() {
                     let _ = fetch_all_backfill(
                         app_t.clone(),
@@ -2612,6 +2672,7 @@ async fn maybe_connect_relay(
             let lan_m = Arc::clone(&lan_slot);
             let lan_mids_m = Arc::clone(&lan_authorized_mids);
             let p2p_m = Arc::clone(&p2p_slot);
+            let relay_m = Arc::clone(&relay_slot);
             let reload_m = Arc::clone(&relay_reload_notify);
             Arc::new(
                 move |_gid, recs| match rt_m.engine().merge_membership_records(recs) {
@@ -2626,8 +2687,14 @@ async fn maybe_connect_relay(
                             );
                         }
                         if outcome.self_reset_to_standalone {
-                            info!("中转入站成员变更触发本机退回单机组，立即重建中转 WS 与授权表");
-                            reload_m.notify_one();
+                            info!("中转入站成员变更触发本机退回单机组，立即重绑或重建中转 WS 与授权表");
+                            let rt_rb = Arc::clone(&rt_m);
+                            let relay_rb = Arc::clone(&relay_m);
+                            let reload_rb = Arc::clone(&reload_m);
+                            tauri::async_runtime::spawn(async move {
+                                rebind_or_reload_relay_membership(&rt_rb, &relay_rb, &reload_rb)
+                                    .await;
+                            });
                         }
                         emit_state_changed(&app_m, &rt_m);
                         true
@@ -2643,10 +2710,16 @@ async fn maybe_connect_relay(
         on_p2p_signal: Some(on_p2p_signal),
     };
 
-    if let Err(err) = transport.connect_ws(group_id, self_mid, handlers).await {
+    if let Err(err) = transport
+        .connect_ws_with_proof(group_id, self_mid, membership_proof, handlers)
+        .await
+    {
         warn!(error = %err, "连接远程中转 WebSocket 失败，将在投递时按需重试");
     } else {
-        info!("已连接远程密文中转 WebSocket 通道（含 P2P 信令转发）");
+        info!("已连接远程密文中转 WebSocket 通道（含 P2P 信令转发与成员归属证明）");
+        if let Ok(session) = client.ensure_session().await {
+            clear_consumed_enrollment_token_if_needed(runtime, &app, &base_url, &session);
+        }
         let _ = fetch_all_backfill(
             app.clone(),
             Arc::clone(runtime),
@@ -2677,10 +2750,16 @@ async fn fetch_all_backfill(
 ) -> usize {
     let mut total_new = 0usize;
     let mut after_seq = 0u64;
+    let membership_proof = runtime.engine().self_membership_record().ok();
 
     for _page in 0..MAX_BACKFILL_PAGES {
         let Ok((envelopes, has_more)) = client
-            .fetch_backfill(self_mid, after_seq, BACKFILL_PAGE_LIMIT)
+            .fetch_backfill_with_proof(
+                self_mid,
+                after_seq,
+                BACKFILL_PAGE_LIMIT,
+                membership_proof.clone(),
+            )
             .await
         else {
             break;
@@ -2850,7 +2929,7 @@ async fn stage_file_chunks_to_relay_if_eligible(
         // 仅在配置了中转服务器但尚未连接时排队等待重试；未配置中转则永久跳过。
         let relay_configured = runtime
             .current_settings()
-            .map(|s| s.relay_server_url.is_some() && s.relay_password.is_some())
+            .map(|s| s.relay_server_url.is_some())
             .unwrap_or(false);
         return if relay_configured {
             StageAttemptOutcome::RetryableFailed
@@ -3318,6 +3397,227 @@ fn reject_all_pending_pairing_confirms(pending_map: &PendingPairingConfirmMap) {
     }
 }
 
+/// 将桌面偏好设置转换为零信任远程中转客户端配置（支持白名单免密与服务端公钥钉扎）。
+fn build_relay_client_config_from_settings(
+    settings: &crate::settings::DesktopSettings,
+) -> Result<RelayClientConfig, String> {
+    let base_url = settings
+        .relay_server_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "尚未配置远程中转服务器地址".to_string())?;
+    let password = settings
+        .relay_password
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string();
+    let expected_server_pubkey = match settings
+        .relay_server_pubkey
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw_hex) => Some(parse_server_pubkey_hex(raw_hex).map_err(|_| {
+            "已保存的服务端公钥格式无效，请重置指纹或修正 64 位十六进制公钥后重试".to_string()
+        })?),
+        None => None,
+    };
+
+    Ok(RelayClientConfig {
+        base_url: base_url.to_string(),
+        instance_password: password,
+        request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
+        expected_server_pubkey,
+        device_label: Some(settings.device_name.clone()),
+        pairing_grant: None,
+    })
+}
+
+/// 根据桌面加密设置构造远程中转客户端，并挂载首次 TOFU 服务端公钥自动持久化回调。
+fn build_relay_client_from_settings(
+    runtime: &SharedDesktopRuntime,
+    app: &AppHandle,
+    keys: Arc<DeviceKeyMaterial>,
+    settings: &crate::settings::DesktopSettings,
+) -> Result<Arc<RelayClient>, String> {
+    let config = build_relay_client_config_from_settings(settings)?;
+    let expected_url = config.base_url.clone();
+    let observer = build_tofu_pubkey_observer(Arc::clone(runtime), app.clone(), expected_url);
+    RelayClient::new(config, keys)
+        .map(|client| Arc::new(client.with_on_server_pubkey_observed(observer)))
+        .map_err(|e| format_relay_net_error(&e))
+}
+
+/// 为跨网配对被邀请方构造中转客户端配置（默认通过邀请码 `PairingGrant` 免密准入并继承服务端公钥钉扎）。
+fn build_relay_invitee_config(
+    invite: &RelayInviteCode,
+    settings: &crate::settings::DesktopSettings,
+    relay_password_override: Option<&str>,
+) -> RelayClientConfig {
+    let same_relay_url =
+        settings.relay_server_url.as_deref().map(str::trim) == Some(invite.relay_url.trim());
+    let override_pw = relay_password_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let local_pw = if same_relay_url {
+        settings
+            .relay_password
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    } else {
+        None
+    };
+
+    let mut config = if let Some(pw) = override_pw {
+        RelayClientConfig {
+            base_url: invite.relay_url.clone(),
+            instance_password: pw,
+            request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
+            expected_server_pubkey: invite.server_identity_pub,
+            device_label: Some(settings.device_name.clone()),
+            pairing_grant: None,
+        }
+    } else if let Some(pw) = local_pw {
+        RelayClientConfig {
+            base_url: invite.relay_url.clone(),
+            instance_password: pw,
+            request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
+            expected_server_pubkey: invite.server_identity_pub,
+            device_label: Some(settings.device_name.clone()),
+            pairing_grant: Some((invite.pairing_id, invite.pairing_secret)),
+        }
+    } else {
+        invite.to_invitee_relay_config(Some(settings.device_name.clone()), DEFAULT_RELAY_TIMEOUT_MS)
+    };
+
+    if config.expected_server_pubkey.is_none() && same_relay_url {
+        config.expected_server_pubkey = settings.relay_server_pubkey_bytes();
+    }
+    config
+}
+
+/// 构造首次 TOFU 观测到服务端公钥时的持久化回调（只落盘并刷新状态事件，绝不触发重连死循环）。
+fn build_tofu_pubkey_observer(
+    runtime: SharedDesktopRuntime,
+    app: AppHandle,
+    expected_url: String,
+) -> Arc<dyn Fn([u8; 32]) + Send + Sync> {
+    Arc::new(move |pubkey: [u8; 32]| {
+        match runtime.persist_tofu_server_pubkey(&expected_url, pubkey) {
+            Ok(true) => {
+                info!(
+                    server_fingerprint = %zclip_crypto::auth::format_server_pubkey_short_fingerprint(&pubkey),
+                    "首次 TOFU 已自动锁定并持久化远程中转服务端公钥指纹"
+                );
+                emit_state_changed(&app, &runtime);
+            }
+            Ok(false) => {}
+            Err(err) => {
+                warn!(error = %err, "持久化 TOFU 服务端公钥失败");
+            }
+        }
+    })
+}
+
+/// 若认证返回的会话表明本机已入服务端持久白名单，则自动清理本地残留的一次性注册码（`zc_enroll_` 开头）。
+fn clear_consumed_enrollment_token_if_needed(
+    runtime: &SharedDesktopRuntime,
+    app: &AppHandle,
+    expected_url: &str,
+    session: &RelaySession,
+) {
+    if !session.server_capabilities.device_enrolled {
+        return;
+    }
+    match runtime.clear_consumed_enrollment_token(expected_url) {
+        Ok(true) => {
+            info!("本机已纳入中转白名单，已自动清理本地一次性注册码，后续将免密接入");
+            emit_state_changed(app, runtime);
+        }
+        Ok(false) => {}
+        Err(err) => {
+            warn!(error = %err, "自动清理已消费的一次性注册码失败");
+        }
+    }
+}
+
+/// 成员入组、离组或重置后，优先携带最新成员归属证明原地重绑中转 WS 路由；未连接或失败时触发重载。
+async fn rebind_or_reload_relay_membership(
+    runtime: &SharedDesktopRuntime,
+    relay_slot: &Arc<RwLock<Option<Arc<RelayTransport>>>>,
+    relay_reload_notify: &Arc<Notify>,
+) {
+    let (Ok(group_id), Ok(self_mid)) = (
+        runtime.engine().current_group_id(),
+        runtime.engine().self_membership_id(),
+    ) else {
+        relay_reload_notify.notify_one();
+        return;
+    };
+    let membership_proof = runtime.engine().self_membership_record().ok();
+    let relay = relay_slot.read().ok().and_then(|g| g.clone());
+    if let Some(transport) = relay {
+        if transport.is_ws_connected() {
+            match transport
+                .rebind_membership_with_proof(group_id, self_mid, membership_proof)
+                .await
+            {
+                Ok(()) => {
+                    info!(
+                        membership_id = %self_mid,
+                        "已携带最新成员归属证明原地重绑远程中转 WS 路由"
+                    );
+                    return;
+                }
+                Err(err) => {
+                    debug!(error = %err, "原地重绑中转 WS 路由未成功，转为触发后台重载");
+                }
+            }
+        }
+    }
+    relay_reload_notify.notify_one();
+}
+
+/// 将服务端准入模式标识格式化为中文展示文案。
+fn format_auth_mode_cn(auth_mode: &str) -> &str {
+    match auth_mode.trim() {
+        "allowlist" => "白名单模式",
+        "hybrid" => "混合模式",
+        "password" => "密码模式",
+        other => other,
+    }
+}
+
+/// 将远程中转网络与零信任安全错误转换为清晰、可操作的中文提示文案。
+fn format_relay_net_error(err: &NetError) -> String {
+    match err {
+        NetError::ServerIdentityMismatch {
+            expected_fingerprint,
+            actual_fingerprint,
+        } => format!(
+            "服务端公钥指纹不匹配（已锁定：{expected_fingerprint}，当前收到：{actual_fingerprint}）。可能遭遇伪造服务端或服务器重装了密钥；若确认更换了中转服务器，请点击「重置指纹」后重试"
+        ),
+        NetError::ClockSkew(reason) => format!(
+            "本机与中转服务器系统时间偏差超过 ±120 秒（{reason}），请开启系统自动校准网络时间后重试"
+        ),
+        NetError::DeviceRevoked(reason) => format!(
+            "当前设备已被中转服务器管理员吊销（{reason}），已阻断接入。请联系管理员重新批准本机设备或签发新的一次性注册码"
+        ),
+        NetError::AuthFailed(reason) => format!(
+            "中转零信任认证未通过（{reason}）。若服务端为白名单模式，请粘贴一次性注册码（zc_enroll_...）或联系管理员批准本机设备"
+        ),
+        NetError::RelayRejected { code, message, .. } => {
+            format!("中转服务端拒绝请求（{code}）：{message}")
+        }
+        other => format!("连接或认证失败：{other}"),
+    }
+}
+
 /// 获取当前 Unix 毫秒时间戳。
 fn current_unix_ms() -> u64 {
     SystemTime::now()
@@ -3447,5 +3747,141 @@ mod tests {
             }],
         };
         assert!(manifest_total_ciphertext_bytes(&manifest) > DEFAULT_RELAY_MAX_FILE_BYTES);
+    }
+
+    #[test]
+    fn relay_client_config_allows_passwordless_and_validates_pubkey() {
+        use crate::settings::DesktopSettings;
+        use zclip_crypto::auth::ServerIdentityKey;
+
+        let server_key = ServerIdentityKey::generate();
+
+        // 1. 仅配置中转地址（无密码）应合法构造，支持 allowlist 免密模式。
+        let settings = DesktopSettings {
+            device_name: "MacBook-Air".to_string(),
+            relay_server_url: Some("https://relay.example.com".to_string()),
+            relay_password: None,
+            relay_server_pubkey: Some(server_key.public_key_hex()),
+            ..Default::default()
+        };
+        let cfg = build_relay_client_config_from_settings(&settings)
+            .expect("白名单免密配置应允许密码为空");
+        assert_eq!(cfg.base_url, "https://relay.example.com");
+        assert!(cfg.instance_password.is_empty());
+        assert_eq!(
+            cfg.expected_server_pubkey,
+            Some(server_key.public_key_bytes())
+        );
+        assert_eq!(cfg.device_label.as_deref(), Some("MacBook-Air"));
+        assert_eq!(cfg.pairing_grant, None);
+
+        // 2. 缺少中转地址应返回明确中文提示。
+        let missing_url = DesktopSettings::default();
+        assert!(build_relay_client_config_from_settings(&missing_url).is_err());
+
+        // 3. 损坏或格式非法的服务端公钥必须被拦截。
+        let bad_pk = DesktopSettings {
+            relay_server_url: Some("https://relay.example.com".to_string()),
+            relay_server_pubkey: Some("not-valid-hex".to_string()),
+            ..Default::default()
+        };
+        let err = build_relay_client_config_from_settings(&bad_pk)
+            .expect_err("非法服务端公钥格式必须报错");
+        assert!(err.contains("服务端公钥格式无效"));
+    }
+
+    #[test]
+    fn relay_invitee_config_inherits_pairing_grant_and_server_pubkey() {
+        use crate::settings::DesktopSettings;
+        use zclip_crypto::auth::ServerIdentityKey;
+
+        let server_key = ServerIdentityKey::generate();
+        let invite = RelayInviteCode {
+            protocol: zclip_protocol::types::PROTOCOL_VERSION.to_string(),
+            relay_url: "https://new-relay.example.com".to_string(),
+            pairing_id: [1u8; 16],
+            pairing_secret: [2u8; 16],
+            e2ee_key: [3u8; 32],
+            inviter_device_id: DeviceId([4u8; 32]),
+            short_code: "123456".to_string(),
+            expires_at_ms: 9_999_999_999_999,
+            server_identity_pub: Some(server_key.public_key_bytes()),
+        };
+
+        // 1. 本地配置了旧中转地址与旧密码：加入新中转时绝不泄漏旧密码，直接走 PairingGrant + 公钥钉扎。
+        let other_url_settings = DesktopSettings {
+            device_name: "新入组设备".to_string(),
+            relay_server_url: Some("https://old-relay.example.com".to_string()),
+            relay_password: Some("old-server-secret".to_string()),
+            ..Default::default()
+        };
+        let cfg1 = build_relay_invitee_config(&invite, &other_url_settings, None);
+        assert!(cfg1.instance_password.is_empty());
+        assert_eq!(cfg1.pairing_grant, Some(([1u8; 16], [2u8; 16])));
+        assert_eq!(
+            cfg1.expected_server_pubkey,
+            Some(server_key.public_key_bytes())
+        );
+        assert_eq!(cfg1.device_label.as_deref(), Some("新入组设备"));
+
+        // 2. 同地址已有密码且未填覆盖密码：携带本地密码的同时仍保留公钥钉扎与 pairing_grant。
+        let same_url_settings = DesktopSettings {
+            device_name: "同中转设备".to_string(),
+            relay_server_url: Some("https://new-relay.example.com".to_string()),
+            relay_password: Some("existing-pw".to_string()),
+            ..Default::default()
+        };
+        let cfg2 = build_relay_invitee_config(&invite, &same_url_settings, None);
+        assert_eq!(cfg2.instance_password, "existing-pw");
+        assert_eq!(cfg2.pairing_grant, Some(([1u8; 16], [2u8; 16])));
+        assert_eq!(
+            cfg2.expected_server_pubkey,
+            Some(server_key.public_key_bytes())
+        );
+
+        // 3. 显式传入密码覆盖：优先使用覆盖密码并严格钉扎邀请码中的服务端公钥。
+        let cfg3 = build_relay_invitee_config(&invite, &same_url_settings, Some("override-pw"));
+        assert_eq!(cfg3.instance_password, "override-pw");
+        assert_eq!(
+            cfg3.expected_server_pubkey,
+            Some(server_key.public_key_bytes())
+        );
+    }
+
+    #[test]
+    fn relay_net_error_formats_actionable_chinese_messages_and_test_dto_serializes() {
+        let mismatch = NetError::ServerIdentityMismatch {
+            expected_fingerprint: "AAAA-BBBB-CCCC-DDDD".to_string(),
+            actual_fingerprint: "1111-2222-3333-4444".to_string(),
+        };
+        let mismatch_msg = format_relay_net_error(&mismatch);
+        assert!(mismatch_msg.contains("AAAA-BBBB-CCCC-DDDD"));
+        assert!(mismatch_msg.contains("1111-2222-3333-4444"));
+        assert!(mismatch_msg.contains("重置指纹"));
+
+        let skew = NetError::ClockSkew("skew=300s".to_string());
+        let skew_msg = format_relay_net_error(&skew);
+        assert!(skew_msg.contains("±120 秒"));
+        assert!(skew_msg.contains("校准网络时间"));
+
+        let revoked = NetError::DeviceRevoked("revoked_by_admin".to_string());
+        let revoked_msg = format_relay_net_error(&revoked);
+        assert!(revoked_msg.contains("吊销"));
+        assert!(revoked_msg.contains("重新批准"));
+
+        let dto = RelayTestResultDto {
+            ok: true,
+            message: "ok".to_string(),
+            server_fingerprint: Some("A1B2-C3D4-E5F6-7890".to_string()),
+            auth_mode: Some("allowlist".to_string()),
+            device_enrolled: Some(true),
+        };
+        let json = serde_json::to_value(&dto).expect("序列化 RelayTestResultDto 应成功");
+        assert_eq!(
+            json["serverFingerprint"],
+            serde_json::json!("A1B2-C3D4-E5F6-7890")
+        );
+        assert_eq!(json["authMode"], serde_json::json!("allowlist"));
+        assert_eq!(json["deviceEnrolled"], serde_json::json!(true));
     }
 }
