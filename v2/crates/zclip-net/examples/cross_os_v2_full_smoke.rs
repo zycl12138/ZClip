@@ -223,9 +223,8 @@ async fn main() {
     let relay_client = Arc::new(
         RelayClient::new(
             RelayClientConfig {
-                base_url: relay_url.clone(),
-                instance_password: relay_password.clone(),
                 request_timeout_ms: 20_000,
+                ..RelayClientConfig::new(relay_url.clone(), relay_password.clone())
             },
             Arc::clone(&keys_net),
         )

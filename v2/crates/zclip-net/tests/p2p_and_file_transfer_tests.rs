@@ -14,8 +14,12 @@ use tokio::runtime::Handle;
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use zclip_core::{DeliveryRoute, FakeClock, PeerDispatchError, SendOutcome, Transport};
+use zclip_crypto::auth::{
+    derive_relay_auth_keys, hash_relay_credential, verify_credential_proof, EphemeralX25519Key,
+    ServerIdentityKey,
+};
 use zclip_crypto::identity::DeviceKeyMaterial;
-use zclip_crypto::signing::verify_canonical;
+use zclip_crypto::signing::{sign_canonical, verify_canonical};
 use zclip_crypto::{random_bytes, sha256};
 use zclip_protocol::delivery::{
     open_clipboard_envelope, seal_clipboard_envelope, ClipboardPayload, EncryptedEnvelope,
@@ -23,14 +27,17 @@ use zclip_protocol::delivery::{
 };
 use zclip_protocol::membership::{evaluate_group_records, GroupState, MembershipRecord};
 use zclip_protocol::relay::{
-    AuthBeginRequest, AuthBeginResponse, AuthChallengeTranscript, AuthFinishRequest,
-    AuthFinishResponse, NatKind, P2pCandidate, P2pCandidateKind, P2pSignalKind, P2pSignalPayload,
-    PairingCreateRequest, PairingCreateResponse, PairingExchangeRequest, PairingExchangeResponse,
-    PairingRelayItem, RelayWsFrame, StageFileChunkSpec, StageFileRequest, StageFileResponse,
+    AuthBeginRequest, AuthBeginResponse, AuthChallengeTranscript, AuthCredentialKind,
+    AuthFinishRequest, AuthFinishResponse, NatKind, P2pCandidate, P2pCandidateKind, P2pSignalKind,
+    P2pSignalPayload, PairingCreateRequest, PairingCreateResponse, PairingExchangeRequest,
+    PairingExchangeResponse, PairingRelayItem, RelayWsFrame, ServerAuthChallengeTranscript,
+    ServerCapabilities, StageFileChunkSpec, StageFileRequest, StageFileResponse,
     StageFileUploadTicket, PATH_AUTH_BEGIN, PATH_AUTH_FINISH, PATH_BLOBS_PREFIX, PATH_FILES_STAGE,
     PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE, PATH_WS,
 };
-use zclip_protocol::types::{DeviceId, Digest32, EventId, GroupId, MembershipId, PROTOCOL_VERSION};
+use zclip_protocol::types::{
+    DeviceId, Digest32, EventId, GroupId, MembershipId, Signature64, PROTOCOL_VERSION,
+};
 use zclip_storage::EncryptedFileVault;
 
 use zclip_net::{
@@ -633,11 +640,13 @@ struct MockChallengeRecord {
     device_id: DeviceId,
     signing_public_key: [u8; 32],
     client_nonce: [u8; 16],
+    client_eph_pub: [u8; 32],
+    auth_proof_key: [u8; 32],
 }
 
 /// 模拟支持跨网配对、分块文件暂存与 WS P2P 信令转发的轻量内存服务端状态。
-#[derive(Default)]
 struct ExtendedMockRelayState {
+    server_key: ServerIdentityKey,
     password: String,
     challenges: HashMap<[u8; 16], MockChallengeRecord>,
     sessions: HashMap<String, DeviceId>,
@@ -645,6 +654,21 @@ struct ExtendedMockRelayState {
     pairing_items: HashMap<[u8; 16], Vec<PairingRelayItem>>,
     blobs: HashMap<String, Vec<u8>>,
     ws_p2p_signals_received: Vec<(MembershipId, MembershipId, P2pSignalKind)>,
+}
+
+impl Default for ExtendedMockRelayState {
+    fn default() -> Self {
+        Self {
+            server_key: ServerIdentityKey::generate(),
+            password: String::new(),
+            challenges: HashMap::new(),
+            sessions: HashMap::new(),
+            pairing_secrets: HashMap::new(),
+            pairing_items: HashMap::new(),
+            blobs: HashMap::new(),
+            ws_p2p_signals_received: Vec::new(),
+        }
+    }
 }
 
 async fn start_extended_mock_relay(
@@ -799,14 +823,55 @@ fn handle_extended_http(
 
     if method == "POST" && path == PATH_AUTH_BEGIN {
         let req: AuthBeginRequest = ciborium::from_reader(body).unwrap();
-        if req.instance_password != guard.password {
+        if req.protocol != PROTOCOL_VERSION {
             return ("401 Unauthorized", Vec::new());
         }
+        let challenge_id = random_bytes::<16>();
+        let server_nonce = random_bytes::<32>();
+        let server_eph = EphemeralX25519Key::generate();
+        let server_eph_pub = server_eph.public_bytes();
+        let server_identity_pub = guard.server_key.public_key_bytes();
+        let issued_at_ms = now_unix_ms();
+        let expires_at_ms = issued_at_ms + 60_000;
+        let shared = server_eph.diffie_hellman(&req.client_eph_pub).unwrap();
+        let auth_keys = derive_relay_auth_keys(
+            &shared,
+            &challenge_id,
+            &req.client_nonce,
+            &server_nonce,
+            &req.client_eph_pub,
+            &server_eph_pub,
+            &req.identity.device_id,
+            &server_identity_pub,
+        )
+        .unwrap();
+        let server_transcript = ServerAuthChallengeTranscript {
+            protocol: PROTOCOL_VERSION.to_string(),
+            challenge_id,
+            client_nonce: req.client_nonce,
+            server_nonce,
+            client_eph_pub: req.client_eph_pub,
+            server_eph_pub,
+            device_id: DeviceId(req.identity.device_id),
+            server_identity_pub,
+            issued_at_ms,
+            expires_at_ms,
+        };
+        let server_sig = sign_canonical(
+            &guard.server_key.signing_key(),
+            "auth-challenge",
+            "server",
+            &server_transcript,
+        )
+        .unwrap();
         let resp = AuthBeginResponse {
-            challenge_id: random_bytes::<16>(),
-            server_nonce: random_bytes::<32>(),
-            issued_at_ms: now_unix_ms(),
-            expires_at_ms: now_unix_ms() + 60_000,
+            challenge_id,
+            server_nonce,
+            server_eph_pub,
+            server_identity_pub,
+            issued_at_ms,
+            expires_at_ms,
+            server_signature: Signature64(server_sig),
         };
         guard.challenges.insert(
             resp.challenge_id,
@@ -815,6 +880,8 @@ fn handle_extended_http(
                 device_id: DeviceId(req.identity.device_id),
                 signing_public_key: req.identity.signing_public_key,
                 client_nonce: req.client_nonce,
+                client_eph_pub: req.client_eph_pub,
+                auth_proof_key: auth_keys.auth_proof_key,
             },
         );
         ciborium::into_writer(&resp, &mut out).unwrap();
@@ -828,6 +895,8 @@ fn handle_extended_http(
             device_id: dev_id,
             signing_public_key: pub_key,
             client_nonce,
+            client_eph_pub,
+            auth_proof_key,
         }) = guard.challenges.remove(&req.challenge_id)
         else {
             return ("401 Unauthorized", Vec::new());
@@ -837,7 +906,10 @@ fn handle_extended_http(
             challenge_id: begin.challenge_id,
             server_nonce: begin.server_nonce,
             client_nonce,
+            client_eph_pub,
+            server_eph_pub: begin.server_eph_pub,
             device_id: dev_id,
+            server_identity_pub: begin.server_identity_pub,
             issued_at_ms: begin.issued_at_ms,
             expires_at_ms: begin.expires_at_ms,
         };
@@ -852,12 +924,32 @@ fn handle_extended_http(
         {
             return ("401 Unauthorized", Vec::new());
         }
+        if !guard.password.is_empty() {
+            let expected_hash = hash_relay_credential(&guard.password);
+            let proof_ok = match (&req.credential_kind, req.credential_proof.as_deref()) {
+                (AuthCredentialKind::SecretProof, Some(p)) if p.len() == 32 => {
+                    let mut arr = [0u8; 32];
+                    arr.copy_from_slice(p);
+                    verify_credential_proof(&auth_proof_key, &expected_hash, &arr)
+                }
+                _ => false,
+            };
+            if !proof_ok {
+                return ("401 Unauthorized", Vec::new());
+            }
+        }
         let token = random_bytes::<16>();
         guard.sessions.insert(hex::encode(token), dev_id);
         ciborium::into_writer(
             &AuthFinishResponse {
                 session_token: token,
                 expires_at_ms: now_unix_ms() + 3_600_000,
+                server_capabilities: ServerCapabilities {
+                    max_relay_file_bytes: 32 * 1024 * 1024,
+                    udp_stun_addr: None,
+                    auth_mode: "password".to_string(),
+                    device_enrolled: true,
+                },
             },
             &mut out,
         )
@@ -976,9 +1068,8 @@ async fn relay_invite_code_e2ee_pairing_file_staging_and_ws_p2p_signal() {
     let a_records = Arc::new(Mutex::new(vec![g_a]));
 
     let cfg = RelayClientConfig {
-        base_url: format!("http://{addr}"),
-        instance_password: "relay-test-password".to_string(),
         request_timeout_ms: 5_000,
+        ..RelayClientConfig::new(format!("http://{addr}"), "relay-test-password")
     };
     let client_a = Arc::new(RelayClient::new(cfg.clone(), Arc::clone(&keys_a)).unwrap());
     let client_b = Arc::new(RelayClient::new(cfg, Arc::clone(&keys_b)).unwrap());
@@ -1382,9 +1473,8 @@ async fn relay_pairing_sas_reject_immediate_accepted_race_and_transient_retry() 
     let mid_a = *s0.active_members.keys().next().unwrap();
 
     let cfg = RelayClientConfig {
-        base_url: format!("http://{addr}"),
-        instance_password: "relay-test-password".to_string(),
         request_timeout_ms: 5_000,
+        ..RelayClientConfig::new(format!("http://{addr}"), "relay-test-password")
     };
     let client_a = Arc::new(RelayClient::new(cfg.clone(), Arc::clone(&keys_a)).unwrap());
     let client_b = Arc::new(RelayClient::new(cfg, Arc::clone(&keys_b)).unwrap());
@@ -1545,6 +1635,8 @@ async fn relay_pairing_invitee_immediate_reply_race_and_transient_503_recovery()
     let g_a_srv = g_a.clone();
     let aad_srv = aad.clone();
 
+    let srv_key = Arc::new(ServerIdentityKey::generate());
+    let srv_key_task = Arc::clone(&srv_key);
     let srv_task = tokio::spawn(async move {
         let mut sessions = HashMap::<String, DeviceId>::new();
         let mut challenges = HashMap::<[u8; 16], MockChallengeRecord>::new();
@@ -1555,11 +1647,52 @@ async fn relay_pairing_invitee_immediate_reply_race_and_transient_503_recovery()
             let mut out = Vec::new();
             let (status, resp_body) = if method == "POST" && path == PATH_AUTH_BEGIN {
                 let req: AuthBeginRequest = ciborium::from_reader(body.as_slice()).unwrap();
+                let challenge_id = random_bytes::<16>();
+                let server_nonce = random_bytes::<32>();
+                let server_eph = EphemeralX25519Key::generate();
+                let server_eph_pub = server_eph.public_bytes();
+                let server_identity_pub = srv_key_task.public_key_bytes();
+                let issued_at_ms = now_unix_ms();
+                let expires_at_ms = issued_at_ms + 60_000;
+                let shared = server_eph.diffie_hellman(&req.client_eph_pub).unwrap();
+                let auth_keys = derive_relay_auth_keys(
+                    &shared,
+                    &challenge_id,
+                    &req.client_nonce,
+                    &server_nonce,
+                    &req.client_eph_pub,
+                    &server_eph_pub,
+                    &req.identity.device_id,
+                    &server_identity_pub,
+                )
+                .unwrap();
+                let server_transcript = ServerAuthChallengeTranscript {
+                    protocol: req.protocol,
+                    challenge_id,
+                    client_nonce: req.client_nonce,
+                    server_nonce,
+                    client_eph_pub: req.client_eph_pub,
+                    server_eph_pub,
+                    device_id: DeviceId(req.identity.device_id),
+                    server_identity_pub,
+                    issued_at_ms,
+                    expires_at_ms,
+                };
+                let server_sig = sign_canonical(
+                    &srv_key_task.signing_key(),
+                    "auth-challenge",
+                    "server",
+                    &server_transcript,
+                )
+                .unwrap();
                 let resp = AuthBeginResponse {
-                    challenge_id: random_bytes::<16>(),
-                    server_nonce: random_bytes::<32>(),
-                    issued_at_ms: now_unix_ms(),
-                    expires_at_ms: now_unix_ms() + 60_000,
+                    challenge_id,
+                    server_nonce,
+                    server_eph_pub,
+                    server_identity_pub,
+                    issued_at_ms,
+                    expires_at_ms,
+                    server_signature: Signature64(server_sig),
                 };
                 challenges.insert(
                     resp.challenge_id,
@@ -1568,6 +1701,8 @@ async fn relay_pairing_invitee_immediate_reply_race_and_transient_503_recovery()
                         device_id: DeviceId(req.identity.device_id),
                         signing_public_key: req.identity.signing_public_key,
                         client_nonce: req.client_nonce,
+                        client_eph_pub: req.client_eph_pub,
+                        auth_proof_key: auth_keys.auth_proof_key,
                     },
                 );
                 ciborium::into_writer(&resp, &mut out).unwrap();
@@ -1581,6 +1716,12 @@ async fn relay_pairing_invitee_immediate_reply_race_and_transient_503_recovery()
                     &AuthFinishResponse {
                         session_token: tok,
                         expires_at_ms: now_unix_ms() + 3_600_000,
+                        server_capabilities: ServerCapabilities {
+                            max_relay_file_bytes: 32 * 1024 * 1024,
+                            udp_stun_addr: None,
+                            auth_mode: "password".to_string(),
+                            device_enrolled: true,
+                        },
                     },
                     &mut out,
                 )
@@ -1651,9 +1792,8 @@ async fn relay_pairing_invitee_immediate_reply_race_and_transient_503_recovery()
 
     let client_b = RelayClient::new(
         RelayClientConfig {
-            base_url: format!("http://{addr}"),
-            instance_password: "pass".to_string(),
             request_timeout_ms: 5_000,
+            ..RelayClientConfig::new(format!("http://{addr}"), "pass")
         },
         Arc::clone(&keys_b),
     )
@@ -1667,6 +1807,7 @@ async fn relay_pairing_invitee_immediate_reply_race_and_transient_503_recovery()
         inviter_device_id: DeviceId(keys_a.device_id()),
         short_code: "123456".to_string(),
         expires_at_ms: now_unix_ms() + 60_000,
+        server_identity_pub: Some(srv_key.public_key_bytes()),
     };
 
     let completed = invitee_run_relay_pairing(

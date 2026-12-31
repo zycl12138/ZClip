@@ -20,6 +20,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64_URL;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
+use zclip_crypto::auth::{format_server_pubkey_short_fingerprint, parse_server_pubkey_hex};
 use zclip_crypto::e2ee::LocalStorageCipher;
 use zclip_crypto::identity::DeviceKeyMaterial;
 use zclip_crypto::{random_bytes, sha256};
@@ -34,7 +35,7 @@ use crate::pairing::{
     invitee_verify_accepted, inviter_finalize_membership_add, inviter_verify_confirm_code,
     PairingMessage, PairingSasConfirmCallback,
 };
-use crate::relay_client::RelayClient;
+use crate::relay_client::{RelayClient, RelayClientConfig};
 
 /// 跨网配对邀请码字符串前缀。
 pub const RELAY_INVITE_PREFIX: &str = "zclip-relay://";
@@ -50,6 +51,40 @@ const MAX_TRANSIENT_POLL_RETRIES: u32 = 8;
 
 /// 跨网配对瞬时网络错误退避等待上限。
 const MAX_TRANSIENT_RETRY_BACKOFF: Duration = Duration::from_secs(2);
+
+/// `Option<[u8; 32]>` 的 CBOR 字节串序列化辅助模块，兼容缺失该字段的历史邀请码。
+mod opt_bytes_32 {
+    use serde::{Deserializer, Serializer};
+    use serde_bytes::{ByteBuf, Bytes};
+
+    /// 将 `Option<[u8; 32]>` 序列化为紧凑 CBOR 字节串或 `null`。
+    pub fn serialize<S>(val: &Option<[u8; 32]>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match val {
+            Some(bytes) => serializer.serialize_some(Bytes::new(bytes)),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    /// 将 CBOR 字节串或 `null` 反序列化为 `Option<[u8; 32]>`。
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<[u8; 32]>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let opt: Option<ByteBuf> = serde::Deserialize::deserialize(deserializer)?;
+        match opt {
+            None => Ok(None),
+            Some(buf) => {
+                let arr: [u8; 32] = buf.into_vec().try_into().map_err(|v: Vec<u8>| {
+                    serde::de::Error::invalid_length(v.len(), &"32 字节服务端 Ed25519 公钥")
+                })?;
+                Ok(Some(arr))
+            }
+        }
+    }
+}
 
 /// 跨网配对邀请码结构（序列化为紧凑可复制的 `zclip-relay://<base64url>`）。
 ///
@@ -75,10 +110,17 @@ pub struct RelayInviteCode {
     pub short_code: String,
     /// 邀请过期时间戳（Unix 毫秒）。
     pub expires_at_ms: u64,
+    /// 可选的中转服务端长期 Ed25519 身份公钥（带外传递，防止新设备首次接入遭假冒中转劫持）。
+    #[serde(default, with = "opt_bytes_32")]
+    pub server_identity_pub: Option<[u8; 32]>,
 }
 
 impl fmt::Debug for RelayInviteCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let server_fp = self
+            .server_identity_pub
+            .as_ref()
+            .map(format_server_pubkey_short_fingerprint);
         f.debug_struct("RelayInviteCode")
             .field("protocol", &self.protocol)
             .field("relay_url", &self.relay_url)
@@ -88,11 +130,28 @@ impl fmt::Debug for RelayInviteCode {
             .field("inviter_device_id", &self.inviter_device_id)
             .field("short_code", &self.short_code)
             .field("expires_at_ms", &self.expires_at_ms)
+            .field("server_identity_fingerprint", &server_fp)
             .finish()
     }
 }
 
 impl RelayInviteCode {
+    /// 为被邀请方构造无需实例密码的 `PairingGrant` 中转客户端配置，自动钉扎邀请码中的服务端公钥。
+    pub fn to_invitee_relay_config(
+        &self,
+        device_label: Option<String>,
+        request_timeout_ms: u64,
+    ) -> RelayClientConfig {
+        RelayClientConfig {
+            base_url: self.relay_url.clone(),
+            instance_password: String::new(),
+            request_timeout_ms,
+            expected_server_pubkey: self.server_identity_pub,
+            device_label,
+            pairing_grant: Some((self.pairing_id, self.pairing_secret)),
+        }
+    }
+
     /// 将跨网配对邀请码编码为紧凑可复制的 `zclip-relay://...` 字符串。
     pub fn encode_string(&self) -> NetResult<String> {
         let mut buf = Vec::new();
@@ -128,8 +187,23 @@ impl RelayInviteCode {
                 "跨网邀请码缺少有效的带外 e2ee_key".to_string(),
             ));
         }
+        if let Some(server_pub) = code.server_identity_pub {
+            validate_server_identity_pubkey(&server_pub)?;
+        }
         Ok(code)
     }
+}
+
+/// 校验邀请码内携带的服务端 Ed25519 公钥非全零且为合法曲线点。
+fn validate_server_identity_pubkey(pubkey: &[u8; 32]) -> NetResult<()> {
+    if *pubkey == [0u8; 32] {
+        return Err(NetError::SecurityBlocked(
+            "跨网邀请码携带非法全零服务端公钥".to_string(),
+        ));
+    }
+    parse_server_pubkey_hex(&hex::encode(pubkey))
+        .map_err(|e| NetError::SecurityBlocked(format!("跨网邀请码服务端公钥非法: {e}")))?;
+    Ok(())
 }
 
 /// 邀请方完成跨网双签后的持久化回调：由调用方原子落盘成员记录并返回最新完整组记录列表。
@@ -173,6 +247,11 @@ pub async fn open_relay_pairing_invite(
     let resp = client
         .create_pairing_session(group_id, inviter_mid, clamped_ttl)
         .await?;
+    // 自动附带已验签的服务端长期公钥，供被邀请方带外钉扎防假冒中转。
+    let server_pubkey = match client.pinned_server_pubkey() {
+        Some(pk) => pk,
+        None => client.ensure_session().await?.server_pubkey,
+    };
     // 客户端独立生成 32 字节带外加密密钥，绝不发送给中转服务器。
     let e2ee_key = random_bytes::<32>();
     Ok(RelayInviteCode {
@@ -184,6 +263,7 @@ pub async fn open_relay_pairing_invite(
         inviter_device_id: DeviceId(inviter_keys.device_id()),
         short_code: resp.short_code,
         expires_at_ms: resp.expires_at_ms,
+        server_identity_pub: Some(server_pubkey),
     })
 }
 
@@ -473,6 +553,11 @@ pub async fn invitee_run_relay_pairing(
     }
     if current_unix_ms() > invite.expires_at_ms {
         return Err(NetError::Pairing("跨网配对邀请码已过期".to_string()));
+    }
+    // 若邀请码携带服务端长期公钥，强制与中转客户端当前服务端公钥对齐并钉扎，防带外信任被篡改。
+    if let Some(expected_pub) = invite.server_identity_pub {
+        validate_server_identity_pubkey(&expected_pub)?;
+        client.enforce_expected_server_pubkey(expected_pub).await?;
     }
 
     let cipher = derive_pairing_channel_cipher(
@@ -862,5 +947,40 @@ mod tests {
         assert!(open_pairing_message(&fake_cipher, &aad, &ct)
             .unwrap_err()
             .is_security_blocked());
+    }
+
+    #[test]
+    fn relay_invite_code_decodes_legacy_payload_without_server_identity_pub() {
+        #[derive(Serialize)]
+        struct LegacyRelayInviteCode {
+            protocol: String,
+            relay_url: String,
+            #[serde(with = "serde_bytes")]
+            pairing_id: [u8; 16],
+            #[serde(with = "serde_bytes")]
+            pairing_secret: [u8; 16],
+            #[serde(with = "serde_bytes")]
+            e2ee_key: [u8; 32],
+            inviter_device_id: DeviceId,
+            short_code: String,
+            expires_at_ms: u64,
+        }
+
+        let legacy = LegacyRelayInviteCode {
+            protocol: PROTOCOL_VERSION.to_string(),
+            relay_url: "https://relay.example.com".to_string(),
+            pairing_id: [0x12; 16],
+            pairing_secret: [0x34; 16],
+            e2ee_key: [0x56; 32],
+            inviter_device_id: DeviceId([0x78; 32]),
+            short_code: "123456".to_string(),
+            expires_at_ms: 1_900_000_000_000,
+        };
+        let mut buf = Vec::new();
+        ciborium::into_writer(&legacy, &mut buf).unwrap();
+        let raw = format!("{RELAY_INVITE_PREFIX}{}", BASE64_URL.encode(buf));
+        let decoded = RelayInviteCode::decode_string(&raw).unwrap();
+        assert_eq!(decoded.server_identity_pub, None);
+        assert_eq!(decoded.relay_url, "https://relay.example.com");
     }
 }

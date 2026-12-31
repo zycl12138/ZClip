@@ -19,8 +19,10 @@ use tokio::runtime::Handle;
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use zclip_core::{DeliveryRoute, FakeClock, PeerDispatchError, SendOutcome, Transport};
+use zclip_crypto::auth::{EphemeralX25519Key, ServerIdentityKey};
 use zclip_crypto::identity::DeviceKeyMaterial;
 use zclip_crypto::random_bytes;
+use zclip_crypto::signing::sign_canonical;
 use zclip_protocol::delivery::{
     open_clipboard_envelope, seal_clipboard_envelope, ClipboardPayload, EncryptedEnvelope,
     ReceiptPhase, SignedCancel, SignedReceipt,
@@ -28,9 +30,10 @@ use zclip_protocol::delivery::{
 use zclip_protocol::membership::{evaluate_group_records, MemberInfo, MembershipRecord};
 use zclip_protocol::relay::{
     AuthBeginRequest, AuthBeginResponse, AuthFinishRequest, AuthFinishResponse, NatKind,
-    RelayWsFrame, PATH_AUTH_BEGIN, PATH_AUTH_FINISH, PATH_WS,
+    RelayWsFrame, ServerAuthChallengeTranscript, ServerCapabilities, PATH_AUTH_BEGIN,
+    PATH_AUTH_FINISH, PATH_WS,
 };
-use zclip_protocol::types::{DeviceId, EventId, GroupId, MembershipId};
+use zclip_protocol::types::{DeviceId, EventId, GroupId, MembershipId, Signature64};
 
 use zclip_net::{
     decode_zcp1_reflect_response, encode_zcp1_reflect_response, HybridRouterConfig,
@@ -420,11 +423,14 @@ async fn relay_transport_trigger_reconnect_now_interrupts_long_backoff_and_rebui
     let reject_ws = Arc::new(AtomicBool::new(false));
     let ws_accepted_srv = Arc::clone(&ws_accepted);
     let reject_ws_srv = Arc::clone(&reject_ws);
+    let server_key = Arc::new(ServerIdentityKey::generate());
+    let server_key_srv = Arc::clone(&server_key);
 
     let srv_task = tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             let ws_cnt = Arc::clone(&ws_accepted_srv);
             let reject_flag = Arc::clone(&reject_ws_srv);
+            let server_key = Arc::clone(&server_key_srv);
             tokio::spawn(async move {
                 let mut peek_buf = [0u8; 512];
                 let n = stream.peek(&mut peek_buf).await.unwrap_or(0);
@@ -474,13 +480,41 @@ async fn relay_transport_trigger_reconnect_now_interrupts_long_backoff_and_rebui
                 if let Some((method, path, body)) = read_http_request(&mut stream).await {
                     let mut out = Vec::new();
                     let (status, resp_body) = if method == "POST" && path == PATH_AUTH_BEGIN {
-                        let _req: AuthBeginRequest =
-                            ciborium::from_reader(body.as_slice()).unwrap();
+                        let req: AuthBeginRequest = ciborium::from_reader(body.as_slice()).unwrap();
+                        let challenge_id = random_bytes::<16>();
+                        let server_nonce = random_bytes::<32>();
+                        let server_eph = EphemeralX25519Key::generate();
+                        let server_eph_pub = server_eph.public_bytes();
+                        let server_identity_pub = server_key.public_key_bytes();
+                        let issued_at_ms = now_unix_ms();
+                        let expires_at_ms = issued_at_ms + 60_000;
+                        let server_transcript = ServerAuthChallengeTranscript {
+                            protocol: req.protocol,
+                            challenge_id,
+                            client_nonce: req.client_nonce,
+                            server_nonce,
+                            client_eph_pub: req.client_eph_pub,
+                            server_eph_pub,
+                            device_id: DeviceId(req.identity.device_id),
+                            server_identity_pub,
+                            issued_at_ms,
+                            expires_at_ms,
+                        };
+                        let server_sig = sign_canonical(
+                            &server_key.signing_key(),
+                            "auth-challenge",
+                            "server",
+                            &server_transcript,
+                        )
+                        .unwrap();
                         let resp = AuthBeginResponse {
-                            challenge_id: random_bytes::<16>(),
-                            server_nonce: random_bytes::<32>(),
-                            issued_at_ms: now_unix_ms(),
-                            expires_at_ms: now_unix_ms() + 60_000,
+                            challenge_id,
+                            server_nonce,
+                            server_eph_pub,
+                            server_identity_pub,
+                            issued_at_ms,
+                            expires_at_ms,
+                            server_signature: Signature64(server_sig),
                         };
                         ciborium::into_writer(&resp, &mut out).unwrap();
                         ("200 OK", out)
@@ -491,6 +525,12 @@ async fn relay_transport_trigger_reconnect_now_interrupts_long_backoff_and_rebui
                             &AuthFinishResponse {
                                 session_token: random_bytes::<16>(),
                                 expires_at_ms: now_unix_ms() + 3_600_000,
+                                server_capabilities: ServerCapabilities {
+                                    max_relay_file_bytes: 16 * 1024 * 1024,
+                                    udp_stun_addr: None,
+                                    auth_mode: "password".to_string(),
+                                    device_enrolled: true,
+                                },
                             },
                             &mut out,
                         )
@@ -515,9 +555,8 @@ async fn relay_transport_trigger_reconnect_now_interrupts_long_backoff_and_rebui
     let client = Arc::new(
         RelayClient::new(
             RelayClientConfig {
-                base_url: format!("http://{addr}"),
-                instance_password: "secret".to_string(),
                 request_timeout_ms: 5_000,
+                ..RelayClientConfig::new(format!("http://{addr}"), "secret")
             },
             Arc::clone(&f.keys_a),
         )

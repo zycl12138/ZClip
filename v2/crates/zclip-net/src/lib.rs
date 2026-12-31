@@ -48,9 +48,10 @@ pub use pairing::{
 };
 pub use relay_client::{
     P2pSignalHandler, RelayClient, RelayClientConfig, RelayInboundHandlers, RelayReconnectCallback,
-    RelaySession, RelayTransport, RelayWsConnection, DEFAULT_RELAY_TIMEOUT_MS,
-    DEFAULT_WS_PING_INTERVAL, DEFAULT_WS_READ_TIMEOUT, DEFAULT_WS_RECEIPT_WAIT_MS,
-    DEFAULT_WS_RECONNECT_INITIAL_BACKOFF, DEFAULT_WS_RECONNECT_MAX_BACKOFF,
+    RelaySession, RelayTransport, RelayWsConnection, ServerPubkeyObservedCallback,
+    DEFAULT_RELAY_TIMEOUT_MS, DEFAULT_WS_PING_INTERVAL, DEFAULT_WS_READ_TIMEOUT,
+    DEFAULT_WS_RECEIPT_WAIT_MS, DEFAULT_WS_RECONNECT_INITIAL_BACKOFF,
+    DEFAULT_WS_RECONNECT_MAX_BACKOFF,
 };
 pub use relay_pairing::{
     invitee_run_relay_pairing, inviter_run_relay_pairing, inviter_run_relay_pairing_with_confirm,

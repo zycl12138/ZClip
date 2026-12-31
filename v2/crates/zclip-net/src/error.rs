@@ -57,6 +57,23 @@ pub enum NetError {
     #[error("远程中转认证失败: {0}")]
     AuthFailed(String),
 
+    /// 服务端 Ed25519 长期身份公钥与本地已钉扎指纹不匹配，疑似假冒中转或跳板机中间人劫持。
+    #[error("服务端身份公钥指纹不匹配（期望 {expected_fingerprint}，实际 {actual_fingerprint}），疑似假冒中转或中间人劫持")]
+    ServerIdentityMismatch {
+        /// 本地已钉扎或邀请码声明的服务端公钥短指纹。
+        expected_fingerprint: String,
+        /// 握手实际收到的服务端公钥短指纹。
+        actual_fingerprint: String,
+    },
+
+    /// 本机与服务端时钟偏差超过 ±120 秒（PoP 请求签名被服务端拒绝）。
+    #[error("本机与服务端时钟偏差超过 ±120 秒: {0}")]
+    ClockSkew(String),
+
+    /// 当前设备已被服务端管理员吊销，禁止继续接入。
+    #[error("当前设备已被服务端管理员吊销: {0}")]
+    DeviceRevoked(String),
+
     /// 配对协商流程状态或参数错误。
     #[error("配对协商失败: {0}")]
     Pairing(String),
@@ -84,6 +101,9 @@ impl NetError {
     pub fn is_security_blocked(&self) -> bool {
         match self {
             Self::SecurityBlocked(_)
+            | Self::ServerIdentityMismatch { .. }
+            | Self::ClockSkew(_)
+            | Self::DeviceRevoked(_)
             | Self::Protocol(_)
             | Self::Crypto(_)
             | Self::FrameTooLarge { .. } => true,
@@ -105,6 +125,16 @@ impl NetError {
     pub fn to_send_outcome(&self) -> SendOutcome {
         match self {
             Self::SecurityBlocked(reason) => SendOutcome::SecurityBlocked(reason.clone()),
+            Self::ServerIdentityMismatch {
+                expected_fingerprint,
+                actual_fingerprint,
+            } => SendOutcome::SecurityBlocked(format!(
+                "server_identity_mismatch:expected={expected_fingerprint},actual={actual_fingerprint}"
+            )),
+            Self::ClockSkew(reason) => SendOutcome::SecurityBlocked(format!("clock_skew:{reason}")),
+            Self::DeviceRevoked(reason) => {
+                SendOutcome::SecurityBlocked(format!("device_revoked:{reason}"))
+            }
             Self::Protocol(err) => SendOutcome::SecurityBlocked(format!("protocol_error:{err}")),
             Self::Crypto(err) => SendOutcome::SecurityBlocked(format!("crypto_error:{err}")),
             Self::RelayRejected {
@@ -160,6 +190,12 @@ mod tests {
                 message: "retry".to_string(),
             },
             NetError::AuthFailed("wrong_password".to_string()),
+            NetError::ServerIdentityMismatch {
+                expected_fingerprint: "AAAA-BBBB-CCCC-DDDD".to_string(),
+                actual_fingerprint: "1111-2222-3333-4444".to_string(),
+            },
+            NetError::ClockSkew("skew_exceeds_120s".to_string()),
+            NetError::DeviceRevoked("revoked_by_admin".to_string()),
             NetError::Pairing("timeout".to_string()),
             NetError::Io(std::io::Error::new(
                 std::io::ErrorKind::ConnectionRefused,
@@ -181,6 +217,30 @@ mod tests {
         assert!(matches!(
             auth_err.to_send_outcome(),
             SendOutcome::NetworkRetryable(ref msg) if msg.contains("relay_auth")
+        ));
+
+        let mismatch_err = NetError::ServerIdentityMismatch {
+            expected_fingerprint: "AAAA-BBBB-CCCC-DDDD".to_string(),
+            actual_fingerprint: "1111-2222-3333-4444".to_string(),
+        };
+        assert!(mismatch_err.is_security_blocked());
+        assert!(matches!(
+            mismatch_err.to_send_outcome(),
+            SendOutcome::SecurityBlocked(ref msg) if msg.contains("server_identity_mismatch")
+        ));
+
+        let skew_err = NetError::ClockSkew("skew_exceeds_120s".to_string());
+        assert!(skew_err.is_security_blocked());
+        assert!(matches!(
+            skew_err.to_send_outcome(),
+            SendOutcome::SecurityBlocked(ref msg) if msg.contains("clock_skew")
+        ));
+
+        let revoked_err = NetError::DeviceRevoked("revoked_by_admin".to_string());
+        assert!(revoked_err.is_security_blocked());
+        assert!(matches!(
+            revoked_err.to_send_outcome(),
+            SendOutcome::SecurityBlocked(ref msg) if msg.contains("device_revoked")
         ));
     }
 }

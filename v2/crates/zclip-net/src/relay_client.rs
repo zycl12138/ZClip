@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
@@ -29,22 +29,29 @@ use zclip_core::{
     CancelHandler, DeliveryRoute, EnvelopeHandler, MembershipHandler, PeerDispatchError,
     SendOutcome, Transport,
 };
+use zclip_crypto::auth::{
+    compute_credential_proof, compute_extra_headers_digest, compute_pairing_grant_proof,
+    compute_request_pop_mac, derive_relay_auth_keys, format_server_pubkey_short_fingerprint,
+    hash_relay_credential, EphemeralX25519Key,
+};
 use zclip_crypto::canonical::to_canonical_cbor;
 use zclip_crypto::identity::DeviceKeyMaterial;
-use zclip_crypto::signing::sign_canonical;
-use zclip_crypto::{random_bytes, sha256};
+use zclip_crypto::signing::{sign_canonical, verify_canonical};
+use zclip_crypto::{random_bytes, sha256, Zeroizing};
 use zclip_protocol::delivery::{EncryptedEnvelope, SignedCancel, SignedReceipt};
 use zclip_protocol::membership::MembershipRecord;
 use zclip_protocol::relay::{
-    blob_path, AuthBeginRequest, AuthBeginResponse, AuthChallengeTranscript, AuthFinishRequest,
-    AuthFinishResponse, BackfillEventItem, BackfillQueryRequest, BackfillQueryResponse,
-    CancelAckResponse, P2pSignalPayload, PairingCreateRequest, PairingCreateResponse,
-    PairingExchangeRequest, PairingExchangeResponse, PairingRelayItem, ReceiptAckResponse,
-    RelayErrorEnvelope, RelayWsFrame, StageEventRequest, StageEventResponse, StageFileChunkSpec,
+    blob_path, AuthBeginRequest, AuthBeginResponse, AuthChallengeTranscript, AuthCredentialKind,
+    AuthFinishRequest, AuthFinishResponse, BackfillEventItem, BackfillQueryRequest,
+    BackfillQueryResponse, CancelAckResponse, P2pSignalPayload, PairingCreateRequest,
+    PairingCreateResponse, PairingExchangeRequest, PairingExchangeResponse, PairingRelayItem,
+    ReceiptAckResponse, RelayErrorEnvelope, RelayWsFrame, ServerAuthChallengeTranscript,
+    ServerCapabilities, StageEventRequest, StageEventResponse, StageFileChunkSpec,
     StageFileRequest, StageFileResponse, StageFileUploadTicket, CONTENT_TYPE_CBOR, HEADER_EVENT_ID,
-    HEADER_SESSION_TOKEN, HEADER_TARGET_MEMBERSHIP, HEADER_UPLOAD_TOKEN, PATH_AUTH_BEGIN,
-    PATH_AUTH_FINISH, PATH_BACKFILL_LIST, PATH_CANCEL, PATH_EVENTS_STAGE, PATH_FILES_STAGE,
-    PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE, PATH_RECEIPTS, PATH_WS,
+    HEADER_POP_MAC, HEADER_POP_TIMESTAMP, HEADER_SESSION_TOKEN, HEADER_TARGET_MEMBERSHIP,
+    HEADER_UPLOAD_TOKEN, PATH_AUTH_BEGIN, PATH_AUTH_FINISH, PATH_BACKFILL_LIST, PATH_CANCEL,
+    PATH_EVENTS_STAGE, PATH_FILES_STAGE, PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE, PATH_RECEIPTS,
+    PATH_WS,
 };
 use zclip_protocol::types::{
     DeviceId, Digest32, EventId, GroupId, MembershipId, Signature64, MAX_CIPHERTEXT_BYTES,
@@ -78,36 +85,75 @@ pub const DEFAULT_WS_RECONNECT_MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// WS 单次写帧超时上限（15 秒）。
 const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// 首次观测到中转服务端 Ed25519 长期公钥（TOFU）时的回调类型，供上层持久化钉扎。
+pub type ServerPubkeyObservedCallback = Arc<dyn Fn([u8; 32]) + Send + Sync>;
+
 /// 远程密文中转客户端配置。
 ///
-/// `Debug` 实现对 `instance_password` 严格脱敏，严禁将实例密码写入日志。
+/// `Debug` 实现对 `instance_password` 与 `pairing_grant` 秘密严格脱敏，严禁将任何凭据写入日志。
 #[derive(Clone, PartialEq, Eq)]
 pub struct RelayClientConfig {
-    /// 远程中转服务端基础地址（如 `https://relay.example.com`）。
+    /// 远程中转服务端基础地址（如 `https://relay.example.com` 或 `https://relay.example.com/zc-secret`）。
     pub base_url: String,
-    /// 自建实例连接密码（仅用于实例接入鉴权，不授予任何同步组权限）。
+    /// 自建实例连接密码或一次性注册码（允许为空字符串，用于已入白名单设备免密认证）。
     pub instance_password: String,
     /// 单次请求超时时间（毫秒）。
     pub request_timeout_ms: u64,
+    /// 可选的已钉扎服务端 Ed25519 长期身份公钥（设置后握手必须严格匹配，否则立即阻断）。
+    pub expected_server_pubkey: Option<[u8; 32]>,
+    /// 可选的本机设备展示名（仅在首次入白名单时供服务端记录备注，不参与信任判定）。
+    pub device_label: Option<String>,
+    /// 可选的跨网配对自动准入凭据 `(pairing_id, pairing_secret)`（供被邀请方在 `allowlist` 模式下无密码准入）。
+    pub pairing_grant: Option<([u8; 16], [u8; 16])>,
+}
+
+impl RelayClientConfig {
+    /// 使用基础地址与可选接入密码/注册码构造默认远程中转客户端配置。
+    pub fn new(base_url: impl Into<String>, instance_password: impl Into<String>) -> Self {
+        Self {
+            base_url: base_url.into(),
+            instance_password: instance_password.into(),
+            request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
+            expected_server_pubkey: None,
+            device_label: None,
+            pairing_grant: None,
+        }
+    }
 }
 
 impl fmt::Debug for RelayClientConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let pinned_fp = self
+            .expected_server_pubkey
+            .as_ref()
+            .map(format_server_pubkey_short_fingerprint);
+        let pairing_grant_dbg = self
+            .pairing_grant
+            .map(|(pairing_id, _)| (hex::encode(pairing_id), "[REDACTED]"));
         f.debug_struct("RelayClientConfig")
             .field("base_url", &self.base_url)
             .field("instance_password", &"[REDACTED]")
             .field("request_timeout_ms", &self.request_timeout_ms)
+            .field("expected_server_fingerprint", &pinned_fp)
+            .field("device_label", &self.device_label)
+            .field("pairing_grant", &pairing_grant_dbg)
             .finish()
     }
 }
 
-/// 已缓存的中转实例访问会话。
+/// 已缓存的中转实例访问会话（包含永不出网的 PoP 签名密钥与服务端身份元数据）。
 #[derive(Clone, PartialEq, Eq)]
 pub struct RelaySession {
-    /// 16 字节随机实例会话令牌。
+    /// 16 字节随机实例会话公开令牌。
     pub session_token: [u8; 16],
     /// 会话过期时间戳（Unix 毫秒）。
     pub expires_at_ms: u64,
+    /// 本次握手在内存派生的请求 PoP（Proof-of-Possession）HMAC 密钥，释放时自动清零。
+    pub session_mac_key: Zeroizing<[u8; 32]>,
+    /// 本次握手验签确认的服务端长期 Ed25519 身份公钥。
+    pub server_pubkey: [u8; 32],
+    /// 鉴权通过后服务端下发的能力与准入模式元数据。
+    pub server_capabilities: ServerCapabilities,
 }
 
 impl fmt::Debug for RelaySession {
@@ -115,6 +161,9 @@ impl fmt::Debug for RelaySession {
         f.debug_struct("RelaySession")
             .field("session_token", &"[REDACTED]")
             .field("expires_at_ms", &self.expires_at_ms)
+            .field("session_mac_key", &"[REDACTED]")
+            .field("server_fingerprint", &self.server_fingerprint())
+            .field("server_capabilities", &self.server_capabilities)
             .finish()
     }
 }
@@ -128,6 +177,11 @@ impl RelaySession {
     /// 判断当前会话在给定时间戳是否仍有效（含 30 秒续期余量）。
     pub fn is_valid_at(&self, now_ms: u64) -> bool {
         now_ms.saturating_add(SESSION_RENEW_MARGIN_MS) < self.expires_at_ms
+    }
+
+    /// 返回便于人工核对的服务端长期公钥短指纹（`XXXX-XXXX-XXXX-XXXX`）。
+    pub fn server_fingerprint(&self) -> String {
+        format_server_pubkey_short_fingerprint(&self.server_pubkey)
     }
 }
 
@@ -194,6 +248,10 @@ pub struct RelayClient {
     session: Arc<RwLock<Option<RelaySession>>>,
     /// 单飞认证互斥锁，防止令牌过期瞬间多个并发请求惊群重复认证。
     auth_lock: Arc<AsyncMutex<()>>,
+    /// 已钉扎或首次 TOFU 观测到的服务端长期 Ed25519 公钥。
+    pinned_server_pubkey: Arc<StdRwLock<Option<[u8; 32]>>>,
+    /// 首次 TOFU 观测到服务端公钥时的可选回调。
+    on_server_pubkey_observed: StdMutex<Option<ServerPubkeyObservedCallback>>,
 }
 
 impl RelayClient {
@@ -212,12 +270,15 @@ impl RelayClient {
             .build()
             .map_err(|e| NetError::NetworkRetryable(format!("构建 HTTP 客户端失败: {e}")))?;
 
+        let initial_pinned = config.expected_server_pubkey;
         Ok(Self {
             config,
             keys,
             http,
             session: Arc::new(RwLock::new(None)),
             auth_lock: Arc::new(AsyncMutex::new(())),
+            pinned_server_pubkey: Arc::new(StdRwLock::new(initial_pinned)),
+            on_server_pubkey_observed: StdMutex::new(None),
         })
     }
 
@@ -226,55 +287,227 @@ impl RelayClient {
         &self.config
     }
 
-    /// 执行两步实例认证（`POST /v1/auth/begin` -> 签发 `AuthChallengeTranscript` -> `POST /v1/auth/finish`）并缓存会话令牌。
+    /// 返回当前已钉扎或首次 TOFU 观测到的服务端 Ed25519 公钥。
+    pub fn pinned_server_pubkey(&self) -> Option<[u8; 32]> {
+        self.pinned_server_pubkey.read().ok().and_then(|g| *g)
+    }
+
+    /// 构造期注册首次观测到服务端公钥（TOFU）时的回调。
+    pub fn with_on_server_pubkey_observed(self, callback: ServerPubkeyObservedCallback) -> Self {
+        self.set_on_server_pubkey_observed(Some(callback));
+        self
+    }
+
+    /// 运行期设置或清除首次观测到服务端公钥（TOFU）时的回调。
+    pub fn set_on_server_pubkey_observed(&self, callback: Option<ServerPubkeyObservedCallback>) {
+        if let Ok(mut guard) = self.on_server_pubkey_observed.lock() {
+            *guard = callback;
+        }
+    }
+
+    /// 校验并按需锁定预期服务端 Ed25519 公钥（例如跨网配对邀请码带外携带服务端公钥时调用）。
+    ///
+    /// - 若客户端当前已钉扎或缓存会话的服务端公钥与 `expected_pub` 不一致，立即返回 [`NetError::ServerIdentityMismatch`]；
+    /// - 若客户端尚未钉扎，则记录 `expected_pub`，确保后续认证握手强制校验服务端身份。
+    pub async fn enforce_expected_server_pubkey(&self, expected_pub: [u8; 32]) -> NetResult<()> {
+        if let Some(existing_session) = self.session.read().await.as_ref() {
+            if existing_session.server_pubkey != expected_pub {
+                return Err(NetError::ServerIdentityMismatch {
+                    expected_fingerprint: format_server_pubkey_short_fingerprint(&expected_pub),
+                    actual_fingerprint: existing_session.server_fingerprint(),
+                });
+            }
+        }
+        let mut guard = self
+            .pinned_server_pubkey
+            .write()
+            .expect("服务端公钥钉扎锁异常");
+        match *guard {
+            Some(existing) if existing != expected_pub => Err(NetError::ServerIdentityMismatch {
+                expected_fingerprint: format_server_pubkey_short_fingerprint(&expected_pub),
+                actual_fingerprint: format_server_pubkey_short_fingerprint(&existing),
+            }),
+            Some(_) => Ok(()),
+            None => {
+                *guard = Some(expected_pub);
+                Ok(())
+            }
+        }
+    }
+
+    /// 执行 1-RTT 零信任双向认证握手（临时 X25519 + 双向 Ed25519 + 零明文证明 + 公钥钉扎/TOFU）并缓存会话。
     pub async fn authenticate(&self) -> NetResult<RelaySession> {
         let client_nonce = random_bytes::<16>();
+        let client_eph = EphemeralX25519Key::generate();
+        let client_eph_pub = client_eph.public_bytes();
         let begin_req = AuthBeginRequest {
             protocol: PROTOCOL_VERSION.to_string(),
             identity: self.keys.public_identity(),
             client_nonce,
-            instance_password: self.config.instance_password.clone(),
+            client_eph_pub,
         };
 
         let begin_body = to_canonical_cbor(&begin_req)?;
         let begin_resp: AuthBeginResponse = self
             .post_cbor_unauthenticated(PATH_AUTH_BEGIN, begin_body)
             .await?;
+        if begin_resp.expires_at_ms < begin_resp.issued_at_ms {
+            return Err(NetError::SecurityBlocked(
+                "invalid_auth_challenge_window".to_string(),
+            ));
+        }
 
+        // 1. 立即验签服务端长期身份 Ed25519 挑战签名，杜绝未验签即协商密钥。
         let device_id = DeviceId(self.keys.device_id());
+        let server_transcript = ServerAuthChallengeTranscript {
+            protocol: PROTOCOL_VERSION.to_string(),
+            challenge_id: begin_resp.challenge_id,
+            client_nonce,
+            server_nonce: begin_resp.server_nonce,
+            client_eph_pub,
+            server_eph_pub: begin_resp.server_eph_pub,
+            device_id,
+            server_identity_pub: begin_resp.server_identity_pub,
+            issued_at_ms: begin_resp.issued_at_ms,
+            expires_at_ms: begin_resp.expires_at_ms,
+        };
+        verify_canonical(
+            &begin_resp.server_identity_pub,
+            "auth-challenge",
+            "server",
+            &server_transcript,
+            &begin_resp.server_signature.0,
+        )?;
+
+        // 2. 强制服务端公钥钉扎校验：一旦不匹配立即中止，绝不进入 /v1/auth/finish。
+        if let Some(expected_pub) = self.pinned_server_pubkey() {
+            if expected_pub != begin_resp.server_identity_pub {
+                return Err(NetError::ServerIdentityMismatch {
+                    expected_fingerprint: format_server_pubkey_short_fingerprint(&expected_pub),
+                    actual_fingerprint: format_server_pubkey_short_fingerprint(
+                        &begin_resp.server_identity_pub,
+                    ),
+                });
+            }
+        }
+
+        // 3. 临时 X25519 ECDH + HKDF 派生永不出网的 auth_proof_key 与 session_mac_key。
+        let shared = client_eph.diffie_hellman(&begin_resp.server_eph_pub)?;
+        let auth_keys = derive_relay_auth_keys(
+            &shared,
+            &begin_resp.challenge_id,
+            &client_nonce,
+            &begin_resp.server_nonce,
+            &client_eph_pub,
+            &begin_resp.server_eph_pub,
+            &device_id.0,
+            &begin_resp.server_identity_pub,
+        )?;
+
+        // 4. 构造强信道绑定挑战载荷并以设备长期 Ed25519 私钥签名。
         let transcript = AuthChallengeTranscript {
             protocol: PROTOCOL_VERSION.to_string(),
             challenge_id: begin_resp.challenge_id,
             server_nonce: begin_resp.server_nonce,
             client_nonce,
+            client_eph_pub,
+            server_eph_pub: begin_resp.server_eph_pub,
             device_id,
+            server_identity_pub: begin_resp.server_identity_pub,
             issued_at_ms: begin_resp.issued_at_ms,
             expires_at_ms: begin_resp.expires_at_ms,
         };
-
-        // 严格按协议约定使用 kind="auth-challenge", role="device" 域分离签名。
         let signature = sign_canonical(
             &self.keys.signing_key(),
             "auth-challenge",
             "device",
             &transcript,
         )?;
+
+        // 5. 按优先级计算零明文准入证明（PairingGrant > SecretProof > None）。
+        let trimmed_password = self.config.instance_password.trim();
+        let (credential_kind, credential_proof) = if trimmed_password.is_empty() {
+            if let Some((pairing_id, pairing_secret)) = self.config.pairing_grant {
+                let proof = compute_pairing_grant_proof(
+                    &auth_keys.auth_proof_key,
+                    &pairing_id,
+                    &pairing_secret,
+                );
+                (
+                    AuthCredentialKind::PairingGrant { pairing_id },
+                    Some(proof.to_vec()),
+                )
+            } else {
+                (AuthCredentialKind::None, None)
+            }
+        } else {
+            let cred_hash = Zeroizing::new(hash_relay_credential(trimmed_password));
+            let proof = compute_credential_proof(&auth_keys.auth_proof_key, &cred_hash);
+            (AuthCredentialKind::SecretProof, Some(proof.to_vec()))
+        };
+
         let finish_req = AuthFinishRequest {
             challenge_id: begin_resp.challenge_id,
             device_id,
             signature: Signature64(signature),
+            credential_kind,
+            credential_proof,
+            device_label: self.config.device_label.clone(),
         };
         let finish_body = to_canonical_cbor(&finish_req)?;
         let finish_resp: AuthFinishResponse = self
             .post_cbor_unauthenticated(PATH_AUTH_FINISH, finish_body)
             .await?;
 
+        // 6. 认证成功后完成 TOFU 记录并在锁外触发可选持久化回调。
+        let mut tofu_observed = false;
+        {
+            let mut guard = self
+                .pinned_server_pubkey
+                .write()
+                .expect("服务端公钥钉扎锁异常");
+            match *guard {
+                None => {
+                    *guard = Some(begin_resp.server_identity_pub);
+                    tofu_observed = true;
+                }
+                Some(existing) if existing != begin_resp.server_identity_pub => {
+                    return Err(NetError::ServerIdentityMismatch {
+                        expected_fingerprint: format_server_pubkey_short_fingerprint(&existing),
+                        actual_fingerprint: format_server_pubkey_short_fingerprint(
+                            &begin_resp.server_identity_pub,
+                        ),
+                    });
+                }
+                Some(_) => {}
+            }
+        }
+        if tofu_observed {
+            if let Some(cb) = self
+                .on_server_pubkey_observed
+                .lock()
+                .ok()
+                .and_then(|g| g.clone())
+            {
+                cb(begin_resp.server_identity_pub);
+            }
+        }
+
         let session = RelaySession {
             session_token: finish_resp.session_token,
             expires_at_ms: finish_resp.expires_at_ms,
+            session_mac_key: Zeroizing::new(auth_keys.session_mac_key),
+            server_pubkey: begin_resp.server_identity_pub,
+            server_capabilities: finish_resp.server_capabilities,
         };
         *self.session.write().await = Some(session.clone());
-        info!(expires_at_ms = session.expires_at_ms, "远程中转认证成功");
+        info!(
+            expires_at_ms = session.expires_at_ms,
+            server_fingerprint = %session.server_fingerprint(),
+            auth_mode = %session.server_capabilities.auth_mode,
+            device_enrolled = session.server_capabilities.device_enrolled,
+            "远程中转零信任认证成功"
+        );
         Ok(session)
     }
 
@@ -357,11 +590,17 @@ impl RelayClient {
             let session = self.ensure_session().await?;
 
             let mut headers = HeaderMap::new();
-            headers.insert(
-                HEADER_SESSION_TOKEN,
-                HeaderValue::from_str(&session.token_hex())
-                    .map_err(|e| NetError::Codec(format!("无效会话头: {e}")))?,
-            );
+            // PUT /v1/blobs/{digest} 的 PoP body_sha256 严格绑定路径摘要 digest.0，与服务端读体前先验 PoP 对齐。
+            apply_pop_headers(
+                &mut headers,
+                &session,
+                "PUT",
+                &path,
+                &digest.0,
+                Some(upload_token),
+                None,
+                None,
+            )?;
             headers.insert(
                 HEADER_UPLOAD_TOKEN,
                 HeaderValue::from_str(upload_token)
@@ -381,15 +620,17 @@ impl RelayClient {
                 .await
                 .map_err(|e| NetError::NetworkRetryable(format!("upload_blob:{e}")))?;
 
-            if resp.status() == StatusCode::UNAUTHORIZED && attempt == 0 {
+            if resp.status().is_success() {
+                return Ok(());
+            }
+            let status = resp.status();
+            let err = parse_error_response(resp).await;
+            if status == StatusCode::UNAUTHORIZED && attempt == 0 && should_retry_after_401(&err) {
                 self.invalidate_session_if_matches(session.session_token)
                     .await;
                 continue;
             }
-            if resp.status().is_success() {
-                return Ok(());
-            }
-            return Err(parse_error_response(resp).await);
+            return Err(err);
         }
 
         Err(NetError::AuthFailed(
@@ -397,22 +638,47 @@ impl RelayClient {
         ))
     }
 
-    /// 按精确 `target_membership_id` 分页拉取离线补收描述符列表（`POST /v1/backfill`）。
+    /// 按精确 `target_membership_id` 分页拉取离线补收描述符列表（`POST /v1/backfill`，不附带归属证明）。
     pub async fn list_backfill(
         &self,
         target_membership_id: MembershipId,
         after_seq: u64,
         limit: usize,
     ) -> NetResult<BackfillQueryResponse> {
+        self.list_backfill_with_proof(target_membership_id, after_seq, limit, None)
+            .await
+    }
+
+    /// 按精确 `target_membership_id` 分页拉取离线补收描述符列表，并可选附带成员归属证明防抢注。
+    pub async fn list_backfill_with_proof(
+        &self,
+        target_membership_id: MembershipId,
+        after_seq: u64,
+        limit: usize,
+        membership_proof: Option<MembershipRecord>,
+    ) -> NetResult<BackfillQueryResponse> {
         let req = BackfillQueryRequest {
             target_membership_id,
             after_seq,
             limit: limit.clamp(1, 100),
+            membership_proof,
         };
         self.post_cbor_authenticated(PATH_BACKFILL_LIST, &req).await
     }
 
-    /// 下载单条离线补收事件对应的密文 Blob（`GET /v1/blobs/{digest_hex}`），遇 401 自动刷新重试并核验长度与 SHA-256 摘要。
+    /// [`Self::list_backfill_with_proof`] 的语义别名，供按需携带成员归属证明拉取离线补收列表。
+    pub async fn query_backfill_with_proof(
+        &self,
+        target_membership_id: MembershipId,
+        after_seq: u64,
+        limit: usize,
+        membership_proof: Option<MembershipRecord>,
+    ) -> NetResult<BackfillQueryResponse> {
+        self.list_backfill_with_proof(target_membership_id, after_seq, limit, membership_proof)
+            .await
+    }
+
+    /// 下载单条离线补收事件对应的密文 Blob（`GET /v1/blobs/{digest_hex}`），遇可恢复 401 自动刷新重试并核验长度与 SHA-256 摘要。
     pub async fn download_blob(
         &self,
         item: &BackfillEventItem,
@@ -420,24 +686,32 @@ impl RelayClient {
     ) -> NetResult<Vec<u8>> {
         let path = blob_path(&item.descriptor.ciphertext_digest);
         let url = self.endpoint_url(&path);
+        let empty_body_sha256 = sha256(&[]);
+        let target_mid_hex = target_membership_id.to_hex();
+        let event_id_hex = item.descriptor.event_id.to_hex();
 
         for attempt in 0..2 {
             let session = self.ensure_session().await?;
 
             let mut headers = HeaderMap::new();
-            headers.insert(
-                HEADER_SESSION_TOKEN,
-                HeaderValue::from_str(&session.token_hex())
-                    .map_err(|e| NetError::Codec(format!("无效会话头: {e}")))?,
-            );
+            apply_pop_headers(
+                &mut headers,
+                &session,
+                "GET",
+                &path,
+                &empty_body_sha256,
+                None,
+                Some(&target_mid_hex),
+                Some(&event_id_hex),
+            )?;
             headers.insert(
                 HEADER_TARGET_MEMBERSHIP,
-                HeaderValue::from_str(&target_membership_id.to_hex())
+                HeaderValue::from_str(&target_mid_hex)
                     .map_err(|e| NetError::Codec(format!("无效目标入组头: {e}")))?,
             );
             headers.insert(
                 HEADER_EVENT_ID,
-                HeaderValue::from_str(&item.descriptor.event_id.to_hex())
+                HeaderValue::from_str(&event_id_hex)
                     .map_err(|e| NetError::Codec(format!("无效事件头: {e}")))?,
             );
 
@@ -449,13 +723,18 @@ impl RelayClient {
                 .await
                 .map_err(|e| NetError::NetworkRetryable(format!("download_blob:{e}")))?;
 
-            if resp.status() == StatusCode::UNAUTHORIZED && attempt == 0 {
-                self.invalidate_session_if_matches(session.session_token)
-                    .await;
-                continue;
-            }
             if !resp.status().is_success() {
-                return Err(parse_error_response(resp).await);
+                let status = resp.status();
+                let err = parse_error_response(resp).await;
+                if status == StatusCode::UNAUTHORIZED
+                    && attempt == 0
+                    && should_retry_after_401(&err)
+                {
+                    self.invalidate_session_if_matches(session.session_token)
+                        .await;
+                    continue;
+                }
+                return Err(err);
             }
 
             let bytes = resp
@@ -488,8 +767,20 @@ impl RelayClient {
         after_seq: u64,
         limit: usize,
     ) -> NetResult<(Vec<(u64, EncryptedEnvelope)>, bool)> {
+        self.fetch_backfill_with_proof(target_membership_id, after_seq, limit, None)
+            .await
+    }
+
+    /// 一站式分页拉取离线补收事件并下载校验对应密文体，支持可选附带成员归属证明防首次认领抢注。
+    pub async fn fetch_backfill_with_proof(
+        &self,
+        target_membership_id: MembershipId,
+        after_seq: u64,
+        limit: usize,
+        membership_proof: Option<MembershipRecord>,
+    ) -> NetResult<(Vec<(u64, EncryptedEnvelope)>, bool)> {
         let page = self
-            .list_backfill(target_membership_id, after_seq, limit)
+            .list_backfill_with_proof(target_membership_id, after_seq, limit, membership_proof)
             .await?;
         let mut envelopes = Vec::with_capacity(page.items.len());
         for item in page.items {
@@ -595,7 +886,7 @@ impl RelayClient {
         Ok(true)
     }
 
-    /// 复用 `GET /v1/blobs/{digest_hex}` 下载单个跨网加密文件分块，遇 401 自动刷新重试并强制校验字节上限与 SHA-256 摘要。
+    /// 复用 `GET /v1/blobs/{digest_hex}` 下载单个跨网加密文件分块，遇可恢复 401 自动刷新重试并强制校验字节上限与 SHA-256 摘要。
     pub async fn download_file_chunk(
         &self,
         target_mid: MembershipId,
@@ -604,24 +895,32 @@ impl RelayClient {
     ) -> NetResult<Vec<u8>> {
         let path = blob_path(&expected_digest);
         let url = self.endpoint_url(&path);
+        let empty_body_sha256 = sha256(&[]);
+        let target_mid_hex = target_mid.to_hex();
+        let event_id_hex = event_id.to_hex();
 
         for attempt in 0..2 {
             let session = self.ensure_session().await?;
 
             let mut headers = HeaderMap::new();
-            headers.insert(
-                HEADER_SESSION_TOKEN,
-                HeaderValue::from_str(&session.token_hex())
-                    .map_err(|e| NetError::Codec(format!("无效会话头: {e}")))?,
-            );
+            apply_pop_headers(
+                &mut headers,
+                &session,
+                "GET",
+                &path,
+                &empty_body_sha256,
+                None,
+                Some(&target_mid_hex),
+                Some(&event_id_hex),
+            )?;
             headers.insert(
                 HEADER_TARGET_MEMBERSHIP,
-                HeaderValue::from_str(&target_mid.to_hex())
+                HeaderValue::from_str(&target_mid_hex)
                     .map_err(|e| NetError::Codec(format!("无效目标入组头: {e}")))?,
             );
             headers.insert(
                 HEADER_EVENT_ID,
-                HeaderValue::from_str(&event_id.to_hex())
+                HeaderValue::from_str(&event_id_hex)
                     .map_err(|e| NetError::Codec(format!("无效事件头: {e}")))?,
             );
 
@@ -633,13 +932,18 @@ impl RelayClient {
                 .await
                 .map_err(|e| NetError::NetworkRetryable(format!("download_file_chunk:{e}")))?;
 
-            if resp.status() == StatusCode::UNAUTHORIZED && attempt == 0 {
-                self.invalidate_session_if_matches(session.session_token)
-                    .await;
-                continue;
-            }
             if !resp.status().is_success() {
-                return Err(parse_error_response(resp).await);
+                let status = resp.status();
+                let err = parse_error_response(resp).await;
+                if status == StatusCode::UNAUTHORIZED
+                    && attempt == 0
+                    && should_retry_after_401(&err)
+                {
+                    self.invalidate_session_if_matches(session.session_token)
+                        .await;
+                    continue;
+                }
+                return Err(err);
             }
 
             let bytes = resp
@@ -662,13 +966,26 @@ impl RelayClient {
         ))
     }
 
-    /// 建立 WebSocket 长连接并立即发送 [`RelayWsFrame::BindRoute`] 绑定当前入组路由（握手遇 HTTP 401 自动刷新会话重试一次）。
+    /// 建立 WebSocket 长连接并立即发送 [`RelayWsFrame::BindRoute`] 绑定当前入组路由（不附带归属证明）。
     pub async fn connect_ws(
         &self,
         group_id: GroupId,
         membership_id: MembershipId,
     ) -> NetResult<RelayWsConnection> {
+        self.connect_ws_with_proof(group_id, membership_id, None)
+            .await
+    }
+
+    /// 建立 WebSocket 长连接并携带可选成员归属证明发送 [`RelayWsFrame::BindRoute`]（握手全量附加 PoP MAC，遇可恢复 401 自动刷新重试一次）。
+    pub async fn connect_ws_with_proof(
+        &self,
+        group_id: GroupId,
+        membership_id: MembershipId,
+        membership_proof: Option<MembershipRecord>,
+    ) -> NetResult<RelayWsConnection> {
         let ws_url = self.ws_endpoint_url()?;
+        let empty_body_sha256 = sha256(&[]);
+        let extra_digest = compute_extra_headers_digest(None, None, None);
         let mut connected_stream = None;
 
         for attempt in 0..2 {
@@ -677,26 +994,52 @@ impl RelayClient {
                 .as_str()
                 .into_client_request()
                 .map_err(|e| NetError::Codec(format!("构造 WS 请求失败: {e}")))?;
-            let header_name = HeaderName::from_static(HEADER_SESSION_TOKEN);
-            let header_val =
+            // 严禁发送 Origin 请求头，避免被反跨站策略误判。
+            req.headers_mut().remove("origin");
+
+            let ts_ms = current_unix_ms();
+            let mac = compute_request_pop_mac(
+                &session.session_mac_key,
+                "GET",
+                PATH_WS,
+                ts_ms,
+                &empty_body_sha256,
+                &extra_digest,
+            );
+            req.headers_mut().insert(
+                HeaderName::from_static(HEADER_SESSION_TOKEN),
                 tokio_tungstenite::tungstenite::http::HeaderValue::from_str(&session.token_hex())
-                    .map_err(|e| NetError::Codec(format!("构造 WS 会话头失败: {e}")))?;
-            req.headers_mut().insert(header_name, header_val);
+                    .map_err(|e| NetError::Codec(format!("构造 WS 会话头失败: {e}")))?,
+            );
+            req.headers_mut().insert(
+                HeaderName::from_static(HEADER_POP_TIMESTAMP),
+                tokio_tungstenite::tungstenite::http::HeaderValue::from_str(&ts_ms.to_string())
+                    .map_err(|e| NetError::Codec(format!("构造 WS PoP 时间戳头失败: {e}")))?,
+            );
+            req.headers_mut().insert(
+                HeaderName::from_static(HEADER_POP_MAC),
+                tokio_tungstenite::tungstenite::http::HeaderValue::from_str(&hex::encode(mac))
+                    .map_err(|e| NetError::Codec(format!("构造 WS PoP MAC 头失败: {e}")))?,
+            );
 
             match connect_async(req).await {
                 Ok((stream, _)) => {
                     connected_stream = Some(stream);
                     break;
                 }
-                Err(tokio_tungstenite::tungstenite::Error::Http(resp))
-                    if resp.status().as_u16() == StatusCode::UNAUTHORIZED.as_u16() =>
-                {
-                    if attempt == 0 {
+                Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
+                    let status = resp.status().as_u16();
+                    let body = resp.body().as_deref().unwrap_or(&[]);
+                    let err = map_relay_error_envelope(status, body);
+                    if status == StatusCode::UNAUTHORIZED.as_u16()
+                        && attempt == 0
+                        && should_retry_after_401(&err)
+                    {
                         self.invalidate_session_if_matches(session.session_token)
                             .await;
                         continue;
                     }
-                    return Err(NetError::AuthFailed("ws_connect_http_401".to_string()));
+                    return Err(err);
                 }
                 Err(e) => {
                     return Err(NetError::NetworkRetryable(format!("ws_connect:{e}")));
@@ -714,6 +1057,7 @@ impl RelayClient {
         conn.send_frame(&RelayWsFrame::BindRoute {
             group_id,
             membership_id,
+            membership_proof,
         })
         .await?;
 
@@ -730,11 +1074,7 @@ impl RelayClient {
                 debug!(membership_id = %membership_id, "远程中转 WS 路由绑定完成");
                 Ok(conn)
             }
-            Some(RelayWsFrame::Error(err)) => Err(NetError::RelayRejected {
-                code: err.code,
-                retryable: err.retryable,
-                message: err.message,
-            }),
+            Some(RelayWsFrame::Error(err)) => Err(map_relay_error_code(err)),
             _ => Err(NetError::SecurityBlocked(
                 "ws_bind_route_unexpected_response".to_string(),
             )),
@@ -757,17 +1097,28 @@ impl RelayClient {
             .await
             .map_err(|e| NetError::NetworkRetryable(format!("http_post:{e}")))?;
 
-        if resp.status() == StatusCode::UNAUTHORIZED || resp.status() == StatusCode::FORBIDDEN {
-            let err = parse_error_response(resp).await;
-            return Err(NetError::AuthFailed(err.to_string()));
-        }
         if !resp.status().is_success() {
-            return Err(parse_error_response(resp).await);
+            let status = resp.status();
+            let err = parse_error_response(resp).await;
+            // 显式安全阻断错误（设备吊销、时钟偏差、来源/组禁止）原样透传，绝不降级为可重试的 AuthFailed。
+            if matches!(err, NetError::ClockSkew(_) | NetError::DeviceRevoked(_))
+                || matches!(
+                    &err,
+                    NetError::RelayRejected { code, .. }
+                        if matches!(code.as_str(), "origin_forbidden" | "group_not_allowed")
+                )
+            {
+                return Err(err);
+            }
+            if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+                return Err(NetError::AuthFailed(err.to_string()));
+            }
+            return Err(err);
         }
         decode_cbor_response(resp).await
     }
 
-    /// 发送携带会话令牌的 CBOR POST 请求，遇到 401 自动重新认证并重试一次。
+    /// 发送携带会话令牌与 PoP HMAC 签名的 CBOR POST 请求，遇到可恢复 401 自动重新认证并重算 PoP 重试一次。
     async fn post_cbor_authenticated<T: Serialize, R: DeserializeOwned>(
         &self,
         path: &str,
@@ -776,27 +1127,46 @@ impl RelayClient {
         let mut body = Vec::new();
         ciborium::into_writer(payload, &mut body)
             .map_err(|e| NetError::Codec(format!("CBOR 请求编码失败: {e}")))?;
+        let body_sha256 = sha256(&body);
 
         for attempt in 0..2 {
             let session = self.ensure_session().await?;
             let url = self.endpoint_url(path);
+            let mut headers = HeaderMap::new();
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE_CBOR));
+            // 规范路径必须始终为 /v1/...，绝不拼接 base_url 中的反代子路径前缀。
+            apply_pop_headers(
+                &mut headers,
+                &session,
+                "POST",
+                path,
+                &body_sha256,
+                None,
+                None,
+                None,
+            )?;
+
             let resp = self
                 .http
                 .post(&url)
-                .header(CONTENT_TYPE, CONTENT_TYPE_CBOR)
-                .header(HEADER_SESSION_TOKEN, session.token_hex())
+                .headers(headers)
                 .body(body.clone())
                 .send()
                 .await
                 .map_err(|e| NetError::NetworkRetryable(format!("http_post:{e}")))?;
 
-            if resp.status() == StatusCode::UNAUTHORIZED && attempt == 0 {
-                self.invalidate_session_if_matches(session.session_token)
-                    .await;
-                continue;
-            }
             if !resp.status().is_success() {
-                return Err(parse_error_response(resp).await);
+                let status = resp.status();
+                let err = parse_error_response(resp).await;
+                if status == StatusCode::UNAUTHORIZED
+                    && attempt == 0
+                    && should_retry_after_401(&err)
+                {
+                    self.invalidate_session_if_matches(session.session_token)
+                        .await;
+                    continue;
+                }
+                return Err(err);
             }
             return decode_cbor_response(resp).await;
         }
@@ -908,6 +1278,7 @@ struct ActiveWsHandle {
     connected: Arc<AtomicBool>,
     reconnecting: Arc<AtomicBool>,
     reconnect_now: Arc<Notify>,
+    route_target: Arc<StdMutex<(GroupId, MembershipId)>>,
     outbound_tx: Arc<StdMutex<Option<mpsc::Sender<WsOutboundItem>>>>,
     pending_receipts: PendingReceiptMap,
     shutdown_tx: watch::Sender<bool>,
@@ -938,6 +1309,7 @@ pub struct RelayTransport {
     runtime: Handle,
     ws_handle: Arc<StdMutex<Option<ActiveWsHandle>>>,
     on_reconnected: Arc<StdMutex<Option<RelayReconnectCallback>>>,
+    membership_proof: Arc<StdMutex<Option<MembershipRecord>>>,
     ws_receipt_wait: Duration,
     ws_ping_interval: Duration,
     ws_read_timeout: Duration,
@@ -954,6 +1326,7 @@ impl RelayTransport {
             runtime,
             ws_handle: Arc::new(StdMutex::new(None)),
             on_reconnected: Arc::new(StdMutex::new(None)),
+            membership_proof: Arc::new(StdMutex::new(None)),
             ws_receipt_wait: Duration::from_millis(DEFAULT_WS_RECEIPT_WAIT_MS),
             ws_ping_interval: DEFAULT_WS_PING_INTERVAL,
             ws_read_timeout: DEFAULT_WS_READ_TIMEOUT,
@@ -961,6 +1334,24 @@ impl RelayTransport {
             ws_reconnect_max_backoff: DEFAULT_WS_RECONNECT_MAX_BACKOFF,
             next_waiter_id: AtomicU64::new(1),
         }
+    }
+
+    /// 构造期设置用于 `BindRoute` 与断线重连的成员归属证明（防入组 ID 抢注）。
+    pub fn with_membership_proof(self, proof: Option<MembershipRecord>) -> Self {
+        self.set_membership_proof(proof);
+        self
+    }
+
+    /// 运行期更新或清除用于 `BindRoute` 与断线重连的成员归属证明。
+    pub fn set_membership_proof(&self, proof: Option<MembershipRecord>) {
+        if let Ok(mut guard) = self.membership_proof.lock() {
+            *guard = proof;
+        }
+    }
+
+    /// 读取当前配置的成员归属证明副本。
+    pub fn membership_proof(&self) -> Option<MembershipRecord> {
+        self.membership_proof.lock().ok().and_then(|g| g.clone())
     }
 
     /// 自定义在线 WS 等待目标签名回执的超时时长。
@@ -1001,17 +1392,22 @@ impl RelayTransport {
         &self.client
     }
 
-    /// 建立并挂载在线 WS 中转通道（拆分读写双独立协程 + 心跳保活 + 断线指数退避自动重连）。
+    /// 建立并挂载在线 WS 中转通道（自动携带当前已设置的 `membership_proof`，断线自动重连亦自动携带）。
     pub async fn connect_ws(
         &self,
         group_id: GroupId,
         membership_id: MembershipId,
         handlers: RelayInboundHandlers,
     ) -> NetResult<()> {
-        let initial_conn = self.client.connect_ws(group_id, membership_id).await?;
+        let initial_proof = self.membership_proof();
+        let initial_conn = self
+            .client
+            .connect_ws_with_proof(group_id, membership_id, initial_proof)
+            .await?;
         let connected = Arc::new(AtomicBool::new(true));
         let reconnecting = Arc::new(AtomicBool::new(false));
         let reconnect_now = Arc::new(Notify::new());
+        let route_target = Arc::new(StdMutex::new((group_id, membership_id)));
         let outbound_tx_slot: Arc<StdMutex<Option<mpsc::Sender<WsOutboundItem>>>> =
             Arc::new(StdMutex::new(None));
         let pending_receipts: PendingReceiptMap = Arc::new(StdMutex::new(HashMap::new()));
@@ -1021,6 +1417,8 @@ impl RelayTransport {
         let connected_sup = Arc::clone(&connected);
         let reconnecting_sup = Arc::clone(&reconnecting);
         let reconnect_now_sup = Arc::clone(&reconnect_now);
+        let route_target_sup = Arc::clone(&route_target);
+        let membership_proof_sup = Arc::clone(&self.membership_proof);
         let outbound_slot_sup = Arc::clone(&outbound_tx_slot);
         let pending_sup = Arc::clone(&pending_receipts);
         let on_reconnected_sup = Arc::clone(&self.on_reconnected);
@@ -1045,6 +1443,10 @@ impl RelayTransport {
                         if *shutdown_rx.borrow() {
                             break;
                         }
+                        let (_cur_group_id, cur_membership_id) = route_target_sup
+                            .lock()
+                            .map(|g| *g)
+                            .unwrap_or((group_id, membership_id));
                         if fast_reconnect {
                             fast_reconnect = false;
                             backoff = reconnect_initial;
@@ -1059,7 +1461,7 @@ impl RelayTransport {
                                 }
                                 _ = reconnect_now_sup.notified() => {
                                     backoff = reconnect_initial;
-                                    info!(membership_id = %membership_id, "收到网络快路径恢复信号，立即打断 WS 指数退避并重连");
+                                    info!(membership_id = %cur_membership_id, "收到网络快路径恢复信号，立即打断 WS 指数退避并重连");
                                 }
                                 _ = tokio::time::sleep(backoff) => {}
                             }
@@ -1075,7 +1477,14 @@ impl RelayTransport {
                             _ = reconnect_now_sup.notified() => {}
                             _ = std::future::ready(()) => {}
                         }
-                        let connect_res = client.connect_ws(group_id, membership_id).await;
+                        let (cur_group_id, cur_membership_id) = route_target_sup
+                            .lock()
+                            .map(|g| *g)
+                            .unwrap_or((group_id, membership_id));
+                        let cur_proof = membership_proof_sup.lock().ok().and_then(|g| g.clone());
+                        let connect_res = client
+                            .connect_ws_with_proof(cur_group_id, cur_membership_id, cur_proof)
+                            .await;
                         reconnecting_sup.store(false, Ordering::Release);
 
                         match connect_res {
@@ -1086,7 +1495,7 @@ impl RelayTransport {
                                     *slot = Some(tx.clone());
                                 }
                                 connected_sup.store(true, Ordering::Release);
-                                info!(membership_id = %membership_id, "远程中转 WS 断线自动重连并重新绑定路由成功");
+                                info!(membership_id = %cur_membership_id, "远程中转 WS 断线自动重连并重新绑定路由成功");
                                 if let Some(cb) =
                                     on_reconnected_sup.lock().ok().and_then(|g| g.clone())
                                 {
@@ -1281,11 +1690,53 @@ impl RelayTransport {
             connected,
             reconnecting,
             reconnect_now,
+            route_target,
             outbound_tx: outbound_tx_slot,
             pending_receipts,
             shutdown_tx,
             supervisor_task,
         });
+        Ok(())
+    }
+
+    /// 携带成员归属证明建立并挂载在线 WS 中转通道（同时缓存证明供后续自动重连使用）。
+    pub async fn connect_ws_with_proof(
+        &self,
+        group_id: GroupId,
+        membership_id: MembershipId,
+        membership_proof: Option<MembershipRecord>,
+        handlers: RelayInboundHandlers,
+    ) -> NetResult<()> {
+        self.set_membership_proof(membership_proof);
+        self.connect_ws(group_id, membership_id, handlers).await
+    }
+
+    /// 在已连接的 WS 通道上切换路由绑定并携带最新成员归属证明，同时刷新断线重连目标。
+    pub async fn rebind_membership_with_proof(
+        &self,
+        group_id: GroupId,
+        membership_id: MembershipId,
+        membership_proof: Option<MembershipRecord>,
+    ) -> NetResult<()> {
+        self.set_membership_proof(membership_proof.clone());
+        if let Ok(guard) = self.ws_handle.lock() {
+            if let Some(handle) = guard.as_ref() {
+                if let Ok(mut target) = handle.route_target.lock() {
+                    *target = (group_id, membership_id);
+                }
+            }
+        }
+        let sender = self
+            .active_outbound_sender()
+            .ok_or_else(|| NetError::NetworkRetryable("ws_not_connected".to_string()))?;
+        sender
+            .send(WsOutboundItem::Frame(Box::new(RelayWsFrame::BindRoute {
+                group_id,
+                membership_id,
+                membership_proof,
+            })))
+            .await
+            .map_err(|_| NetError::NetworkRetryable("ws_rebind_send_failed".to_string()))?;
         Ok(())
     }
 
@@ -1644,6 +2095,113 @@ impl Transport for RelayTransport {
     }
 }
 
+/// 为已认证 HTTP 请求统一附加会话令牌与 PoP（Proof-of-Possession）HMAC-SHA256 签名请求头。
+///
+/// 关键约束：`canonical_path` 必须始终从 `/v1/...` 起算，严禁拼接 `base_url` 中的反代秘密子路径前缀。
+#[allow(clippy::too_many_arguments)]
+fn apply_pop_headers(
+    headers: &mut HeaderMap,
+    session: &RelaySession,
+    method: &str,
+    canonical_path: &str,
+    body_sha256: &[u8; 32],
+    upload_token: Option<&str>,
+    target_membership: Option<&str>,
+    event_id: Option<&str>,
+) -> NetResult<()> {
+    let ts_ms = current_unix_ms();
+    let extra_digest = compute_extra_headers_digest(upload_token, target_membership, event_id);
+    let mac = compute_request_pop_mac(
+        &session.session_mac_key,
+        method,
+        canonical_path,
+        ts_ms,
+        body_sha256,
+        &extra_digest,
+    );
+    headers.insert(
+        HEADER_SESSION_TOKEN,
+        HeaderValue::from_str(&session.token_hex())
+            .map_err(|e| NetError::Codec(format!("无效会话头: {e}")))?,
+    );
+    headers.insert(
+        HEADER_POP_TIMESTAMP,
+        HeaderValue::from_str(&ts_ms.to_string())
+            .map_err(|e| NetError::Codec(format!("无效 PoP 时间戳头: {e}")))?,
+    );
+    headers.insert(
+        HEADER_POP_MAC,
+        HeaderValue::from_str(&hex::encode(mac))
+            .map_err(|e| NetError::Codec(format!("无效 PoP MAC 头: {e}")))?,
+    );
+    Ok(())
+}
+
+/// 将服务端返回的 `RelayErrorEnvelope` 映射为类型化 [`NetError`]。
+fn map_relay_error_code(env: RelayErrorEnvelope) -> NetError {
+    match env.code.as_str() {
+        "clock_skew" => NetError::ClockSkew(env.message),
+        "device_revoked" => NetError::DeviceRevoked(env.message),
+        "origin_forbidden" | "group_not_allowed" => NetError::RelayRejected {
+            code: env.code,
+            retryable: false,
+            message: env.message,
+        },
+        _ => NetError::RelayRejected {
+            code: env.code,
+            retryable: env.retryable,
+            message: env.message,
+        },
+    }
+}
+
+/// 根据 HTTP 状态码与可选 CBOR 错误体映射为类型化 [`NetError`]。
+fn map_relay_error_envelope(status: u16, body: &[u8]) -> NetError {
+    if let Ok(env) = ciborium::from_reader::<RelayErrorEnvelope, _>(body) {
+        return map_relay_error_code(env);
+    }
+    if status >= 500 || status == StatusCode::TOO_MANY_REQUESTS.as_u16() {
+        NetError::NetworkRetryable(format!("relay_http_{status}"))
+    } else if status == StatusCode::UNAUTHORIZED.as_u16() {
+        NetError::AuthFailed("relay_http_401".to_string())
+    } else if status == StatusCode::FORBIDDEN.as_u16() {
+        NetError::SecurityBlocked("relay_http_403".to_string())
+    } else {
+        NetError::RelayRejected {
+            code: format!("http_{status}"),
+            retryable: false,
+            message: "中转请求被拒绝".to_string(),
+        }
+    }
+}
+
+/// 判断 401 响应是否允许执行一次会话刷新并重算 PoP 头重试。
+///
+/// `clock_skew`、`device_revoked`、`auth_failed`、`origin_forbidden`、`group_not_allowed` 等显式拒绝绝不触发 401 自动重试。
+fn should_retry_after_401(err: &NetError) -> bool {
+    if matches!(
+        err,
+        NetError::ClockSkew(_)
+            | NetError::DeviceRevoked(_)
+            | NetError::ServerIdentityMismatch { .. }
+    ) {
+        return false;
+    }
+    if let NetError::RelayRejected { code, .. } = err {
+        if matches!(
+            code.as_str(),
+            "auth_failed"
+                | "clock_skew"
+                | "device_revoked"
+                | "origin_forbidden"
+                | "group_not_allowed"
+        ) {
+            return false;
+        }
+    }
+    true
+}
+
 /// 解码 HTTP CBOR 成功响应体。
 async fn decode_cbor_response<T: DeserializeOwned>(resp: reqwest::Response) -> NetResult<T> {
     let bytes = resp
@@ -1656,28 +2214,9 @@ async fn decode_cbor_response<T: DeserializeOwned>(resp: reqwest::Response) -> N
 
 /// 解析中转服务端非 2xx 错误响应（优先解析 `RelayErrorEnvelope`）。
 async fn parse_error_response(resp: reqwest::Response) -> NetError {
-    let status = resp.status();
+    let status = resp.status().as_u16();
     let bytes = resp.bytes().await.unwrap_or_default();
-    if let Ok(env) = ciborium::from_reader::<RelayErrorEnvelope, _>(bytes.as_ref()) {
-        return NetError::RelayRejected {
-            code: env.code,
-            retryable: env.retryable,
-            message: env.message,
-        };
-    }
-    if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
-        NetError::NetworkRetryable(format!("relay_http_{}", status.as_u16()))
-    } else if status == StatusCode::UNAUTHORIZED {
-        NetError::AuthFailed("relay_http_401".to_string())
-    } else if status == StatusCode::FORBIDDEN {
-        NetError::SecurityBlocked("relay_http_403".to_string())
-    } else {
-        NetError::RelayRejected {
-            code: format!("http_{}", status.as_u16()),
-            retryable: false,
-            message: "中转请求被拒绝".to_string(),
-        }
-    }
+    map_relay_error_envelope(status, bytes.as_ref())
 }
 
 /// 获取当前系统 Unix 毫秒时间戳。
@@ -1716,15 +2255,9 @@ mod tests {
         ];
 
         for (base_url, expected) in cases {
-            let client = RelayClient::new(
-                RelayClientConfig {
-                    base_url: base_url.to_string(),
-                    instance_password: "secret".to_string(),
-                    request_timeout_ms: 5_000,
-                },
-                Arc::clone(&keys),
-            )
-            .unwrap();
+            let mut cfg = RelayClientConfig::new(base_url, "secret");
+            cfg.request_timeout_ms = 5_000;
+            let client = RelayClient::new(cfg, Arc::clone(&keys)).unwrap();
             assert_eq!(client.ws_endpoint_url().unwrap(), expected);
         }
     }

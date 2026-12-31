@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -21,8 +21,13 @@ use tokio::runtime::Handle;
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use zclip_core::{DeliveryRoute, FakeClock, SendOutcome, Transport};
+use zclip_crypto::auth::{
+    compute_extra_headers_digest, derive_relay_auth_keys, format_server_pubkey_short_fingerprint,
+    hash_relay_credential, verify_credential_proof, verify_pairing_grant_proof,
+    verify_request_pop_mac, EphemeralX25519Key, ServerIdentityKey,
+};
 use zclip_crypto::identity::DeviceKeyMaterial;
-use zclip_crypto::signing::verify_canonical;
+use zclip_crypto::signing::{sign_canonical, verify_canonical};
 use zclip_crypto::{random_bytes, sha256};
 use zclip_protocol::delivery::{
     seal_clipboard_envelope, CancelReason, ClipboardPayload, EncryptedEnvelope, ReceiptPhase,
@@ -30,17 +35,24 @@ use zclip_protocol::delivery::{
 };
 use zclip_protocol::membership::{evaluate_group_records, MemberInfo, MembershipRecord};
 use zclip_protocol::relay::{
-    AuthBeginRequest, AuthBeginResponse, AuthChallengeTranscript, AuthFinishRequest,
-    AuthFinishResponse, BackfillEventItem, BackfillQueryRequest, BackfillQueryResponse,
-    CancelAckResponse, ReceiptAckResponse, RelayWsFrame, StageEventRequest, StageEventResponse,
-    PATH_AUTH_BEGIN, PATH_AUTH_FINISH, PATH_BACKFILL_LIST, PATH_BLOBS_PREFIX, PATH_CANCEL,
-    PATH_EVENTS_STAGE, PATH_RECEIPTS, PATH_WS,
+    AuthBeginRequest, AuthBeginResponse, AuthChallengeTranscript, AuthCredentialKind,
+    AuthFinishRequest, AuthFinishResponse, BackfillEventItem, BackfillQueryRequest,
+    BackfillQueryResponse, CancelAckResponse, PairingCreateRequest, PairingCreateResponse,
+    PairingExchangeRequest, PairingExchangeResponse, PairingRelayItem, ReceiptAckResponse,
+    RelayErrorEnvelope, RelayWsFrame, ServerAuthChallengeTranscript, ServerCapabilities,
+    StageEventRequest, StageEventResponse, HEADER_EVENT_ID, HEADER_POP_MAC, HEADER_POP_TIMESTAMP,
+    HEADER_SESSION_TOKEN, HEADER_TARGET_MEMBERSHIP, HEADER_UPLOAD_TOKEN, PATH_AUTH_BEGIN,
+    PATH_AUTH_FINISH, PATH_BACKFILL_LIST, PATH_BLOBS_PREFIX, PATH_CANCEL, PATH_EVENTS_STAGE,
+    PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE, PATH_RECEIPTS, PATH_WS, POP_CLOCK_SKEW_WINDOW_MS,
 };
-use zclip_protocol::types::{DeviceId, EventId, GroupId, MembershipId, PROTOCOL_VERSION};
+use zclip_protocol::types::{
+    DeviceId, EventId, GroupId, MembershipId, Signature64, PROTOCOL_VERSION,
+};
 
 use zclip_net::{
-    HybridRouterConfig, HybridTransport, RelayClient, RelayClientConfig, RelayInboundHandlers,
-    RelayTransport,
+    invitee_run_relay_pairing, inviter_run_relay_pairing, open_relay_pairing_invite,
+    HybridRouterConfig, HybridTransport, NetError, RelayClient, RelayClientConfig,
+    RelayInboundHandlers, RelayInviteCode, RelayTransport, DEFAULT_RELAY_PAIRING_TTL_MS,
 };
 
 /// 统计调用次数并按配置返回可控结果的测试用模拟 `Transport`。
@@ -377,28 +389,195 @@ fn hybrid_router_security_blocked_never_falls_back_to_relay() {
     assert_eq!(relay_unused.calls(), 0, "P2P 安全阻断同样严禁回退中转");
 }
 
-/// 模拟服务端暂存的认证挑战上下文。
+/// 模拟服务端暂存的认证挑战上下文（含临时 X25519 派生密钥）。
 struct PendingChallenge {
     begin: AuthBeginResponse,
     device_id: DeviceId,
     signing_public_key: [u8; 32],
     client_nonce: [u8; 16],
+    client_eph_pub: [u8; 32],
+    auth_proof_key: [u8; 32],
+    session_mac_key: [u8; 32],
 }
 
-/// 轻量级内存模拟远程中转服务端状态（仅用于验证 `RelayClient` / `RelayTransport` HTTP+WS 协议）。
-#[derive(Default)]
+/// 模拟服务端已建立的活跃会话状态。
+#[derive(Clone)]
+struct MockSessionRecord {
+    device_id: DeviceId,
+    session_mac_key: [u8; 32],
+}
+
+/// 轻量级内存模拟远程中转服务端状态（严格校验 X25519 + 双向 Ed25519 + 零明文证明 + 全量 PoP HMAC）。
 struct MockRelayServerState {
+    server_key: ServerIdentityKey,
+    /// 可选反代秘密子路径前缀（如 `"/zc-secret"`），模拟跳板机反代剥离前缀场景。
+    path_prefix: String,
     expected_password: String,
     challenges: HashMap<[u8; 16], PendingChallenge>,
+    sessions: HashMap<String, MockSessionRecord>,
     valid_session_hex: Option<String>,
     staged_items: Vec<BackfillEventItem>,
     blobs: HashMap<String, Vec<u8>>,
+    pairing_secrets: HashMap<[u8; 16], [u8; 16]>,
+    pairing_items: HashMap<[u8; 16], Vec<PairingRelayItem>>,
     receipts_submitted: usize,
     cancels_submitted: usize,
     ws_reply_receipt: Option<SignedReceipt>,
+    auth_begin_calls: usize,
+    auth_finish_calls: usize,
+    raw_auth_bodies: Vec<Vec<u8>>,
+    pop_verified_requests: usize,
+    last_backfill_proof: Option<MembershipRecord>,
+    ws_bind_proofs: Vec<Option<MembershipRecord>>,
+    pairing_grant_auth_count: usize,
+    /// 若设置，认证后接口直接返回该 HTTP 状态与错误信封（测试 `clock_skew` / `device_revoked` 等）。
+    forced_auth_error: Option<(&'static str, RelayErrorEnvelope)>,
+    /// 若设置，`/v1/auth/begin` 或 `/v1/auth/finish` 直接返回该错误。
+    forced_handshake_error: Option<(&'static str, RelayErrorEnvelope)>,
 }
 
-/// 启动一个仅监听 `127.0.0.1:0` 的轻量模拟 HTTP + WS 中转服务，用于端到端协议闭环验证。
+impl Default for MockRelayServerState {
+    fn default() -> Self {
+        Self {
+            server_key: ServerIdentityKey::generate(),
+            path_prefix: String::new(),
+            expected_password: String::new(),
+            challenges: HashMap::new(),
+            sessions: HashMap::new(),
+            valid_session_hex: None,
+            staged_items: Vec::new(),
+            blobs: HashMap::new(),
+            pairing_secrets: HashMap::new(),
+            pairing_items: HashMap::new(),
+            receipts_submitted: 0,
+            cancels_submitted: 0,
+            ws_reply_receipt: None,
+            auth_begin_calls: 0,
+            auth_finish_calls: 0,
+            raw_auth_bodies: Vec::new(),
+            pop_verified_requests: 0,
+            last_backfill_proof: None,
+            ws_bind_proofs: Vec::new(),
+            pairing_grant_auth_count: 0,
+            forced_auth_error: None,
+            forced_handshake_error: None,
+        }
+    }
+}
+
+fn current_test_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn strip_mock_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    if prefix.is_empty() {
+        Some(path)
+    } else {
+        path.strip_prefix(prefix)
+    }
+}
+
+/// 严格校验模拟服务端收到的 HTTP/WS 请求头：拒绝 `Origin`，校验会话令牌与 PoP HMAC-SHA256。
+fn verify_mock_pop_request(
+    guard: &mut MockRelayServerState,
+    method: &str,
+    canonical_path: &str,
+    headers: &HashMap<String, String>,
+    body_sha256: &[u8; 32],
+) -> Result<MockSessionRecord, (&'static str, Vec<u8>)> {
+    if headers.contains_key("origin") {
+        let mut out = Vec::new();
+        ciborium::into_writer(
+            &RelayErrorEnvelope {
+                code: "origin_forbidden".to_string(),
+                retryable: false,
+                message: "unexpected origin header".to_string(),
+            },
+            &mut out,
+        )
+        .unwrap();
+        return Err(("403 Forbidden", out));
+    }
+    if let Some((status, ref env)) = guard.forced_auth_error {
+        let mut out = Vec::new();
+        ciborium::into_writer(env, &mut out).unwrap();
+        return Err((status, out));
+    }
+    let Some(token_hex) = headers.get(HEADER_SESSION_TOKEN) else {
+        return Err(("401 Unauthorized", Vec::new()));
+    };
+    let Some(sess) = guard.sessions.get(token_hex).cloned() else {
+        return Err(("401 Unauthorized", Vec::new()));
+    };
+    let Some(ts_ms) = headers
+        .get(HEADER_POP_TIMESTAMP)
+        .and_then(|v| v.parse::<u64>().ok())
+    else {
+        return Err(("401 Unauthorized", Vec::new()));
+    };
+    let now_ms = current_test_unix_ms();
+    if now_ms.abs_diff(ts_ms) > POP_CLOCK_SKEW_WINDOW_MS {
+        let mut out = Vec::new();
+        ciborium::into_writer(
+            &RelayErrorEnvelope {
+                code: "clock_skew".to_string(),
+                retryable: false,
+                message: "timestamp out of window".to_string(),
+            },
+            &mut out,
+        )
+        .unwrap();
+        return Err(("401 Unauthorized", out));
+    }
+    let Some(mac_bytes) = headers
+        .get(HEADER_POP_MAC)
+        .and_then(|v| hex::decode(v).ok())
+        .filter(|b| b.len() == 32)
+    else {
+        return Err(("401 Unauthorized", Vec::new()));
+    };
+    let mut mac = [0u8; 32];
+    mac.copy_from_slice(&mac_bytes);
+    let extra_digest = compute_extra_headers_digest(
+        headers.get(HEADER_UPLOAD_TOKEN).map(String::as_str),
+        headers.get(HEADER_TARGET_MEMBERSHIP).map(String::as_str),
+        headers.get(HEADER_EVENT_ID).map(String::as_str),
+    );
+    if !verify_request_pop_mac(
+        &sess.session_mac_key,
+        method,
+        canonical_path,
+        ts_ms,
+        body_sha256,
+        &extra_digest,
+        &mac,
+    ) {
+        return Err(("401 Unauthorized", Vec::new()));
+    }
+    guard.pop_verified_requests += 1;
+    Ok(sess)
+}
+
+/// 解析原始 HTTP 头部文本，提取请求行方法、路径与小写请求头映射。
+fn parse_raw_http_head(head_text: &str) -> Option<(String, String, HashMap<String, String>)> {
+    let mut lines = head_text.lines();
+    let first = lines.next()?;
+    let mut parts = first.split_whitespace();
+    let method = parts.next()?.to_string();
+    let path = parts.next()?.to_string();
+    let mut headers = HashMap::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+    Some((method, path, headers))
+}
+
+/// 启动一个仅监听 `127.0.0.1:0` 的轻量模拟 HTTP + WS 中转服务，用于端到端零信任协议闭环验证。
 async fn start_mock_relay_server(
     state: Arc<Mutex<MockRelayServerState>>,
 ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
@@ -412,14 +591,45 @@ async fn start_mock_relay_server(
             let st = Arc::clone(&state);
             tokio::spawn(async move {
                 // 先窥视首行判断是否为 WebSocket 升级请求。
-                let mut peek_buf = vec![0u8; 2048];
+                let mut peek_buf = vec![0u8; 4096];
                 let Ok(n) = stream.peek(&mut peek_buf).await else {
                     return;
                 };
-                let head_str = String::from_utf8_lossy(&peek_buf[..n]);
-                if head_str.starts_with(&format!("GET {PATH_WS}"))
+                let head_str = String::from_utf8_lossy(&peek_buf[..n]).to_string();
+                let prefix = st.lock().unwrap().path_prefix.clone();
+                let expected_ws_prefix = format!("GET {prefix}{PATH_WS}");
+                if head_str.starts_with(&expected_ws_prefix)
                     && head_str.to_ascii_lowercase().contains("upgrade: websocket")
                 {
+                    // 在升级前先严格校验 WS 握手请求的 PoP HMAC（使用规范路径 `/v1/ws`）。
+                    if let Some((_, raw_path, ws_headers)) = parse_raw_http_head(&head_str) {
+                        let pop_res = {
+                            let mut guard = st.lock().unwrap();
+                            let canonical = strip_mock_prefix(&raw_path, &guard.path_prefix)
+                                .unwrap_or(&raw_path)
+                                .to_string();
+                            verify_mock_pop_request(
+                                &mut guard,
+                                "GET",
+                                &canonical,
+                                &ws_headers,
+                                &sha256(&[]),
+                            )
+                        };
+                        if let Err((status, err_body)) = pop_res {
+                            let _ = stream.read(&mut peek_buf[..n]).await;
+                            let hdr = format!(
+                                "HTTP/1.1 {status}\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                err_body.len()
+                            );
+                            let _ = stream.write_all(hdr.as_bytes()).await;
+                            let _ = stream.write_all(&err_body).await;
+                            let _ = stream.flush().await;
+                            let _ = stream.shutdown().await;
+                            return;
+                        }
+                    }
+
                     let Ok(mut ws) = accept_async(stream).await else {
                         return;
                     };
@@ -431,7 +641,12 @@ async fn start_mock_relay_server(
                                 break;
                             };
                             match frame {
-                                RelayWsFrame::BindRoute { membership_id, .. } => {
+                                RelayWsFrame::BindRoute {
+                                    membership_id,
+                                    membership_proof,
+                                    ..
+                                } => {
+                                    st.lock().unwrap().ws_bind_proofs.push(membership_proof);
                                     let mut out = Vec::new();
                                     ciborium::into_writer(
                                         &RelayWsFrame::RouteBound { membership_id },
@@ -468,8 +683,9 @@ async fn start_mock_relay_server(
                 }
 
                 // 简单 HTTP/1.1 单连接读取并处理 CBOR / 二进制请求。
-                if let Some((method, path, body)) = read_http_request(&mut stream).await {
-                    let (status, resp_body) = handle_mock_http(&st, &method, &path, &body);
+                if let Some((method, path, headers, body)) = read_http_request(&mut stream).await {
+                    let (status, resp_body) =
+                        handle_mock_http(&st, &method, &path, &headers, &body);
                     let header = format!(
                         "HTTP/1.1 {status}\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                         resp_body.len()
@@ -490,7 +706,7 @@ async fn start_mock_relay_server(
 
 async fn read_http_request(
     stream: &mut tokio::net::TcpStream,
-) -> Option<(String, String, Vec<u8>)> {
+) -> Option<(String, String, HashMap<String, String>, Vec<u8>)> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let header_end;
@@ -506,20 +722,10 @@ async fn read_http_request(
         }
     }
     let header_text = String::from_utf8_lossy(&buf[..header_end]).to_string();
-    let mut lines = header_text.lines();
-    let first = lines.next()?;
-    let mut parts = first.split_whitespace();
-    let method = parts.next()?.to_string();
-    let path = parts.next()?.to_string();
-    let content_len: usize = lines
-        .find_map(|line| {
-            let (k, v) = line.split_once(':')?;
-            if k.eq_ignore_ascii_case("content-length") {
-                v.trim().parse().ok()
-            } else {
-                None
-            }
-        })
+    let (method, path, headers) = parse_raw_http_head(&header_text)?;
+    let content_len: usize = headers
+        .get("content-length")
+        .and_then(|v| v.parse().ok())
         .unwrap_or(0);
 
     let mut body = buf[header_end..].to_vec();
@@ -531,28 +737,81 @@ async fn read_http_request(
         body.extend_from_slice(&chunk[..n]);
     }
     body.truncate(content_len);
-    Some((method, path, body))
+    Some((method, path, headers, body))
 }
 
 fn handle_mock_http(
     state: &Arc<Mutex<MockRelayServerState>>,
     method: &str,
-    path: &str,
+    raw_path: &str,
+    headers: &HashMap<String, String>,
     body: &[u8],
 ) -> (&'static str, Vec<u8>) {
     let mut guard = state.lock().unwrap();
     let mut out = Vec::new();
 
+    let Some(path) = strip_mock_prefix(raw_path, &guard.path_prefix).map(str::to_string) else {
+        return ("404 Not Found", Vec::new());
+    };
+    let path = path.as_str();
+
     if method == "POST" && path == PATH_AUTH_BEGIN {
+        guard.auth_begin_calls += 1;
+        guard.raw_auth_bodies.push(body.to_vec());
+        if let Some((status, ref env)) = guard.forced_handshake_error {
+            ciborium::into_writer(env, &mut out).unwrap();
+            return (status, out);
+        }
         let req: AuthBeginRequest = ciborium::from_reader(body).unwrap();
-        if req.instance_password != guard.expected_password || req.protocol != PROTOCOL_VERSION {
+        if req.protocol != PROTOCOL_VERSION {
             return ("401 Unauthorized", Vec::new());
         }
+        let challenge_id = random_bytes::<16>();
+        let server_nonce = random_bytes::<32>();
+        let server_eph = EphemeralX25519Key::generate();
+        let server_eph_pub = server_eph.public_bytes();
+        let server_identity_pub = guard.server_key.public_key_bytes();
+        let issued_at_ms = current_test_unix_ms();
+        let expires_at_ms = issued_at_ms + 60_000;
+        let shared = server_eph.diffie_hellman(&req.client_eph_pub).unwrap();
+        let auth_keys = derive_relay_auth_keys(
+            &shared,
+            &challenge_id,
+            &req.client_nonce,
+            &server_nonce,
+            &req.client_eph_pub,
+            &server_eph_pub,
+            &req.identity.device_id,
+            &server_identity_pub,
+        )
+        .unwrap();
+        let server_transcript = ServerAuthChallengeTranscript {
+            protocol: PROTOCOL_VERSION.to_string(),
+            challenge_id,
+            client_nonce: req.client_nonce,
+            server_nonce,
+            client_eph_pub: req.client_eph_pub,
+            server_eph_pub,
+            device_id: DeviceId(req.identity.device_id),
+            server_identity_pub,
+            issued_at_ms,
+            expires_at_ms,
+        };
+        let server_sig = sign_canonical(
+            &guard.server_key.signing_key(),
+            "auth-challenge",
+            "server",
+            &server_transcript,
+        )
+        .unwrap();
         let resp = AuthBeginResponse {
-            challenge_id: random_bytes::<16>(),
-            server_nonce: random_bytes::<32>(),
-            issued_at_ms: 1_700_000_000_000,
-            expires_at_ms: 1_700_000_060_000,
+            challenge_id,
+            server_nonce,
+            server_eph_pub,
+            server_identity_pub,
+            issued_at_ms,
+            expires_at_ms,
+            server_signature: Signature64(server_sig),
         };
         guard.challenges.insert(
             resp.challenge_id,
@@ -561,6 +820,9 @@ fn handle_mock_http(
                 device_id: DeviceId(req.identity.device_id),
                 signing_public_key: req.identity.signing_public_key,
                 client_nonce: req.client_nonce,
+                client_eph_pub: req.client_eph_pub,
+                auth_proof_key: auth_keys.auth_proof_key,
+                session_mac_key: auth_keys.session_mac_key,
             },
         );
         ciborium::into_writer(&resp, &mut out).unwrap();
@@ -568,12 +830,17 @@ fn handle_mock_http(
     }
 
     if method == "POST" && path == PATH_AUTH_FINISH {
+        guard.auth_finish_calls += 1;
+        guard.raw_auth_bodies.push(body.to_vec());
         let req: AuthFinishRequest = ciborium::from_reader(body).unwrap();
         let Some(PendingChallenge {
             begin,
             device_id: dev_id,
             signing_public_key: pub_key,
             client_nonce,
+            client_eph_pub,
+            auth_proof_key,
+            session_mac_key,
         }) = guard.challenges.remove(&req.challenge_id)
         else {
             return ("401 Unauthorized", Vec::new());
@@ -583,7 +850,10 @@ fn handle_mock_http(
             challenge_id: begin.challenge_id,
             server_nonce: begin.server_nonce,
             client_nonce,
+            client_eph_pub,
+            server_eph_pub: begin.server_eph_pub,
             device_id: dev_id,
+            server_identity_pub: begin.server_identity_pub,
             issued_at_ms: begin.issued_at_ms,
             expires_at_ms: begin.expires_at_ms,
         };
@@ -598,15 +868,76 @@ fn handle_mock_http(
         {
             return ("401 Unauthorized", Vec::new());
         }
+        match (&req.credential_kind, req.credential_proof.as_deref()) {
+            (AuthCredentialKind::PairingGrant { pairing_id }, Some(proof)) if proof.len() == 32 => {
+                let Some(secret) = guard.pairing_secrets.get(pairing_id).copied() else {
+                    return ("401 Unauthorized", Vec::new());
+                };
+                let mut arr = [0u8; 32];
+                arr.copy_from_slice(proof);
+                if !verify_pairing_grant_proof(&auth_proof_key, pairing_id, &secret, &arr) {
+                    return ("401 Unauthorized", Vec::new());
+                }
+                guard.pairing_grant_auth_count += 1;
+            }
+            (AuthCredentialKind::SecretProof, Some(proof)) if proof.len() == 32 => {
+                let expected_hash = hash_relay_credential(&guard.expected_password);
+                let mut arr = [0u8; 32];
+                arr.copy_from_slice(proof);
+                if !verify_credential_proof(&auth_proof_key, &expected_hash, &arr) {
+                    return ("401 Unauthorized", Vec::new());
+                }
+            }
+            (AuthCredentialKind::None, None) if guard.expected_password.is_empty() => {}
+            _ => return ("401 Unauthorized", Vec::new()),
+        }
         let token = random_bytes::<16>();
-        guard.valid_session_hex = Some(hex::encode(token));
+        let token_hex = hex::encode(token);
+        guard.valid_session_hex = Some(token_hex.clone());
+        guard.sessions.insert(
+            token_hex,
+            MockSessionRecord {
+                device_id: dev_id,
+                session_mac_key,
+            },
+        );
         let resp = AuthFinishResponse {
             session_token: token,
             expires_at_ms: 4_000_000_000_000,
+            server_capabilities: ServerCapabilities {
+                max_relay_file_bytes: 32 * 1024 * 1024,
+                udp_stun_addr: None,
+                auth_mode: "allowlist".to_string(),
+                device_enrolled: true,
+            },
         };
         ciborium::into_writer(&resp, &mut out).unwrap();
         return ("200 OK", out);
     }
+
+    // 除认证握手外，其余全部接口强制校验 PoP HMAC。
+    let pop_body_sha256 =
+        if let Some(digest_hex) = path.strip_prefix(&format!("{PATH_BLOBS_PREFIX}/")) {
+            if method == "PUT" {
+                let mut arr = [0u8; 32];
+                if let Ok(decoded) = hex::decode(digest_hex) {
+                    if decoded.len() == 32 {
+                        arr.copy_from_slice(&decoded);
+                    }
+                }
+                arr
+            } else {
+                sha256(&[])
+            }
+        } else if method == "GET" {
+            sha256(&[])
+        } else {
+            sha256(body)
+        };
+    let sess = match verify_mock_pop_request(&mut guard, method, path, headers, &pop_body_sha256) {
+        Ok(s) => s,
+        Err(err) => return err,
+    };
 
     if method == "POST" && path == PATH_EVENTS_STAGE {
         let req: StageEventRequest = ciborium::from_reader(body).unwrap();
@@ -642,6 +973,7 @@ fn handle_mock_http(
 
     if method == "POST" && path == PATH_BACKFILL_LIST {
         let req: BackfillQueryRequest = ciborium::from_reader(body).unwrap();
+        guard.last_backfill_proof = req.membership_proof;
         let items: Vec<BackfillEventItem> = guard
             .staged_items
             .iter()
@@ -682,6 +1014,45 @@ fn handle_mock_http(
         return ("200 OK", out);
     }
 
+    if method == "POST" && path == PATH_PAIRING_CREATE {
+        let req: PairingCreateRequest = ciborium::from_reader(body).unwrap();
+        let pairing_id = random_bytes::<16>();
+        let pairing_secret = random_bytes::<16>();
+        guard.pairing_secrets.insert(pairing_id, pairing_secret);
+        guard.pairing_items.insert(pairing_id, Vec::new());
+        let resp = PairingCreateResponse {
+            pairing_id,
+            pairing_secret,
+            short_code: "654321".to_string(),
+            expires_at_ms: current_test_unix_ms() + req.ttl_ms,
+        };
+        ciborium::into_writer(&resp, &mut out).unwrap();
+        return ("200 OK", out);
+    }
+
+    if method == "POST" && path == PATH_PAIRING_EXCHANGE {
+        let req: PairingExchangeRequest = ciborium::from_reader(body).unwrap();
+        if guard.pairing_secrets.get(&req.pairing_id) != Some(&req.pairing_secret) {
+            return ("403 Forbidden", Vec::new());
+        }
+        let list = guard.pairing_items.entry(req.pairing_id).or_default();
+        if let Some(payload) = req.outbound_payload {
+            let seq = (list.len() + 1) as u64;
+            list.push(PairingRelayItem {
+                seq,
+                sender_device_id: sess.device_id,
+                payload,
+            });
+        }
+        let items: Vec<PairingRelayItem> = list
+            .iter()
+            .filter(|i| i.seq > req.after_seq)
+            .cloned()
+            .collect();
+        ciborium::into_writer(&PairingExchangeResponse { items }, &mut out).unwrap();
+        return ("200 OK", out);
+    }
+
     ("404 Not Found", Vec::new())
 }
 
@@ -695,9 +1066,8 @@ async fn relay_client_auth_stage_backfill_and_ws_transport_flow() {
     let (addr, server_task) = start_mock_relay_server(Arc::clone(&server_state)).await;
 
     let cfg = RelayClientConfig {
-        base_url: format!("http://{addr}"),
-        instance_password: "instance-secret-pass".to_string(),
         request_timeout_ms: 5_000,
+        ..RelayClientConfig::new(format!("http://{addr}"), "instance-secret-pass")
     };
     // 确认配置 Debug 输出绝不泄露实例密码。
     let debug_cfg = format!("{cfg:?}");
@@ -1013,6 +1383,7 @@ async fn relay_single_flight_auth_401_retry_ws_reconnect_and_error_non_collatera
     let blobs = Arc::new(Mutex::new(HashMap::<String, Vec<u8>>::new()));
     let valid_token = Arc::new(Mutex::new(String::new()));
     let challenges = Arc::new(Mutex::new(HashMap::<[u8; 16], PendingChallenge>::new()));
+    let srv_key = Arc::new(ServerIdentityKey::generate());
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1025,6 +1396,7 @@ async fn relay_single_flight_auth_401_retry_ws_reconnect_and_error_non_collatera
     let blobs_srv = Arc::clone(&blobs);
     let token_srv = Arc::clone(&valid_token);
     let challenges_srv = Arc::clone(&challenges);
+    let srv_key_loop = Arc::clone(&srv_key);
     let receipt_srv = f.receipt_b.clone();
 
     let srv_task = tokio::spawn(async move {
@@ -1037,6 +1409,7 @@ async fn relay_single_flight_auth_401_retry_ws_reconnect_and_error_non_collatera
             let blobs = Arc::clone(&blobs_srv);
             let token_slot = Arc::clone(&token_srv);
             let challenges = Arc::clone(&challenges_srv);
+            let srv_key_conn = Arc::clone(&srv_key_loop);
             let receipt_reply = receipt_srv.clone();
 
             tokio::spawn(async move {
@@ -1120,18 +1493,59 @@ async fn relay_single_flight_auth_401_retry_ws_reconnect_and_error_non_collatera
                     return;
                 }
 
-                if let Some((method, path, body)) = read_http_request(&mut stream).await {
+                if let Some((method, path, _headers, body)) = read_http_request(&mut stream).await {
                     let mut out = Vec::new();
                     let (status, resp_body) = if method == "POST" && path == PATH_AUTH_BEGIN {
                         auth_calls.fetch_add(1, Ordering::AcqRel);
                         // 故意延迟 40ms 放大并发窗口，验证 8 并发 ensure_session 只触发 1 次认证。
                         tokio::time::sleep(Duration::from_millis(40)).await;
                         let req: AuthBeginRequest = ciborium::from_reader(body.as_slice()).unwrap();
+                        let challenge_id = random_bytes::<16>();
+                        let server_nonce = random_bytes::<32>();
+                        let server_eph = EphemeralX25519Key::generate();
+                        let server_eph_pub = server_eph.public_bytes();
+                        let server_identity_pub = srv_key_conn.public_key_bytes();
+                        let issued_at_ms = current_test_unix_ms();
+                        let expires_at_ms = issued_at_ms + 60_000;
+                        let shared = server_eph.diffie_hellman(&req.client_eph_pub).unwrap();
+                        let auth_keys = derive_relay_auth_keys(
+                            &shared,
+                            &challenge_id,
+                            &req.client_nonce,
+                            &server_nonce,
+                            &req.client_eph_pub,
+                            &server_eph_pub,
+                            &req.identity.device_id,
+                            &server_identity_pub,
+                        )
+                        .unwrap();
+                        let server_transcript = ServerAuthChallengeTranscript {
+                            protocol: req.protocol,
+                            challenge_id,
+                            client_nonce: req.client_nonce,
+                            server_nonce,
+                            client_eph_pub: req.client_eph_pub,
+                            server_eph_pub,
+                            device_id: DeviceId(req.identity.device_id),
+                            server_identity_pub,
+                            issued_at_ms,
+                            expires_at_ms,
+                        };
+                        let server_sig = sign_canonical(
+                            &srv_key_conn.signing_key(),
+                            "auth-challenge",
+                            "server",
+                            &server_transcript,
+                        )
+                        .unwrap();
                         let resp = AuthBeginResponse {
-                            challenge_id: random_bytes::<16>(),
-                            server_nonce: random_bytes::<32>(),
-                            issued_at_ms: 1_700_000_000_000,
-                            expires_at_ms: 1_700_000_060_000,
+                            challenge_id,
+                            server_nonce,
+                            server_eph_pub,
+                            server_identity_pub,
+                            issued_at_ms,
+                            expires_at_ms,
+                            server_signature: Signature64(server_sig),
                         };
                         challenges.lock().unwrap().insert(
                             resp.challenge_id,
@@ -1140,6 +1554,9 @@ async fn relay_single_flight_auth_401_retry_ws_reconnect_and_error_non_collatera
                                 device_id: DeviceId(req.identity.device_id),
                                 signing_public_key: req.identity.signing_public_key,
                                 client_nonce: req.client_nonce,
+                                client_eph_pub: req.client_eph_pub,
+                                auth_proof_key: auth_keys.auth_proof_key,
+                                session_mac_key: auth_keys.session_mac_key,
                             },
                         );
                         ciborium::into_writer(&resp, &mut out).unwrap();
@@ -1154,6 +1571,12 @@ async fn relay_single_flight_auth_401_retry_ws_reconnect_and_error_non_collatera
                             &AuthFinishResponse {
                                 session_token: tok,
                                 expires_at_ms: 4_000_000_000_000,
+                                server_capabilities: ServerCapabilities {
+                                    max_relay_file_bytes: 32 * 1024 * 1024,
+                                    udp_stun_addr: None,
+                                    auth_mode: "password".to_string(),
+                                    device_enrolled: true,
+                                },
                             },
                             &mut out,
                         )
@@ -1200,9 +1623,8 @@ async fn relay_single_flight_auth_401_retry_ws_reconnect_and_error_non_collatera
     let client = Arc::new(
         RelayClient::new(
             RelayClientConfig {
-                base_url: format!("http://{addr}"),
-                instance_password: "secret".to_string(),
                 request_timeout_ms: 5_000,
+                ..RelayClientConfig::new(format!("http://{addr}"), "secret")
             },
             Arc::clone(&f.keys_a),
         )
@@ -1292,4 +1714,394 @@ async fn relay_single_flight_auth_401_retry_ws_reconnect_and_error_non_collatera
     transport.disconnect_ws();
     assert!(!transport.is_ws_connected());
     srv_task.abort();
+}
+
+/// 1. 验证 1-RTT X25519 + 双向 Ed25519 + 零明文证明 + 全量 PoP HMAC（含反代秘密子路径 `/zc-secret` 与成员归属证明透传）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn zero_trust_auth_pop_hmac_subpath_and_membership_proof_passthrough() {
+    let f = build_routing_fixture(1_700_000_300_000);
+    let secret_pass = "zc_enroll_super_secret_never_on_wire_987654";
+    let server_state = Arc::new(Mutex::new(MockRelayServerState {
+        path_prefix: "/zc-secret".to_string(),
+        expected_password: secret_pass.to_string(),
+        ..Default::default()
+    }));
+    let expected_server_fp = server_state.lock().unwrap().server_key.short_fingerprint();
+    let (addr, server_task) = start_mock_relay_server(Arc::clone(&server_state)).await;
+
+    let mut cfg = RelayClientConfig::new(format!("http://{addr}/zc-secret"), secret_pass);
+    cfg.request_timeout_ms = 5_000;
+    cfg.device_label = Some("MacBook-Pro".to_string());
+    let client = Arc::new(RelayClient::new(cfg, Arc::clone(&f.keys_a)).unwrap());
+
+    // 1) 执行 1-RTT 零信任握手，断言报文内绝不出现任何明文密码字节，且会话 Debug 严格脱敏。
+    let session = client
+        .authenticate()
+        .await
+        .expect("反代子路径零信任认证应成功");
+    assert_eq!(session.server_fingerprint(), expected_server_fp);
+    assert!(session.server_capabilities.device_enrolled);
+    let sess_dbg = format!("{session:?}");
+    assert!(sess_dbg.contains("[REDACTED]"));
+    assert!(!sess_dbg.contains(&hex::encode(*session.session_mac_key)));
+    assert!(!sess_dbg.contains(&session.token_hex()));
+
+    {
+        let guard = server_state.lock().unwrap();
+        assert_eq!(guard.auth_begin_calls, 1);
+        assert_eq!(guard.auth_finish_calls, 1);
+        for raw in &guard.raw_auth_bodies {
+            assert!(
+                !raw.windows(secret_pass.len())
+                    .any(|w| w == secret_pass.as_bytes()),
+                "认证请求体严禁包含任何明文密码或注册码字节"
+            );
+        }
+    }
+
+    // 2) 全量请求经反代子路径 `/zc-secret/v1/...` 发出，服务端剥离前缀后用 `/v1/...` 验算 PoP 全部通过。
+    let proof_record =
+        MembershipRecord::create_genesis(&f.keys_a, "Mac-Proof", 1_700_000_300_000).unwrap();
+    let transport = RelayTransport::new(Arc::clone(&client), Handle::current())
+        .with_membership_proof(Some(proof_record.clone()))
+        .with_ws_receipt_wait(Duration::from_secs(2));
+    transport
+        .connect_ws(f.group_id, f.mid_a, RelayInboundHandlers::default())
+        .await
+        .expect("带反代子路径的 WS PoP 握手与 BindRoute 应成功");
+
+    // 验证 rebind_membership_with_proof 更新并发送最新 membership_proof。
+    transport
+        .rebind_membership_with_proof(f.group_id, f.mid_a, Some(proof_record.clone()))
+        .await
+        .expect("在线重新绑定路由应成功");
+    tokio::time::sleep(Duration::from_millis(40)).await;
+
+    // 触发离线暂存（POST /v1/events/stage + PUT /v1/blobs/{digest}）与带归属证明的补收（POST /v1/backfill + GET /v1/blobs/{digest}）。
+    assert_eq!(
+        transport.send_envelope(f.mid_b, &f.envelope),
+        SendOutcome::StagedOnServer
+    );
+    let (items, _) = client
+        .fetch_backfill_with_proof(f.mid_b, 0, 10, Some(proof_record.clone()))
+        .await
+        .expect("带 membership_proof 的离线补收与 PoP 下载应成功");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].1.descriptor, f.envelope.descriptor);
+
+    {
+        let guard = server_state.lock().unwrap();
+        // WS 升级 + events/stage + upload_blob + backfill + download_blob 均通过 PoP 校验。
+        assert!(guard.pop_verified_requests >= 5);
+        assert_eq!(guard.last_backfill_proof.as_ref(), Some(&proof_record));
+        assert!(guard.ws_bind_proofs.len() >= 2);
+        assert_eq!(guard.ws_bind_proofs[0].as_ref(), Some(&proof_record));
+        assert_eq!(guard.ws_bind_proofs[1].as_ref(), Some(&proof_record));
+    }
+
+    transport.disconnect_ws();
+    server_task.abort();
+}
+
+/// 2. 验证服务端公钥 TOFU 观测回调与公钥指纹钉扎不匹配时在 `/v1/auth/finish` 之前立即阻断。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn server_identity_pinning_tofu_and_mismatch_blocks_before_auth_finish() {
+    let f = build_routing_fixture(1_700_000_310_000);
+    let server_state = Arc::new(Mutex::new(MockRelayServerState {
+        expected_password: "pin-password".to_string(),
+        ..Default::default()
+    }));
+    let real_server_pub = server_state.lock().unwrap().server_key.public_key_bytes();
+    let (addr, server_task) = start_mock_relay_server(Arc::clone(&server_state)).await;
+
+    // 1) 首次 TOFU：expected_server_pubkey 为 None，认证成功后触发一次 on_server_pubkey_observed 并钉扎公钥。
+    let observed_list = Arc::new(Mutex::new(Vec::<[u8; 32]>::new()));
+    let observed_cb = Arc::clone(&observed_list);
+    let tofu_client = RelayClient::new(
+        RelayClientConfig::new(format!("http://{addr}"), "pin-password"),
+        Arc::clone(&f.keys_a),
+    )
+    .unwrap()
+    .with_on_server_pubkey_observed(Arc::new(move |pk| {
+        observed_cb.lock().unwrap().push(pk);
+    }));
+
+    assert_eq!(tofu_client.pinned_server_pubkey(), None);
+    let s1 = tofu_client
+        .authenticate()
+        .await
+        .expect("首次 TOFU 认证应成功");
+    assert_eq!(s1.server_pubkey, real_server_pub);
+    assert_eq!(tofu_client.pinned_server_pubkey(), Some(real_server_pub));
+    assert_eq!(observed_list.lock().unwrap().as_slice(), &[real_server_pub]);
+
+    // 再次认证同一服务端不会重复触发 TOFU 首次观测回调。
+    let _ = tofu_client
+        .authenticate()
+        .await
+        .expect("同服务端再次认证应成功");
+    assert_eq!(observed_list.lock().unwrap().len(), 1);
+
+    // 2) 预设错误服务端公钥：必须在验签后立即返回 ServerIdentityMismatch，且绝不发出 /v1/auth/finish！
+    let finish_before = server_state.lock().unwrap().auth_finish_calls;
+    let fake_key = ServerIdentityKey::generate();
+    let fake_pub = fake_key.public_key_bytes();
+    let mut mismatch_cfg = RelayClientConfig::new(format!("http://{addr}"), "pin-password");
+    mismatch_cfg.expected_server_pubkey = Some(fake_pub);
+    let mismatch_client = RelayClient::new(mismatch_cfg, Arc::clone(&f.keys_a)).unwrap();
+
+    let err = mismatch_client
+        .authenticate()
+        .await
+        .expect_err("服务端公钥不匹配必须立即阻断握手");
+    assert!(err.is_security_blocked());
+    match err {
+        NetError::ServerIdentityMismatch {
+            expected_fingerprint,
+            actual_fingerprint,
+        } => {
+            assert_eq!(
+                expected_fingerprint,
+                format_server_pubkey_short_fingerprint(&fake_pub)
+            );
+            assert_eq!(
+                actual_fingerprint,
+                format_server_pubkey_short_fingerprint(&real_server_pub)
+            );
+        }
+        other => panic!("期望 NetError::ServerIdentityMismatch，实际: {other:?}"),
+    }
+    assert_eq!(
+        server_state.lock().unwrap().auth_finish_calls,
+        finish_before,
+        "公钥不匹配时严禁发送 /v1/auth/finish"
+    );
+
+    server_task.abort();
+}
+
+/// 3. 验证 `clock_skew` / `device_revoked` 映射为对应安全阻断错误，且绝不触发 401 自动重试。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relay_clock_skew_and_device_revoked_map_to_security_blocked_without_401_retry() {
+    let f = build_routing_fixture(1_700_000_320_000);
+    let server_state = Arc::new(Mutex::new(MockRelayServerState {
+        expected_password: "sec-password".to_string(),
+        ..Default::default()
+    }));
+    let (addr, server_task) = start_mock_relay_server(Arc::clone(&server_state)).await;
+
+    let client = RelayClient::new(
+        RelayClientConfig::new(format!("http://{addr}"), "sec-password"),
+        Arc::clone(&f.keys_a),
+    )
+    .unwrap();
+    let _ = client.authenticate().await.expect("初始认证应成功");
+    let auth_calls_after_init = server_state.lock().unwrap().auth_begin_calls;
+
+    // 1) 服务端返回 HTTP 401 + code="clock_skew" -> NetError::ClockSkew，绝不触发 401 刷新重试！
+    server_state.lock().unwrap().forced_auth_error = Some((
+        "401 Unauthorized",
+        RelayErrorEnvelope {
+            code: "clock_skew".to_string(),
+            retryable: false,
+            message: "clock offset 180s".to_string(),
+        },
+    ));
+    let skew_err = client
+        .list_backfill(f.mid_b, 0, 10)
+        .await
+        .expect_err("clock_skew 必须直接拒绝");
+    assert!(matches!(skew_err, NetError::ClockSkew(_)));
+    assert!(skew_err.is_security_blocked());
+    assert_eq!(
+        server_state.lock().unwrap().auth_begin_calls,
+        auth_calls_after_init,
+        "clock_skew 绝不可触发 401 重新认证重试"
+    );
+
+    // WS 升级遇到 clock_skew 同样直接返回 ClockSkew 且不重认证。
+    let ws_skew_err = match client.connect_ws(f.group_id, f.mid_a).await {
+        Ok(_) => panic!("WS 握手 clock_skew 必须直接拒绝"),
+        Err(err) => err,
+    };
+    assert!(matches!(ws_skew_err, NetError::ClockSkew(_)));
+    assert_eq!(
+        server_state.lock().unwrap().auth_begin_calls,
+        auth_calls_after_init
+    );
+
+    // 2) 服务端返回 HTTP 401 + code="device_revoked" -> NetError::DeviceRevoked，且不重认证。
+    server_state.lock().unwrap().forced_auth_error = Some((
+        "401 Unauthorized",
+        RelayErrorEnvelope {
+            code: "device_revoked".to_string(),
+            retryable: false,
+            message: "revoked by admin".to_string(),
+        },
+    ));
+    let revoked_err = client
+        .list_backfill(f.mid_b, 0, 10)
+        .await
+        .expect_err("device_revoked 必须直接拒绝");
+    assert!(matches!(revoked_err, NetError::DeviceRevoked(_)));
+    assert!(revoked_err.is_security_blocked());
+    assert_eq!(
+        server_state.lock().unwrap().auth_begin_calls,
+        auth_calls_after_init,
+        "device_revoked 绝不可触发 401 重新认证重试"
+    );
+
+    // 3) 首次认证握手遇到 403 + device_revoked 同样保留 DeviceRevoked（绝不包装成可重试 AuthFailed）。
+    server_state.lock().unwrap().forced_auth_error = None;
+    server_state.lock().unwrap().forced_handshake_error = Some((
+        "403 Forbidden",
+        RelayErrorEnvelope {
+            code: "device_revoked".to_string(),
+            retryable: false,
+            message: "device is on revoke list".to_string(),
+        },
+    ));
+    let handshake_revoked = client
+        .authenticate()
+        .await
+        .expect_err("被吊销设备认证必须被阻断");
+    assert!(matches!(handshake_revoked, NetError::DeviceRevoked(_)));
+    assert!(handshake_revoked.is_security_blocked());
+
+    server_task.abort();
+}
+
+/// 4. 验证 `RelayInviteCode` 携带 `server_identity_pub` 编解码往返、邀请码公钥钉扎校验与无密码 `PairingGrant` 自动准入。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relay_invite_code_server_identity_pub_roundtrip_and_pairing_grant_admission() {
+    let now_ms = current_test_unix_ms();
+    let keys_a = Arc::new(DeviceKeyMaterial::generate());
+    let keys_b = Arc::new(DeviceKeyMaterial::generate());
+    let g_a = MembershipRecord::create_genesis(&keys_a, "Inviter-A", now_ms).unwrap();
+    let s0 = evaluate_group_records(std::slice::from_ref(&g_a)).unwrap();
+    let gid = s0.group_id;
+    let mid_a = *s0.active_members.keys().next().unwrap();
+
+    let server_state = Arc::new(Mutex::new(MockRelayServerState {
+        expected_password: "inviter-only-secret".to_string(),
+        ..Default::default()
+    }));
+    let server_pub = server_state.lock().unwrap().server_key.public_key_bytes();
+    let server_fp = server_state.lock().unwrap().server_key.short_fingerprint();
+    let (addr, server_task) = start_mock_relay_server(Arc::clone(&server_state)).await;
+
+    // 邀请方使用已有凭据创建跨网配对邀请码，自动携带 server_identity_pub。
+    let inviter_client = Arc::new(
+        RelayClient::new(
+            RelayClientConfig::new(format!("http://{addr}"), "inviter-only-secret"),
+            Arc::clone(&keys_a),
+        )
+        .unwrap(),
+    );
+    let invite = open_relay_pairing_invite(
+        &inviter_client,
+        gid,
+        mid_a,
+        &keys_a,
+        DEFAULT_RELAY_PAIRING_TTL_MS,
+    )
+    .await
+    .expect("创建跨网配对邀请码应成功");
+    assert_eq!(invite.server_identity_pub, Some(server_pub));
+
+    // 验证邀请码编解码往返及 Debug 展示短指纹且脱敏秘密。
+    let encoded = invite.encode_string().unwrap();
+    let decoded = RelayInviteCode::decode_string(&encoded).unwrap();
+    assert_eq!(decoded, invite);
+    let dbg_str = format!("{decoded:?}");
+    assert!(dbg_str.contains(&server_fp));
+    assert!(!dbg_str.contains(&hex::encode(decoded.pairing_secret)));
+    assert!(!dbg_str.contains(&hex::encode(decoded.e2ee_key)));
+
+    // 验证非法全零 server_identity_pub 被解码拦截。
+    let mut bad_invite = invite.clone();
+    bad_invite.server_identity_pub = Some([0u8; 32]);
+    let bad_encoded = bad_invite.encode_string().unwrap();
+    assert!(RelayInviteCode::decode_string(&bad_encoded)
+        .unwrap_err()
+        .is_security_blocked());
+
+    // 验证被邀请方使用 to_invitee_relay_config（空密码 + PairingGrant）无密码无缝完成配对！
+    let invitee_cfg = decoded.to_invitee_relay_config(Some("Invitee-B".to_string()), 5_000);
+    assert!(invitee_cfg.instance_password.is_empty());
+    assert_eq!(invitee_cfg.expected_server_pubkey, Some(server_pub));
+    assert_eq!(
+        invitee_cfg.pairing_grant,
+        Some((decoded.pairing_id, decoded.pairing_secret))
+    );
+    let invitee_cfg_dbg = format!("{invitee_cfg:?}");
+    assert!(invitee_cfg_dbg.contains("[REDACTED]"));
+    assert!(!invitee_cfg_dbg.contains(&hex::encode(decoded.pairing_secret)));
+
+    let invitee_client = Arc::new(RelayClient::new(invitee_cfg, Arc::clone(&keys_b)).unwrap());
+    let records_a = Arc::new(Mutex::new(vec![g_a]));
+    let records_cb = Arc::clone(&records_a);
+
+    let (inv_out, inv_done) = tokio::try_join!(
+        inviter_run_relay_pairing(
+            &inviter_client,
+            &invite,
+            gid,
+            mid_a,
+            &keys_a,
+            "Inviter-A",
+            s0.next_deps(),
+            Arc::new(move |rec, _| {
+                let mut guard = records_cb.lock().unwrap();
+                guard.push(rec);
+                Ok(guard.clone())
+            }),
+            Duration::from_millis(20),
+            Duration::from_secs(5),
+        ),
+        invitee_run_relay_pairing(
+            &invitee_client,
+            &decoded,
+            &keys_b,
+            "Invitee-B",
+            Duration::from_millis(20),
+            Duration::from_secs(5),
+        ),
+    )
+    .expect("无密码 PairingGrant 跨网双签配对必须成功");
+
+    assert_eq!(inv_out.verification_code, inv_done.verification_code);
+    assert_eq!(server_state.lock().unwrap().pairing_grant_auth_count, 1);
+
+    // 验证当邀请码中 server_identity_pub 与真实服务端不匹配时，即便 client 未预设 expected_server_pubkey 也会自动阻断！
+    let mut tampered_invite = decoded.clone();
+    tampered_invite.server_identity_pub = Some(ServerIdentityKey::generate().public_key_bytes());
+    let unpinned_client = RelayClient::new(
+        RelayClientConfig {
+            base_url: format!("http://{addr}"),
+            instance_password: String::new(),
+            request_timeout_ms: 5_000,
+            expected_server_pubkey: None,
+            device_label: None,
+            pairing_grant: Some((decoded.pairing_id, decoded.pairing_secret)),
+        },
+        Arc::clone(&keys_b),
+    )
+    .unwrap();
+    let mismatch_err = invitee_run_relay_pairing(
+        &unpinned_client,
+        &tampered_invite,
+        &keys_b,
+        "Invitee-B",
+        Duration::from_millis(20),
+        Duration::from_secs(2),
+    )
+    .await
+    .expect_err("邀请码服务端公钥与实际服务端不匹配必须立即阻断");
+    assert!(matches!(
+        mismatch_err,
+        NetError::ServerIdentityMismatch { .. }
+    ));
+
+    server_task.abort();
 }
