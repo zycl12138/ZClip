@@ -7,6 +7,7 @@
 //! - 域分离签名与严格验签；
 //! - 全路径应用层端到端认证加密（XChaCha20-Poly1305 + X25519 + HKDF-SHA256）及本地存储加密。
 
+pub mod auth;
 pub mod canonical;
 pub mod e2ee;
 pub mod identity;

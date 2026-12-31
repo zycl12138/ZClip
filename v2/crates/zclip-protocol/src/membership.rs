@@ -287,6 +287,96 @@ impl MembershipRecord {
         Ok(Digest32(digest))
     }
 
+    /// 校验本条 `Genesis` 或 `Add` 记录是否构成指定设备对 `(group_id, membership_id)` 的有效归属证明。
+    ///
+    /// 用于中转服务端在首次绑定路由或跨端补收时防止恶意节点抢注他人 `membership_id`。
+    pub fn verify_subject_ownership(
+        &self,
+        expected_group_id: GroupId,
+        expected_membership_id: MembershipId,
+        expected_device_id: DeviceId,
+        expected_signing_key: &[u8; 32],
+    ) -> ProtocolResult<()> {
+        match self {
+            Self::Genesis(g) => {
+                if g.group_id != expected_group_id || g.membership_id != expected_membership_id {
+                    return Err(ProtocolError::BindingMismatch(
+                        "Genesis 归属证明与目标组或入组标识不匹配".to_string(),
+                    ));
+                }
+                if g.core.version != PROTOCOL_VERSION
+                    || g.core.derive_group_id()? != expected_group_id
+                    || g.core.founder_signing_key != *expected_signing_key
+                {
+                    return Err(ProtocolError::BindingMismatch(
+                        "Genesis 创世核心与目标组或签名公钥不匹配".to_string(),
+                    ));
+                }
+                g.subject.verify_binding()?;
+                if DeviceId(g.subject.device_id) != expected_device_id
+                    || g.subject.signing_public_key != *expected_signing_key
+                {
+                    return Err(ProtocolError::BindingMismatch(
+                        "Genesis 主体设备与当前会话设备不一致".to_string(),
+                    ));
+                }
+                let unsigned = UnsignedGenesis {
+                    op_id: g.op_id,
+                    group_id: g.group_id,
+                    membership_id: g.membership_id,
+                    subject: &g.subject,
+                    display_name: &g.display_name,
+                    core: &g.core,
+                };
+                verify_canonical(
+                    expected_signing_key,
+                    "membership-genesis",
+                    "subject",
+                    &unsigned,
+                    &g.subject_signature.0,
+                )?;
+                Ok(())
+            }
+            Self::Add(a) => {
+                if a.group_id != expected_group_id || a.membership_id != expected_membership_id {
+                    return Err(ProtocolError::BindingMismatch(
+                        "Add 归属证明与目标组或入组标识不匹配".to_string(),
+                    ));
+                }
+                check_deps_budget(&a.deps)?;
+                a.subject.verify_binding()?;
+                if DeviceId(a.subject.device_id) != expected_device_id
+                    || a.subject.signing_public_key != *expected_signing_key
+                {
+                    return Err(ProtocolError::BindingMismatch(
+                        "Add 主体设备与当前会话设备不一致".to_string(),
+                    ));
+                }
+                let unsigned = UnsignedAdd {
+                    op_id: a.op_id,
+                    group_id: a.group_id,
+                    membership_id: a.membership_id,
+                    subject: &a.subject,
+                    display_name: &a.display_name,
+                    inviter_membership_id: a.inviter_membership_id,
+                    deps: &a.deps,
+                    created_at_ms: a.created_at_ms,
+                };
+                verify_canonical(
+                    expected_signing_key,
+                    "membership-add",
+                    "subject",
+                    &unsigned,
+                    &a.subject_signature.0,
+                )?;
+                Ok(())
+            }
+            Self::Approval(_) | Self::Remove(_) | Self::Exit(_) => Err(
+                ProtocolError::Unauthorized("成员归属证明仅接受 Genesis 或 Add 记录".to_string()),
+            ),
+        }
+    }
+
     /// 构造并签署创世记录。
     pub fn create_genesis(
         founder: &DeviceKeyMaterial,

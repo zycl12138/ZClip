@@ -438,6 +438,23 @@ impl<S: Store, C: Clock> SyncEngine<S, C> {
         Ok(self.store.list_membership_records(&meta.current_group_id)?)
     }
 
+    /// 查找并返回本机当前 `self_membership_id` 对应的签名入组记录（`Genesis` 或 `Add`），
+    /// 供远程中转路由绑定与补收时提供密码学归属证明。
+    pub fn self_membership_record(&self) -> CoreResult<MembershipRecord> {
+        let meta = self.load_meta_required()?;
+        let records = self.store.list_membership_records(&meta.current_group_id)?;
+        records
+            .into_iter()
+            .find(|rec| match rec {
+                MembershipRecord::Genesis(g) => g.membership_id == meta.self_membership_id,
+                MembershipRecord::Add(a) => a.membership_id == meta.self_membership_id,
+                _ => false,
+            })
+            .ok_or_else(|| {
+                CoreError::InvalidState("未找到本机当前入组身份对应的签名成员记录".to_string())
+            })
+    }
+
     /// 切换同步暂停或恢复状态。
     ///
     /// 恢复时若提供 `resume_checkpoint`，仅保存新的操作代次基线，绝不补采暂停期间的剪贴板内容。

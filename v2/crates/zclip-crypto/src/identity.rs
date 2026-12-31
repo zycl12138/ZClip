@@ -260,7 +260,7 @@ impl DeviceKeyMaterial {
 }
 
 /// 确保父目录存在且不是符号链接，在 Unix 下强制为 `0700` 权限。
-fn ensure_private_dir(dir: &Path) -> CryptoResult<()> {
+pub(crate) fn ensure_private_dir(dir: &Path) -> CryptoResult<()> {
     match fs::symlink_metadata(dir) {
         Ok(meta) => {
             if meta.file_type().is_symlink() || !meta.is_dir() {
@@ -290,7 +290,7 @@ fn ensure_private_dir(dir: &Path) -> CryptoResult<()> {
 }
 
 /// 以仅当前用户可读写模式创建文件并刷新落盘。
-fn write_private_file_bytes(path: &Path, data: &[u8]) -> CryptoResult<()> {
+pub(crate) fn write_private_file_bytes(path: &Path, data: &[u8]) -> CryptoResult<()> {
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -310,7 +310,7 @@ fn write_private_file_bytes(path: &Path, data: &[u8]) -> CryptoResult<()> {
 }
 
 /// 校验现有密钥文件不是符号链接、为普通文件，且在 Unix 平台上属主与权限符合 `0600` 要求。
-fn verify_private_file_permissions(path: &Path) -> CryptoResult<()> {
+pub(crate) fn verify_private_file_permissions(path: &Path) -> CryptoResult<()> {
     let meta = fs::symlink_metadata(path)
         .map_err(|e| CryptoError::KeyFileError(format!("读取密钥文件元数据失败: {e}")))?;
     if meta.file_type().is_symlink() || !meta.is_file() {

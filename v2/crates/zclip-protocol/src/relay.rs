@@ -42,8 +42,14 @@ pub const PATH_CANCEL: &str = "/v1/cancel";
 /// 在线密文中转与实时推送 WebSocket 路径。
 pub const PATH_WS: &str = "/v1/ws";
 
-/// 携带会话令牌的 HTTP 请求头名称（十六进制 16 字节会话 ID）。
+/// 携带会话令牌的 HTTP 请求头名称（十六进制 16 字节公开会话 ID）。
 pub const HEADER_SESSION_TOKEN: &str = "x-zclip-session";
+/// 携带请求 PoP 时间戳的 HTTP 请求头名称（十进制 Unix 毫秒）。
+pub const HEADER_POP_TIMESTAMP: &str = "x-zclip-ts";
+/// 携带请求 PoP（Proof-of-Possession）HMAC-SHA256 签名的 HTTP 请求头名称（64 字符十六进制）。
+pub const HEADER_POP_MAC: &str = "x-zclip-mac";
+/// 跳板机反代到家里服务端时注入的可选反代鉴权头（与可信反代 `/32` IP 双因子校验）。
+pub const HEADER_PROXY_AUTH: &str = "x-zclip-proxy-auth";
 /// 携带一次性 Blob 上传令牌的 HTTP 请求头名称。
 pub const HEADER_UPLOAD_TOKEN: &str = "x-zclip-upload-token";
 /// 携带精准目标入组 ID 的 HTTP 请求头名称（下载 Blob 权限核验用）。
@@ -52,6 +58,10 @@ pub const HEADER_TARGET_MEMBERSHIP: &str = "x-zclip-target-membership";
 pub const HEADER_EVENT_ID: &str = "x-zclip-event-id";
 /// CBOR 媒体类型。
 pub const CONTENT_TYPE_CBOR: &str = "application/cbor";
+/// 请求 PoP 时间戳允许的最大时钟偏差窗口（±120 秒，单位毫秒）。
+pub const POP_CLOCK_SKEW_WINDOW_MS: u64 = 120_000;
+/// 服务端签发的一次性/限时设备注册码固定前缀。
+pub const ENROLLMENT_TOKEN_PREFIX: &str = "zc_enroll_";
 
 /// 服务端统一错误响应包（不含正文或密钥）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,7 +74,7 @@ pub struct RelayErrorEnvelope {
     pub message: String,
 }
 
-/// 认证第一步请求：提供设备公开身份与自建实例连接密码。
+/// 认证第一步请求：提供设备公开身份与临时 X25519 公钥（零明文凭据上线路）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthBeginRequest {
     /// 协议版本（必须为 `zclip/v2`）。
@@ -74,11 +84,43 @@ pub struct AuthBeginRequest {
     /// 客户端随机数（16 字节）。
     #[serde(with = "serde_bytes")]
     pub client_nonce: [u8; 16],
-    /// 部署者配置的实例连接密码（仅接入实例，不授予任何同步组权限）。
-    pub instance_password: String,
+    /// 本轮握手客户端临时 X25519 公钥（32 字节，用于派生永不出网的会话认证密钥）。
+    #[serde(with = "serde_bytes")]
+    pub client_eph_pub: [u8; 32],
 }
 
-/// 认证第一步响应：服务端签发的短期挑战。
+/// 服务端在认证第一步签署的规范握手上下文（域分离 `kind="auth-challenge", role="server"`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerAuthChallengeTranscript {
+    /// 协议版本。
+    pub protocol: String,
+    /// 挑战标识。
+    #[serde(with = "serde_bytes")]
+    pub challenge_id: [u8; 16],
+    /// 客户端随机数。
+    #[serde(with = "serde_bytes")]
+    pub client_nonce: [u8; 16],
+    /// 服务端随机挑战数。
+    #[serde(with = "serde_bytes")]
+    pub server_nonce: [u8; 32],
+    /// 客户端临时 X25519 公钥。
+    #[serde(with = "serde_bytes")]
+    pub client_eph_pub: [u8; 32],
+    /// 服务端临时 X25519 公钥。
+    #[serde(with = "serde_bytes")]
+    pub server_eph_pub: [u8; 32],
+    /// 请求方设备标识。
+    pub device_id: DeviceId,
+    /// 服务端长期 Ed25519 身份公钥。
+    #[serde(with = "serde_bytes")]
+    pub server_identity_pub: [u8; 32],
+    /// 签发时间。
+    pub issued_at_ms: u64,
+    /// 过期时间。
+    pub expires_at_ms: u64,
+}
+
+/// 认证第一步响应：服务端签发的短期挑战、临时 X25519 公钥与长期身份公钥签名。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthBeginResponse {
     /// 挑战唯一标识（16 字节）。
@@ -87,13 +129,21 @@ pub struct AuthBeginResponse {
     /// 服务端随机挑战数（32 字节）。
     #[serde(with = "serde_bytes")]
     pub server_nonce: [u8; 32],
+    /// 本轮握手服务端临时 X25519 公钥（32 字节）。
+    #[serde(with = "serde_bytes")]
+    pub server_eph_pub: [u8; 32],
+    /// 服务端长期 Ed25519 身份公钥（供客户端 TOFU/指纹钉扎核验）。
+    #[serde(with = "serde_bytes")]
+    pub server_identity_pub: [u8; 32],
     /// 挑战签发时间（Unix 毫秒）。
     pub issued_at_ms: u64,
     /// 挑战过期时间（Unix 毫秒）。
     pub expires_at_ms: u64,
+    /// 服务端对 [`ServerAuthChallengeTranscript`] 的 Ed25519 签名。
+    pub server_signature: Signature64,
 }
 
-/// 认证挑战待签名规范载荷（客户端以 `kind="auth-challenge", role="device"` 签名）。
+/// 认证挑战待签名规范载荷（客户端以 `kind="auth-challenge", role="device"` 签名，强绑定双方临时密钥与服务端公钥）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthChallengeTranscript {
     /// 协议版本。
@@ -107,15 +157,41 @@ pub struct AuthChallengeTranscript {
     /// 客户端随机数。
     #[serde(with = "serde_bytes")]
     pub client_nonce: [u8; 16],
+    /// 客户端临时 X25519 公钥。
+    #[serde(with = "serde_bytes")]
+    pub client_eph_pub: [u8; 32],
+    /// 服务端临时 X25519 公钥。
+    #[serde(with = "serde_bytes")]
+    pub server_eph_pub: [u8; 32],
     /// 设备标识。
     pub device_id: DeviceId,
+    /// 服务端长期 Ed25519 身份公钥（防跳板机中间人转发）。
+    #[serde(with = "serde_bytes")]
+    pub server_identity_pub: [u8; 32],
     /// 签发时间。
     pub issued_at_ms: u64,
     /// 过期时间。
     pub expires_at_ms: u64,
 }
 
-/// 认证第二步请求：提交 Ed25519 挑战签名。
+/// 认证第二步携带的零明文准入凭据类型。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AuthCredentialKind {
+    /// 已入白名单设备的免密登录（纯靠 Ed25519 设备签名 + X25519 协商）。
+    #[default]
+    None,
+    /// 一次性注册码或实例密码的 HMAC-SHA256 零明文证明（服务端按当前鉴权模式校验）。
+    SecretProof,
+    /// 由已授权老设备跨网配对签发的临时单设备准入票据证明（绑定 `pairing_id`）。
+    PairingGrant {
+        /// 跨网配对引导会话 ID。
+        #[serde(with = "serde_bytes")]
+        pairing_id: [u8; 16],
+    },
+}
+
+/// 认证第二步请求：提交强信道绑定 Ed25519 挑战签名与可选零明文准入证明。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthFinishRequest {
     /// 挑战标识。
@@ -125,16 +201,42 @@ pub struct AuthFinishRequest {
     pub device_id: DeviceId,
     /// 对 [`AuthChallengeTranscript`] 的 Ed25519 签名。
     pub signature: Signature64,
+    /// 零明文准入凭据类型。
+    #[serde(default)]
+    pub credential_kind: AuthCredentialKind,
+    /// 对应的 32 字节 HMAC-SHA256 零明文证明（当 `credential_kind != None` 时必填）。
+    #[serde(default, with = "serde_bytes")]
+    pub credential_proof: Option<Vec<u8>>,
+    /// 可选设备展示名称（仅在新设备首次写入白名单时记录备注，不参与信任判定）。
+    #[serde(default)]
+    pub device_label: Option<String>,
 }
 
-/// 认证第二步响应：签发短期实例访问会话令牌。
+/// 鉴权通过后服务端下发的能力与运行模式元数据（不再经公开 `/healthz` 暴露）。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ServerCapabilities {
+    /// 服务端单次文件分块中转总大小上限（字节）。
+    pub max_relay_file_bytes: u64,
+    /// 服务端宣告的公网可用 UDP STUN 地址（若关闭或公网不适用则为 `None`）。
+    #[serde(default)]
+    pub udp_stun_addr: Option<String>,
+    /// 服务端当前启用的准入模式（`"allowlist"` / `"hybrid"` / `"password"`）。
+    pub auth_mode: String,
+    /// 当前设备是否已被纳入服务端持久白名单（后续重连可无密码免密认证）。
+    pub device_enrolled: bool,
+}
+
+/// 认证第二步响应：签发公开会话标识及服务端能力（秘密 `session_mac_key` 由双方内存独立派生，绝不出网）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthFinishResponse {
-    /// 实例会话令牌（16 字节随机值）。
+    /// 实例会话公开标识（16 字节随机值，不含秘密 MAC 密钥）。
     #[serde(with = "serde_bytes")]
     pub session_token: [u8; 16],
     /// 会话过期时间（Unix 毫秒）。
     pub expires_at_ms: u64,
+    /// 鉴权后下发的服务端能力与准入状态。
+    #[serde(default)]
+    pub server_capabilities: ServerCapabilities,
 }
 
 /// 创建跨网配对引导会话请求（仅用于定位交换，不授予组权限）。
@@ -227,6 +329,9 @@ pub struct BackfillQueryRequest {
     pub after_seq: u64,
     /// 单页最大条数（≤ 100）。
     pub limit: usize,
+    /// 可选成员归属证明（首次 HTTP 补收认领尚未绑定过路由的 `target_membership_id` 时用于密码学防抢注）。
+    #[serde(default)]
+    pub membership_proof: Option<MembershipRecord>,
 }
 
 /// 离线补收单条待拉取事件项。
@@ -616,6 +721,9 @@ pub enum RelayWsFrame {
         group_id: GroupId,
         /// 当前入组标识。
         membership_id: MembershipId,
+        /// 可选成员归属证明（`Genesis` 或 `Add`，首次认领 `membership_id` 时防止他人抢注）。
+        #[serde(default)]
+        membership_proof: Option<MembershipRecord>,
     },
     /// 服务端确认路由绑定生效。
     RouteBound {
@@ -772,6 +880,66 @@ mod tests {
         tampered_exp.expires_at_ms += 1_000;
         assert!(tampered_exp
             .verify(&alice.public_identity().signing_public_key)
+            .is_err());
+    }
+
+    #[test]
+    fn membership_subject_ownership_proof_validates_genesis_and_add_and_blocks_forgery() {
+        let alice = DeviceKeyMaterial::generate();
+        let bob = DeviceKeyMaterial::generate();
+
+        let genesis = MembershipRecord::create_genesis(&alice, "Alice", 10_000).unwrap();
+        let (gid, alice_mid) = match &genesis {
+            MembershipRecord::Genesis(g) => (g.group_id, g.membership_id),
+            _ => unreachable!(),
+        };
+        genesis
+            .verify_subject_ownership(
+                gid,
+                alice_mid,
+                DeviceId(alice.device_id()),
+                &alice.public_identity().signing_public_key,
+            )
+            .expect("合法 Genesis 归属证明应通过");
+        // 他人不能拿 Alice 的 Genesis 冒充归属。
+        assert!(genesis
+            .verify_subject_ownership(
+                gid,
+                alice_mid,
+                DeviceId(bob.device_id()),
+                &bob.public_identity().signing_public_key,
+            )
+            .is_err());
+
+        let add = MembershipRecord::create_add(
+            gid,
+            alice_mid,
+            &alice,
+            &bob,
+            "Bob",
+            vec![genesis.unsigned_digest().unwrap()],
+            11_000,
+        )
+        .unwrap();
+        let bob_mid = match &add {
+            MembershipRecord::Add(a) => a.membership_id,
+            _ => unreachable!(),
+        };
+        add.verify_subject_ownership(
+            gid,
+            bob_mid,
+            DeviceId(bob.device_id()),
+            &bob.public_identity().signing_public_key,
+        )
+        .expect("合法 Add 归属证明应通过");
+        // 错误组 ID 或错误 membership_id 必须拒绝。
+        assert!(add
+            .verify_subject_ownership(
+                GroupId::random(),
+                bob_mid,
+                DeviceId(bob.device_id()),
+                &bob.public_identity().signing_public_key,
+            )
             .is_err());
     }
 }
