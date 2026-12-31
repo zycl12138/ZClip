@@ -37,7 +37,7 @@ v2/apps/mobile/
 | 主动发送与还原 | `zclip_mobile_send_text_json`、`zclip_mobile_send_link_json`、`zclip_mobile_send_image_png_json`、`zclip_mobile_send_files_json`、`zclip_mobile_materialize_file_json` | 文本、链接、PNG、流式分块文件（≤ 50 MiB 自动预上传中转）与本地缺失时按需从中转下载还原 |
 | 历史检索与管理 | `zclip_mobile_query_history_json`（支持 `pinned_only`，返回 `pinned`/`file_count`/`total_file_bytes`/`primary_file_name`/`files_ready_locally`）、`zclip_mobile_get_detail_json`、`zclip_mobile_set_history_pinned_json`、`zclip_mobile_delete_history_json`、`zclip_mobile_clear_history_json`、`zclip_mobile_prune_history_json` | 分页轻量摘要、按需解密详情、收藏/删除/清空/裁剪（含 `gc_storage` 与密文仓孤立分块回收） |
 | 同步组与成员治理 | `zclip_mobile_set_paused_json`、`zclip_mobile_list_members_json`、`zclip_mobile_approve_member_json`、`zclip_mobile_remove_member_json`、`zclip_mobile_exit_group_json` | 暂停/恢复、列出活跃与隔离成员、审批、移除与退组重置 |
-| 跨设备配对与同步 | `zclip_mobile_configure_relay_json`、`zclip_mobile_join_pairing_code_json`（支持 `zclip-lan://` 与 `zclip-relay://`）、`zclip_mobile_create_relay_pairing_invite_json`、`zclip_mobile_complete_relay_pairing_invite_json`、`zclip_mobile_sync_now_json` | 加密持久化中转配置、局域网/跨网双签配对与单次按需出站刷新+分页离线补收 |
+| 跨设备配对与同步 | `zclip_mobile_configure_relay_json`、`zclip_mobile_configure_relay_pinned_json`、`zclip_mobile_join_pairing_code_json`（支持 `zclip-lan://` 与免密 `zclip-relay://`）、`zclip_mobile_create_relay_pairing_invite_json`、`zclip_mobile_complete_relay_pairing_invite_json`、`zclip_mobile_sync_now_json` | 加密持久化中转配置与服务端公钥钉扎、白名单免密接入、局域网/跨网双签配对与单次按需出站刷新+分页离线补收 |
 | 低内存分享扩展 | `zclip_share_enqueue_text_json`、`zclip_share_enqueue_link_json` | 短生命周期单次加密入队，立即释放数据库连接与私钥内存 |
 
 ## Android 交叉编译与 JNI/CMake 接入
@@ -150,3 +150,18 @@ xcodebuild -create-xcframework \
 ```
 
 3. 安装后下拉系统通知栏 → 编辑快捷开关 → 将「**ZClip 同步**」磁贴拖入常用面板。点击磁贴后可按需选择「发送本机剪贴板到 ZClip」或「拉取最新同步内容到剪贴板」，所有 Toast 反馈严格脱敏不显示正文。
+
+## 公网零信任白名单、一次性注册码与服务端公钥钉扎接入
+
+为适应自建公网中转与跳板机反代环境，移动端共享内核完整适配了零信任中转认证协议（临时 X25519 + 双向 Ed25519 + 零明文证明 + 请求 PoP MAC + 成员归属证明）：
+
+1. **首次设备入白名单（一次性注册码 + TOFU 公钥锁定）**：
+   - 管理员在服务端签发一次性注册码（`zc_enroll_...`），移动端调用 `zclip_mobile_configure_relay_json(handle, url, enroll_token)` 或 `zclip_mobile_configure_relay_pinned_json(handle, url, enroll_token, server_pubkey_hex)`；
+   - 首次握手验签通过后，内核自动通过 TOFU 回调将服务端长期 Ed25519 公钥以 64 位十六进制加密持久化在 `mobile_relay.cbor` 中，并在 `zclip_mobile_device_summary_json` 返回 `relay_server_fingerprint`（`XXXX-XXXX-XXXX-XXXX`）供界面展示核对；
+   - 入白名单后可调用 `zclip_mobile_configure_relay_json(handle, url, NULL)` 清空注册码（保持相同 `url` 时自动保留已锁定的服务端公钥），后续全部连接与同步完全依赖设备长期 Ed25519 私钥免密认证。
+2. **老设备跨网邀请新移动端（无密码 `PairingGrant` + 公钥自动继承）**：
+   - 老设备生成的 `zclip-relay://...` 邀请码内嵌服务端长期 Ed25519 公钥与临时 `PairingGrant`；
+   - 新移动端直接调用 `zclip_mobile_join_pairing_code_json(handle, invite_code, NULL)` 即可在 `allowlist` 模式下无密码自动准入，并将服务端公钥钉扎持久化，无需手工抄写注册码或中转密码。
+3. **假冒中转与吊销硬阻断**：
+   - 若已钉扎服务端公钥与实际握手服务端不匹配，或设备被服务端吊销，`sync_now` / `quick_push` / `quick_pull` / `materialize_file` 等所有网络入口将立即触发安全阻断返回错误 JSON（绝不降级明文或静默忽略）；
+   - 如确需更换服务端身份，可调用 `zclip_mobile_configure_relay_pinned_json(handle, url, token_or_null, new_pubkey_hex)` 更新钉扎，或传入 `""` 显式清除旧钉扎。

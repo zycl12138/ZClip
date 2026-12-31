@@ -70,6 +70,8 @@ struct PausedStateData {
 struct RelayConfiguredData {
     /// 当前是否已配置远程中转。
     relay_configured: bool,
+    /// 已钉扎或 TOFU 锁定的远程中转服务端公钥短指纹（未锁定时为 `null`）。
+    relay_server_fingerprint: Option<String>,
 }
 
 /// 清空历史返回结构。
@@ -605,7 +607,8 @@ pub unsafe extern "C" fn zclip_mobile_exit_group_json(
     })
 }
 
-/// 配置或清空远程密文中转地址与密码（两者均传空指针或空串表示清空配置）。
+/// 配置或清空远程密文中转地址与可选连接密码/注册码（`relay_url_utf8` 为空指针或空串表示清空；
+/// `relay_password_utf8` 可为空指针或空串以支持已入白名单设备纯 Ed25519 免密接入）。
 ///
 /// # Safety
 /// - `handle` 必须为空指针或有效句柄；`relay_url_utf8` 与 `relay_password_utf8` 可为空指针或合法 UTF-8 C 字符串。
@@ -620,7 +623,39 @@ pub unsafe extern "C" fn zclip_mobile_configure_relay_json(
         let url = read_optional_utf8(relay_url_utf8, "relay_url_utf8")?;
         let password = read_optional_utf8(relay_password_utf8, "relay_password_utf8")?;
         let relay_configured = core.configure_relay(url, password)?;
-        Ok(RelayConfiguredData { relay_configured })
+        Ok(RelayConfiguredData {
+            relay_configured,
+            relay_server_fingerprint: core.relay_server_fingerprint(),
+        })
+    })
+}
+
+/// 配置或清空远程密文中转地址、可选连接密码/注册码与可选服务端 64 位十六进制 Ed25519 钉扎公钥。
+///
+/// - `relay_url_utf8` 为空指针或空串表示清空配置；
+/// - `relay_password_or_token_utf8` 可为空指针或空串（支持 `allowlist` 模式下白名单设备免密接入）；
+/// - `server_pubkey_hex_utf8` 为 64 位十六进制字符串时显式钉扎服务端公钥，为空串时清除既有钉扎，为空指针且 URL 未变时保留既有钉扎。
+///
+/// # Safety
+/// - `handle` 必须为空指针或有效句柄；各字符串指针可为空指针或合法 UTF-8 C 字符串。
+#[no_mangle]
+pub unsafe extern "C" fn zclip_mobile_configure_relay_pinned_json(
+    handle: *mut ZClipMobileHandle,
+    relay_url_utf8: *const c_char,
+    relay_password_or_token_utf8: *const c_char,
+    server_pubkey_hex_utf8: *const c_char,
+) -> *mut c_char {
+    run_json_ffi(|| {
+        let core = borrow_handle(handle)?;
+        let url = read_optional_utf8(relay_url_utf8, "relay_url_utf8")?;
+        let password =
+            read_optional_utf8(relay_password_or_token_utf8, "relay_password_or_token_utf8")?;
+        let pubkey_hex = read_optional_utf8(server_pubkey_hex_utf8, "server_pubkey_hex_utf8")?;
+        let relay_configured = core.configure_relay_pinned(url, password, pubkey_hex)?;
+        Ok(RelayConfiguredData {
+            relay_configured,
+            relay_server_fingerprint: core.relay_server_fingerprint(),
+        })
     })
 }
 

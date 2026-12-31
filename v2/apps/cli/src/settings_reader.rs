@@ -1,10 +1,11 @@
 //! 桌面端加密 `settings.cbor` 只读解析模块。
 //!
 //! 职责边界：
-//! - 当 CLI 未显式通过 `ZCLIP_RELAY_URL` / `ZCLIP_RELAY_PASSWORD` 环境变量指定中转时，
+//! - 当 CLI 未显式通过命令行参数或 `ZCLIP_RELAY_URL` 等环境变量指定中转时，
 //!   自动复用设备主密钥派生 `LocalStorageCipher::derive(storage_master_key, "desktop_settings")`
 //!   并以 AAD = `b"zclip:desktop:settings:v1"` 只读解密共享数据目录下的 `settings.cbor`；
-//! - 提取桌面端已保存的 `relay_server_url`、`relay_password`、`p2p_enabled` 与 `stun_servers`，
+//! - 提取桌面端已保存的 `relay_server_url`、`relay_password`（允许为空以支持白名单免密认证）、
+//!   `relay_server_pubkey`（服务端 Ed25519 钉扎公钥）、`p2p_enabled` 与 `stun_servers`，
 //!   绝不修改或覆写桌面端偏好文件，也绝不将中转密码写入日志或调试文本。
 
 use std::fmt;
@@ -13,6 +14,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 use tracing::warn;
+use zclip_crypto::auth::parse_server_pubkey_hex;
 use zclip_crypto::canonical::from_canonical_cbor;
 use zclip_crypto::e2ee::LocalStorageCipher;
 
@@ -52,9 +54,12 @@ struct RawDesktopSettingsSubset {
     /// 可选的远程中转服务器地址。
     #[serde(default)]
     relay_server_url: Option<String>,
-    /// 可选的远程中转访问密码。
+    /// 可选的远程中转访问密码（白名单模式下允许为空）。
     #[serde(default)]
     relay_password: Option<String>,
+    /// 可选的已钉扎远程中转服务端 Ed25519 公钥（64 位十六进制字符串）。
+    #[serde(default)]
+    relay_server_pubkey: Option<String>,
     /// 是否启用 QUIC P2P UDP 打洞直连。
     #[serde(default = "default_true")]
     p2p_enabled: bool,
@@ -66,7 +71,7 @@ struct RawDesktopSettingsSubset {
 /// 从桌面端 `settings.cbor` 只读加载的网络同步配置（自定义 `Debug` 严格隐藏中转密码）。
 #[derive(Clone, PartialEq, Eq)]
 pub struct DesktopNetworkSettings {
-    /// 已保存的完整中转连接配置（仅当地址与密码均非空时为 `Some`）。
+    /// 已保存的中转连接配置（只要中转地址非空即为 `Some`，密码可为空以支持白名单免密）。
     pub relay: Option<RelayConfig>,
     /// 是否启用 QUIC P2P UDP 打洞直连。
     pub p2p_enabled: bool,
@@ -134,18 +139,36 @@ fn decrypt_desktop_network_settings(
         return Err(format!("不支持的桌面端配置版本: {}", raw.version));
     }
 
-    let relay = match (raw.relay_server_url, raw.relay_password) {
-        (Some(url), Some(pw)) => {
-            let url = url.trim().to_string();
-            let pw = pw.trim().to_string();
-            if !url.is_empty() && !pw.is_empty() {
-                Some(RelayConfig { url, password: pw })
-            } else {
-                None
+    // 只要中转地址非空即启用中转配置，允许密码为空（支持已入白名单设备纯 Ed25519 免密认证）。
+    let relay = raw
+        .relay_server_url
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|url| {
+            let password = raw
+                .relay_password
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
+            let server_pubkey = raw
+                .relay_server_pubkey
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(|hex_pub| match parse_server_pubkey_hex(hex_pub) {
+                    Ok(pk) => Some(pk),
+                    Err(_) => {
+                        warn!(
+                            "桌面端 settings.cbor 中的 relay_server_pubkey 格式非法，回退为未钉扎状态"
+                        );
+                        None
+                    }
+                });
+            RelayConfig {
+                url,
+                password,
+                server_pubkey,
             }
-        }
-        _ => None,
-    };
+        });
 
     let stun_servers: Vec<String> = raw
         .stun_servers
@@ -165,6 +188,7 @@ fn decrypt_desktop_network_settings(
 mod tests {
     use super::*;
     use serde::Serialize;
+    use zclip_crypto::auth::{format_server_pubkey_short_fingerprint, ServerIdentityKey};
     use zclip_crypto::canonical::to_canonical_cbor;
     use zclip_crypto::identity::DeviceKeyMaterial;
     use zclip_crypto::random_bytes;
@@ -178,11 +202,12 @@ mod tests {
         glass_enabled: bool,
         relay_server_url: Option<String>,
         relay_password: Option<String>,
+        relay_server_pubkey: Option<String>,
         p2p_enabled: bool,
         stun_servers: Vec<String>,
     }
 
-    /// 验证 CLI 能以与桌面端完全一致的密钥派生与 AAD 只读解密 `settings.cbor`。
+    /// 验证 CLI 能以与桌面端完全一致的密钥派生与 AAD 只读解密 `settings.cbor`（含服务端钉扎公钥与密码脱敏）。
     #[test]
     fn decrypts_desktop_settings_cbor_and_redacts_password() {
         let dir = std::env::temp_dir().join(format!(
@@ -192,6 +217,11 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
 
         let keys = DeviceKeyMaterial::generate();
+        let server_id = ServerIdentityKey::generate();
+        let server_pub = server_id.public_key_bytes();
+        let server_pub_hex = server_id.public_key_hex();
+        let expected_fp = format_server_pubkey_short_fingerprint(&server_pub);
+
         let mock = MockDesktopSettings {
             version: 1,
             device_name: "MacBook-Pro".to_string(),
@@ -199,6 +229,7 @@ mod tests {
             glass_enabled: true,
             relay_server_url: Some("https://relay.zclip.local:8787".to_string()),
             relay_password: Some("TOP_SECRET_DESKTOP_RELAY_PW".to_string()),
+            relay_server_pubkey: Some(server_pub_hex),
             p2p_enabled: false,
             stun_servers: vec!["stun.example.org:3478".to_string()],
         };
@@ -217,14 +248,91 @@ mod tests {
         let relay = loaded.relay.as_ref().expect("应读取到中转配置");
         assert_eq!(relay.url, "https://relay.zclip.local:8787");
         assert_eq!(relay.password, "TOP_SECRET_DESKTOP_RELAY_PW");
+        assert_eq!(relay.server_pubkey, Some(server_pub));
 
         let debug_out = format!("{loaded:?}");
         assert!(!debug_out.contains("TOP_SECRET_DESKTOP_RELAY_PW"));
         assert!(debug_out.contains("[REDACTED]"));
+        assert!(debug_out.contains(&expected_fp));
 
         // 错误主密钥应静默返回 None，不崩溃不泄露。
         let wrong_keys = DeviceKeyMaterial::generate();
         assert!(load_desktop_network_settings(&dir, wrong_keys.storage_master_key()).is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 验证 `relay_password: None`（白名单免密模式）且携带合法/非法 `relay_server_pubkey` 的 `settings.cbor` 读取行为。
+    #[test]
+    fn decrypts_passwordless_settings_with_valid_and_invalid_server_pubkey() {
+        let dir = std::env::temp_dir().join(format!(
+            "zclip_cli_settings_pwless_{}",
+            hex::encode(random_bytes::<6>())
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        let keys = DeviceKeyMaterial::generate();
+        let server_id = ServerIdentityKey::generate();
+        let server_pub = server_id.public_key_bytes();
+        let cipher =
+            LocalStorageCipher::derive(keys.storage_master_key(), DESKTOP_SETTINGS_PURPOSE)
+                .unwrap();
+
+        // 1. 无密码 + 合法服务端公钥：必须成功返回 RelayConfig（password 为空串，server_pubkey 正确解析）。
+        let mock_valid = MockDesktopSettings {
+            version: 1,
+            device_name: "Mac-Allowlist".to_string(),
+            theme: "light".to_string(),
+            glass_enabled: false,
+            relay_server_url: Some("https://relay.allowlist.example".to_string()),
+            relay_password: None,
+            relay_server_pubkey: Some(server_id.public_key_hex()),
+            p2p_enabled: true,
+            stun_servers: vec![],
+        };
+        let enc_valid = cipher
+            .encrypt(
+                &to_canonical_cbor(&mock_valid).unwrap(),
+                DESKTOP_SETTINGS_AAD,
+            )
+            .unwrap();
+        fs::write(dir.join(DESKTOP_SETTINGS_FILE), &enc_valid).unwrap();
+
+        let loaded_valid = load_desktop_network_settings(&dir, keys.storage_master_key())
+            .expect("无密码白名单 settings.cbor 应成功加载");
+        let relay = loaded_valid
+            .relay
+            .expect("仅有 relay_server_url 时也应返回 Some(RelayConfig)");
+        assert_eq!(relay.url, "https://relay.allowlist.example");
+        assert!(relay.password.is_empty());
+        assert_eq!(relay.server_pubkey, Some(server_pub));
+
+        // 2. 非法 relay_server_pubkey：记脱敏 warn 并回退 None，不阻断启动。
+        let mock_invalid = MockDesktopSettings {
+            version: 1,
+            device_name: "Mac-Allowlist".to_string(),
+            theme: "light".to_string(),
+            glass_enabled: false,
+            relay_server_url: Some("https://relay.allowlist.example".to_string()),
+            relay_password: None,
+            relay_server_pubkey: Some("not-a-valid-64hex-pubkey".to_string()),
+            p2p_enabled: true,
+            stun_servers: vec![],
+        };
+        let enc_invalid = cipher
+            .encrypt(
+                &to_canonical_cbor(&mock_invalid).unwrap(),
+                DESKTOP_SETTINGS_AAD,
+            )
+            .unwrap();
+        fs::write(dir.join(DESKTOP_SETTINGS_FILE), &enc_invalid).unwrap();
+
+        let loaded_invalid = load_desktop_network_settings(&dir, keys.storage_master_key())
+            .expect("非法 relay_server_pubkey 不应阻断加载");
+        let relay_fb = loaded_invalid.relay.expect("仍应保留中转 URL");
+        assert_eq!(relay_fb.url, "https://relay.allowlist.example");
+        assert!(relay_fb.password.is_empty());
+        assert_eq!(relay_fb.server_pubkey, None);
 
         let _ = fs::remove_dir_all(&dir);
     }

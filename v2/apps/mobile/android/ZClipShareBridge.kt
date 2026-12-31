@@ -197,12 +197,21 @@ object ZClipNativeFfi {
     @JvmStatic
     external fun exitGroup(handle: Long): String
 
-    /** 配置或清空远程密文中转（两者均传 null 表示清空）。 */
+    /** 配置或清空远程密文中转（`relayUrl` 传 null 表示清空；`relayPassword` 可为 null 以支持白名单免密）。 */
     @JvmStatic
     external fun configureRelay(
         handle: Long,
         relayUrl: String?,
         relayPassword: String?,
+    ): String
+
+    /** 配置或清空远程密文中转及可选服务端 64 位十六进制 Ed25519 钉扎公钥。 */
+    @JvmStatic
+    external fun configureRelayPinned(
+        handle: Long,
+        relayUrl: String?,
+        relayPasswordOrToken: String?,
+        serverPubkeyHex: String?,
     ): String
 
     /** 自动识别 `zclip-lan://` 与 `zclip-relay://` 邀请码并执行双签配对入组。 */

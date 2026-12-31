@@ -404,7 +404,7 @@ Java_dev_zclip_mobile_share_ZClipNativeFfi_exitGroup(
 }
 
 /**
- * @brief 配置或清空远程密文中转地址与密码（两者均传 null 表示清空）。
+ * @brief 配置或清空远程密文中转地址与可选密码/注册码（`relay_url` 传 null 清空，`relay_password` 可为 null 支持白名单免密）。
  */
 JNIEXPORT jstring JNICALL
 Java_dev_zclip_mobile_share_ZClipNativeFfi_configureRelay(
@@ -419,6 +419,38 @@ Java_dev_zclip_mobile_share_ZClipNativeFfi_configureRelay(
     const char* pw_c = (relay_password != NULL) ? (*env)->GetStringUTFChars(env, relay_password, NULL) : NULL;
     char* raw = zclip_mobile_configure_relay_json(jlong_to_handle(handle), url_c, pw_c);
     release_optional_utf8(env, relay_password, pw_c);
+    release_optional_utf8(env, relay_url, url_c);
+    return consume_rust_json_to_jstring(env, raw);
+}
+
+/**
+ * @brief 配置或清空远程密文中转地址、可选密码/注册码与服务端 64 位十六进制 Ed25519 钉扎公钥。
+ */
+JNIEXPORT jstring JNICALL
+Java_dev_zclip_mobile_share_ZClipNativeFfi_configureRelayPinned(
+    JNIEnv* env,
+    jclass clazz,
+    jlong handle,
+    jstring relay_url,
+    jstring relay_password_or_token,
+    jstring server_pubkey_hex
+) {
+    (void)clazz;
+    const char* url_c = (relay_url != NULL) ? (*env)->GetStringUTFChars(env, relay_url, NULL) : NULL;
+    const char* pw_c = (relay_password_or_token != NULL)
+        ? (*env)->GetStringUTFChars(env, relay_password_or_token, NULL)
+        : NULL;
+    const char* pk_c = (server_pubkey_hex != NULL)
+        ? (*env)->GetStringUTFChars(env, server_pubkey_hex, NULL)
+        : NULL;
+    char* raw = zclip_mobile_configure_relay_pinned_json(
+        jlong_to_handle(handle),
+        url_c,
+        pw_c,
+        pk_c
+    );
+    release_optional_utf8(env, server_pubkey_hex, pk_c);
+    release_optional_utf8(env, relay_password_or_token, pw_c);
     release_optional_utf8(env, relay_url, url_c);
     return consume_rust_json_to_jstring(env, raw);
 }

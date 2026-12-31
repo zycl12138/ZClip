@@ -62,7 +62,7 @@ ZClipMobileHandle* zclip_mobile_open(
 void zclip_mobile_free(ZClipMobileHandle* handle);
 
 /**
- * @brief 查询本机脱敏设备摘要、成员数、文件缓存占用、中转配置态、暂停状态与待发任务数。
+ * @brief 查询本机脱敏设备摘要、成员数、文件缓存占用、中转配置态、已锁定服务端公钥短指纹（`relay_server_fingerprint`）、暂停状态与待发任务数。
  *
  * @param handle 有效的核心句柄指针。
  * @return UTF-8 JSON 字符串（需调用 `zclip_string_free()` 释放）。
@@ -269,14 +269,16 @@ char* zclip_mobile_remove_member_json(
 char* zclip_mobile_exit_group_json(ZClipMobileHandle* handle);
 
 /**
- * @brief 配置或清空远程密文中转服务地址与连接密码（加密落盘，绝不留明文密码）。
+ * @brief 配置或清空远程密文中转服务地址与可选连接密码/注册码（加密落盘，绝不留明文密码）。
  *
- * 两个参数均传 NULL 或空串时表示清除中转配置。
+ * - `relay_url_utf8` 传 NULL 或空串表示清除中转配置；
+ * - `relay_password_utf8` 可传 NULL 或空串，支持 `allowlist` 模式下已入白名单设备纯 Ed25519 免密认证；
+ * - 若 URL 未变化，自动保留此前已钉扎或 TOFU 锁定的服务端公钥指纹。
  *
  * @param handle              有效的核心句柄指针。
  * @param relay_url_utf8      中转基础地址（UTF-8，可为 NULL）。
- * @param relay_password_utf8 中转连接密码（UTF-8，可为 NULL）。
- * @return UTF-8 JSON 字符串（需调用 `zclip_string_free()` 释放）。
+ * @param relay_password_utf8 可选中转连接密码或一次性注册码（UTF-8，可为 NULL 或空串）。
+ * @return UTF-8 JSON 字符串（包含 `relay_configured` 与 `relay_server_fingerprint`，需调用 `zclip_string_free()` 释放）。
  */
 char* zclip_mobile_configure_relay_json(
     ZClipMobileHandle* handle,
@@ -285,11 +287,33 @@ char* zclip_mobile_configure_relay_json(
 );
 
 /**
+ * @brief 配置或清空远程密文中转地址、可选连接密码/注册码与可选服务端 64 位十六进制 Ed25519 钉扎公钥。
+ *
+ * - `relay_url_utf8` 传 NULL 或空串表示清除中转配置；
+ * - `relay_password_or_token_utf8` 可传 NULL 或空串（支持白名单设备免密接入或传入一次性注册码）；
+ * - `server_pubkey_hex_utf8` 传 64 位十六进制公钥时显式钉扎，传空串时清除既有钉扎，传 NULL 且 URL 未变时保留既有钉扎。
+ *
+ * @param handle                       有效的核心句柄指针。
+ * @param relay_url_utf8               中转基础地址（UTF-8，可为 NULL）。
+ * @param relay_password_or_token_utf8 可选中转连接密码或一次性注册码（UTF-8，可为 NULL）。
+ * @param server_pubkey_hex_utf8       可选服务端 64 位十六进制 Ed25519 公钥（UTF-8，可为 NULL）。
+ * @return UTF-8 JSON 字符串（包含 `relay_configured` 与 `relay_server_fingerprint`，需调用 `zclip_string_free()` 释放）。
+ */
+char* zclip_mobile_configure_relay_pinned_json(
+    ZClipMobileHandle* handle,
+    const char* relay_url_utf8,
+    const char* relay_password_or_token_utf8,
+    const char* server_pubkey_hex_utf8
+);
+
+/**
  * @brief 自动识别 `zclip-lan://` 与 `zclip-relay://` 配对邀请码并执行双签配对入组。
+ *
+ * 跨网配对支持无密码 `PairingGrant` 自动准入，并自动将邀请码携带的服务端公钥钉扎持久化。
  *
  * @param handle              有效的核心句柄指针。
  * @param code_utf8           完整配对邀请码（UTF-8，不可为 NULL）。
- * @param relay_password_utf8 可选跨网中转连接密码（UTF-8，可为 NULL，未传时复用已配置密码）。
+ * @param relay_password_utf8 可选跨网中转连接密码（UTF-8，可为 NULL，未传时自动使用 `PairingGrant` 免密准入）。
  * @return UTF-8 JSON 字符串（需调用 `zclip_string_free()` 释放）。
  */
 char* zclip_mobile_join_pairing_code_json(

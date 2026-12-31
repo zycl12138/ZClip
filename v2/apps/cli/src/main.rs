@@ -14,9 +14,10 @@ use std::process::ExitCode;
 
 use tracing_subscriber::EnvFilter;
 use zclip_cli::app::{
-    format_bytes, load_relay_from_env, resolve_default_data_dir, CliApp, CliConfig, CliError,
-    CliResult, GetItemOutcome, HistoryListOptions, DEFAULT_PAIR_TIMEOUT_SECS,
-    DEFAULT_SYNC_INTERVAL_SECS,
+    format_bytes, load_relay_from_env, load_relay_pubkey_from_env, parse_relay_pubkey_arg,
+    resolve_default_data_dir, CliApp, CliConfig, CliError, CliResult, GetItemOutcome,
+    HistoryListOptions, RelayConfig, DEFAULT_PAIR_TIMEOUT_SECS, DEFAULT_SYNC_INTERVAL_SECS,
+    RELAY_PASSWORD_ENV_KEY,
 };
 use zclip_protocol::delivery::ContentKind;
 
@@ -25,6 +26,12 @@ use zclip_protocol::delivery::ContentKind;
 struct ParsedInvocation {
     /// 可选显式数据目录覆盖（优先级高于 `ZCLIP_DATA_DIR`）。
     data_dir: Option<PathBuf>,
+    /// 可选显式远程中转地址覆盖（优先级高于 `ZCLIP_RELAY_URL` 与桌面端 `settings.cbor`）。
+    relay_url: Option<String>,
+    /// 可选显式远程中转连接密码或一次性注册码覆盖（可省略以使用白名单免密）。
+    relay_password: Option<String>,
+    /// 可选显式远程中转服务端 Ed25519 钉扎公钥（优先级高于 `ZCLIP_RELAY_PUBKEY`）。
+    relay_pubkey: Option<[u8; 32]>,
     /// 解析后的具体子命令。
     command: Command,
 }
@@ -135,12 +142,46 @@ async fn run_cli(raw_args: Vec<String>) -> CliResult<()> {
         _ => {}
     }
 
+    // 合并命令行全局参数与环境变量：命令行优先级最高，其次环境变量，未传 URL 时回退桌面端 settings.cbor。
+    let env_pubkey = load_relay_pubkey_from_env()?;
+    let effective_pubkey = invocation.relay_pubkey.or(env_pubkey);
+    let env_password = std::env::var(RELAY_PASSWORD_ENV_KEY)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let explicit_relay = if let Some(url) = invocation.relay_url.clone() {
+        Some(RelayConfig {
+            url,
+            password: invocation
+                .relay_password
+                .clone()
+                .or_else(|| env_password.clone())
+                .unwrap_or_default(),
+            server_pubkey: effective_pubkey,
+        })
+    } else {
+        load_relay_from_env()?.map(|mut cfg| {
+            if let Some(pw) = invocation.relay_password.clone() {
+                cfg.password = pw;
+            }
+            if let Some(pk) = invocation.relay_pubkey {
+                cfg.server_pubkey = Some(pk);
+            }
+            cfg
+        })
+    };
+
     let config = CliConfig {
         data_dir: invocation.data_dir.unwrap_or_else(resolve_default_data_dir),
-        relay: load_relay_from_env(),
+        relay: explicit_relay,
         device_name: None,
     };
-    let app = CliApp::open(config)?;
+    let mut app = CliApp::open(config)?;
+    // 若中转配置来自桌面端 settings.cbor，允许命令行/环境变量覆盖密码或钉扎公钥。
+    if invocation.relay_url.is_none() {
+        app.apply_relay_overrides(invocation.relay_password.clone(), effective_pubkey);
+    }
 
     match invocation.command {
         Command::Help | Command::Version => unreachable!(),
@@ -178,6 +219,9 @@ async fn run_cli(raw_args: Vec<String>) -> CliResult<()> {
                         "未配置"
                     }
                 );
+                if let Some(fp) = report.relay_server_fingerprint.as_deref() {
+                    println!("中转指纹: {fp}");
+                }
             }
         }
         Command::SendText {
@@ -451,8 +495,11 @@ async fn run_cli(raw_args: Vec<String>) -> CliResult<()> {
             relay_password,
         } => {
             let bind_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
+            let effective_pw = relay_password
+                .as_deref()
+                .or(invocation.relay_password.as_deref());
             let completed = app
-                .pair_join_with_relay_password(&invite_code, bind_addr, relay_password.as_deref())
+                .pair_join_with_relay_password(&invite_code, bind_addr, effective_pw)
                 .await?;
             println!(
                 "已成功加入同步组 {}（本机入组标识: {}，当前活跃成员 {}，终止旧组待发 {} 条）",
@@ -549,17 +596,23 @@ fn parse_content_kind(raw: &str) -> CliResult<ContentKind> {
     }
 }
 
-/// 解析完整命令行参数数组（支持全局 `--data-dir` 写在子命令之前或之后）。
+/// 解析完整命令行参数数组（支持全局 `--data-dir`、`--relay-url`、`--relay-password`、`--relay-pubkey` 写在子命令之前或之后）。
 fn parse_args(args: &[String]) -> CliResult<ParsedInvocation> {
     if args.is_empty() {
         return Ok(ParsedInvocation {
             data_dir: None,
+            relay_url: None,
+            relay_password: None,
+            relay_pubkey: None,
             command: Command::Help,
         });
     }
 
-    // 先抽取所有非 `--` 之后的全局 `--data-dir` 选项，同时保留子命令位置与其余参数。
+    // 先抽取所有非 `--` 之后的全局选项，同时保留子命令位置与其余参数。
     let mut data_dir: Option<PathBuf> = None;
+    let mut relay_url: Option<String> = None;
+    let mut relay_password: Option<String> = None;
+    let mut relay_pubkey: Option<[u8; 32]> = None;
     let mut remaining: Vec<String> = Vec::with_capacity(args.len());
     let mut i = 0usize;
     let mut after_double_dash = false;
@@ -571,24 +624,37 @@ fn parse_args(args: &[String]) -> CliResult<ParsedInvocation> {
             i += 1;
             continue;
         }
-        if !after_double_dash && arg == "--data-dir" {
-            let val = args.get(i + 1).ok_or_else(|| {
-                CliError::InvalidArgument("--data-dir 缺少目录路径参数".to_string())
-            })?;
-            data_dir = Some(PathBuf::from(val));
-            i += 2;
-            continue;
-        }
         if !after_double_dash {
-            if let Some(val) = arg.strip_prefix("--data-dir=") {
+            if let Some(val) = consume_option_value(args, &mut i, "--data-dir")? {
                 if val.is_empty() {
                     return Err(CliError::InvalidArgument(
                         "--data-dir 目录路径不能为空".to_string(),
                     ));
                 }
                 data_dir = Some(PathBuf::from(val));
-                i += 1;
                 continue;
+            }
+            if let Some(val) = consume_option_value(args, &mut i, "--relay-url")? {
+                let trimmed = val.trim();
+                if trimmed.is_empty() {
+                    return Err(CliError::InvalidArgument(
+                        "--relay-url 中转地址不能为空".to_string(),
+                    ));
+                }
+                relay_url = Some(trimmed.to_string());
+                continue;
+            }
+            if let Some(val) = consume_option_value(args, &mut i, "--relay-pubkey")? {
+                relay_pubkey = Some(parse_relay_pubkey_arg(&val, "--relay-pubkey")?);
+                continue;
+            }
+            // 若已在 `pair-join` 子命令后，保留 `--relay-password` 交由 `parse_pair_join` 解析以保持兼容性。
+            let in_pair_join = remaining.first().map(String::as_str) == Some("pair-join");
+            if !in_pair_join {
+                if let Some(val) = consume_option_value(args, &mut i, "--relay-password")? {
+                    relay_password = Some(val.trim().to_string());
+                    continue;
+                }
             }
         }
         remaining.push(arg.clone());
@@ -598,6 +664,9 @@ fn parse_args(args: &[String]) -> CliResult<ParsedInvocation> {
     if remaining.is_empty() {
         return Ok(ParsedInvocation {
             data_dir,
+            relay_url,
+            relay_password,
+            relay_pubkey,
             command: Command::Help,
         });
     }
@@ -613,6 +682,9 @@ fn parse_args(args: &[String]) -> CliResult<ParsedInvocation> {
     {
         return Ok(ParsedInvocation {
             data_dir,
+            relay_url,
+            relay_password,
+            relay_pubkey,
             command: Command::Help,
         });
     }
@@ -665,7 +737,13 @@ fn parse_args(args: &[String]) -> CliResult<ParsedInvocation> {
         }
     };
 
-    Ok(ParsedInvocation { data_dir, command })
+    Ok(ParsedInvocation {
+        data_dir,
+        relay_url,
+        relay_password,
+        relay_pubkey,
+        command,
+    })
 }
 
 /// 解析 `status [--json]` 参数。
@@ -1056,12 +1134,13 @@ fn print_help() {
 ZClip v2 极致轻量化端到端加密命令行客户端 ({version})
 
 用法:
-  zclip [--data-dir <path>] <子命令> [选项]
+  zclip [--data-dir <path>] [--relay-url <url>] [--relay-password <pw>] [--relay-pubkey <64hex>] <子命令> [选项]
 
 环境变量:
   ZCLIP_DATA_DIR         覆盖默认共享数据目录 (默认: dirs::data_local_dir()/ZClip/v2)
-  ZCLIP_RELAY_URL        自建远程密文中转服务地址 (未设置时自动只读复用桌面端 settings.cbor)
-  ZCLIP_RELAY_PASSWORD   自建远程中转实例连接密码 (未设置时自动只读复用桌面端 settings.cbor，严禁记录日志)
+  ZCLIP_RELAY_URL        自建远程密文中转服务地址 (支持仅设地址实现白名单免密连接；未设置时自动复用桌面端 settings.cbor)
+  ZCLIP_RELAY_PASSWORD   可选远程中转实例密码或一次性注册码 (严禁记录日志，已入白名单设备可留空)
+  ZCLIP_RELAY_PUBKEY     可选远程中转服务端 64 位十六进制 Ed25519 钉扎公钥 (未匹配时硬阻断防假冒中转)
 
 与桌面端共用数据目录说明:
   - CLI 在写操作期间使用 data_dir/.zclip-cli.lock 排他文件锁串行化并发 CLI 实例；
@@ -1188,5 +1267,40 @@ mod tests {
                 relay_password: Some("my-pw".into()),
             }
         );
+    }
+
+    /// 验证全局 `--relay-url`、`--relay-pubkey`（合法解析与非法拒绝）以及免密白名单调用方式。
+    #[test]
+    fn parse_global_relay_url_and_pubkey_validation() {
+        let server_id = zclip_crypto::auth::ServerIdentityKey::generate();
+        let pub_hex = server_id.public_key_hex();
+        let pub_bytes = server_id.public_key_bytes();
+
+        let parsed = parse_args(&[
+            "--relay-url".into(),
+            "https://relay.example.com".into(),
+            "--relay-pubkey".into(),
+            pub_hex,
+            "sync".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            parsed.relay_url.as_deref(),
+            Some("https://relay.example.com")
+        );
+        assert_eq!(parsed.relay_password, None);
+        assert_eq!(parsed.relay_pubkey, Some(pub_bytes));
+        assert_eq!(
+            parsed.command,
+            Command::Sync {
+                watch: false,
+                interval_secs: DEFAULT_SYNC_INTERVAL_SECS,
+            }
+        );
+
+        let bad = parse_args(&["--relay-pubkey=deadbeef".into(), "status".into()])
+            .expect_err("非法长度的 --relay-pubkey 必须返回中文参数错误");
+        assert!(matches!(bad, CliError::InvalidArgument(_)));
+        assert!(bad.to_string().contains("64 位十六进制"));
     }
 }
