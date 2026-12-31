@@ -1,18 +1,21 @@
 //! WebSocket 双向实时密文中转通道模块（`GET /v1/ws`）。
 //!
 //! 职责边界：
-//! - 仅接受 `x-zclip-session` 请求头鉴权（彻底禁止 `?session=` 查询参数传令牌，防日志泄露）；
-//! - 绑定路由前强制校验 `(group_id, membership_id) -> owner_device_id` 设备归属并限制单连接绑定数；
+//! - 仅接受全量 PoP MAC 鉴权头（`x-zclip-session` + `x-zclip-ts` + `x-zclip-mac`），严禁 `?session=` 查询参数；
+//! - 强制执行按源 IP 与按设备双维度并发连接配额（RAII 守卫确保断连必释放）；
+//! - 绑定路由前强制校验同步组白名单与 `MembershipRecord` 归属证明，防止他人抢注或劫持；
 //! - 出站队列同时受帧数上限（16 帧）与估算总字节上限（64 MiB）保护；
-//! - 订阅全局停机广播信号并每 30 秒发送 Ping、75 秒无入站自动清理僵尸半开连接；
+//! - 订阅全局停机广播、每 1 秒轻量同步跨进程 `admin revoke` 状态、30 秒 Ping 心跳与 75 秒僵尸清理；
 //! - 目标不在线时返回 `RelayWsFrame::TargetOffline`，严禁冒充送达或伪造签名回执；
 //! - 收到客户端 `RelayWsFrame::Error` 时仅记录脱敏日志并忽略，绝不回发错误帧引发协议互打。
 
+use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use futures_util::{SinkExt, StreamExt};
@@ -20,31 +23,36 @@ use tokio::time::Instant;
 use tracing::debug;
 use zclip_crypto::sha256;
 use zclip_protocol::delivery::{CancelReason, DeliveryDescriptor, SignedCancel, SignedReceipt};
-use zclip_protocol::relay::{
-    P2pSignalPayload, RelayErrorEnvelope, RelayWsFrame, HEADER_SESSION_TOKEN,
-};
-use zclip_protocol::types::{MembershipId, MAX_CIPHERTEXT_BYTES, MAX_GROUP_MEMBERS};
+use zclip_protocol::relay::{P2pSignalPayload, RelayErrorEnvelope, RelayWsFrame, PATH_WS};
+use zclip_protocol::types::{GroupId, MembershipId, MAX_CIPHERTEXT_BYTES, MAX_GROUP_MEMBERS};
 
 use crate::routes::{
-    authenticate_session_hex, decode_cbor, encode_cbor, map_membership_owner_error,
-    verify_signed_cancel, verify_signed_receipt, ApiError,
+    authenticate_request_with_pop, decode_cbor, encode_cbor, ensure_revocation_cache_fresh,
+    extract_real_client_ip, map_membership_owner_error, verify_signed_cancel,
+    verify_signed_receipt, ApiError,
 };
 use crate::state::{
-    current_time_ms, AuthSession, BindRouteError, ServerState, WsOutboundPayload, WsOutboundSender,
+    current_time_ms, AuthSession, BindRouteError, ServerState, WsConnPermit, WsOutboundPayload,
+    WsOutboundSender,
 };
 
 /// 单个 WebSocket 二进制帧硬上限（覆盖 32 MiB 密文体及描述符开销）。
 const MAX_WS_FRAME_BYTES: usize = MAX_CIPHERTEXT_BYTES + 128 * 1024;
 /// 单条 WebSocket 连接允许绑定的最大 `membership_id` 数量。
 const MAX_BOUND_MEMBERSHIPS_PER_CONN: usize = 32;
+/// 单条 `MembershipBroadcast` 帧允许携带的最大成员记录数量。
+const MAX_BROADCAST_RECORDS: usize = MAX_GROUP_MEMBERS * 4;
 /// 服务端主动发送 WebSocket Ping 心跳的周期（30 秒）。
 const WS_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 /// 服务端判定半开/僵尸连接的无入站超时时间（75 秒）。
 const WS_IDLE_TIMEOUT: Duration = Duration::from_secs(75);
+/// 跨进程设备吊销状态轮询间隔（1 秒，保障 `admin revoke` 在 ≤ 2 秒内踢掉在线连接）。
+const WS_REVOCATION_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
-/// `GET /v1/ws` 入口处理：仅接受 `x-zclip-session` 请求头鉴权后升级为 WebSocket 连接。
+/// `GET /v1/ws` 入口处理：校验全量 PoP MAC、业务限流与 WS 并发配额后升级为 WebSocket 连接。
 pub async fn ws_handler(
     State(state): State<Arc<ServerState>>,
+    connect_info: Option<ConnectInfo<SocketAddr>>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
@@ -58,29 +66,48 @@ pub async fn ws_handler(
     }
 
     let now_ms = current_time_ms();
-    let token_hex = headers
-        .get(HEADER_SESSION_TOKEN)
-        .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| {
-            ApiError::unauthorized("auth_required", "缺少 x-zclip-session 会话认证请求头")
-        })?;
+    let client_ip = extract_real_client_ip(&state.config, connect_info.map(|c| c.0), &headers);
 
-    let session = authenticate_session_hex(&state, token_hex, now_ms)?;
+    ensure_revocation_cache_fresh(&state, now_ms).await;
+    let session =
+        authenticate_request_with_pop(&state, &headers, "GET", PATH_WS, sha256(&[]), now_ms)?;
+
+    if !state.check_api_rate_limit(&client_ip, Some(session.device_id), now_ms) {
+        return Err(ApiError::rate_limited("请求过于频繁，请稍后重试"));
+    }
+
+    let permit = state
+        .try_acquire_ws_permit(client_ip, session.device_id)
+        .map_err(|msg| {
+            ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "ws_limit_exceeded",
+                true,
+                msg,
+            )
+        })?;
 
     Ok(ws
         .max_message_size(MAX_WS_FRAME_BYTES)
         .max_frame_size(MAX_WS_FRAME_BYTES)
-        .on_upgrade(move |socket| handle_ws_connection(state, session, socket)))
+        .on_upgrade(move |socket| handle_ws_connection(state, session, permit, socket)))
 }
 
-/// 驱动单个已认证 WebSocket 连接的全生命周期：心跳保活、僵尸清理、优雅停机与断连路由回收。
-async fn handle_ws_connection(state: Arc<ServerState>, session: AuthSession, socket: WebSocket) {
+/// 驱动单个已认证 WebSocket 连接的全生命周期：吊销感知、心跳保活、僵尸清理、优雅停机与断连路由回收。
+async fn handle_ws_connection(
+    state: Arc<ServerState>,
+    session: AuthSession,
+    _permit: WsConnPermit,
+    socket: WebSocket,
+) {
     let conn_id = state.alloc_conn_id();
     let (mut ws_sink, mut ws_stream) = socket.split();
     let (out_tx, mut out_rx) = WsOutboundSender::channel();
     let mut shutdown_rx = state.subscribe_shutdown();
 
-    // 独立写协程负责将业务帧、Ping 心跳与优雅 Close 帧顺序推入 WebSocket。
+    state.register_ws_connection(conn_id, session.device_id, out_tx.clone());
+
+    // 独立写协程负责将业务帧、Ping 心跳与优雅/吊销 Close 帧顺序推入 WebSocket。
     let writer_task = tokio::spawn(async move {
         while let Some(item) = out_rx.recv().await {
             match &item.payload {
@@ -106,17 +133,23 @@ async fn handle_ws_connection(state: Arc<ServerState>, session: AuthSession, soc
         let _ = ws_sink.close().await;
     });
 
-    let mut bound_memberships: Vec<MembershipId> = Vec::new();
+    let mut bound_memberships: HashMap<MembershipId, GroupId> = HashMap::new();
     let mut last_inbound_at = Instant::now();
     let mut heartbeat_ticker = tokio::time::interval(WS_HEARTBEAT_INTERVAL);
     heartbeat_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    // 跳过连接刚建立时的立即 tick，等待第一个 30 秒周期。
     heartbeat_ticker.tick().await;
+
+    let mut revocation_ticker = tokio::time::interval(WS_REVOCATION_POLL_INTERVAL);
+    revocation_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    revocation_ticker.tick().await;
 
     if *shutdown_rx.borrow() {
         let _ = out_tx.try_send_close();
     } else {
         loop {
+            if out_tx.is_closed() {
+                break;
+            }
             tokio::select! {
                 msg_opt = ws_stream.next() => {
                     let Some(msg_res) = msg_opt else {
@@ -157,6 +190,14 @@ async fn handle_ws_connection(state: Arc<ServerState>, session: AuthSession, soc
                         Message::Ping(_) | Message::Pong(_) => {}
                     }
                 }
+                _ = revocation_ticker.tick() => {
+                    let now_ms = current_time_ms();
+                    ensure_revocation_cache_fresh(&state, now_ms).await;
+                    if out_tx.is_closed() || state.is_device_revoked(session.device_id, now_ms) {
+                        debug!(conn_id, "检测到当前设备已被吊销，立即退出 WS 连接");
+                        break;
+                    }
+                }
                 _ = heartbeat_ticker.tick() => {
                     if last_inbound_at.elapsed() >= WS_IDLE_TIMEOUT {
                         debug!(conn_id, "WebSocket 连接超过 75 秒无入站/Pong，判定僵尸连接并断开");
@@ -176,8 +217,10 @@ async fn handle_ws_connection(state: Arc<ServerState>, session: AuthSession, soc
         }
     }
 
-    // 无论正常关闭、心跳超时还是停机退出，必须回收本连接绑定的全部在线路由，杜绝内存泄漏。
-    state.unbind_online_routes(conn_id, &bound_memberships);
+    // 无论正常关闭、被管理员吊销、心跳超时还是停机退出，必须彻底回收路由与连接登记，杜绝内存泄漏。
+    let memberships: Vec<MembershipId> = bound_memberships.keys().copied().collect();
+    state.unbind_online_routes(conn_id, &memberships);
+    state.unregister_ws_connection(conn_id);
     drop(out_tx);
     let _ = writer_task.await;
 }
@@ -188,7 +231,7 @@ async fn handle_inbound_frame(
     session: &AuthSession,
     conn_id: u64,
     out_tx: &WsOutboundSender,
-    bound_memberships: &mut Vec<MembershipId>,
+    bound_memberships: &mut HashMap<MembershipId, GroupId>,
     frame: RelayWsFrame,
 ) {
     let now_ms = current_time_ms();
@@ -196,8 +239,18 @@ async fn handle_inbound_frame(
         RelayWsFrame::BindRoute {
             group_id,
             membership_id,
+            membership_proof,
         } => {
-            if !bound_memberships.contains(&membership_id)
+            if !state.config.is_group_allowed(group_id) {
+                send_ws_error(
+                    out_tx,
+                    "group_not_allowed",
+                    false,
+                    "该同步组不在本服务端允许接入的白名单范围内",
+                );
+                return;
+            }
+            if !bound_memberships.contains_key(&membership_id)
                 && bound_memberships.len() >= MAX_BOUND_MEMBERSHIPS_PER_CONN
             {
                 send_ws_error(
@@ -211,6 +264,7 @@ async fn handle_inbound_frame(
 
             let state_clone = Arc::clone(state);
             let dev_id = session.device_id;
+            let signing_pub = session.identity.signing_public_key;
             let sender_clone = out_tx.clone();
             let bind_res = tokio::task::spawn_blocking(move || {
                 state_clone.bind_online_route(
@@ -218,6 +272,8 @@ async fn handle_inbound_frame(
                     membership_id,
                     conn_id,
                     dev_id,
+                    &signing_pub,
+                    membership_proof.as_ref(),
                     sender_clone,
                     now_ms,
                 )
@@ -226,9 +282,7 @@ async fn handle_inbound_frame(
 
             match bind_res {
                 Ok(Ok(())) => {
-                    if !bound_memberships.contains(&membership_id) {
-                        bound_memberships.push(membership_id);
-                    }
+                    bound_memberships.insert(membership_id, group_id);
                     let _ = out_tx.try_send_frame(RelayWsFrame::RouteBound { membership_id });
                 }
                 Ok(Err(BindRouteError::HijackDenied)) => {
@@ -237,6 +291,14 @@ async fn handle_inbound_frame(
                         "membership_hijack_denied",
                         false,
                         "该入组身份已归属其他设备，拒绝路由劫持",
+                    );
+                }
+                Ok(Err(BindRouteError::ProofRequiredOrInvalid)) => {
+                    send_ws_error(
+                        out_tx,
+                        "membership_proof_invalid",
+                        false,
+                        "首次绑定该入组身份必须提供有效的成员归属证明",
                     );
                 }
                 Ok(Err(BindRouteError::RouteLimitExceeded)) => {
@@ -280,12 +342,39 @@ async fn handle_inbound_frame(
             targets,
             records,
         } => {
+            if !bound_memberships.values().any(|&g| g == group_id) {
+                send_ws_error(
+                    out_tx,
+                    "access_denied",
+                    false,
+                    "发送方尚未绑定目标同步组的活跃入组身份，拒绝广播成员记录",
+                );
+                return;
+            }
             if targets.len() > MAX_GROUP_MEMBERS {
                 send_ws_error(
                     out_tx,
                     "invalid_targets",
                     false,
                     "成员广播目标数超过组规模上限",
+                );
+                return;
+            }
+            if records.len() > MAX_BROADCAST_RECORDS {
+                send_ws_error(
+                    out_tx,
+                    "invalid_records",
+                    false,
+                    "单次成员广播携带记录数超出安全上限",
+                );
+                return;
+            }
+            if records.iter().any(|rec| rec.group_id() != group_id) {
+                send_ws_error(
+                    out_tx,
+                    "invalid_records",
+                    false,
+                    "成员广播记录包含不属于目标同步组的越权记录",
                 );
                 return;
             }
@@ -353,12 +442,21 @@ async fn handle_deliver_envelope(
     state: &Arc<ServerState>,
     session: &AuthSession,
     out_tx: &WsOutboundSender,
-    bound_memberships: &[MembershipId],
+    bound_memberships: &HashMap<MembershipId, GroupId>,
     target_membership_id: MembershipId,
     descriptor: DeliveryDescriptor,
     ciphertext_body: Vec<u8>,
     now_ms: u64,
 ) {
+    if !state.config.is_group_allowed(descriptor.origin_group_id) {
+        send_ws_error(
+            out_tx,
+            "group_not_allowed",
+            false,
+            "该同步组不在本服务端允许接入的白名单范围内",
+        );
+        return;
+    }
     if descriptor.source_device_id != session.device_id {
         send_ws_error(
             out_tx,
@@ -400,8 +498,7 @@ async fn handle_deliver_envelope(
         return;
     }
 
-    // 若来源入组身份尚未在当前连接绑定，需核验其不归属于其他设备。
-    if !bound_memberships.contains(&descriptor.source_membership_id) {
+    if !bound_memberships.contains_key(&descriptor.source_membership_id) {
         let state_clone = Arc::clone(state);
         let group_id = descriptor.origin_group_id;
         let src_mid = descriptor.source_membership_id;
@@ -435,7 +532,6 @@ async fn handle_deliver_envelope(
     );
 
     if !forwarded {
-        // 目标不在线或出站队列已满时明确回报 TargetOffline，由客户端决定是否转入离线暂存，绝不冒充已送达。
         let _ = out_tx.try_send_frame(RelayWsFrame::TargetOffline {
             event_id,
             target_membership_id,
@@ -557,14 +653,13 @@ fn handle_ws_p2p_signal(
     state: &ServerState,
     session: &AuthSession,
     out_tx: &WsOutboundSender,
-    bound_memberships: &[MembershipId],
+    bound_memberships: &HashMap<MembershipId, GroupId>,
     target_membership_id: MembershipId,
     from_membership_id: MembershipId,
     signal: P2pSignalPayload,
     now_ms: u64,
 ) {
-    // 1. 严禁未绑定该 membership_id 的连接冒充发信令。
-    if !bound_memberships.contains(&from_membership_id) {
+    if !bound_memberships.contains_key(&from_membership_id) {
         send_ws_error(
             out_tx,
             "access_denied",
@@ -574,7 +669,6 @@ fn handle_ws_p2p_signal(
         return;
     }
 
-    // 2. 校验帧路由字段与签名载荷中的发送方/目标/设备标识完全一致。
     if signal.sender_membership_id != from_membership_id
         || signal.target_membership_id != target_membership_id
         || signal.sender_device_id != session.device_id
@@ -588,7 +682,6 @@ fn handle_ws_p2p_signal(
         return;
     }
 
-    // 3. 调用协议层验签与时效检查，拦截伪造、篡改或过期打洞信令。
     if let Err(err) = signal.verify(&session.identity.signing_public_key, now_ms) {
         send_ws_error(
             out_tx,
@@ -599,7 +692,6 @@ fn handle_ws_p2p_signal(
         return;
     }
 
-    // 4. 验签通过后原样转发给在线目标（不在线时静默忽略，不阻断当前连接）。
     let _ = state.try_send_online(
         &target_membership_id,
         RelayWsFrame::P2pSignal {

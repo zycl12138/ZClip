@@ -125,3 +125,59 @@ curl -fsS https://relay.example.com/healthz
 ```
 
 客户端（桌面端、CLI 与移动端）随后直接将中转地址配置为 `https://relay.example.com` 即可（WebSocket 自动沿同域名升级为 `wss://relay.example.com/v1/ws`）。
+
+## 公网零信任安全接入与运维指南（6 层纵深防御）
+
+除上述基础部署外，`zclip-server` 现已内置完整的公网零信任防护体系，适合长期公网托管或经跳板机安全反代接入家里的内网服务端：
+
+### 1. 鉴权模式与新增安全环境变量
+
+| 变量名 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `ZCLIP_SERVER_AUTH_MODE` | 否 | 配置了密码时为 `hybrid`，未配置密码时为 `allowlist` | 准入模式：`allowlist`（严格设备白名单，**无需实例密码即可启动**）/ `hybrid`（已入白名单设备免密，新设备支持注册码、配对或密码准入）/ `password`（每次校验密码） |
+| `ZCLIP_SERVER_PASSWORD_PREVIOUS` | 否 | 空 | 密码轮换过渡期旧密码（过渡期同时接受新旧密码的零明文证明，轮换完后清空） |
+| `ZCLIP_SERVER_TRUSTED_PROXIES` | 否 | 空（不信任任何代理头） | 可信反代来源 CIDR 列表（逗号分隔，支持 IPv4/IPv6，例如 `10.10.10.1/32,100.64.0.0/10`） |
+| `ZCLIP_SERVER_PROXY_SECRET` | 否 | 空 | 可选双因子反代鉴权密钥；配置后仅当直连 IP 命中 `TRUSTED_PROXIES` 且请求头 `X-Zclip-Proxy-Auth` 常量时间匹配时才提取 `X-Real-IP` / `X-Forwarded-For` |
+| `ZCLIP_SERVER_ALLOWED_GROUPS` | 否 | 空（放行任意组） | 可选同步组白名单（逗号分隔 32 位十六进制 `GroupId`），配置后仅放行指定同步组 |
+| `ZCLIP_SERVER_ALLOW_PEER_INVITE_ENROLL` | 否 | `true` | 是否允许已授权老设备通过跨网配对引导单次自动准入 1 台新设备 |
+| `ZCLIP_SERVER_MAX_WS_PER_IP` | 否 | `16` | 单真实源 IP 允许的最大活跃 WebSocket 连接数 |
+| `ZCLIP_SERVER_MAX_WS_PER_DEVICE` | 否 | `4` | 单设备允许的最大活跃 WebSocket 连接数 |
+| `ZCLIP_SERVER_MAX_CONCURRENT_BLOB_UPLOADS` | 否 | `4` | 全局并发流式密文 Blob 上传许可上限 |
+| `ZCLIP_SERVER_BLOB_UPLOAD_TIMEOUT_SECS` | 否 | `60` | 单次流式密文 Blob 上传超时时间（秒） |
+
+> **核心零信任约束**：
+> - `GET /healthz` 现仅返回最小化 `{"status":"ok"}`，不再公开协议版本、路由数、暂存任务数或 STUN 地址；
+> - 所有 `/v1/*` 路由（含 WebSocket）统一拦截携带 `Origin` 请求头的浏览器跨域与 CSWSH 请求（返回 `403 origin_forbidden`）；
+> - 认证全程采用 1-RTT 临时 X25519 + 双向 Ed25519 + 零明文证明，任何密码、注册码或会话 PoP MAC 密钥绝不以明文出现在网络报文中；
+> - 所有已认证 HTTP 请求与 `/v1/ws` 握手均须携带 `X-Zclip-Session`、`X-Zclip-Ts`（±120 秒窗口）与 `X-Zclip-Mac`（PoP HMAC-SHA256，绑定规范 `/v1/...` 路径，兼容跳板机秘密子路径剥离）；
+> - 磁盘模式下 `PUT /v1/blobs/{digest}` 先完成零体读取 PoP 与令牌鉴权，再按 64 KiB 流式写入 `.tmp-*` 并原子重命名落盘，单次 32 MiB 密文上传内存峰值恒定在百 KiB 级。
+
+### 2. 本地离线管理 CLI（零公网管理面）
+
+服务端不开放任何公网管理 HTTP 接口，所有白名单与注册码管理均在本机或 `docker exec` 中离线操作 `ZCLIP_SERVER_DATA_DIR`：
+
+```sh
+# 1. 查看服务端 Ed25519 长期公钥与短指纹（供客户端 TOFU/指纹钉扎核对）
+docker exec zclip-server zclip-server admin info
+
+# 2. 签发一次性/限时设备注册码（数据库仅存哈希，明文仅本次输出）
+docker exec zclip-server zclip-server admin token create --ttl 15m --uses 1 --label "我的笔记本"
+
+# 3. 列出所有已授权与已吊销设备
+docker exec zclip-server zclip-server admin devices
+
+# 4. 手动批准设备或解除已吊销状态
+docker exec zclip-server zclip-server admin approve <device_id_hex> --label "备用手机"
+
+# 5. 吊销设备（正在运行的服务端将在 ≤ 2 秒内自动踢掉其活跃 WS 连接并阻断后续请求）
+docker exec zclip-server zclip-server admin revoke <device_id_hex>
+```
+
+### 3. 跳板机 Caddy v2 秘密子路径安全接入
+
+如服务端运行于家中 NAS / 内网服务器，并通过 WireGuard / Tailscale 组网挂载在公网跳板机之后：
+
+1. 在内网主机启动 `compose.yaml`，将 `ZCLIP_BIND_IP` 绑定至内网组网 IP（例如 `10.10.10.5`），设置 `ZCLIP_SERVER_AUTH_MODE=allowlist`、`ZCLIP_SERVER_TRUSTED_PROXIES=10.10.10.1/32`、`ZCLIP_SERVER_PROXY_SECRET=<高强度随机密钥>` 并保持 `ZCLIP_SERVER_UDP_BIND_ADDR=off`；
+2. 将 [`Caddyfile.bastion.example`](Caddyfile.bastion.example) 复制到公网跳板机，替换为你的域名、随机秘密子路径（`/zc-<随机前缀>/*`）、反代密钥与内网目标地址；
+3. 客户端中转地址直接填写 `https://relay.example.com/zc-<随机前缀>`，首次连接核对 `admin info` 输出的服务端公钥短指纹即可完成零信任钉扎接入。
+

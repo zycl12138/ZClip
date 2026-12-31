@@ -1,18 +1,20 @@
 //! 服务端元数据 SQLite 与密文 Blob 引用存储模块。
 //!
-//! 仅建立业务必需的四张表：`blobs`、`staged_tasks`、`staged_file_chunks` 与 `membership_owners`：
+//! 维护业务必需的六张表：`blobs`、`staged_tasks`、`staged_file_chunks`、`membership_owners`、
+//! `allowed_devices`（设备准入白名单与吊销状态）与 `enrollment_tokens`（仅存哈希的一次性注册码）：
 //! - 内存模式（`data_dir == None`）：使用内存 SQLite，密文字节直接存入 `blobs.data`；
 //! - 磁盘模式（`data_dir == Some(dir)`）：SQLite 位于 `dir/zclip-server.db`，
-//!   密文字节原子落盘至 `dir/blobs/<digest_hex>.bin`，`blobs.data` 列恒为空；
+//!   密文字节通过临时文件流式落盘并原子重命名至 `dir/blobs/<digest_hex>.bin`，绝不将 32 MiB 密文缓存在 RAM；
 //! - 严格按唯一密文 `digest` 计费，不按投递目标数量重复计费；
 //! - 超配额时明确返回 `StorageError::QuotaFull`，绝不静默删除任何未过期任务；
-//! - 磁盘 `.bin` 文件的写入、完整性自愈与孤儿删除均在持锁临界区内完成，消除并发竞态。
+//! - 磁盘 `.bin` 文件的写入、原子提交、完整性自愈与孤儿删除均在持锁临界区内完成，消除并发竞态。
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{
     params, params_from_iter, Connection, OptionalExtension, ToSql, TransactionBehavior,
@@ -34,6 +36,55 @@ const TASK_STATUS_COMPLETED: i64 = 1;
 const TASK_STATUS_CANCELED: i64 = 2;
 /// SQLite `IN (...)` 批量查询单批最大参数数（安全低于 SQLite 默认上限，彻底消除 N+1 查询）。
 const SQL_IN_BATCH_SIZE: usize = 400;
+/// 遗留流式上传临时文件清理阈值（10 分钟）。
+const STALE_TEMP_BLOB_MAX_AGE: Duration = Duration::from_secs(10 * 60);
+
+/// 持久化白名单设备的准入状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceAllowStatus {
+    /// 已授权可接入。
+    Active,
+    /// 已被管理员吊销，禁止接入与继续使用已有会话。
+    Revoked,
+}
+
+impl DeviceAllowStatus {
+    /// 转为数据库存储字符串。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Revoked => "revoked",
+        }
+    }
+
+    /// 从数据库字符串解析设备状态。
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "active" => Some(Self::Active),
+            "revoked" => Some(Self::Revoked),
+            _ => None,
+        }
+    }
+}
+
+/// 持久化设备白名单记录（`allowed_devices` 表行）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllowedDeviceRecord {
+    /// 设备标识（32 字节）。
+    pub device_id: DeviceId,
+    /// 设备 Ed25519 签名公钥（32 字节；仅按设备 ID 预先批准时尚未连接可能为全零占位）。
+    pub signing_public_key: [u8; 32],
+    /// 管理员或设备备注名称。
+    pub label: String,
+    /// 设备状态（`active` / `revoked`）。
+    pub status: DeviceAllowStatus,
+    /// 首次加入白名单时间（Unix 毫秒）。
+    pub created_at_ms: u64,
+    /// 最近认证活跃时间（Unix 毫秒）。
+    pub last_seen_at_ms: u64,
+    /// 吊销时间（Unix 毫秒，活跃设备为 `None`）。
+    pub revoked_at_ms: Option<u64>,
+}
 
 /// 存储层错误类型。
 #[derive(Debug, Error)]
@@ -107,6 +158,10 @@ pub struct StorageCleanupStats {
     pub removed_staged_file_chunks: usize,
     /// 回收的孤儿密文 Blob 数。
     pub removed_orphan_blobs: usize,
+    /// 清理的过期注册码条数。
+    pub removed_expired_enrollment_tokens: usize,
+    /// 清理的超时遗留 `.tmp-*` 临时文件数。
+    pub removed_stale_temp_blobs: usize,
 }
 
 /// 存储层配额约束快照。
@@ -163,6 +218,400 @@ impl RelayStorage {
                 max_relay_file_bytes: config.max_relay_file_bytes,
             },
         })
+    }
+
+    /// 查询指定设备的白名单/吊销记录。
+    pub fn get_device_record(
+        &self,
+        device_id: DeviceId,
+    ) -> Result<Option<AllowedDeviceRecord>, StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
+        let row = conn
+            .query_row(
+                "SELECT device_id, signing_public_key, label, status, created_at_ms, last_seen_at_ms, revoked_at_ms
+                 FROM allowed_devices
+                 WHERE device_id = ?1",
+                params![device_id.as_bytes().as_slice()],
+                parse_allowed_device_row,
+            )
+            .optional()?;
+        match row {
+            None => Ok(None),
+            Some(parsed) => Ok(Some(parsed?)),
+        }
+    }
+
+    /// 列出全部已登记设备（按创建时间倒序排列，供 `admin devices` 展示）。
+    pub fn list_allowed_devices(&self) -> Result<Vec<AllowedDeviceRecord>, StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
+        let mut stmt = conn.prepare(
+            "SELECT device_id, signing_public_key, label, status, created_at_ms, last_seen_at_ms, revoked_at_ms
+             FROM allowed_devices
+             ORDER BY created_at_ms DESC",
+        )?;
+        let rows = stmt.query_map([], parse_allowed_device_row)?;
+        let mut out = Vec::new();
+        for row_res in rows {
+            out.push(row_res??);
+        }
+        Ok(out)
+    }
+
+    /// 新增或更新白名单设备为活跃状态（清除 `revoked_at_ms`）；
+    /// 自动准入路径须先核验设备非 `revoked`，显式 `admin approve` 可直接调用以重新激活设备。
+    pub fn upsert_allowed_device(
+        &self,
+        device_id: DeviceId,
+        signing_public_key: [u8; 32],
+        label: &str,
+        now_ms: u64,
+    ) -> Result<(), StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
+        let now_i64 = clamp_i64(now_ms);
+        let has_nonzero_key = signing_public_key != [0u8; 32];
+        let trimmed_label = label.trim();
+        conn.execute(
+            "INSERT INTO allowed_devices (
+                device_id,
+                signing_public_key,
+                label,
+                status,
+                created_at_ms,
+                last_seen_at_ms,
+                revoked_at_ms
+             ) VALUES (?1, ?2, ?3, 'active', ?4, ?4, NULL)
+             ON CONFLICT(device_id) DO UPDATE SET
+                signing_public_key = CASE WHEN ?5 THEN excluded.signing_public_key ELSE allowed_devices.signing_public_key END,
+                label = CASE WHEN ?6 != '' THEN ?6 ELSE allowed_devices.label END,
+                status = 'active',
+                last_seen_at_ms = excluded.last_seen_at_ms,
+                revoked_at_ms = NULL",
+            params![
+                device_id.as_bytes().as_slice(),
+                signing_public_key.as_slice(),
+                trimmed_label,
+                now_i64,
+                has_nonzero_key,
+                trimmed_label,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// 刷新已授权设备的最近活跃时间戳。
+    pub fn touch_device_last_seen(
+        &self,
+        device_id: DeviceId,
+        now_ms: u64,
+    ) -> Result<(), StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
+        conn.execute(
+            "UPDATE allowed_devices SET last_seen_at_ms = ?1 WHERE device_id = ?2",
+            params![clamp_i64(now_ms), device_id.as_bytes().as_slice()],
+        )?;
+        Ok(())
+    }
+
+    /// 刷新已授权设备最近活跃时间，并在其持久化公钥为全零占位时补齐真实 Ed25519 公钥。
+    pub fn touch_device_and_sync_key(
+        &self,
+        device_id: DeviceId,
+        signing_public_key: [u8; 32],
+        now_ms: u64,
+    ) -> Result<(), StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
+        conn.execute(
+            "UPDATE allowed_devices
+             SET last_seen_at_ms = ?1,
+                 signing_public_key = CASE WHEN signing_public_key = ?2 THEN ?3 ELSE signing_public_key END
+             WHERE device_id = ?4",
+            params![
+                clamp_i64(now_ms),
+                [0u8; 32].as_slice(),
+                signing_public_key.as_slice(),
+                device_id.as_bytes().as_slice(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// 将指定设备标记为 `revoked`（若此前未在白名单中则写入一条 `revoked` 占位记录确保永不通过）。
+    ///
+    /// 返回值表示该设备此前是否已存在白名单记录。
+    pub fn revoke_device(&self, device_id: DeviceId, now_ms: u64) -> Result<bool, StorageError> {
+        let mut conn = lock_unpoisoned(&self.conn);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now_i64 = clamp_i64(now_ms);
+        let dev_bytes = device_id.as_bytes().as_slice();
+
+        let updated = tx.execute(
+            "UPDATE allowed_devices
+             SET status = 'revoked', revoked_at_ms = ?1
+             WHERE device_id = ?2",
+            params![now_i64, dev_bytes],
+        )?;
+
+        if updated == 0 {
+            tx.execute(
+                "INSERT INTO allowed_devices (
+                    device_id,
+                    signing_public_key,
+                    label,
+                    status,
+                    created_at_ms,
+                    last_seen_at_ms,
+                    revoked_at_ms
+                 ) VALUES (?1, ?2, '', 'revoked', ?3, ?3, ?3)",
+                params![dev_bytes, [0u8; 32].as_slice(), now_i64],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(updated > 0)
+    }
+
+    /// 查询全部已吊销设备的 `DeviceId` 列表（供运行时 ≤ 2 秒同步跨进程 CLI 吊销状态）。
+    pub fn list_revoked_device_ids(&self) -> Result<Vec<DeviceId>, StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
+        let mut stmt =
+            conn.prepare("SELECT device_id FROM allowed_devices WHERE status = 'revoked'")?;
+        let rows = stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+        let mut out = Vec::new();
+        for row_res in rows {
+            if let Ok(arr) = <[u8; 32]>::try_from(row_res?) {
+                out.push(DeviceId(arr));
+            }
+        }
+        Ok(out)
+    }
+
+    /// 持久化一条仅含摘要（严禁明文）的限时/限次设备注册码记录。
+    pub fn create_enrollment_token(
+        &self,
+        token_id: &str,
+        token_hash: [u8; 32],
+        label: &str,
+        max_uses: u32,
+        expires_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<(), StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
+        conn.execute(
+            "INSERT INTO enrollment_tokens (
+                token_id,
+                token_hash,
+                label,
+                max_uses,
+                used_count,
+                expires_at_ms,
+                created_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
+            params![
+                token_id,
+                token_hash.as_slice(),
+                label.trim(),
+                i64::from(max_uses),
+                clamp_i64(expires_at_ms),
+                clamp_i64(now_ms),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// 列出所有未过期且仍有剩余次数的注册码 `(token_id, token_hash, label)`。
+    pub fn list_active_enrollment_token_hashes(
+        &self,
+        now_ms: u64,
+    ) -> Result<Vec<(String, [u8; 32], String)>, StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
+        let mut stmt = conn.prepare(
+            "SELECT token_id, token_hash, label
+             FROM enrollment_tokens
+             WHERE used_count < max_uses AND expires_at_ms > ?1",
+        )?;
+        let rows = stmt.query_map(params![clamp_i64(now_ms)], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row_res in rows {
+            let (token_id, hash_raw, label) = row_res?;
+            if let Ok(arr) = <[u8; 32]>::try_from(hash_raw) {
+                out.push((token_id, arr, label));
+            }
+        }
+        Ok(out)
+    }
+
+    /// 在单条短写事务内原子核销注册码并将设备写入白名单，彻底杜绝并发重放超用与吊销设备复活。
+    pub fn consume_enrollment_token_and_enroll_device(
+        &self,
+        token_id: &str,
+        device_id: DeviceId,
+        signing_public_key: [u8; 32],
+        label: &str,
+        now_ms: u64,
+    ) -> Result<bool, StorageError> {
+        let mut conn = lock_unpoisoned(&self.conn);
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now_i64 = clamp_i64(now_ms);
+        let dev_bytes = device_id.as_bytes().as_slice();
+
+        // 若该设备已被明确吊销，绝不消耗注册码也绝不重新激活。
+        let existing_status: Option<String> = tx
+            .query_row(
+                "SELECT status FROM allowed_devices WHERE device_id = ?1",
+                params![dev_bytes],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if existing_status.as_deref() == Some("revoked") {
+            tx.commit()?;
+            return Ok(false);
+        }
+
+        let affected = tx.execute(
+            "UPDATE enrollment_tokens
+             SET used_count = used_count + 1
+             WHERE token_id = ?1 AND used_count < max_uses AND expires_at_ms > ?2",
+            params![token_id, now_i64],
+        )?;
+        if affected != 1 {
+            tx.commit()?;
+            return Ok(false);
+        }
+
+        let trimmed_label = label.trim();
+        tx.execute(
+            "INSERT INTO allowed_devices (
+                device_id,
+                signing_public_key,
+                label,
+                status,
+                created_at_ms,
+                last_seen_at_ms,
+                revoked_at_ms
+             ) VALUES (?1, ?2, ?3, 'active', ?4, ?4, NULL)
+             ON CONFLICT(device_id) DO UPDATE SET
+                signing_public_key = excluded.signing_public_key,
+                label = CASE WHEN ?3 != '' THEN ?3 ELSE allowed_devices.label END,
+                status = 'active',
+                last_seen_at_ms = excluded.last_seen_at_ms,
+                revoked_at_ms = NULL",
+            params![
+                dev_bytes,
+                signing_public_key.as_slice(),
+                trimmed_label,
+                now_i64,
+            ],
+        )?;
+
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// 清理所有已过期的设备注册码记录。
+    pub fn purge_expired_enrollment_tokens(&self, now_ms: u64) -> Result<usize, StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
+        let removed = conn.execute(
+            "DELETE FROM enrollment_tokens WHERE expires_at_ms <= ?1",
+            params![clamp_i64(now_ms)],
+        )?;
+        Ok(removed)
+    }
+
+    /// 磁盘持久化模式下生成一条位于 `<data_dir>/blobs/.tmp-<hex>` 的唯一流式临时文件路径；
+    /// 纯内存模式返回 `None`。
+    pub fn create_temp_blob_path(&self) -> Option<PathBuf> {
+        let dir = self.blob_dir.as_ref()?;
+        Some(dir.join(format!(".tmp-{}", hex::encode(random_bytes::<12>()))))
+    }
+
+    /// 在持锁临界区内复核活跃引用后，将已通过流式长度与 SHA-256 校验的临时文件原子重命名为最终密文文件。
+    ///
+    /// 若关联任务已被取消或过期，立即删除临时文件并返回 `Ok(false)`，绝不残留孤儿密文。
+    pub fn commit_temp_blob_if_referenced(
+        &self,
+        digest: Digest32,
+        temp_path: &Path,
+        byte_len: usize,
+    ) -> Result<bool, StorageError> {
+        let conn = lock_unpoisoned(&self.conn);
+        let now_i64 = clamp_i64(current_unix_ms());
+        if !has_active_blob_reference_conn(&conn, &digest, now_i64)? {
+            let _ = fs::remove_file(temp_path);
+            return Ok(false);
+        }
+
+        let Some(dir) = self.blob_dir.as_deref() else {
+            let _ = fs::remove_file(temp_path);
+            return Err(StorageError::Io(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "纯内存模式不支持磁盘临时文件提交",
+            )));
+        };
+
+        let final_path = blob_file_path(dir, &digest);
+        let already_complete = final_path
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() == byte_len as u64);
+
+        if already_complete {
+            let _ = fs::remove_file(temp_path);
+        } else {
+            // Windows 目标文件若已存在（如历史损坏截断文件），rename 前先安全移除。
+            if final_path.exists() {
+                let _ = fs::remove_file(&final_path);
+            }
+            if let Err(err) = fs::rename(temp_path, &final_path) {
+                let _ = fs::remove_file(temp_path);
+                return Err(StorageError::Io(err));
+            }
+        }
+
+        conn.execute(
+            "UPDATE blobs SET length = ?1 WHERE digest = ?2",
+            params![clamp_i64(byte_len as u64), digest.as_bytes().as_slice()],
+        )?;
+        Ok(true)
+    }
+
+    /// 清理 `<data_dir>/blobs/` 目录下超过指定时长的遗留 `.tmp-*` 临时文件。
+    pub fn purge_stale_temp_blobs(&self, max_age: Duration) -> usize {
+        let Some(dir) = self.blob_dir.as_deref() else {
+            return 0;
+        };
+        let Ok(entries) = fs::read_dir(dir) else {
+            return 0;
+        };
+        let mut removed = 0usize;
+        for entry in entries.flatten() {
+            let file_name = entry.file_name();
+            let Some(name_str) = file_name.to_str() else {
+                continue;
+            };
+            if !name_str.starts_with(".tmp-") {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let is_stale = meta
+                .modified()
+                .ok()
+                .and_then(|mtime| SystemTime::now().duration_since(mtime).ok())
+                .is_some_and(|age| age >= max_age);
+            if is_stale && fs::remove_file(entry.path()).is_ok() {
+                removed += 1;
+            }
+        }
+        removed
     }
 
     /// 登记或查询 `(group_id, membership_id) -> owner_device_id` 持久化归属绑定。
@@ -1029,6 +1478,12 @@ impl RelayStorage {
             params![now_i64],
         )?;
 
+        let removed_expired_enrollment_tokens = tx.execute(
+            "DELETE FROM enrollment_tokens
+             WHERE expires_at_ms <= ?1",
+            params![now_i64],
+        )?;
+
         let orphan_digests: Vec<Digest32> = {
             let mut stmt = tx.prepare(
                 "SELECT digest FROM blobs
@@ -1075,11 +1530,16 @@ impl RelayStorage {
                 remove_blob_file_if_exists(dir, digest);
             }
         }
+        drop(conn);
+
+        let removed_stale_temp_blobs = self.purge_stale_temp_blobs(STALE_TEMP_BLOB_MAX_AGE);
 
         Ok(StorageCleanupStats {
             removed_staged_tasks: removed_tasks,
             removed_staged_file_chunks: removed_file_chunks,
             removed_orphan_blobs: orphan_digests.len(),
+            removed_expired_enrollment_tokens,
+            removed_stale_temp_blobs,
         })
     }
 
@@ -1506,7 +1966,31 @@ fn init_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
             updated_at_ms INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_membership_owners_group
-            ON membership_owners(group_id, membership_id);",
+            ON membership_owners(group_id, membership_id);
+
+        CREATE TABLE IF NOT EXISTS allowed_devices (
+            device_id BLOB PRIMARY KEY,
+            signing_public_key BLOB NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL,
+            created_at_ms INTEGER NOT NULL,
+            last_seen_at_ms INTEGER NOT NULL,
+            revoked_at_ms INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_allowed_devices_status
+            ON allowed_devices(status);
+
+        CREATE TABLE IF NOT EXISTS enrollment_tokens (
+            token_id TEXT PRIMARY KEY,
+            token_hash BLOB NOT NULL UNIQUE,
+            label TEXT NOT NULL DEFAULT '',
+            max_uses INTEGER NOT NULL,
+            used_count INTEGER NOT NULL,
+            expires_at_ms INTEGER NOT NULL,
+            created_at_ms INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_enrollment_tokens_expires
+            ON enrollment_tokens(expires_at_ms);",
     )?;
 
     // 兼容旧版本已落盘数据库：若 staged_file_chunks 缺少 source_device_id 列则安全补齐。
@@ -1530,6 +2014,49 @@ fn init_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
     }
 
     Ok(())
+}
+
+/// 解析 `allowed_devices` 单行查询结果。
+fn parse_allowed_device_row(
+    row: &rusqlite::Row<'_>,
+) -> Result<Result<AllowedDeviceRecord, StorageError>, rusqlite::Error> {
+    let dev_raw: Vec<u8> = row.get(0)?;
+    let pub_raw: Vec<u8> = row.get(1)?;
+    let label: String = row.get(2)?;
+    let status_str: String = row.get(3)?;
+    let created_at_ms: i64 = row.get(4)?;
+    let last_seen_at_ms: i64 = row.get(5)?;
+    let revoked_at_ms: Option<i64> = row.get(6)?;
+
+    let parsed = (|| -> Result<AllowedDeviceRecord, StorageError> {
+        let device_id = <[u8; 32]>::try_from(dev_raw).map(DeviceId).map_err(|_| {
+            StorageError::CorruptDescriptor("损坏的 allowed_devices.device_id".into())
+        })?;
+        let signing_public_key = <[u8; 32]>::try_from(pub_raw).map_err(|_| {
+            StorageError::CorruptDescriptor("损坏的 allowed_devices.signing_public_key".into())
+        })?;
+        let status = DeviceAllowStatus::parse(&status_str).ok_or_else(|| {
+            StorageError::CorruptDescriptor(format!("未知设备状态: {status_str}"))
+        })?;
+        Ok(AllowedDeviceRecord {
+            device_id,
+            signing_public_key,
+            label,
+            status,
+            created_at_ms: created_at_ms.max(0) as u64,
+            last_seen_at_ms: last_seen_at_ms.max(0) as u64,
+            revoked_at_ms: revoked_at_ms.map(|v| v.max(0) as u64),
+        })
+    })();
+    Ok(parsed)
+}
+
+/// 获取当前系统 Unix 毫秒时间戳。
+fn current_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// 安全获取互斥锁（锁中毒时自动恢复内部连接句柄，避免级联崩溃）。
@@ -1867,6 +2394,148 @@ mod tests {
 
         storage.put_blob(&digest, gid, &body).unwrap();
         assert_eq!(storage.get_blob(&digest).unwrap(), body);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn allowed_devices_and_enrollment_tokens_atomic_consumption() {
+        let cfg = ServerConfig::for_test_allowlist();
+        let storage = RelayStorage::open(&cfg).unwrap();
+
+        let dev1 = DeviceKeyMaterial::generate();
+        let dev2 = DeviceKeyMaterial::generate();
+        let dev1_id = DeviceId(dev1.device_id());
+        let dev2_id = DeviceId(dev2.device_id());
+        let token_hash = zclip_crypto::auth::hash_relay_credential("zc_enroll_unit_test_secret");
+
+        storage
+            .create_enrollment_token("tok-1", token_hash, "我的笔记本", 1, 10_000, 1_000)
+            .unwrap();
+        let active = storage.list_active_enrollment_token_hashes(2_000).unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].0, "tok-1");
+        assert_eq!(active[0].1, token_hash);
+
+        // 首次核销成功并自动写入白名单。
+        let ok1 = storage
+            .consume_enrollment_token_and_enroll_device(
+                "tok-1",
+                dev1_id,
+                dev1.public_identity().signing_public_key,
+                "MacBook",
+                2_000,
+            )
+            .unwrap();
+        assert!(ok1);
+        assert!(storage
+            .list_active_enrollment_token_hashes(2_000)
+            .unwrap()
+            .is_empty());
+
+        // 二次使用相同一次性注册码必须被原子拒绝。
+        let ok2 = storage
+            .consume_enrollment_token_and_enroll_device(
+                "tok-1",
+                dev2_id,
+                dev2.public_identity().signing_public_key,
+                "WinPC",
+                2_001,
+            )
+            .unwrap();
+        assert!(!ok2);
+
+        let rec = storage.get_device_record(dev1_id).unwrap().unwrap();
+        assert_eq!(rec.status, DeviceAllowStatus::Active);
+        assert_eq!(rec.label, "MacBook");
+
+        // 吊销设备后立即出现在已吊销列表，且不能再通过新注册码自动复活。
+        assert!(storage.revoke_device(dev1_id, 3_000).unwrap());
+        assert_eq!(storage.list_revoked_device_ids().unwrap(), vec![dev1_id]);
+
+        let token2_hash = zclip_crypto::auth::hash_relay_credential("zc_enroll_second_secret");
+        storage
+            .create_enrollment_token("tok-2", token2_hash, "二次码", 1, 20_000, 3_000)
+            .unwrap();
+        let reactivated = storage
+            .consume_enrollment_token_and_enroll_device(
+                "tok-2",
+                dev1_id,
+                dev1.public_identity().signing_public_key,
+                "MacBook",
+                3_500,
+            )
+            .unwrap();
+        assert!(!reactivated);
+        // 过期注册码清理。
+        assert_eq!(storage.purge_expired_enrollment_tokens(25_000).unwrap(), 2);
+    }
+
+    #[test]
+    fn streaming_temp_blob_commit_and_stale_cleanup() {
+        let dir = std::env::temp_dir().join(format!(
+            "zclip-temp-blob-test-{}",
+            hex::encode(random_bytes::<6>())
+        ));
+        let mut cfg = ServerConfig::for_test_allowlist();
+        cfg.data_dir = Some(dir.clone());
+        let storage = RelayStorage::open(&cfg).unwrap();
+
+        let src_keys = DeviceKeyMaterial::generate();
+        let bob_keys = DeviceKeyMaterial::generate();
+        let group_id = GroupId::random();
+        let src_m = MembershipId::random();
+        let bob_m = MembershipId::random();
+        let m_bob = make_member(&bob_keys, bob_m);
+
+        let now = current_unix_ms();
+        let env = seal_clipboard_envelope(
+            EventId::random(),
+            group_id,
+            src_m,
+            &src_keys,
+            1,
+            &[&m_bob],
+            &ClipboardPayload::text("stream-to-disk-blob", true),
+            now,
+            60_000,
+        )
+        .unwrap();
+        let cbor = to_canonical_cbor(&env.descriptor).unwrap();
+        storage
+            .stage_event(&env.descriptor, &cbor, &[bob_m], now + 60_000, now)
+            .unwrap();
+
+        let tmp = storage.create_temp_blob_path().unwrap();
+        fs::write(&tmp, &env.ciphertext_body).unwrap();
+        let committed = storage
+            .commit_temp_blob_if_referenced(
+                env.descriptor.ciphertext_digest,
+                &tmp,
+                env.ciphertext_body.len(),
+            )
+            .unwrap();
+        assert!(committed);
+        assert!(!tmp.exists());
+        assert_eq!(
+            storage.get_blob(&env.descriptor.ciphertext_digest).unwrap(),
+            env.ciphertext_body
+        );
+
+        // 未引用的摘要提交返回 false 并删除临时文件。
+        let orphan_tmp = storage.create_temp_blob_path().unwrap();
+        fs::write(&orphan_tmp, b"orphan").unwrap();
+        let committed_orphan = storage
+            .commit_temp_blob_if_referenced(Digest32::random(), &orphan_tmp, 6)
+            .unwrap();
+        assert!(!committed_orphan);
+        assert!(!orphan_tmp.exists());
+
+        // 零时长阈值测试遗留 .tmp-* 清理。
+        let stale = storage.create_temp_blob_path().unwrap();
+        fs::write(&stale, b"stale").unwrap();
+        assert_eq!(storage.purge_stale_temp_blobs(Duration::ZERO), 1);
+        assert!(!stale.exists());
 
         let _ = fs::remove_dir_all(&dir);
     }
