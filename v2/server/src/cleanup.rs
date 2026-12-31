@@ -32,6 +32,8 @@ impl CleanupReport {
             || self.storage.removed_staged_tasks > 0
             || self.storage.removed_staged_file_chunks > 0
             || self.storage.removed_orphan_blobs > 0
+            || self.storage.removed_expired_enrollment_tokens > 0
+            || self.storage.removed_stale_temp_blobs > 0
     }
 }
 
@@ -79,6 +81,8 @@ pub fn spawn_cleanup_task(
                                 staged_tasks = report.storage.removed_staged_tasks,
                                 staged_file_chunks = report.storage.removed_staged_file_chunks,
                                 orphan_blobs = report.storage.removed_orphan_blobs,
+                                expired_tokens = report.storage.removed_expired_enrollment_tokens,
+                                stale_temp_blobs = report.storage.removed_stale_temp_blobs,
                                 "后台过期资源清理完成"
                             );
                         }
@@ -96,7 +100,9 @@ pub fn spawn_cleanup_task(
 
 #[cfg(test)]
 mod tests {
+    use zclip_crypto::auth::RelayAuthKeys;
     use zclip_crypto::identity::DeviceKeyMaterial;
+    use zclip_crypto::Zeroizing;
     use zclip_protocol::types::{DeviceId, Digest32, GroupId, MembershipId};
 
     use super::*;
@@ -117,6 +123,13 @@ mod tests {
                     identity: pub_id,
                     client_nonce: [2u8; 16],
                     server_nonce: [3u8; 32],
+                    client_eph_pub: [6u8; 32],
+                    server_eph_pub: [7u8; 32],
+                    server_identity_pub: [8u8; 32],
+                    auth_keys: RelayAuthKeys {
+                        auth_proof_key: [9u8; 32],
+                        session_mac_key: [10u8; 32],
+                    },
                     issued_at_ms: 1_000,
                     expires_at_ms: 2_000,
                 },
@@ -128,6 +141,7 @@ mod tests {
             AuthSession {
                 device_id: dev_id,
                 identity: pub_id,
+                session_mac_key: Zeroizing::new([10u8; 32]),
                 expires_at_ms: 2_000,
             },
             1_000,
