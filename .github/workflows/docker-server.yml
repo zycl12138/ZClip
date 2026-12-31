@@ -101,7 +101,8 @@ jobs:
             --name "${CONTAINER_NAME}" \
             --platform linux/amd64 \
             -p 127.0.0.1:18787:8787/tcp \
-            -e ZCLIP_SERVER_INSTANCE_PASSWORD='ci-smoke-test-password' \
+            -e ZCLIP_SERVER_AUTH_MODE='allowlist' \
+            -e ZCLIP_SERVER_UDP_BIND_ADDR='off' \
             -e ZCLIP_SERVER_DATA_DIR='/data' \
             "${IMAGE_REF}"
 
@@ -121,6 +122,23 @@ jobs:
           fi
 
           echo "健康检查响应：${HEALTH_BODY}"
-          echo "${HEALTH_BODY}" | grep -q '"status":"ok"'
-          echo "${HEALTH_BODY}" | grep -q '"protocol":"zclip/v2"'
-          echo "容器级 /healthz 冒烟验证通过"
+          # 验证最小化 /healthz 不再暴露协议/在线路由等敏感指纹信息
+          if [ "${HEALTH_BODY}" != '{"status":"ok"}' ]; then
+            echo "错误：/healthz 响应不符合最小化零指纹契约: ${HEALTH_BODY}" >&2
+            exit 1
+          fi
+
+          # 验证 /v1/* 携带 Origin 请求头会被 403 硬拦截（防浏览器 CSWSH/DNS 重绑定）
+          ORIGIN_CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
+            -H 'Origin: https://evil.example' \
+            -H 'Content-Type: application/cbor' \
+            --data-binary '' \
+            http://127.0.0.1:18787/v1/auth/begin)"
+          if [ "${ORIGIN_CODE}" != "403" ]; then
+            echo "错误：携带 Origin 头的请求未被 403 拦截，实际状态码 ${ORIGIN_CODE}" >&2
+            exit 1
+          fi
+
+          # 验证本地离线运维 CLI admin info 正常输出服务端公钥指纹
+          docker exec "${CONTAINER_NAME}" zclip-server admin info | grep -q '公钥短指纹'
+          echo "容器级零信任 /healthz、Origin 拦截与 admin CLI 冒烟验证通过"
