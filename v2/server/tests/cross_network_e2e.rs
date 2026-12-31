@@ -19,26 +19,23 @@ use zclip_core::{
     CaptureOutcome, DeliveryRoute, FakeClock, LocalCaptureInput, PeerDispatchError, SyncEngine,
     Transport,
 };
+use zclip_crypto::auth::hash_relay_credential;
 use zclip_crypto::identity::DeviceKeyMaterial;
 use zclip_net::{
-    HybridRouterConfig, HybridTransport, LanHandlers, LanNode, LanTransport, RelayClient,
+    invitee_run_relay_pairing, inviter_run_relay_pairing, open_relay_pairing_invite,
+    HybridRouterConfig, HybridTransport, LanHandlers, LanNode, LanTransport, NetError, RelayClient,
     RelayClientConfig, RelayInboundHandlers, RelayTransport,
 };
 use zclip_protocol::delivery::ClipboardPayload;
-use zclip_protocol::types::PlatformKind;
+use zclip_protocol::relay::ENROLLMENT_TOKEN_PREFIX;
+use zclip_protocol::types::{DeviceId, PlatformKind};
 use zclip_server::{build_router, ServerConfig, ServerState};
 use zclip_storage::{OutboxStatus, SqliteStore};
 
 /// 启动绑定在 `127.0.0.1:0` 随机端口的真实 `zclip-server` 实例，返回基础 URL、状态与停机通道。
 async fn spawn_real_relay_server(
-    password: &str,
+    config: ServerConfig,
 ) -> (String, Arc<ServerState>, tokio::sync::oneshot::Sender<()>) {
-    let config = ServerConfig {
-        bind_addr: "127.0.0.1:0".to_string(),
-        instance_password: password.to_string(),
-        data_dir: None,
-        ..ServerConfig::default()
-    };
     let state = Arc::new(ServerState::new(config).expect("初始化真实服务端失败"));
     let router = build_router(Arc::clone(&state));
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -48,11 +45,14 @@ async fn spawn_real_relay_server(
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
 
     tokio::spawn(async move {
-        let _ = axum::serve(listener, router)
-            .with_graceful_shutdown(async move {
-                let _ = rx.await;
-            })
-            .await;
+        let _ = axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
+            let _ = rx.await;
+        })
+        .await;
     });
 
     (format!("http://{addr}"), state, tx)
@@ -61,7 +61,8 @@ async fn spawn_real_relay_server(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn full_cross_network_lan_relay_staging_backfill_and_recovery_e2e() {
     let password = "zclip-e2e-secret-password";
-    let (relay_url, server_state, server_shutdown) = spawn_real_relay_server(password).await;
+    let (relay_url, server_state, server_shutdown) =
+        spawn_real_relay_server(ServerConfig::for_test(password)).await;
     let handle = tokio::runtime::Handle::current();
 
     // 使用当前真实系统时间作为 FakeClock 起点，满足服务端 300s 请求/回执新鲜度窗口。
@@ -194,29 +195,39 @@ async fn full_cross_network_lan_relay_staging_backfill_and_recovery_e2e() {
     lan_a.upsert_authorized_peer(member_b.clone(), Some(lan_b.local_addr()));
     lan_b.upsert_authorized_peer(member_a.clone(), Some(lan_a.local_addr()));
 
-    // 2. 启动 A 与 B 连接至真实 `zclip-server` 的远程中转客户端与 WS 通道。
-    let relay_cfg = RelayClientConfig {
-        base_url: relay_url.clone(),
-        instance_password: password.to_string(),
-        request_timeout_ms: 10_000,
-    };
-    let relay_client_a =
-        Arc::new(RelayClient::new(relay_cfg.clone(), Arc::clone(&keys_a_net)).unwrap());
+    // 2. 启动 A 与 B 连接至真实 `zclip-server` 的远程中转客户端与 WS 通道（含 TOFU 验签与成员归属证明）。
+    let mut relay_cfg = RelayClientConfig::new(relay_url.clone(), password);
+    relay_cfg.request_timeout_ms = 10_000;
+    let observed_a = Arc::new(Mutex::new(None::<[u8; 32]>));
+    let observed_a_cb = Arc::clone(&observed_a);
+    let relay_client_a = Arc::new(
+        RelayClient::new(relay_cfg.clone(), Arc::clone(&keys_a_net))
+            .unwrap()
+            .with_on_server_pubkey_observed(Arc::new(move |pk| {
+                *observed_a_cb.lock().unwrap() = Some(pk);
+            })),
+    );
     let relay_client_b = Arc::new(RelayClient::new(relay_cfg, Arc::clone(&keys_b_net)).unwrap());
+
+    let proof_a = engine_a.self_membership_record().unwrap();
+    let proof_b = engine_b.self_membership_record().unwrap();
 
     let relay_transport_a = Arc::new(
         RelayTransport::new(Arc::clone(&relay_client_a), handle.clone())
-            .with_ws_receipt_wait(Duration::from_secs(3)),
+            .with_ws_receipt_wait(Duration::from_secs(3))
+            .with_membership_proof(Some(proof_a.clone())),
     );
     let relay_transport_b = Arc::new(
         RelayTransport::new(Arc::clone(&relay_client_b), handle.clone())
-            .with_ws_receipt_wait(Duration::from_secs(3)),
+            .with_ws_receipt_wait(Duration::from_secs(3))
+            .with_membership_proof(Some(proof_b.clone())),
     );
 
     relay_transport_a
-        .connect_ws(
+        .connect_ws_with_proof(
             gid,
             mid_a,
+            Some(proof_a),
             RelayInboundHandlers {
                 on_envelope: Arc::new(|_, _| {
                     Err(PeerDispatchError::Retryable("A 未期待入站".to_string()))
@@ -229,10 +240,17 @@ async fn full_cross_network_lan_relay_staging_backfill_and_recovery_e2e() {
         .await
         .expect("A 连接真实中转 WS 失败");
 
+    assert_eq!(
+        *observed_a.lock().unwrap(),
+        Some(server_state.server_identity().public_key_bytes()),
+        "首次连接应经 TOFU 回调锁定服务端真实公钥"
+    );
+
     relay_transport_b
-        .connect_ws(
+        .connect_ws_with_proof(
             gid,
             mid_b,
+            Some(proof_b.clone()),
             RelayInboundHandlers {
                 on_envelope: make_b_envelope_handler(
                     Arc::clone(&engine_b),
@@ -376,7 +394,7 @@ async fn full_cross_network_lan_relay_staging_backfill_and_recovery_e2e() {
 
     // B 重新上线执行离线补收：严禁触发自动覆写剪贴板（is_backfill = true）。
     let (backfill_envelopes, has_more) = relay_client_b
-        .fetch_backfill(mid_b, 0, 20)
+        .fetch_backfill_with_proof(mid_b, 0, 20, Some(proof_b))
         .await
         .expect("B 离线补收失败");
     assert!(!has_more);
@@ -470,5 +488,309 @@ async fn full_cross_network_lan_relay_staging_backfill_and_recovery_e2e() {
     relay_transport_a.disconnect_ws();
     lan_a.shutdown().await;
     lan_b_recovered.shutdown().await;
+    let _ = server_shutdown.send(());
+}
+
+/// 真实 `RelayClient` 与真实 `zclip-server`（纯 `allowlist` 零密码模式）全链路零信任联调测试：
+/// 1. 一次性注册码入白名单（数据库仅存哈希）与 TOFU 公钥钉扎；
+/// 2. 已入白名单设备纯 Ed25519 + X25519 + PoP 免密重连，且错误服务端公钥被立即阻断；
+/// 3. 老设备通过 `zclip-relay://`（含服务端公钥与 `PairingGrant`）邀请新设备无密码自动准入并完成双签入组与实时密文同步；
+/// 4. 服务端即时吊销设备后，被吊销设备立即收到 `DeviceRevoked` 并彻底断开，正常设备不受影响。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn zero_trust_allowlist_tofu_pairing_grant_and_instant_revoke_e2e() {
+    let (relay_url, server_state, server_shutdown) =
+        spawn_real_relay_server(ServerConfig::for_test_allowlist()).await;
+    let handle = tokio::runtime::Handle::current();
+    let expected_server_pub = server_state.server_identity().public_key_bytes();
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let clock = Arc::new(FakeClock::new(now_ms));
+
+    // 生成一次性注册码，仅把 SHA-256 哈希写入服务端 SQLite。
+    let raw_enroll_token = format!(
+        "{ENROLLMENT_TOKEN_PREFIX}{}",
+        hex::encode(zclip_crypto::random_bytes::<24>())
+    );
+    server_state
+        .storage
+        .create_enrollment_token(
+            "tok-e2e-01",
+            hash_relay_credential(&raw_enroll_token),
+            "Mac-Owner",
+            1,
+            now_ms + 15 * 60 * 1000,
+            now_ms,
+        )
+        .expect("签发一次性注册码失败");
+
+    // 准备设备 A 与设备 B 密钥及同步引擎。
+    let keys_a_path = std::env::temp_dir().join(format!(
+        "zclip_zt_a_{}.key",
+        hex::encode(zclip_crypto::random_bytes::<6>())
+    ));
+    let keys_b_path = std::env::temp_dir().join(format!(
+        "zclip_zt_b_{}.key",
+        hex::encode(zclip_crypto::random_bytes::<6>())
+    ));
+    let keys_a = DeviceKeyMaterial::load_or_create(&keys_a_path).unwrap();
+    let keys_a_net = Arc::new(DeviceKeyMaterial::load_from_private_file(&keys_a_path).unwrap());
+    let keys_b = DeviceKeyMaterial::load_or_create(&keys_b_path).unwrap();
+    let keys_b_net = Arc::new(DeviceKeyMaterial::load_from_private_file(&keys_b_path).unwrap());
+    let _ = std::fs::remove_file(&keys_a_path);
+    let _ = std::fs::remove_file(&keys_b_path);
+
+    let store_a = Arc::new(SqliteStore::open_in_memory(keys_a.storage_master_key()).unwrap());
+    let engine_a = Arc::new(
+        SyncEngine::init(
+            keys_a,
+            Arc::clone(&store_a),
+            Arc::clone(&clock),
+            PlatformKind::Macos,
+            "Mac-Owner",
+        )
+        .unwrap(),
+    );
+    let store_b = Arc::new(SqliteStore::open_in_memory(keys_b.storage_master_key()).unwrap());
+    let engine_b = Arc::new(
+        SyncEngine::init(
+            keys_b,
+            Arc::clone(&store_b),
+            Arc::clone(&clock),
+            PlatformKind::Windows,
+            "Win-Invitee",
+        )
+        .unwrap(),
+    );
+
+    // 1. 设备 A 首次携带一次性注册码入白名单，并经 TOFU 回调拿到服务端长期公钥。
+    let observed_pub = Arc::new(Mutex::new(None::<[u8; 32]>));
+    let observed_pub_cb = Arc::clone(&observed_pub);
+    let mut cfg_a_enroll = RelayClientConfig::new(relay_url.clone(), raw_enroll_token.clone());
+    cfg_a_enroll.device_label = Some("Mac-Owner".to_string());
+    let client_a_enroll = RelayClient::new(cfg_a_enroll, Arc::clone(&keys_a_net))
+        .unwrap()
+        .with_on_server_pubkey_observed(Arc::new(move |pk| {
+            *observed_pub_cb.lock().unwrap() = Some(pk);
+        }));
+    let session_a1 = client_a_enroll
+        .authenticate()
+        .await
+        .expect("设备 A 凭一次性注册码入白名单失败");
+    assert_eq!(session_a1.server_pubkey, expected_server_pub);
+    assert_eq!(session_a1.server_capabilities.auth_mode, "allowlist");
+    assert!(session_a1.server_capabilities.device_enrolled);
+    assert_eq!(*observed_pub.lock().unwrap(), Some(expected_server_pub));
+
+    // 验证相同的一次性注册码绝不能被设备 B 复用。
+    let cfg_b_replay = RelayClientConfig::new(relay_url.clone(), raw_enroll_token);
+    let client_b_replay = RelayClient::new(cfg_b_replay, Arc::clone(&keys_b_net)).unwrap();
+    let replay_err = client_b_replay
+        .authenticate()
+        .await
+        .expect_err("已消耗的一次性注册码必须被拒绝");
+    assert!(matches!(replay_err, NetError::AuthFailed(_)));
+
+    // 2. 设备 A 丢弃注册码（密码完全留空）并钉扎服务端公钥后，纯 Ed25519 + X25519 免密重连成功。
+    let mut cfg_a_passwordless = RelayClientConfig::new(relay_url.clone(), "");
+    cfg_a_passwordless.expected_server_pubkey = Some(expected_server_pub);
+    let client_a = Arc::new(RelayClient::new(cfg_a_passwordless, Arc::clone(&keys_a_net)).unwrap());
+    let session_a2 = client_a
+        .authenticate()
+        .await
+        .expect("已入白名单设备应支持完全免密重连");
+    assert!(session_a2.server_capabilities.device_enrolled);
+
+    // 验证错误服务端公钥立即触发 ServerIdentityMismatch 阻断。
+    let mut cfg_wrong_pin = RelayClientConfig::new(relay_url.clone(), "");
+    cfg_wrong_pin.expected_server_pubkey = Some([0x42; 32]);
+    let client_wrong_pin = RelayClient::new(cfg_wrong_pin, Arc::clone(&keys_a_net)).unwrap();
+    let pin_err = client_wrong_pin
+        .authenticate()
+        .await
+        .expect_err("不匹配的服务端公钥必须被硬阻断");
+    assert!(matches!(pin_err, NetError::ServerIdentityMismatch { .. }));
+    assert!(pin_err.is_security_blocked());
+
+    // 3. 设备 A 发起跨网配对邀请（自动内嵌服务端公钥），设备 B 无密码凭 PairingGrant 自动准入并双签入组。
+    let gid = engine_a.current_group_id().unwrap();
+    let mid_a = engine_a.self_membership_id().unwrap();
+    let invite = open_relay_pairing_invite(&client_a, gid, mid_a, &keys_a_net, 120_000)
+        .await
+        .expect("打开跨网配对邀请失败");
+    assert_eq!(invite.server_identity_pub, Some(expected_server_pub));
+
+    let encoded_invite = invite.encode_string().unwrap();
+    let decoded_invite = zclip_net::RelayInviteCode::decode_string(&encoded_invite).unwrap();
+    assert_eq!(
+        decoded_invite.server_identity_pub,
+        Some(expected_server_pub)
+    );
+
+    let cfg_b_grant =
+        decoded_invite.to_invitee_relay_config(Some("Win-Invitee".to_string()), 10_000);
+    let client_b = Arc::new(RelayClient::new(cfg_b_grant, Arc::clone(&keys_b_net)).unwrap());
+
+    let deps: Vec<_> = engine_a
+        .export_group_records()
+        .unwrap()
+        .iter()
+        .map(|r| r.unsigned_digest().unwrap())
+        .collect();
+    let eng_a_cb = Arc::clone(&engine_a);
+    let on_accept = Arc::new(
+        move |record: zclip_protocol::membership::MembershipRecord,
+              _member: zclip_protocol::membership::MemberInfo| {
+            eng_a_cb
+                .merge_membership_records(&[record])
+                .map_err(|e| e.to_string())?;
+            eng_a_cb.export_group_records().map_err(|e| e.to_string())
+        },
+    );
+
+    let inviter_task = tokio::spawn({
+        let client_a = Arc::clone(&client_a);
+        let keys_a_net = Arc::clone(&keys_a_net);
+        let invite_clone = invite.clone();
+        async move {
+            inviter_run_relay_pairing(
+                &client_a,
+                &invite_clone,
+                gid,
+                mid_a,
+                &keys_a_net,
+                "Mac-Owner",
+                deps,
+                on_accept,
+                Duration::from_millis(50),
+                Duration::from_secs(10),
+            )
+            .await
+        }
+    });
+
+    let invitee_outcome = invitee_run_relay_pairing(
+        &client_b,
+        &decoded_invite,
+        &keys_b_net,
+        "Win-Invitee",
+        Duration::from_millis(50),
+        Duration::from_secs(10),
+    )
+    .await
+    .expect("设备 B 无密码凭 PairingGrant 配对入组失败");
+    let inviter_outcome = inviter_task.await.unwrap().expect("邀请方配对收尾失败");
+    assert_eq!(
+        inviter_outcome.verification_code,
+        invitee_outcome.verification_code
+    );
+
+    let mid_b = invitee_outcome.assigned_membership_id;
+    engine_b
+        .join_group_with_records(&invitee_outcome.group_records, mid_b)
+        .expect("设备 B 落盘组记录失败");
+
+    // 验证设备 B 现已进入白名单且可建立 WS 实时接收来自设备 A 的 E2EE 剪贴板。
+    let proof_a = engine_a.self_membership_record().unwrap();
+    let proof_b = engine_b.self_membership_record().unwrap();
+    let rt_a = Arc::new(
+        RelayTransport::new(Arc::clone(&client_a), handle.clone())
+            .with_membership_proof(Some(proof_a.clone())),
+    );
+    let rt_b = Arc::new(
+        RelayTransport::new(Arc::clone(&client_b), handle.clone())
+            .with_membership_proof(Some(proof_b.clone())),
+    );
+    rt_a.connect_ws_with_proof(
+        gid,
+        mid_a,
+        Some(proof_a),
+        RelayInboundHandlers {
+            on_envelope: Arc::new(|_, _| Err(PeerDispatchError::Retryable("unused".to_string()))),
+            on_membership: None,
+            on_cancel: None,
+            on_p2p_signal: None,
+        },
+    )
+    .await
+    .expect("A 建立 WS 失败");
+    let eng_b_in = Arc::clone(&engine_b);
+    rt_b.connect_ws_with_proof(
+        gid,
+        mid_b,
+        Some(proof_b.clone()),
+        RelayInboundHandlers {
+            on_envelope: Arc::new(move |env, is_backfill| {
+                let d = eng_b_in
+                    .receive_envelope(env, is_backfill)
+                    .map_err(|e| PeerDispatchError::SecurityBlocked(e.to_string()))?;
+                Ok(d.receipt)
+            }),
+            on_membership: None,
+            on_cancel: None,
+            on_p2p_signal: None,
+        },
+    )
+    .await
+    .expect("B 建立 WS 失败");
+
+    let secret_msg = "ZCLIP_ZERO_TRUST_ALLOWLIST_SYNC_OK";
+    let ev = match engine_a
+        .ingest_local_capture(LocalCaptureInput {
+            boot_id: "mac-zt".into(),
+            change_count: 1,
+            payload: Some(ClipboardPayload::text(secret_msg, true)),
+            is_startup: false,
+            is_hidden_or_unsupported: false,
+        })
+        .unwrap()
+    {
+        CaptureOutcome::Captured { event_id, .. } => event_id,
+        other => panic!("期望 Captured，实际 {other:?}"),
+    };
+    let flush = tokio::task::spawn_blocking({
+        let eng = Arc::clone(&engine_a);
+        let tr = Arc::clone(&rt_a);
+        move || eng.flush_outbox(tr.as_ref(), 10).unwrap()
+    })
+    .await
+    .unwrap();
+    assert_eq!(flush.delivered, 1);
+    assert!(engine_b.get_history_entry(&ev).unwrap().is_some());
+
+    // 4. 服务端管理员立即吊销设备 B：B 的后续所有请求必须立即收到 DeviceRevoked，A 保持正常。
+    server_state
+        .revoke_device_and_evict(DeviceId(keys_b_net.device_id()), now_ms + 1_000)
+        .expect("吊销设备 B 失败");
+    let revoked_err = client_b
+        .fetch_backfill_with_proof(mid_b, 0, 10, Some(proof_b))
+        .await
+        .expect_err("被吊销设备 B 必须立即被阻断");
+    assert!(matches!(revoked_err, NetError::DeviceRevoked(_)));
+    assert!(revoked_err.is_security_blocked());
+
+    // 设备 B 重新尝试认证同样被 DeviceRevoked 拦截。
+    let reauth_err = client_b
+        .authenticate()
+        .await
+        .expect_err("被吊销设备 B 不得重新认证");
+    assert!(matches!(reauth_err, NetError::DeviceRevoked(_)));
+
+    // 设备 A 不受影响，PoP 认证与查询继续正常。
+    let a_resp = client_a
+        .list_backfill_with_proof(
+            mid_a,
+            0,
+            10,
+            Some(engine_a.self_membership_record().unwrap()),
+        )
+        .await
+        .expect("未吊销的设备 A 应继续正常访问");
+    assert!(a_resp.items.is_empty());
+
+    rt_a.disconnect_ws();
+    rt_b.disconnect_ws();
     let _ = server_shutdown.send(());
 }
