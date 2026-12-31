@@ -17,6 +17,7 @@ pub mod qrcode;
 pub mod runtime;
 pub mod settings;
 pub mod sleep;
+pub mod updater;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -53,6 +54,8 @@ const TRAY_MENU_TOGGLE_QUICK: &str = "toggle_quick";
 const TRAY_MENU_TOGGLE_PAUSE: &str = "toggle_pause";
 /// 托盘菜单项标识：临时隐身 15 分钟。
 const TRAY_MENU_PAUSE_15M: &str = "pause_15m";
+/// 托盘菜单项标识：检查软件更新。
+const TRAY_MENU_CHECK_UPDATE: &str = "check_update";
 /// 托盘菜单项标识：退出应用。
 const TRAY_MENU_QUIT: &str = "quit";
 
@@ -70,6 +73,9 @@ const EVENT_FILES_DRAG_IGNORED: &str = "zclip://files-drag-ignored";
 
 /// 向主窗口通知切换指定功能标签页（如由快捷浮窗设置图标直接打开设置页）。
 const EVENT_NAVIGATE_TAB: &str = "zclip://navigate-tab";
+
+/// 向主窗口通知立即执行一次可见的手动检查更新（如点击系统托盘“检查更新”）。
+const EVENT_TRIGGER_CHECK_UPDATE: &str = "zclip://trigger-check-update";
 
 /// 托盘“暂停/恢复同步”菜单项句柄缓存，便于状态变更时原地更新文案。
 #[derive(Default)]
@@ -106,6 +112,7 @@ pub fn run() {
     };
 
     let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
@@ -215,6 +222,9 @@ pub fn run() {
             commands::get_network_diagnostics,
             commands::probe_nat_now,
             commands::trigger_p2p_punch_all,
+            updater::get_app_version,
+            updater::check_for_update,
+            updater::install_update,
         ]);
 
     let app = match builder.build(tauri::generate_context!()) {
@@ -248,7 +258,7 @@ pub fn run() {
 }
 
 /// 幂等执行一次后台桥接与核心运行时优雅关闭（带进程级原子去重，避免重复清理）。
-fn perform_shutdown_once(app_handle: &AppHandle) {
+pub(crate) fn perform_shutdown_once(app_handle: &AppHandle) {
     if SHUTDOWN_DONE.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -297,6 +307,8 @@ fn setup_tray(app: &AppHandle, runtime: &SharedDesktopRuntime) -> tauri::Result<
         true,
         None::<&str>,
     )?;
+    let check_update_item =
+        MenuItem::with_id(app, TRAY_MENU_CHECK_UPDATE, "检查更新", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, TRAY_MENU_QUIT, "退出 ZClip", true, None::<&str>)?;
 
@@ -313,6 +325,7 @@ fn setup_tray(app: &AppHandle, runtime: &SharedDesktopRuntime) -> tauri::Result<
             &toggle_quick_item,
             &toggle_pause_item,
             &pause_15m_item,
+            &check_update_item,
             &separator,
             &quit_item,
         ],
@@ -357,6 +370,11 @@ fn setup_tray(app: &AppHandle, runtime: &SharedDesktopRuntime) -> tauri::Result<
                     }
                     Err(err) => warn!(error = %err, "托盘开启 15 分钟临时隐身失败"),
                 },
+                TRAY_MENU_CHECK_UPDATE => {
+                    if let Err(err) = open_main_window_for_update_check(app, rt.inner()) {
+                        warn!(error = %err, "托盘触发检查更新失败");
+                    }
+                }
                 TRAY_MENU_QUIT => {
                     EXPLICIT_EXIT.store(true, Ordering::SeqCst);
                     app.exit(0);
@@ -507,11 +525,49 @@ fn pause_menu_label(paused: bool) -> &'static str {
     }
 }
 
+/// 打开或聚焦主窗口进入设置页并立即触发一次可见的检查更新。
+fn open_main_window_for_update_check(
+    app: &AppHandle,
+    runtime: &SharedDesktopRuntime,
+) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = runtime.on_main_opened();
+        let _ = win.emit(EVENT_NAVIGATE_TAB, "settings");
+        let _ = win.emit(EVENT_TRIGGER_CHECK_UPDATE, ());
+        return Ok(());
+    }
+    open_or_focus_main_window_with_route(
+        app,
+        runtime,
+        Some("settings"),
+        "index.html#/main?tab=settings&action=check-update",
+    )
+}
+
 /// 按需创建或激活主窗口（支持可选直达页签）；主窗口关闭时直接销毁释放 WebView。
 pub(crate) fn open_or_focus_main_window(
     app: &AppHandle,
     runtime: &SharedDesktopRuntime,
     initial_tab: Option<&str>,
+) -> Result<(), String> {
+    let route = match initial_tab {
+        Some(tab) if matches!(tab, "history" | "devices" | "settings") => {
+            format!("index.html#/main?tab={tab}")
+        }
+        _ => "index.html#/main".to_string(),
+    };
+    open_or_focus_main_window_with_route(app, runtime, initial_tab, &route)
+}
+
+/// 内部创建或激活主窗口统一实现，支持携带查询参数直达特定操作。
+fn open_or_focus_main_window_with_route(
+    app: &AppHandle,
+    runtime: &SharedDesktopRuntime,
+    initial_tab: Option<&str>,
+    route: &str,
 ) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let _ = win.unminimize();
@@ -526,12 +582,6 @@ pub(crate) fn open_or_focus_main_window(
 
     let settings = runtime.current_settings().unwrap_or_default();
     let frosted = settings.glass_enabled && settings.main_window_translucency > 0;
-    let route = match initial_tab {
-        Some(tab) if matches!(tab, "history" | "devices" | "settings") => {
-            format!("index.html#/main?tab={tab}")
-        }
-        _ => "index.html#/main".to_string(),
-    };
 
     #[allow(unused_mut)]
     let mut builder =

@@ -50,7 +50,9 @@ export type IconName =
   | 'scan-text'
   | 'layers'
   | 'clock'
-  | 'tag';
+  | 'tag'
+  | 'sparkles'
+  | 'arrow-up-circle';
 
 /** 每个图标的路径、圆或矩形声明（统一在 `0 0 24 24` 视口绘制）。 */
 interface SvgShape {
@@ -284,6 +286,19 @@ const ICON_SHAPES: Record<IconName, SvgShape[]> = {
       attrs: { d: 'M11.6 3.8H6a2.2 2.2 0 0 0-2.2 2.2v5.6a2 2 0 0 0 .58 1.42l6.8 6.8a2 2 0 0 0 2.83 0l5.8-5.8a2 2 0 0 0 0-2.83l-6.8-6.8a2 2 0 0 0-1.41-.59z' },
     },
     { tag: 'circle', attrs: { cx: '8.2', cy: '8.2', r: '1.1', fill: 'currentColor' } },
+  ],
+  sparkles: [
+    {
+      tag: 'path',
+      attrs: { d: 'M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z' },
+    },
+    { tag: 'line', attrs: { x1: '18.5', y1: '4.5', x2: '18.5', y2: '7.5' } },
+    { tag: 'line', attrs: { x1: '17', y1: '6', x2: '20', y2: '6' } },
+  ],
+  'arrow-up-circle': [
+    { tag: 'circle', attrs: { cx: '12', cy: '12', r: '8.5' } },
+    { tag: 'polyline', attrs: { points: '8.5 11.5 12 8 15.5 11.5' } },
+    { tag: 'line', attrs: { x1: '12', y1: '16', x2: '12', y2: '8' } },
   ],
 };
 

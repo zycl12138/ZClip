@@ -15,6 +15,7 @@ import {
   approveQuarantinedMember,
   cancelLanPairingInvite,
   cancelRelayPairingInvite,
+  checkForUpdate,
   clearHistory,
   closeCurrentWindow,
   copyHistoryItem,
@@ -23,6 +24,7 @@ import {
   deleteHistoryItem,
   downloadHistoryFiles,
   drawerSetDockSide,
+  emitUpdateSafetyReply,
   exitDeviceGroup,
   formatChannelLabel,
   formatContentKindLabel,
@@ -34,12 +36,14 @@ import {
   formatRouteLabel,
   formatShortcutKeycaps,
   formatTimestamp,
+  getAppVersion,
   getCacheUsage,
   getDesktopSettings,
   getDeviceGroupInfo,
   getHistoryDetail,
   getNetworkDiagnostics,
   getRuntimeSummary,
+  installUpdate,
   isCurrentWindowMaximized,
   isTauriRuntime,
   joinByPairingCode,
@@ -68,6 +72,9 @@ import {
   subscribePairingConfirmRequest,
   subscribeStateChanged,
   subscribeTransferProgress,
+  subscribeTriggerCheckUpdate,
+  subscribeUpdateProgress,
+  subscribeUpdateSafetyProbe,
   testRelayConnection,
   toErrorMessage,
   toggleMaximizeCurrentWindow,
@@ -95,15 +102,32 @@ import {
   type SecretGuardPolicy,
   type ThemeMode,
   type TransferProgressDto,
+  type UpdateCheckResultDto,
+  type UpdateMirrorMode,
+  type UpdateProgressPayload,
 } from '../api';
 import { createIcon, type IconName } from '../icons';
 import type { ApplyAppearanceFn } from '../main';
+import {
+  findReleaseNoteForVersion,
+  normalizeReleaseVersion,
+  renderReleaseNotesDom,
+  resolveWhatsNewToShow,
+  type BundledReleaseNote,
+} from '../releaseNotes';
+import {
+  evaluateMainWindowUpdateSafety,
+  formatUpdateDeferredMessage,
+  isUpdateDeferredError,
+} from '../updateGuard';
 
 type MainTab = 'history' | 'devices' | 'settings';
 
 interface NoticeBanner {
   tone: 'info' | 'success' | 'error';
   text: string;
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 interface ConfirmDialogState {
@@ -124,6 +148,48 @@ const PROGRESS_THROTTLE_MS = 100;
 const PROGRESS_ERROR_CLEANUP_MS = 4000;
 const MIN_CACHE_MB = 64;
 const MAX_CACHE_MB = 10240;
+
+const UPDATE_INTERVAL_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 5, label: '每 5 分钟' },
+  { value: 10, label: '每 10 分钟（默认）' },
+  { value: 30, label: '每 30 分钟' },
+  { value: 60, label: '每小时' },
+  { value: 360, label: '每 6 小时' },
+  { value: 1440, label: '每天一次' },
+];
+
+const UPDATE_MIRROR_OPTIONS: ReadonlyArray<{ value: UpdateMirrorMode; label: string }> = [
+  { value: 'auto', label: '国内镜像加速（推荐）' },
+  { value: 'direct', label: 'GitHub 直连' },
+  { value: 'custom', label: '自定义镜像' },
+];
+
+/** 格式化更新下载/安装阶段进度文案。 */
+function formatUpdateProgressLabel(progress: UpdateProgressPayload | null): string {
+  if (!progress) {
+    return '正在准备更新…';
+  }
+  if (progress.phase === 'restarting') {
+    return '正在重启应用…';
+  }
+  if (progress.phase === 'installing') {
+    return '正在校验签名并安装…';
+  }
+  if (progress.percent !== null) {
+    return `正在下载更新 ${progress.percent}%`;
+  }
+  return '正在下载更新…';
+}
+
+/** 从当前 URL Hash 中解析初始动作（如由系统托盘点击“检查更新”打开时携带 `action=check-update`）。 */
+function parseInitialActionFromHash(): string | null {
+  const hash = window.location.hash;
+  const qIdx = hash.indexOf('?');
+  if (qIdx < 0) {
+    return null;
+  }
+  return new URLSearchParams(hash.slice(qIdx + 1)).get('action');
+}
 
 /** 从当前 URL Hash 中解析初始跳转页签（如 `#/main?tab=settings`）。 */
 function parseInitialTabFromHash(): MainTab {
@@ -342,6 +408,32 @@ export function mountMainView(
   // 顶部独立提示条
   let notice: NoticeBanner | null = null;
   let noticeTimer: number | null = null;
+
+  // 软件自动更新与「更新亮点」状态（参考 ZMemo 自动更新体验，零空闲轮询）
+  const bundledReleaseNotes: readonly BundledReleaseNote[] =
+    typeof __RELEASE_NOTES__ !== 'undefined' ? __RELEASE_NOTES__ : [];
+  let appVersion: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.2';
+  let updateCheck: UpdateCheckResultDto | null = null;
+  let checkingUpdate = false;
+  let manualCheckedOnce = false;
+  let installingUpdate = false;
+  let updateProgress: UpdateProgressPayload | null = null;
+  let updateModalOpen = false;
+  let whatsNewOpen = false;
+  let whatsNewIsPostUpdate = false;
+  let whatsNewSelectedVersion = '';
+  let whatsNewCheckedOnStartup = false;
+  let promptedUpdateVersion: string | null = null;
+  let autoInstallAttemptedVersion: string | null = null;
+  let autoInstallCancelledVersion: string | null = null;
+  let deferredAutoUpdateVersion: string | null = null;
+  let hasRunInitialUpdateCheck = false;
+  let scheduledUpdateIntervalKey = '';
+  let initialUpdateCheckTimer: number | null = null;
+  let periodicUpdateCheckTimer: number | null = null;
+  let autoInstallCountdownTimer: number | null = null;
+  let deferredAutoInstallTimer: number | null = null;
+  let pendingTriggerUpdateCheck = parseInitialActionFromHash() === 'check-update';
 
   const unlisteners: UnlistenFn[] = [];
 
@@ -647,7 +739,23 @@ export function mountMainView(
     }
   });
 
-  sidebarBottom.append(statusBtn, sidebarMicroRow, snoozeMenu, collapseBtn);
+  const versionBtn = document.createElement('button');
+  versionBtn.type = 'button';
+  versionBtn.className = 'sidebar-version-btn';
+  versionBtn.title = '查看版本信息与检查更新';
+  const versionDot = document.createElement('span');
+  versionDot.className = 'sidebar-version-dot hidden';
+  const versionText = document.createElement('span');
+  versionText.textContent = `v${normalizeReleaseVersion(appVersion) || appVersion}`;
+  versionBtn.append(versionDot, versionText);
+  versionBtn.addEventListener('click', () => {
+    switchTab('settings');
+    window.requestAnimationFrame(() => {
+      settingsHandles?.scrollToUpdater();
+    });
+  });
+
+  sidebarBottom.append(statusBtn, sidebarMicroRow, snoozeMenu, versionBtn, collapseBtn);
   aside.append(brandRow, wsPill, nav, sidebarBottom);
 
   const workspace = document.createElement('main');
@@ -693,6 +801,9 @@ export function mountMainView(
   interface SettingsTabHandles {
     patchReadOnly: () => void;
     updatePauseCountdownText: () => void;
+    renderUpdaterArea: () => void;
+    syncUpdaterProgress: () => void;
+    scrollToUpdater: () => void;
   }
 
   let historyHandles: HistoryTabHandles | null = null;
@@ -720,24 +831,54 @@ export function mountMainView(
     syncSnoozeMenu();
   }
 
-  /** 渲染顶部独立提示条。 */
+  /** 渲染顶部独立提示条（支持可选动作按钮，例如自动更新 3 秒倒计时取消）。 */
   function renderNoticeHost(): void {
     noticeHost.replaceChildren();
     if (!notice) {
       return;
     }
+    const currentNotice = notice;
     const banner = document.createElement('div');
-    banner.className = `notice-banner ${notice.tone}`;
-    banner.textContent = notice.text;
+    banner.className = `notice-banner ${currentNotice.tone}`;
+    const textEl = document.createElement('span');
+    textEl.className = 'notice-banner-text';
+    textEl.textContent = currentNotice.text;
+    banner.append(textEl);
+    if (currentNotice.actionLabel && currentNotice.onAction) {
+      const actionFn = currentNotice.onAction;
+      const actionBtn = document.createElement('button');
+      actionBtn.type = 'button';
+      actionBtn.className = 'notice-action-btn';
+      actionBtn.textContent = currentNotice.actionLabel;
+      actionBtn.addEventListener('click', () => {
+        if (noticeTimer !== null) {
+          window.clearTimeout(noticeTimer);
+          noticeTimer = null;
+        }
+        notice = null;
+        renderNoticeHost();
+        actionFn();
+      });
+      banner.append(actionBtn);
+    }
     noticeHost.append(banner);
   }
 
-  /** 显示瞬时操作提示（3.6 秒自动淡出，不重建主视图）。 */
-  function showNotice(tone: NoticeBanner['tone'], text: string): void {
+  /** 显示瞬时操作提示（默认 3.6 秒自动淡出，不重建主视图）。 */
+  function showNotice(
+    tone: NoticeBanner['tone'],
+    text: string,
+    opts?: { durationMs?: number; actionLabel?: string; onAction?: () => void },
+  ): void {
     if (disposed) {
       return;
     }
-    notice = { tone, text };
+    notice = {
+      tone,
+      text,
+      actionLabel: opts?.actionLabel,
+      onAction: opts?.onAction,
+    };
     renderNoticeHost();
     if (noticeTimer !== null) {
       window.clearTimeout(noticeTimer);
@@ -748,7 +889,7 @@ export function mountMainView(
         notice = null;
         renderNoticeHost();
       }
-    }, 3600);
+    }, opts?.durationMs ?? 3600);
   }
 
   /** 同步顶栏设备名、快捷键键帽、侧边栏计数与状态指示点。 */
@@ -813,6 +954,14 @@ export function mountMainView(
       : '开启顺序粘贴队列（Paste Stack）';
 
     snoozeResumeBtn.disabled = !paused && !pauseRem;
+    const normVer = normalizeReleaseVersion(appVersion) || appVersion;
+    versionText.textContent = updateCheck?.available && updateCheck.version
+      ? `v${normVer} · 有新版`
+      : `v${normVer}`;
+    versionDot.classList.toggle('hidden', !(updateCheck?.available && updateCheck.version));
+    versionBtn.title = updateCheck?.available && updateCheck.version
+      ? `发现新版本 v${updateCheck.version}，点击前往更新`
+      : `当前版本 v${normVer}，点击检查更新`;
     syncSnoozeMenu();
     syncSidebarCollapse();
     ensureLiveCountdownTimer();
@@ -1247,6 +1396,380 @@ export function mountMainView(
     return section;
   }
 
+  // ==================== 自动更新调度、安装进度与「更新亮点」 ====================
+
+  /** 评估当前主窗口是否存在不宜重启打断的活跃操作。 */
+  function getCurrentUpdateSafety() {
+    const active = document.activeElement;
+    const isEditingInput = Boolean(
+      active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          (active as HTMLElement).isContentEditable),
+    );
+    return evaluateMainWindowUpdateSafety({
+      hasActiveTransfers: transferProgressMap.size > 0,
+      hasPairingConfirmModal: Boolean(pairingConfirmReq),
+      hasActivePairingInvite: Boolean(activeInvite),
+      hasInteractiveModal: Boolean(sendModalOpen || confirmDialog),
+      isEditingInput,
+    });
+  }
+
+  /** 就地更新设置页与发现新版弹窗内的下载进度条（不重建卡片与输入框）。 */
+  function syncAllUpdateProgressDom(): void {
+    settingsHandles?.syncUpdaterProgress();
+    const modalFill = modalHost.querySelector<HTMLElement>('[data-update-modal-progress-fill]');
+    const modalLabel = modalHost.querySelector<HTMLElement>('[data-update-modal-progress-label]');
+    if (modalFill && updateProgress) {
+      modalFill.style.width = `${updateProgress.percent ?? 15}%`;
+    }
+    if (modalLabel) {
+      modalLabel.textContent = formatUpdateProgressLabel(updateProgress);
+    }
+  }
+
+  /** 在合适时机自动重检此前因编辑或传输被安全暂缓的自动更新。 */
+  function scheduleDeferredAutoUpdateRetry(delayMs = 2000): void {
+    if (
+      disposed ||
+      !deferredAutoUpdateVersion ||
+      !settings?.autoInstallUpdates ||
+      installingUpdate
+    ) {
+      return;
+    }
+    if (deferredAutoInstallTimer !== null) {
+      window.clearTimeout(deferredAutoInstallTimer);
+    }
+    deferredAutoInstallTimer = window.setTimeout(() => {
+      deferredAutoInstallTimer = null;
+      if (disposed || !deferredAutoUpdateVersion || !settings?.autoInstallUpdates) {
+        return;
+      }
+      const ver = deferredAutoUpdateVersion;
+      if (getCurrentUpdateSafety().safe) {
+        void scheduleAutoInstall(ver);
+      }
+    }, delayMs);
+  }
+
+  /** 安排后台安全自动下载安装（带 3 秒可取消提示与后端重启前二次安全态确认）。 */
+  async function scheduleAutoInstall(
+    version: string,
+    opts?: { immediate?: boolean },
+  ): Promise<void> {
+    if (
+      disposed ||
+      !isTauriRuntime() ||
+      !settings?.autoInstallUpdates ||
+      installingUpdate ||
+      autoInstallCancelledVersion === version ||
+      (autoInstallAttemptedVersion === version && !opts?.immediate)
+    ) {
+      return;
+    }
+
+    if (autoInstallCountdownTimer !== null) {
+      window.clearTimeout(autoInstallCountdownTimer);
+      autoInstallCountdownTimer = null;
+    }
+    if (deferredAutoInstallTimer !== null) {
+      window.clearTimeout(deferredAutoInstallTimer);
+      deferredAutoInstallTimer = null;
+    }
+
+    const preCheck = getCurrentUpdateSafety();
+    if (!preCheck.safe) {
+      deferredAutoUpdateVersion = version;
+      showNotice('info', preCheck.reason ?? '检测到正在进行中的操作，已安全暂缓自动更新');
+      return;
+    }
+
+    autoInstallAttemptedVersion = version;
+    deferredAutoUpdateVersion = null;
+
+    const runConfirmedInstall = async (): Promise<void> => {
+      if (disposed || !settings?.autoInstallUpdates || autoInstallCancelledVersion === version) {
+        autoInstallAttemptedVersion = null;
+        return;
+      }
+      const secondCheck = getCurrentUpdateSafety();
+      if (!secondCheck.safe) {
+        deferredAutoUpdateVersion = version;
+        autoInstallAttemptedVersion = null;
+        showNotice('info', secondCheck.reason ?? '检测到正在进行中的操作，已安全暂缓自动更新');
+        return;
+      }
+      installingUpdate = true;
+      updateProgress = { phase: 'downloading', downloaded: 0, total: null, percent: 0 };
+      settingsHandles?.renderUpdaterArea();
+      showNotice('info', `正在后台下载并校验 v${version} 更新…`, { durationMs: 4200 });
+      try {
+        await installUpdate({ confirmBeforeInstall: true });
+      } catch (err) {
+        if (disposed) {
+          return;
+        }
+        if (isUpdateDeferredError(err)) {
+          deferredAutoUpdateVersion = version;
+          autoInstallAttemptedVersion = null;
+          showNotice('info', formatUpdateDeferredMessage(err));
+        } else {
+          autoInstallAttemptedVersion = null;
+          deferredAutoUpdateVersion = version;
+          showNotice('error', toErrorMessage(err), {
+            durationMs: 5000,
+            actionLabel: '重试',
+            onAction: () => {
+              autoInstallCancelledVersion = null;
+              void scheduleAutoInstall(version, { immediate: true });
+            },
+          });
+        }
+      } finally {
+        if (!disposed) {
+          installingUpdate = false;
+          updateProgress = null;
+          settingsHandles?.renderUpdaterArea();
+          renderModals();
+        }
+      }
+    };
+
+    if (opts?.immediate) {
+      await runConfirmedInstall();
+      return;
+    }
+
+    showNotice('info', `发现新版本 v${version}，3 秒后自动下载更新`, {
+      durationMs: 3200,
+      actionLabel: '暂不',
+      onAction: () => {
+        autoInstallCancelledVersion = version;
+        deferredAutoUpdateVersion = null;
+        if (autoInstallCountdownTimer !== null) {
+          window.clearTimeout(autoInstallCountdownTimer);
+          autoInstallCountdownTimer = null;
+        }
+        showNotice('info', '已暂缓自动更新，可随时在「设置 → 软件更新与关于」手动升级');
+      },
+    });
+
+    autoInstallCountdownTimer = window.setTimeout(() => {
+      autoInstallCountdownTimer = null;
+      void runConfirmedInstall();
+    }, 3000);
+  }
+
+  /** 执行人工触发的立即下载、验签与重启安装。 */
+  async function handleManualInstallUpdate(): Promise<void> {
+    if (disposed || installingUpdate) {
+      return;
+    }
+    if (autoInstallCountdownTimer !== null) {
+      window.clearTimeout(autoInstallCountdownTimer);
+      autoInstallCountdownTimer = null;
+    }
+    if (deferredAutoInstallTimer !== null) {
+      window.clearTimeout(deferredAutoInstallTimer);
+      deferredAutoInstallTimer = null;
+    }
+    installingUpdate = true;
+    updateProgress = { phase: 'downloading', downloaded: 0, total: null, percent: 0 };
+    settingsHandles?.renderUpdaterArea();
+    renderModals();
+    try {
+      await installUpdate();
+    } catch (err) {
+      if (!disposed) {
+        installingUpdate = false;
+        updateProgress = null;
+        settingsHandles?.renderUpdaterArea();
+        renderModals();
+        showNotice('error', toErrorMessage(err), { durationMs: 4200 });
+      }
+    }
+  }
+
+  /** 执行后台静默检查更新（网络错误不污染设置页状态，仅发现新版时提示或自动安装）。 */
+  async function runSilentUpdateCheck(): Promise<void> {
+    if (!isTauriRuntime() || disposed || checkingUpdate || installingUpdate) {
+      return;
+    }
+    checkingUpdate = true;
+    try {
+      const res = await checkForUpdate();
+      if (disposed) {
+        return;
+      }
+      if (res.available || !res.error) {
+        updateCheck = res;
+        syncChrome();
+        settingsHandles?.renderUpdaterArea();
+      }
+      if (res.available && res.version) {
+        if (settings?.autoInstallUpdates) {
+          void scheduleAutoInstall(res.version);
+        } else if (promptedUpdateVersion !== res.version) {
+          promptedUpdateVersion = res.version;
+          updateModalOpen = true;
+          renderModals();
+        }
+      }
+    } catch {
+      // 静默检查忽略瞬时网络异常，不打扰用户。
+    } finally {
+      if (!disposed) {
+        checkingUpdate = false;
+        settingsHandles?.renderUpdaterArea();
+      }
+    }
+  }
+
+  /** 执行用户显式触发的手动检查更新（显示检查中状态与完整检查结论）。 */
+  async function handleManualCheckUpdate(): Promise<void> {
+    if (disposed || checkingUpdate || installingUpdate) {
+      return;
+    }
+    if (!isTauriRuntime()) {
+      showNotice('info', '当前处于纯浏览器预览模式，请在 ZClip 桌面应用中检查更新');
+      return;
+    }
+    checkingUpdate = true;
+    manualCheckedOnce = true;
+    settingsHandles?.renderUpdaterArea();
+    try {
+      const res = await checkForUpdate();
+      if (disposed) {
+        return;
+      }
+      updateCheck = res;
+      syncChrome();
+      settingsHandles?.renderUpdaterArea();
+      if (res.available && res.version) {
+        showNotice('success', `发现新版本 v${res.version}`);
+      } else if (res.error) {
+        showNotice('error', res.error, { durationMs: 4200 });
+      } else {
+        showNotice(
+          'success',
+          `当前已是最新版本 v${res.currentVersion || appVersion}${res.source ? `（经 ${res.source}）` : ''}`,
+        );
+      }
+    } catch (err) {
+      if (!disposed) {
+        showNotice('error', toErrorMessage(err), { durationMs: 4200 });
+      }
+    } finally {
+      if (!disposed) {
+        checkingUpdate = false;
+        settingsHandles?.renderUpdaterArea();
+      }
+    }
+  }
+
+  /** 依据当前设置重排后台定期静默检查定时器（默认启动 8 秒后首检，之后按设定周期轮询）。 */
+  function reconcileUpdateScheduler(): void {
+    if (!isTauriRuntime() || disposed || !settings) {
+      return;
+    }
+    const enabled = settings.autoCheckUpdates;
+    const intervalMinutes = Math.min(1440, Math.max(5, Number(settings.updateCheckIntervalMinutes) || 10));
+    const nextKey = enabled ? `on:${intervalMinutes}` : 'off';
+    if (nextKey !== scheduledUpdateIntervalKey) {
+      scheduledUpdateIntervalKey = nextKey;
+      if (periodicUpdateCheckTimer !== null) {
+        window.clearInterval(periodicUpdateCheckTimer);
+        periodicUpdateCheckTimer = null;
+      }
+      if (enabled) {
+        if (!hasRunInitialUpdateCheck) {
+          hasRunInitialUpdateCheck = true;
+          initialUpdateCheckTimer = window.setTimeout(() => {
+            initialUpdateCheckTimer = null;
+            void runSilentUpdateCheck();
+          }, 8000);
+        }
+        periodicUpdateCheckTimer = window.setInterval(() => {
+          void runSilentUpdateCheck();
+        }, intervalMinutes * 60_000);
+      } else if (initialUpdateCheckTimer !== null) {
+        window.clearTimeout(initialUpdateCheckTimer);
+        initialUpdateCheckTimer = null;
+      }
+    }
+
+    // 若用户开启了自动安装且已知存在新版本，立即安全排程。
+    if (settings.autoInstallUpdates && updateCheck?.available && updateCheck.version) {
+      void scheduleAutoInstall(updateCheck.version);
+    }
+  }
+
+  /** 打开「更新亮点」弹窗（支持升级后单次自动弹出或设置页手动回看历史版本）。 */
+  function openWhatsNewModal(isPostUpdate: boolean): void {
+    if (bundledReleaseNotes.length === 0) {
+      showNotice('info', '当前暂无内置版本更新日志');
+      return;
+    }
+    const matched = findReleaseNoteForVersion(bundledReleaseNotes, appVersion);
+    whatsNewSelectedVersion = matched?.version ?? bundledReleaseNotes[0]?.version ?? '';
+    whatsNewIsPostUpdate = isPostUpdate;
+    whatsNewOpen = true;
+    renderModals();
+  }
+
+  /** 关闭「更新亮点」弹窗并在升级后首展时持久化 `lastSeenVersion` 去重。 */
+  function closeWhatsNewModal(): void {
+    whatsNewOpen = false;
+    renderModals();
+    const normCurrent = normalizeReleaseVersion(appVersion);
+    if (
+      isTauriRuntime() &&
+      normCurrent &&
+      normalizeReleaseVersion(settings?.lastSeenVersion) !== normCurrent
+    ) {
+      void updateDesktopSettings({ lastSeenVersion: normCurrent })
+        .then((updated) => {
+          if (!disposed) {
+            settings = updated;
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  /** 首次加载设置后检查是否需要自动展示一次升级后的「更新亮点」弹窗。 */
+  function evaluatePostUpdateWhatsNew(): void {
+    if (whatsNewCheckedOnStartup || !settings || !isTauriRuntime() || disposed) {
+      return;
+    }
+    whatsNewCheckedOnStartup = true;
+    const normCurrent = normalizeReleaseVersion(appVersion);
+    if (!normCurrent) {
+      return;
+    }
+    // 首次安装或老版本首次启用该字段时仅静默登记当前版本，不打断初次使用。
+    if (!settings.lastSeenVersion) {
+      void updateDesktopSettings({ lastSeenVersion: normCurrent })
+        .then((updated) => {
+          if (!disposed) {
+            settings = updated;
+          }
+        })
+        .catch(() => {});
+      return;
+    }
+    const entry = resolveWhatsNewToShow({
+      currentVersion: normCurrent,
+      lastSeenVersion: settings.lastSeenVersion,
+      bundledNotes: bundledReleaseNotes,
+    });
+    if (entry) {
+      openWhatsNewModal(true);
+    }
+  }
+
   // ==================== 数据拉取与业务操作 ====================
 
   async function loadCoreMeta(): Promise<void> {
@@ -1255,16 +1778,20 @@ export function mountMainView(
       return;
     }
     try {
-      const [rtSummary, rtSettings, grp] = await Promise.all([
+      const [rtSummary, rtSettings, grp, resolvedVer] = await Promise.all([
         getRuntimeSummary(),
         getDesktopSettings(),
         getDeviceGroupInfo().catch(() => null),
+        getAppVersion().catch(() => appVersion),
       ]);
       if (disposed) {
         return;
       }
       summary = rtSummary;
       settings = rtSettings;
+      if (resolvedVer) {
+        appVersion = resolvedVer;
+      }
       if (grp) {
         deviceGroup = grp;
       }
@@ -1272,6 +1799,18 @@ export function mountMainView(
       applyAppearance(rtSettings.theme, rtSettings.glassEnabled, rtSettings.mainWindowTranslucency);
       syncChrome();
       settingsHandles?.patchReadOnly();
+      reconcileUpdateScheduler();
+      evaluatePostUpdateWhatsNew();
+      if (pendingTriggerUpdateCheck) {
+        pendingTriggerUpdateCheck = false;
+        if (activeTab !== 'settings') {
+          switchTab('settings');
+        }
+        window.requestAnimationFrame(() => {
+          settingsHandles?.scrollToUpdater();
+        });
+        void handleManualCheckUpdate();
+      }
       if (activeTab === 'history') {
         historyHandles?.renderDetailPanel();
       }
@@ -3898,7 +4437,287 @@ export function mountMainView(
       saveAdvBtn,
     );
 
-    grid.append(syncCard, appearCard, dockCard, advCard);
+    // ==================== 卡片 5（通栏）：软件更新与关于（官方 Tauri v2 签名更新 + 国内镜像容灾） ====================
+    const updateCard = document.createElement('section');
+    updateCard.id = 'zclip-update-card';
+    updateCard.className = 'setting-card wide';
+    const updateHead = document.createElement('div');
+    updateHead.className = 'card-head';
+    const updateHeadLeft = document.createElement('div');
+    updateHeadLeft.className = 'card-head-left';
+    updateHeadLeft.append(createIcon('arrow-up-circle', 17));
+    const updateH2 = document.createElement('h2');
+    updateH2.textContent = '软件更新与关于';
+    updateHeadLeft.append(updateH2);
+
+    const updateHeadRight = document.createElement('div');
+    updateHeadRight.className = 'compact-action-group';
+    const currentVerBadge = document.createElement('span');
+    currentVerBadge.className = 'badge update-version-badge';
+    currentVerBadge.textContent = `v${normalizeReleaseVersion(appVersion) || appVersion}`;
+    const whatsNewBtn = document.createElement('button');
+    whatsNewBtn.type = 'button';
+    whatsNewBtn.className = 'btn btn-sm';
+    whatsNewBtn.append(createIcon('sparkles', 14), document.createTextNode('更新亮点'));
+    whatsNewBtn.addEventListener('click', () => {
+      openWhatsNewModal(false);
+    });
+    updateHeadRight.append(currentVerBadge, whatsNewBtn);
+    updateHead.append(updateHeadLeft, updateHeadRight);
+
+    // 自动检查更新开关
+    const autoCheckRow = document.createElement('div');
+    autoCheckRow.className = 'setting-row';
+    const autoCheckLeft = document.createElement('div');
+    const autoCheckLabel = document.createElement('div');
+    autoCheckLabel.className = 'setting-label';
+    autoCheckLabel.textContent = '自动检查更新';
+    const autoCheckDesc = document.createElement('div');
+    autoCheckDesc.className = 'setting-desc';
+    autoCheckDesc.textContent = '启动后定期静默检测 GitHub Releases 新版本（纯 Rust 轻量请求）';
+    autoCheckLeft.append(autoCheckLabel, autoCheckDesc);
+    const autoCheckSwitch = buildSwitch(settings?.autoCheckUpdates ?? true, (next) => {
+      void savePatch({ autoCheckUpdates: next });
+    });
+    autoCheckRow.append(autoCheckLeft, autoCheckSwitch);
+
+    // 检查频率选择行（随自动检查更新开关显隐）
+    const intervalRow = document.createElement('div');
+    intervalRow.className = 'setting-row';
+    const intervalLabel = document.createElement('div');
+    intervalLabel.className = 'setting-label';
+    intervalLabel.textContent = '检查频率';
+    const intervalSelect = document.createElement('select');
+    intervalSelect.className = 'select-input';
+    for (const opt of UPDATE_INTERVAL_OPTIONS) {
+      const o = document.createElement('option');
+      o.value = String(opt.value);
+      o.textContent = opt.label;
+      intervalSelect.append(o);
+    }
+    intervalSelect.value = String(settings?.updateCheckIntervalMinutes ?? 10);
+    intervalSelect.addEventListener('change', () => {
+      const mins = Number(intervalSelect.value);
+      if (Number.isFinite(mins) && mins >= 5) {
+        void savePatch({ updateCheckIntervalMinutes: mins });
+      }
+    });
+    intervalRow.append(intervalLabel, intervalSelect);
+
+    // 发现新版本自动下载安装开关（随自动检查更新开关显隐）
+    const autoInstallRow = document.createElement('div');
+    autoInstallRow.className = 'setting-row';
+    const autoInstallLeft = document.createElement('div');
+    const autoInstallLabel = document.createElement('div');
+    autoInstallLabel.className = 'setting-label';
+    autoInstallLabel.textContent = '发现新版本时自动更新';
+    const autoInstallDesc = document.createElement('div');
+    autoInstallDesc.className = 'setting-desc';
+    autoInstallDesc.textContent = settings?.autoInstallUpdates
+      ? '空闲时自动下载校验并重启应用，编辑或文件传输时不打断'
+      : '检测到新版本时会弹窗提醒，由你决定是否立即更新';
+    autoInstallLeft.append(autoInstallLabel, autoInstallDesc);
+    const autoInstallSwitch = buildSwitch(settings?.autoInstallUpdates ?? false, (next) => {
+      void savePatch({ autoInstallUpdates: next });
+    });
+    autoInstallRow.append(autoInstallLeft, autoInstallSwitch);
+
+    // 更新加速源策略
+    const mirrorModeRow = document.createElement('div');
+    mirrorModeRow.className = 'setting-row';
+    const mirrorModeLeft = document.createElement('div');
+    const mirrorModeLabel = document.createElement('div');
+    mirrorModeLabel.className = 'setting-label';
+    mirrorModeLabel.textContent = '更新加速源';
+    const mirrorModeDesc = document.createElement('div');
+    mirrorModeDesc.className = 'setting-desc';
+    const initialMirrorMode: UpdateMirrorMode =
+      settings?.updateMirrorMode === 'direct' || settings?.updateMirrorMode === 'custom'
+        ? settings.updateMirrorMode
+        : 'auto';
+    mirrorModeDesc.textContent =
+      initialMirrorMode === 'direct'
+        ? '直接连接 GitHub Releases，不经过第三方加速节点（需网络可直连 GitHub）'
+        : initialMirrorMode === 'custom'
+          ? '优先使用下方自定义 https:// 镜像前缀，失败自动回退内置镜像与 GitHub 直连'
+          : '默认优先走国内镜像加速，失败自动切换备用节点或 GitHub 直连';
+    mirrorModeLeft.append(mirrorModeLabel, mirrorModeDesc);
+    const mirrorModeSelect = document.createElement('select');
+    mirrorModeSelect.className = 'select-input';
+    for (const opt of UPDATE_MIRROR_OPTIONS) {
+      const o = document.createElement('option');
+      o.value = opt.value;
+      o.textContent = opt.label;
+      mirrorModeSelect.append(o);
+    }
+    mirrorModeSelect.value = settings?.updateMirrorMode ?? 'auto';
+    mirrorModeSelect.addEventListener('change', () => {
+      const val = mirrorModeSelect.value as UpdateMirrorMode;
+      void savePatch({ updateMirrorMode: val });
+    });
+    mirrorModeRow.append(mirrorModeLeft, mirrorModeSelect);
+
+    // 自定义 HTTPS 镜像输入区（仅 updateMirrorMode === 'custom' 显示）
+    const customMirrorWrap = document.createElement('div');
+    customMirrorWrap.className = `setting-row${initialMirrorMode === 'custom' ? '' : ' hidden'}`;
+    customMirrorWrap.style.flexDirection = 'column';
+    customMirrorWrap.style.alignItems = 'stretch';
+    customMirrorWrap.style.gap = '6px';
+    const customMirrorLabel = document.createElement('div');
+    customMirrorLabel.className = 'setting-label';
+    customMirrorLabel.textContent = '自定义加速镜像前缀（仅支持 https://）';
+    const customMirrorInline = document.createElement('div');
+    customMirrorInline.className = 'form-inline';
+    customMirrorInline.style.marginTop = '0';
+    const mirrorUrlInput = document.createElement('input');
+    mirrorUrlInput.type = 'url';
+    mirrorUrlInput.className = 'input';
+    mirrorUrlInput.placeholder = 'https://gh-proxy.com/';
+    mirrorUrlInput.value = settings?.updateMirrorUrl ?? '';
+    const mirrorUrlSaveBtn = document.createElement('button');
+    mirrorUrlSaveBtn.type = 'button';
+    mirrorUrlSaveBtn.className = 'btn btn-sm';
+    mirrorUrlSaveBtn.textContent = '保存';
+    const mirrorUrlHint = document.createElement('div');
+    mirrorUrlHint.className = 'update-hint-text';
+    mirrorUrlHint.textContent =
+      '仅支持 https:// 前缀；不可用时自动回退内置加速镜像与 GitHub 直连。';
+    const commitCustomMirrorUrl = (): void => {
+      void savePatch(
+        { updateMirrorMode: 'custom', updateMirrorUrl: mirrorUrlInput.value.trim() },
+        '已保存自定义更新镜像地址',
+      );
+    };
+    mirrorUrlSaveBtn.addEventListener('click', commitCustomMirrorUrl);
+    mirrorUrlInput.addEventListener('keydown', (evt) => {
+      if (evt.key === 'Enter' && !evt.isComposing) {
+        evt.preventDefault();
+        commitCustomMirrorUrl();
+      }
+    });
+    customMirrorInline.append(mirrorUrlInput, mirrorUrlSaveBtn);
+    customMirrorWrap.append(customMirrorLabel, customMirrorInline, mirrorUrlHint);
+
+    // 手动检查按钮与动态状态/新版本卡片容器
+    const updateActionRow = document.createElement('div');
+    updateActionRow.className = 'update-action-row';
+    const checkUpdateBtn = document.createElement('button');
+    checkUpdateBtn.type = 'button';
+    checkUpdateBtn.className = 'btn btn-primary btn-pill';
+    checkUpdateBtn.textContent = '立即检查更新';
+    checkUpdateBtn.addEventListener('click', () => {
+      void handleManualCheckUpdate();
+    });
+    const updateSecurityHint = document.createElement('span');
+    updateSecurityHint.className = 'setting-desc';
+    updateSecurityHint.textContent = '安装包均经内嵌 Ed25519 公钥签名严格校验，无法篡改';
+    updateActionRow.append(checkUpdateBtn, updateSecurityHint);
+
+    const updateDynamicHost = document.createElement('div');
+    let cardProgressFill: HTMLElement | null = null;
+    let cardProgressLabel: HTMLElement | null = null;
+
+    function syncUpdaterProgress(): void {
+      if (cardProgressFill && updateProgress) {
+        cardProgressFill.style.width = `${updateProgress.percent ?? 15}%`;
+      }
+      if (cardProgressLabel) {
+        cardProgressLabel.textContent = formatUpdateProgressLabel(updateProgress);
+      }
+    }
+
+    function renderUpdaterArea(): void {
+      currentVerBadge.textContent = `v${normalizeReleaseVersion(appVersion) || appVersion}`;
+      checkUpdateBtn.disabled = checkingUpdate || installingUpdate;
+      checkUpdateBtn.textContent = checkingUpdate ? '检查中…' : '立即检查更新';
+
+      updateDynamicHost.replaceChildren();
+      cardProgressFill = null;
+      cardProgressLabel = null;
+
+      if (updateCheck?.available && updateCheck.version) {
+        const banner = document.createElement('div');
+        banner.className = 'update-banner';
+
+        const bHead = document.createElement('div');
+        bHead.className = 'update-banner-head';
+        const bTitle = document.createElement('span');
+        bTitle.className = 'update-banner-title';
+        bTitle.textContent = `发现新版本 v${updateCheck.version}`;
+        bHead.append(bTitle);
+
+        if (updateCheck.date || updateCheck.source) {
+          const bMeta = document.createElement('span');
+          bMeta.className = 'update-banner-meta';
+          const datePart = updateCheck.date ? updateCheck.date.slice(0, 10) : '';
+          const srcPart = updateCheck.source ? `经 ${updateCheck.source}` : '';
+          bMeta.textContent = [datePart, srcPart].filter(Boolean).join(' · ');
+          bHead.append(bMeta);
+        }
+        banner.append(bHead);
+
+        if (updateCheck.body) {
+          const notesScroll = document.createElement('div');
+          notesScroll.className = 'update-notes-scroll';
+          notesScroll.append(renderReleaseNotesDom(updateCheck.body, { compact: true }));
+          banner.append(notesScroll);
+        }
+
+        if (installingUpdate && updateProgress) {
+          const wrap = document.createElement('div');
+          wrap.className = 'update-progress-wrap';
+          const track = document.createElement('div');
+          track.className = 'update-progress-track';
+          const fill = document.createElement('div');
+          fill.className = 'update-progress-fill';
+          fill.style.width = `${updateProgress.percent ?? 15}%`;
+          track.append(fill);
+          const lbl = document.createElement('span');
+          lbl.className = 'update-progress-label';
+          lbl.textContent = formatUpdateProgressLabel(updateProgress);
+          wrap.append(track, lbl);
+          banner.append(wrap);
+          cardProgressFill = fill;
+          cardProgressLabel = lbl;
+        } else {
+          const installBtn = document.createElement('button');
+          installBtn.type = 'button';
+          installBtn.className = 'btn btn-primary btn-pill';
+          installBtn.append(createIcon('download', 14), document.createTextNode('立即更新并重启'));
+          installBtn.addEventListener('click', () => {
+            void handleManualInstallUpdate();
+          });
+          banner.append(installBtn);
+        }
+
+        updateDynamicHost.append(banner);
+      } else if (updateCheck?.error) {
+        const errP = document.createElement('p');
+        errP.className = 'update-status-msg is-error';
+        errP.textContent = updateCheck.error;
+        updateDynamicHost.append(errP);
+      } else if (manualCheckedOnce && updateCheck && !updateCheck.available) {
+        const okP = document.createElement('p');
+        okP.className = 'update-status-msg is-ok';
+        okP.textContent = `当前已是最新版本 v${updateCheck.currentVersion || appVersion}${
+          updateCheck.source ? `（经 ${updateCheck.source}）` : ''
+        }`;
+        updateDynamicHost.append(okP);
+      }
+    }
+
+    updateCard.append(
+      updateHead,
+      autoCheckRow,
+      intervalRow,
+      autoInstallRow,
+      mirrorModeRow,
+      customMirrorWrap,
+      updateActionRow,
+      updateDynamicHost,
+    );
+
+    grid.append(syncCard, appearCard, dockCard, advCard, updateCard);
     tabHost.append(heading, hero, grid);
 
     async function savePatch(
@@ -3915,6 +4734,7 @@ export function mountMainView(
           applyAppearance(updated.theme, updated.glassEnabled, updated.mainWindowTranslucency);
           syncChrome();
           patchReadOnly();
+          reconcileUpdateScheduler();
           if (okMsg) {
             showNotice('success', okMsg);
           }
@@ -4062,10 +4882,48 @@ export function mountMainView(
       if (document.activeElement !== stunTextarea) {
         stunTextarea.value = settings.stunServers.join('\n');
       }
+
+      // 软件更新设置同步（保留表单聚焦与中文 IME 状态）
+      updateSwitchState(autoCheckSwitch, settings.autoCheckUpdates);
+      updateSwitchState(autoInstallSwitch, settings.autoInstallUpdates);
+      intervalRow.classList.toggle('hidden', !settings.autoCheckUpdates);
+      autoInstallRow.classList.toggle('hidden', !settings.autoCheckUpdates);
+      autoInstallDesc.textContent = settings.autoInstallUpdates
+        ? '空闲时自动下载校验并重启应用，编辑或文件传输时不打断'
+        : '检测到新版本时会弹窗提醒，由你决定是否立即更新';
+      if (document.activeElement !== intervalSelect) {
+        intervalSelect.value = String(settings.updateCheckIntervalMinutes || 10);
+      }
+      const mode: UpdateMirrorMode =
+        settings.updateMirrorMode === 'direct' || settings.updateMirrorMode === 'custom'
+          ? settings.updateMirrorMode
+          : 'auto';
+      if (document.activeElement !== mirrorModeSelect) {
+        mirrorModeSelect.value = mode;
+      }
+      mirrorModeDesc.textContent =
+        mode === 'direct'
+          ? '直接连接 GitHub Releases，不经过第三方加速节点（需网络可直连 GitHub）'
+          : mode === 'custom'
+            ? '优先使用下方自定义 https:// 镜像前缀，失败自动回退内置镜像与 GitHub 直连'
+            : '默认优先走国内镜像加速，失败自动切换备用节点或 GitHub 直连';
+      customMirrorWrap.classList.toggle('hidden', mode !== 'custom');
+      if (document.activeElement !== mirrorUrlInput) {
+        mirrorUrlInput.value = settings.updateMirrorUrl;
+      }
+      renderUpdaterArea();
     }
 
     patchReadOnly();
-    return { patchReadOnly, updatePauseCountdownText };
+    return {
+      patchReadOnly,
+      updatePauseCountdownText,
+      renderUpdaterArea,
+      syncUpdaterProgress,
+      scrollToUpdater: () => {
+        updateCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      },
+    };
   }
 
   /** 挂载当前激活页并释放旧页局部句柄。 */
@@ -4505,15 +5363,207 @@ export function mountMainView(
     return backdrop;
   }
 
+  function buildUpdateDiscoveryModal(): HTMLElement | null {
+    if (!updateModalOpen || !updateCheck?.available || !updateCheck.version) {
+      return null;
+    }
+    const found = updateCheck;
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.addEventListener('click', (evt) => {
+      if (evt.target === backdrop && !installingUpdate) {
+        updateModalOpen = false;
+        renderModals();
+      }
+    });
+
+    const card = document.createElement('div');
+    card.className = 'modal-card';
+
+    const header = document.createElement('div');
+    header.className = 'modal-header';
+    const titleWrap = document.createElement('div');
+    const h2 = document.createElement('h2');
+    h2.className = 'modal-title';
+    h2.style.display = 'inline';
+    h2.textContent = '发现新版本';
+    const verPill = document.createElement('span');
+    verPill.className = 'update-modal-ver';
+    verPill.textContent = `v${found.currentVersion || appVersion} → v${found.version}`;
+    titleWrap.append(h2, verPill);
+    header.append(titleWrap);
+
+    if (!installingUpdate) {
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'icon-btn';
+      closeBtn.title = '稍后再说';
+      closeBtn.append(createIcon('close', 16));
+      closeBtn.addEventListener('click', () => {
+        updateModalOpen = false;
+        renderModals();
+      });
+      header.append(closeBtn);
+    }
+
+    const body = document.createElement('div');
+    body.className = 'modal-scroll-body';
+    if (found.body) {
+      body.append(renderReleaseNotesDom(found.body, { compact: true }));
+    } else {
+      const desc = document.createElement('p');
+      desc.className = 'update-modal-desc';
+      desc.textContent = `ZClip v${found.version} 已发布，点击下方按钮将自动校验 Ed25519 公钥签名并重启升级。`;
+      body.append(desc);
+    }
+
+    const footer = document.createElement('div');
+    footer.className = 'modal-footer';
+
+    if (installingUpdate && updateProgress) {
+      const wrap = document.createElement('div');
+      wrap.className = 'update-progress-wrap';
+      wrap.style.width = '100%';
+      const track = document.createElement('div');
+      track.className = 'update-progress-track';
+      const fill = document.createElement('div');
+      fill.className = 'update-progress-fill';
+      fill.dataset.updateModalProgressFill = '1';
+      fill.style.width = `${updateProgress.percent ?? 15}%`;
+      track.append(fill);
+      const lbl = document.createElement('span');
+      lbl.className = 'update-progress-label';
+      lbl.dataset.updateModalProgressLabel = '1';
+      lbl.textContent = formatUpdateProgressLabel(updateProgress);
+      wrap.append(track, lbl);
+      footer.append(wrap);
+    } else {
+      const laterBtn = document.createElement('button');
+      laterBtn.type = 'button';
+      laterBtn.className = 'btn btn-pill';
+      laterBtn.textContent = '稍后再说';
+      laterBtn.addEventListener('click', () => {
+        updateModalOpen = false;
+        renderModals();
+      });
+
+      const installBtn = document.createElement('button');
+      installBtn.type = 'button';
+      installBtn.className = 'btn btn-primary btn-pill';
+      installBtn.append(createIcon('download', 14), document.createTextNode('立即更新并重启'));
+      installBtn.addEventListener('click', () => {
+        void handleManualInstallUpdate();
+      });
+      footer.append(laterBtn, installBtn);
+    }
+
+    card.append(header, body, footer);
+    backdrop.append(card);
+    return backdrop;
+  }
+
+  function buildWhatsNewModal(): HTMLElement | null {
+    if (!whatsNewOpen || bundledReleaseNotes.length === 0) {
+      return null;
+    }
+    const normCurrent = normalizeReleaseVersion(appVersion) || appVersion;
+    const activeNote =
+      bundledReleaseNotes.find((n) => n.version === whatsNewSelectedVersion) ??
+      bundledReleaseNotes[0];
+    const isShowingCurrent =
+      normalizeReleaseVersion(activeNote.version) === normCurrent;
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.addEventListener('click', (evt) => {
+      if (evt.target === backdrop) {
+        closeWhatsNewModal();
+      }
+    });
+
+    const card = document.createElement('div');
+    card.className = 'modal-card';
+
+    const header = document.createElement('div');
+    header.className = 'modal-header';
+    const titleCol = document.createElement('div');
+    const h2 = document.createElement('h2');
+    h2.className = 'modal-title';
+    h2.textContent =
+      whatsNewIsPostUpdate && isShowingCurrent
+        ? `已升级到 v${activeNote.version}`
+        : `v${activeNote.version} 更新亮点`;
+    const sub = document.createElement('p');
+    sub.className = 'whats-new-sub';
+    sub.textContent = activeNote.date
+      ? `${activeNote.date} 发布 · 快速看懂本次新变化`
+      : '快速看懂本次新变化';
+    titleCol.append(h2, sub);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'icon-btn';
+    closeBtn.title = '关闭更新说明';
+    closeBtn.append(createIcon('close', 16));
+    closeBtn.addEventListener('click', closeWhatsNewModal);
+    header.append(titleCol, closeBtn);
+
+    const body = document.createElement('div');
+    body.className = 'modal-scroll-body';
+
+    if (bundledReleaseNotes.length > 1) {
+      const tabs = document.createElement('div');
+      tabs.className = 'whats-new-tabs';
+      for (const item of bundledReleaseNotes) {
+        const tabBtn = document.createElement('button');
+        tabBtn.type = 'button';
+        tabBtn.className = `whats-new-tab${item.version === activeNote.version ? ' active' : ''}`;
+        tabBtn.textContent = `v${item.version}`;
+        tabBtn.addEventListener('click', () => {
+          whatsNewSelectedVersion = item.version;
+          renderModals();
+        });
+        tabs.append(tabBtn);
+      }
+      body.append(tabs);
+    }
+
+    body.append(
+      renderReleaseNotesDom(activeNote.body, {
+        emptyText: '本次为常规体验优化与稳定性提升，放心继续使用即可。',
+      }),
+    );
+
+    const footer = document.createElement('div');
+    footer.className = 'modal-footer';
+    const tip = document.createElement('span');
+    tip.className = 'whats-new-tip';
+    tip.textContent = '随时可在「设置 → 软件更新与关于」回看';
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'btn btn-primary btn-pill';
+    okBtn.textContent = '知道了';
+    okBtn.addEventListener('click', closeWhatsNewModal);
+    footer.append(tip, okBtn);
+
+    card.append(header, body, footer);
+    backdrop.append(card);
+    return backdrop;
+  }
+
   function renderModals(): void {
     modalHost.replaceChildren();
     const active =
       buildPairingConfirmModal() ??
       buildConfirmModal() ??
+      buildUpdateDiscoveryModal() ??
+      buildWhatsNewModal() ??
       buildSendModal() ??
       buildPreviewModal();
     if (active) {
       modalHost.append(active);
+    } else if (deferredAutoUpdateVersion && settings?.autoInstallUpdates) {
+      scheduleDeferredAutoUpdateRetry(1800);
     }
   }
 
@@ -4526,6 +5576,11 @@ export function mountMainView(
     if (event.key === 'Escape') {
       if (confirmDialog) {
         confirmDialog = null;
+        renderModals();
+      } else if (whatsNewOpen) {
+        closeWhatsNewModal();
+      } else if (updateModalOpen && !installingUpdate) {
+        updateModalOpen = false;
         renderModals();
       } else if (sendModalOpen) {
         sendModalOpen = false;
@@ -4564,6 +5619,9 @@ export function mountMainView(
       if (prog.done && !prog.error) {
         transferProgressMap.delete(prog.eventId);
         scheduleProgressFlush(prog.eventId, true);
+        if (transferProgressMap.size === 0 && deferredAutoUpdateVersion) {
+          scheduleDeferredAutoUpdateRetry(2000);
+        }
         void loadHistory(false, { silent: true, preserveLimit: true });
         if (selectedEventId === prog.eventId) {
           void loadSelectedDetail(prog.eventId);
@@ -4621,6 +5679,42 @@ export function mountMainView(
       if (!disposed) {
         openPairingConfirmModal(req);
       }
+    }),
+  );
+
+  registerUnlisten(
+    subscribeUpdateProgress((prog) => {
+      if (!disposed) {
+        updateProgress = prog;
+        syncAllUpdateProgressDom();
+      }
+    }),
+  );
+
+  registerUnlisten(
+    subscribeTriggerCheckUpdate(() => {
+      if (!disposed) {
+        switchTab('settings');
+        window.requestAnimationFrame(() => {
+          settingsHandles?.scrollToUpdater();
+        });
+        void handleManualCheckUpdate();
+      }
+    }),
+  );
+
+  registerUnlisten(
+    subscribeUpdateSafetyProbe((probe) => {
+      if (disposed) {
+        return;
+      }
+      const safety = getCurrentUpdateSafety();
+      void emitUpdateSafetyReply({
+        requestId: probe.requestId,
+        windowLabel: 'main',
+        safe: safety.safe,
+        reason: safety.reason,
+      });
     }),
   );
 
@@ -4689,6 +5783,18 @@ export function mountMainView(
     }
     if (progressFlushTimer !== null) {
       window.clearTimeout(progressFlushTimer);
+    }
+    if (initialUpdateCheckTimer !== null) {
+      window.clearTimeout(initialUpdateCheckTimer);
+    }
+    if (periodicUpdateCheckTimer !== null) {
+      window.clearInterval(periodicUpdateCheckTimer);
+    }
+    if (autoInstallCountdownTimer !== null) {
+      window.clearTimeout(autoInstallCountdownTimer);
+    }
+    if (deferredAutoInstallTimer !== null) {
+      window.clearTimeout(deferredAutoInstallTimer);
     }
     for (const t of progressCleanupTimers.values()) {
       window.clearTimeout(t);

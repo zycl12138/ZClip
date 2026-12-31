@@ -76,6 +76,12 @@ pub const DEFAULT_QUICK_HEIGHT: u16 = 520;
 /// 默认 OTP 一次性验证码自动焚毁秒数（60 秒；0 表示关闭）。
 pub const DEFAULT_OTP_AUTO_EXPIRE_SECS: u32 = 60;
 
+/// 默认自动检查更新周期（分钟，10 分钟）。
+pub const DEFAULT_UPDATE_CHECK_INTERVAL_MINUTES: u64 = 10;
+
+/// 默认更新源模式（优先国内镜像加速，失败自动回退 GitHub 直连）。
+pub const DEFAULT_UPDATE_MIRROR_MODE: &str = "auto";
+
 /// 返回默认开启的布尔值（供 serde 向下兼容反序列化旧配置使用）。
 fn default_true() -> bool {
     true
@@ -144,6 +150,78 @@ fn default_secret_guard_policy() -> SecretGuardPolicy {
 /// 返回默认 OTP 一次性验证码自动焚毁秒数。
 fn default_otp_auto_expire_secs() -> u32 {
     DEFAULT_OTP_AUTO_EXPIRE_SECS
+}
+
+/// 返回默认自动检查更新间隔（分钟）。
+fn default_update_check_interval_minutes() -> u64 {
+    DEFAULT_UPDATE_CHECK_INTERVAL_MINUTES
+}
+
+/// 返回默认更新加速源模式（`"auto"`）。
+fn default_update_mirror_mode() -> String {
+    DEFAULT_UPDATE_MIRROR_MODE.to_string()
+}
+
+/// 规范化自动检查更新间隔（0 回退默认值 10 分钟，有效范围 5..=1440 分钟）。
+pub fn normalize_update_check_interval_minutes(minutes: u64) -> u64 {
+    if minutes == 0 {
+        return DEFAULT_UPDATE_CHECK_INTERVAL_MINUTES;
+    }
+    minutes.clamp(5, 1440)
+}
+
+/// 判断更新加速源模式是否合法（仅允许 `"auto"` / `"direct"` / `"custom"`）。
+pub fn is_valid_update_mirror_mode(mode: &str) -> bool {
+    matches!(mode, "auto" | "direct" | "custom")
+}
+
+/// 校验并规范化已读更新亮点版本号（去除前导 `v`，限制长度与安全字符集）。
+pub fn normalize_last_seen_version_opt(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    if trimmed.is_empty() || trimmed.len() > 32 {
+        return None;
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'+')
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// 校验并规范化自定义 GitHub 更新镜像前缀地址。
+///
+/// 空串表示清空自定义镜像；非空值必须是合法 `https://` 地址，
+/// 禁止携带账号密码、查询参数、锚点或空白字符，统一归一化为单斜杠 `/` 结尾。
+pub fn normalize_update_mirror_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() > 256 || trimmed.chars().any(char::is_whitespace) {
+        return Err("镜像地址格式无效（长度超限或包含空白字符）".to_string());
+    }
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|_| "镜像地址格式无效，请输入完整的 https:// 网址".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("出于安全考虑，自定义更新镜像仅支持 https:// 协议".to_string());
+    }
+    if parsed.host_str().map(str::is_empty).unwrap_or(true) {
+        return Err("镜像地址缺少有效域名".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("镜像地址不能包含账号密码".to_string());
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err("镜像前缀不需要包含查询参数或锚点".to_string());
+    }
+    let mut normalized = parsed.as_str().to_string();
+    while normalized.ends_with('/') {
+        normalized.pop();
+    }
+    normalized.push('/');
+    Ok(normalized)
 }
 
 /// 返回默认备用公共 STUN 服务器列表。
@@ -252,6 +330,24 @@ pub struct DesktopSettings {
     /// 识别到一次性验证码（OTP）时的自动焚毁秒数（范围 `0..=600`，`0` 表示关闭）。
     #[serde(default = "default_otp_auto_expire_secs")]
     pub otp_auto_expire_secs: u32,
+    /// 是否自动定期检查软件新版本（默认开启）。
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    /// 自动检查更新的时间间隔（分钟，范围 `5..=1440`，默认 `10`）。
+    #[serde(default = "default_update_check_interval_minutes")]
+    pub update_check_interval_minutes: u64,
+    /// 发现新版本时是否在空闲安全态下自动下载校验并重启更新（默认关闭）。
+    #[serde(default)]
+    pub auto_install_updates: bool,
+    /// 更新加速源策略（`"auto"` 国内镜像优先 / `"direct"` GitHub 直连 / `"custom"` 自定义镜像）。
+    #[serde(default = "default_update_mirror_mode")]
+    pub update_mirror_mode: String,
+    /// 自定义 HTTPS 更新镜像前缀地址（`update_mirror_mode == "custom"` 时优先使用）。
+    #[serde(default)]
+    pub update_mirror_url: String,
+    /// 用户已阅读过“更新亮点”弹窗的最新版本号（用于升级后单次自动展示去重）。
+    #[serde(default)]
+    pub last_seen_version: Option<String>,
 }
 
 impl fmt::Debug for DesktopSettings {
@@ -298,6 +394,15 @@ impl fmt::Debug for DesktopSettings {
             .field("dedup_enabled", &self.dedup_enabled)
             .field("secret_guard_policy", &self.secret_guard_policy)
             .field("otp_auto_expire_secs", &self.otp_auto_expire_secs)
+            .field("auto_check_updates", &self.auto_check_updates)
+            .field(
+                "update_check_interval_minutes",
+                &self.update_check_interval_minutes,
+            )
+            .field("auto_install_updates", &self.auto_install_updates)
+            .field("update_mirror_mode", &self.update_mirror_mode)
+            .field("has_update_mirror_url", &!self.update_mirror_url.is_empty())
+            .field("last_seen_version", &self.last_seen_version)
             .finish()
     }
 }
@@ -340,6 +445,12 @@ impl Default for DesktopSettings {
             dedup_enabled: true,
             secret_guard_policy: SecretGuardPolicy::LocalOnly,
             otp_auto_expire_secs: DEFAULT_OTP_AUTO_EXPIRE_SECS,
+            auto_check_updates: true,
+            update_check_interval_minutes: DEFAULT_UPDATE_CHECK_INTERVAL_MINUTES,
+            auto_install_updates: false,
+            update_mirror_mode: default_update_mirror_mode(),
+            update_mirror_url: String::new(),
+            last_seen_version: None,
         }
     }
 }
@@ -467,6 +578,22 @@ impl DesktopSettings {
         self.quick_width = self.quick_width.clamp(300, 560);
         self.quick_height = self.quick_height.clamp(340, 780);
         self.otp_auto_expire_secs = self.otp_auto_expire_secs.min(600);
+        self.update_check_interval_minutes =
+            normalize_update_check_interval_minutes(self.update_check_interval_minutes);
+
+        let normalized_mirror_mode = self.update_mirror_mode.trim().to_ascii_lowercase();
+        if !is_valid_update_mirror_mode(&normalized_mirror_mode) {
+            return Err(SettingsError::InvalidInput(
+                "更新加速源模式仅支持 auto、direct 或 custom".to_string(),
+            ));
+        }
+        self.update_mirror_mode = normalized_mirror_mode;
+        self.update_mirror_url = normalize_update_mirror_url(&self.update_mirror_url)
+            .map_err(SettingsError::InvalidInput)?;
+        self.last_seen_version = self
+            .last_seen_version
+            .as_deref()
+            .and_then(normalize_last_seen_version_opt);
 
         Ok(())
     }
@@ -508,6 +635,12 @@ impl DesktopSettings {
             dedup_enabled: self.dedup_enabled,
             secret_guard_policy: self.secret_guard_policy,
             otp_auto_expire_secs: self.otp_auto_expire_secs,
+            auto_check_updates: self.auto_check_updates,
+            update_check_interval_minutes: self.update_check_interval_minutes,
+            auto_install_updates: self.auto_install_updates,
+            update_mirror_mode: self.update_mirror_mode.clone(),
+            update_mirror_url: self.update_mirror_url.clone(),
+            last_seen_version: self.last_seen_version.clone(),
         }
     }
 }
@@ -589,6 +722,24 @@ pub struct DesktopSettingsView {
     /// 一次性验证码（OTP）自动焚毁秒数（`0..=600`，`0` 表示关闭）。
     #[serde(default = "default_otp_auto_expire_secs")]
     pub otp_auto_expire_secs: u32,
+    /// 是否自动定期检查软件新版本。
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    /// 自动检查更新间隔（分钟，5..=1440）。
+    #[serde(default = "default_update_check_interval_minutes")]
+    pub update_check_interval_minutes: u64,
+    /// 是否在发现新版本且窗口安全空闲时自动下载校验并重启更新。
+    #[serde(default)]
+    pub auto_install_updates: bool,
+    /// 更新加速源策略（`"auto"` / `"direct"` / `"custom"`）。
+    #[serde(default = "default_update_mirror_mode")]
+    pub update_mirror_mode: String,
+    /// 自定义 HTTPS 更新镜像前缀地址。
+    #[serde(default)]
+    pub update_mirror_url: String,
+    /// 用户已阅读过更新亮点的最新版本号。
+    #[serde(default)]
+    pub last_seen_version: Option<String>,
 }
 
 /// 前端提交的部分设置更新请求。
@@ -669,6 +820,24 @@ pub struct UpdateSettingsRequest {
     /// 可选的 OTP 一次性验证码自动焚毁秒数（0 表示关闭，上限 600）。
     #[serde(default)]
     pub otp_auto_expire_secs: Option<u32>,
+    /// 可选的自动检查更新开关。
+    #[serde(default)]
+    pub auto_check_updates: Option<bool>,
+    /// 可选的自动检查更新间隔（分钟）。
+    #[serde(default)]
+    pub update_check_interval_minutes: Option<u64>,
+    /// 可选的发现新版本自动下载安装开关。
+    #[serde(default)]
+    pub auto_install_updates: Option<bool>,
+    /// 可选的更新加速源策略（`"auto"` / `"direct"` / `"custom"`）。
+    #[serde(default)]
+    pub update_mirror_mode: Option<String>,
+    /// 可选的自定义 HTTPS 更新镜像前缀地址（空串清空）。
+    #[serde(default)]
+    pub update_mirror_url: Option<String>,
+    /// 可选的已读更新亮点版本号（空串清空）。
+    #[serde(default)]
+    pub last_seen_version: Option<String>,
 }
 
 /// 偏好设置读写错误集合。
@@ -1059,6 +1228,77 @@ mod tests {
         assert!(!loaded.dedup_enabled);
         assert_eq!(loaded.secret_guard_policy, SecretGuardPolicy::Ignore);
         assert_eq!(loaded.otp_auto_expire_secs, 600);
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn updater_settings_validate_mirror_url_interval_and_roundtrip() {
+        let mut settings = DesktopSettings::default();
+        assert!(settings.auto_check_updates);
+        assert_eq!(settings.update_check_interval_minutes, 10);
+        assert!(!settings.auto_install_updates);
+        assert_eq!(settings.update_mirror_mode, "auto");
+        assert!(settings.update_mirror_url.is_empty());
+        assert_eq!(settings.last_seen_version, None);
+
+        // 规范化自定义 HTTPS 镜像地址、检查频率与版本号。
+        settings.update_check_interval_minutes = 2;
+        settings.update_mirror_mode = "CUSTOM".to_string();
+        settings.update_mirror_url = "https://mirror.example.com/gh".to_string();
+        settings.last_seen_version = Some("v0.0.2".to_string());
+        settings.auto_install_updates = true;
+        settings
+            .normalize_and_validate()
+            .expect("合法自动更新配置应通过校验");
+
+        assert_eq!(settings.update_check_interval_minutes, 5);
+        assert_eq!(settings.update_mirror_mode, "custom");
+        assert_eq!(settings.update_mirror_url, "https://mirror.example.com/gh/");
+        assert_eq!(settings.last_seen_version.as_deref(), Some("0.0.2"));
+
+        // 脱敏 Debug 绝不泄露自定义镜像地址明文。
+        let debug_text = format!("{settings:?}");
+        assert!(!debug_text.contains("mirror.example.com"));
+        assert!(debug_text.contains("has_update_mirror_url: true"));
+
+        // 非法镜像地址与非法模式必须被拒绝。
+        for bad_url in [
+            "http://insecure.mirror.example.com/",
+            "https://user:pass@mirror.example.com/",
+            "https://mirror.example.com/?token=1",
+            "https://mirror.example.com/#frag",
+            "not-a-url",
+        ] {
+            let mut bad = DesktopSettings {
+                update_mirror_url: bad_url.to_string(),
+                ..Default::default()
+            };
+            assert!(
+                bad.normalize_and_validate().is_err(),
+                "应拒绝非法更新镜像地址: {bad_url}"
+            );
+        }
+
+        let mut bad_mode = DesktopSettings {
+            update_mirror_mode: "invalid-mode".to_string(),
+            ..Default::default()
+        };
+        assert!(bad_mode.normalize_and_validate().is_err());
+
+        // 加密 CBOR 持久化往返保留全部自动更新字段。
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "zclip_desktop_settings_updater_{}",
+            hex::encode(random_bytes::<6>())
+        ));
+        let path = tmp_dir.join("settings.cbor");
+        let keys = DeviceKeyMaterial::generate();
+        let store = SettingsStore::new(path, keys.storage_master_key()).unwrap();
+        store.save(&settings).unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.update_mirror_mode, "custom");
+        assert_eq!(loaded.update_mirror_url, "https://mirror.example.com/gh/");
+        assert_eq!(loaded.last_seen_version.as_deref(), Some("0.0.2"));
+        assert!(loaded.auto_install_updates);
         let _ = fs::remove_dir_all(&tmp_dir);
     }
 }

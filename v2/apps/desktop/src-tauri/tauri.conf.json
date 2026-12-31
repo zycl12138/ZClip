@@ -19,6 +19,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "publisher": "ZClip",
     "category": "Utility",
@@ -33,6 +34,14 @@
     ],
     "macOS": {
       "minimumSystemVersion": "11.0"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ1QzU3N0FBMjkyOTQyMUMKUldRY1Fpa3BxbmZGMWJRd3lNVG9iakUrL0lqSUtlV1lKQTlpZ2toakNJaGx6R2pjR3JqYjdWbm4K",
+      "endpoints": [
+        "https://github.com/zycl12138/ZClip/releases/latest/download/latest.json"
+      ]
     }
   }
 }

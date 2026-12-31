@@ -2103,6 +2103,28 @@ fn apply_settings_patch(
     if let Some(otp_secs) = patch.otp_auto_expire_secs {
         next.otp_auto_expire_secs = otp_secs;
     }
+    if let Some(auto_check) = patch.auto_check_updates {
+        next.auto_check_updates = auto_check;
+    }
+    if let Some(interval_mins) = patch.update_check_interval_minutes {
+        next.update_check_interval_minutes = interval_mins;
+    }
+    if let Some(auto_install) = patch.auto_install_updates {
+        next.auto_install_updates = auto_install;
+    }
+    if let Some(ref mode) = patch.update_mirror_mode {
+        next.update_mirror_mode = mode.clone();
+    }
+    if let Some(ref mirror_url) = patch.update_mirror_url {
+        next.update_mirror_url = mirror_url.clone();
+    }
+    if let Some(ref seen) = patch.last_seen_version {
+        next.last_seen_version = if seen.trim().is_empty() {
+            None
+        } else {
+            Some(seen.clone())
+        };
+    }
 
     (relay_changed, excluded_changed, p2p_changed)
 }

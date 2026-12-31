@@ -1136,66 +1136,67 @@ fn offline_ocr_rejects_empty_oversized_and_malformed_inputs() {
     assert_eq!(decoded, sample);
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn macos_apple_vision_offline_ocr_runs_in_memory_without_crash() {
-    /// 生成白底黑字清晰点阵文字 PNG（用于在内存中实测 Apple Vision 离线识别）。
-    fn render_banner_png() -> Vec<u8> {
-        // 5x7 点阵字模：Z, C, L, I, P
-        const GLYPHS: &[[&str; 7]] = &[
-            [
-                "#####", "....#", "...#.", "..#..", ".#...", "#....", "#####",
-            ],
-            [
-                ".###.", "#...#", "#....", "#....", "#....", "#...#", ".###.",
-            ],
-            [
-                "#....", "#....", "#....", "#....", "#....", "#....", "#####",
-            ],
-            [
-                ".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###.",
-            ],
-            [
-                "####.", "#...#", "#...#", "####.", "#....", "#....", "#....",
-            ],
-        ];
-        let scale: u32 = 10;
-        let margin: u32 = 40;
-        let gap: u32 = 16;
-        let glyph_w = 5 * scale;
-        let glyph_h = 7 * scale;
-        let width = margin * 2 + (GLYPHS.len() as u32) * glyph_w + (GLYPHS.len() as u32 - 1) * gap;
-        let height = margin * 2 + glyph_h;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+/// 生成白底黑字清晰点阵文字 PNG（用于在内存中实测系统原生离线 OCR 引擎）。
+fn render_banner_png_for_ocr() -> Vec<u8> {
+    // 5x7 点阵字模：Z, C, L, I, P
+    const GLYPHS: &[[&str; 7]] = &[
+        [
+            "#####", "....#", "...#.", "..#..", ".#...", "#....", "#####",
+        ],
+        [
+            ".###.", "#...#", "#....", "#....", "#....", "#...#", ".###.",
+        ],
+        [
+            "#....", "#....", "#....", "#....", "#....", "#....", "#####",
+        ],
+        [
+            ".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###.",
+        ],
+        [
+            "####.", "#...#", "#...#", "####.", "#....", "#....", "#....",
+        ],
+    ];
+    let scale: u32 = 10;
+    let margin: u32 = 40;
+    let gap: u32 = 16;
+    let glyph_w = 5 * scale;
+    let glyph_h = 7 * scale;
+    let width = margin * 2 + (GLYPHS.len() as u32) * glyph_w + (GLYPHS.len() as u32 - 1) * gap;
+    let height = margin * 2 + glyph_h;
 
-        let mut img = RgbaImage::from_pixel(width, height, Rgba([255, 255, 255, 255]));
-        for (idx, glyph) in GLYPHS.iter().enumerate() {
-            let base_x = margin + (idx as u32) * (glyph_w + gap);
-            for (row, line) in glyph.iter().enumerate() {
-                for (col, ch) in line.chars().enumerate() {
-                    if ch == '#' {
-                        for dy in 0..scale {
-                            for dx in 0..scale {
-                                img.put_pixel(
-                                    base_x + (col as u32) * scale + dx,
-                                    margin + (row as u32) * scale + dy,
-                                    Rgba([0, 0, 0, 255]),
-                                );
-                            }
+    let mut img = RgbaImage::from_pixel(width, height, Rgba([255, 255, 255, 255]));
+    for (idx, glyph) in GLYPHS.iter().enumerate() {
+        let base_x = margin + (idx as u32) * (glyph_w + gap);
+        for (row, line) in glyph.iter().enumerate() {
+            for (col, ch) in line.chars().enumerate() {
+                if ch == '#' {
+                    for dy in 0..scale {
+                        for dx in 0..scale {
+                            img.put_pixel(
+                                base_x + (col as u32) * scale + dx,
+                                margin + (row as u32) * scale + dy,
+                                Rgba([0, 0, 0, 255]),
+                            );
                         }
                     }
                 }
             }
         }
-
-        let mut out = Cursor::new(Vec::new());
-        DynamicImage::ImageRgba8(img)
-            .write_to(&mut out, ImageFormat::Png)
-            .expect("编码合成测试文字 PNG 失败");
-        out.into_inner()
     }
 
+    let mut out = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(img)
+        .write_to(&mut out, ImageFormat::Png)
+        .expect("编码合成测试文字 PNG 失败");
+    out.into_inner()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_apple_vision_offline_ocr_runs_in_memory_without_crash() {
     // 1. 合成高对比度清晰文字图：应成功执行 Apple Vision 且返回 `"apple_vision"` 引擎标识。
-    let text_png = render_banner_png();
+    let text_png = render_banner_png_for_ocr();
     let result = recognize_image_offline(&text_png).expect("macOS Apple Vision 离线识别不应失败");
     assert_eq!(result.engine, "apple_vision");
     assert!(
@@ -1218,4 +1219,29 @@ fn macos_apple_vision_offline_ocr_runs_in_memory_without_crash() {
     let block_result =
         recognize_image_offline(&block_png.into_inner()).expect("黑白块离线识别不应失败");
     assert_eq!(block_result.engine, "apple_vision");
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_media_ocr_offline_runs_in_memory_without_crash() {
+    // 1. 合成高对比度清晰文字图：验证 Windows.Media.Ocr 无窗口内存管道真实执行不报错。
+    let text_png = render_banner_png_for_ocr();
+    let result =
+        recognize_image_offline(&text_png).expect("Windows.Media.Ocr 离线识别在真机环境不应失败");
+    assert_eq!(result.engine, "windows_media_ocr");
+
+    // 2. 黑白几何块图：无文字场景应稳定返回空文本且不崩溃。
+    let mut blocks = RgbaImage::from_pixel(128, 128, Rgba([255, 255, 255, 255]));
+    for y in 32..96 {
+        for x in 32..96 {
+            blocks.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+        }
+    }
+    let mut block_png = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(blocks)
+        .write_to(&mut block_png, ImageFormat::Png)
+        .expect("编码黑白块 PNG 失败");
+    let block_result =
+        recognize_image_offline(&block_png.into_inner()).expect("黑白块 Windows 离线识别不应失败");
+    assert_eq!(block_result.engine, "windows_media_ocr");
 }

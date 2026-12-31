@@ -204,6 +204,9 @@ impl RelayClient {
         } else {
             config.request_timeout_ms
         };
+        // 确保纯 Rust ring 密码学提供者已就绪（配合 reqwest 0.13 `rustls-no-provider`，零 OpenSSL/aws-lc-rs 依赖）。
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let http = reqwest::Client::builder()
             .timeout(Duration::from_millis(timeout_ms))
             .build()

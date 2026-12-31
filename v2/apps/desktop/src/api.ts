@@ -5,7 +5,7 @@
  * 在脱离 Tauri 宿主（纯浏览器预览）时提供清晰提示与安全降级，避免未捕获异常崩溃。
  */
 import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 export { parseClipboardColor, type ParsedClipboardColor } from './color';
 
@@ -29,6 +29,28 @@ export type SyncChannelStatus = 'local_only' | 'lan_direct' | 'p2p_direct' | 're
 
 /** 高危凭据特征守卫策略（关闭 / 仅存本机不跨机同步 / 直接忽略不落库）。 */
 export type SecretGuardPolicy = 'off' | 'local_only' | 'ignore';
+
+/** 自动更新加速源策略（国内镜像优先 / GitHub 直连 / 自定义 HTTPS 镜像）。 */
+export type UpdateMirrorMode = 'auto' | 'direct' | 'custom';
+
+/** 检查软件更新返回 DTO。 */
+export interface UpdateCheckResultDto {
+  currentVersion: string;
+  available: boolean;
+  version: string | null;
+  date: string | null;
+  body: string | null;
+  error: string | null;
+  source: string | null;
+}
+
+/** 更新包下载与安装实时进度事件载荷。 */
+export interface UpdateProgressPayload {
+  phase: 'downloading' | 'installing' | 'restarting' | string;
+  downloaded: number;
+  total: number | null;
+  percent: number | null;
+}
 
 /** 快捷浮窗智能休眠策略（与 Rust `QuickWindowSleepMode` 序列化结构一致）。 */
 export type QuickWindowSleepMode =
@@ -261,6 +283,12 @@ export interface DesktopSettingsView {
   dedupEnabled: boolean;
   secretGuardPolicy: SecretGuardPolicy;
   otpAutoExpireSecs: number;
+  autoCheckUpdates: boolean;
+  updateCheckIntervalMinutes: number;
+  autoInstallUpdates: boolean;
+  updateMirrorMode: UpdateMirrorMode;
+  updateMirrorUrl: string;
+  lastSeenVersion: string | null;
 }
 
 /** 更新桌面偏好设置请求体。 */
@@ -299,6 +327,12 @@ export interface UpdateSettingsRequest {
   dedupEnabled?: boolean;
   secretGuardPolicy?: SecretGuardPolicy;
   otpAutoExpireSecs?: number;
+  autoCheckUpdates?: boolean;
+  updateCheckIntervalMinutes?: number;
+  autoInstallUpdates?: boolean;
+  updateMirrorMode?: UpdateMirrorMode;
+  updateMirrorUrl?: string;
+  lastSeenVersion?: string;
 }
 
 /** 单窗快捷抽屉实时状态快照。 */
@@ -998,6 +1032,77 @@ export async function subscribeNavigateTab(
       handler(t);
     }
   });
+}
+
+/** 读取当前运行的桌面端应用版本号（非 Tauri 预览态回退编译期版本号）。 */
+export async function getAppVersion(): Promise<string> {
+  if (!isTauriRuntime()) {
+    return typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0';
+  }
+  return callTauri<string>('get_app_version');
+}
+
+/** 检查是否存在可升级的新版本（自动按镜像策略容灾回退）。 */
+export async function checkForUpdate(): Promise<UpdateCheckResultDto> {
+  return callTauri<UpdateCheckResultDto>('check_for_update');
+}
+
+/** 下载、校验 Minisign 公钥签名并安装更新后自动重启应用。 */
+export async function installUpdate(options?: {
+  confirmBeforeInstall?: boolean;
+}): Promise<void> {
+  if (options?.confirmBeforeInstall === undefined) {
+    return callTauri<void>('install_update');
+  }
+  return callTauri<void>('install_update', {
+    confirmBeforeInstall: options.confirmBeforeInstall,
+  });
+}
+
+/** 订阅后端推送的更新下载与安装阶段进度事件。 */
+export async function subscribeUpdateProgress(
+  handler: (payload: UpdateProgressPayload) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<UpdateProgressPayload>('zclip://update-progress', (event) =>
+    handler(event.payload),
+  );
+}
+
+/** 订阅系统托盘“检查更新”触发的主窗口立即可见检查事件。 */
+export async function subscribeTriggerCheckUpdate(handler: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen('zclip://trigger-check-update', () => handler());
+}
+
+/** 订阅自动更新重启前由后端广播的窗口安全态探测事件。 */
+export async function subscribeUpdateSafetyProbe(
+  handler: (payload: { requestId: string; version: string; phase: 'pre-download' | 'pre-install' }) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<{ requestId: string; version: string; phase: 'pre-download' | 'pre-install' }>(
+    'zclip://update-safety-probe',
+    (event) => handler(event.payload),
+  );
+}
+
+/** 向后端回复当前窗口是否处于可安全重启更新的空闲态。 */
+export async function emitUpdateSafetyReply(payload: {
+  requestId: string;
+  windowLabel: string;
+  safe: boolean;
+  reason?: string;
+}): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await emit('zclip://update-safety-reply', payload);
 }
 
 /** 将全局快捷键字符串格式化为平台风格键帽数组（macOS 用 `⌘ ⇧ V`，Windows 用 `Ctrl Shift V`）。 */

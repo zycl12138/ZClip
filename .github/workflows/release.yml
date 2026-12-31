@@ -1,4 +1,5 @@
-# ZClip v2 跨平台发布工作流：远程打包 macOS (Apple Silicon / Intel) 与 Windows (x64) 安装包并发布 GitHub Release
+# ZClip v2 跨平台发布工作流：远程打包 macOS (Apple Silicon / Intel) 与 Windows (x64) 签名安装包，
+# 生成官方 Tauri v2 自动更新清单 (latest.json) 与 SHA-256 校验和，先写入草稿再原子公开 GitHub Release。
 name: 发布打包 (Windows & macOS)
 
 on:
@@ -8,13 +9,17 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '发布版本号（不带 v 前缀，例如 0.0.2）'
+        description: '发布版本号（不带 v 前缀，例如 0.0.3）'
         required: false
         default: '0.0.2'
         type: string
 
 permissions:
   contents: write
+
+env:
+  # 优先 IPv4，规避 GitHub macOS runner 上偶发的 IPv6 10 秒连接超时
+  NODE_OPTIONS: '--dns-result-order=ipv4first'
 
 concurrency:
   group: release-${{ github.ref }}
@@ -23,18 +28,19 @@ concurrency:
 jobs:
   build:
     name: 构建 ${{ matrix.label }}
+    timeout-minutes: 45
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - label: macOS (Apple Silicon arm64)
-            os: macos-latest
+            os: macos-15
             platform: macos
             arch: arm64
             target: aarch64-apple-darwin
           - label: macOS (Intel x64)
-            os: macos-latest
+            os: macos-15
             platform: macos
             arch: x64
             target: x86_64-apple-darwin
@@ -67,6 +73,17 @@ jobs:
           echo "RELEASE_VERSION=${RELEASE_VERSION}" >> "${GITHUB_ENV}"
           echo "RELEASE_TAG=${RELEASE_TAG}" >> "${GITHUB_ENV}"
           echo "目标版本：${RELEASE_VERSION}（标签：${RELEASE_TAG}）"
+
+      - name: 校验自动更新签名密钥已配置
+        shell: bash
+        env:
+          HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [ "${HAS_SIGNING_KEY}" != "true" ]; then
+            echo "错误：仓库未配置 TAURI_SIGNING_PRIVATE_KEY Secret，无法生成自动更新签名包。" >&2
+            exit 1
+          fi
 
       - name: 安装 pnpm
         uses: pnpm/action-setup@v4
@@ -117,23 +134,28 @@ jobs:
           npm install -g @tauri-apps/cli@2
           tauri --version
 
-      - name: 构建 macOS 桌面应用包 (.app)
+      - name: 构建 macOS 桌面应用包与自动更新签名包 (.app / .app.tar.gz / .sig)
         if: matrix.platform == 'macos'
         working-directory: v2/apps/desktop
         shell: bash
         env:
           CI: 'true'
           MACOSX_DEPLOYMENT_TARGET: '11.0'
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          tauri build --target "${{ matrix.target }}" --bundles app
+          # 在 Tauri 打包与 Minisign 签名之前完成 ad-hoc 签名，保证 .app.tar.gz 与 .sig 严格一致
+          tauri build --target "${{ matrix.target }}" --bundles app --config src-tauri/tauri.adhoc-sign.conf.json
 
-      - name: 构建 Windows 桌面安装包 (NSIS 与 MSI)
+      - name: 构建 Windows 桌面安装包与自动更新签名包 (NSIS / MSI / .sig)
         if: matrix.platform == 'windows'
         working-directory: v2/apps/desktop
         shell: pwsh
         env:
           CI: 'true'
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           $ErrorActionPreference = 'Stop'
           tauri build --target "${{ matrix.target }}" --bundles nsis msi
@@ -146,13 +168,16 @@ jobs:
           set -euo pipefail
           cargo build --manifest-path v2/Cargo.toml --release --target "${{ matrix.target }}" -p zclip-cli -p zclip-server
 
-      - name: 封装 macOS 发行包 (.dmg / .app.tar.gz / CLI 与服务端)
+      - name: 封装 macOS 发行包 (.dmg / 签名 .app.tar.gz + .sig / CLI 与服务端)
         if: matrix.platform == 'macos'
         shell: bash
         run: |
           set -euo pipefail
           TARGET_DIR="v2/target/${{ matrix.target }}/release"
-          APP_PATH="${TARGET_DIR}/bundle/macos/ZClip.app"
+          MACOS_BUNDLE_DIR="${TARGET_DIR}/bundle/macos"
+          APP_PATH="${MACOS_BUNDLE_DIR}/ZClip.app"
+          UPDATER_TAR="${MACOS_BUNDLE_DIR}/ZClip.app.tar.gz"
+          UPDATER_SIG="${MACOS_BUNDLE_DIR}/ZClip.app.tar.gz.sig"
           OUT_DIR="dist-release"
           mkdir -p "${OUT_DIR}"
 
@@ -160,18 +185,26 @@ jobs:
             echo "错误：未找到构建产物 ${APP_PATH}" >&2
             exit 1
           fi
+          if [ ! -s "${UPDATER_TAR}" ] || [ ! -s "${UPDATER_SIG}" ]; then
+            echo "错误：未找到 Tauri 自动更新包或签名文件 (${UPDATER_TAR} / ${UPDATER_SIG})" >&2
+            ls -la "${MACOS_BUNDLE_DIR}" >&2 || true
+            exit 1
+          fi
 
-          # 校验二进制目标架构与矩阵声明一致，防止误打错架构包
+          # 校验二进制目标架构与 ad-hoc 签名结构完整
           file "${APP_PATH}/Contents/MacOS/zclip-desktop"
           file "${TARGET_DIR}/zclip"
           file "${TARGET_DIR}/zclip-server"
+          codesign --verify --deep --strict "${APP_PATH}"
 
-          # 对无开发者证书构建执行 ad-hoc 签名，保证 Apple Silicon 本机签名结构完整
-          codesign --force --deep --sign - "${APP_PATH}"
+          # 直接保留 Tauri 生成并已完成 Minisign 签名的 .app.tar.gz 与 .sig（严禁重打包破坏签名）
+          cp "${UPDATER_TAR}" "${OUT_DIR}/ZClip-${RELEASE_VERSION}-macos-${{ matrix.arch }}.app.tar.gz"
+          cp "${UPDATER_SIG}" "${OUT_DIR}/ZClip-${RELEASE_VERSION}-macos-${{ matrix.arch }}.app.tar.gz.sig"
 
           # 使用无头确定性 hdiutil 创建标准拖拽式 DMG（避免 CI 下 Finder/AppleScript 偶发阻塞）
           DMG_STAGE="$(mktemp -d)"
-          trap 'rm -rf "${DMG_STAGE}"' EXIT
+          CLI_STAGE="$(mktemp -d)"
+          trap 'rm -rf "${DMG_STAGE}" "${CLI_STAGE}"' EXIT
           cp -R "${APP_PATH}" "${DMG_STAGE}/ZClip.app"
           ln -s /Applications "${DMG_STAGE}/Applications"
           hdiutil create \
@@ -181,13 +214,7 @@ jobs:
             -format UDZO \
             "${OUT_DIR}/ZClip-${RELEASE_VERSION}-macos-${{ matrix.arch }}.dmg"
 
-          # 同步输出 .app 压缩包，便于命令行解压或自动化部署
-          tar -czf "${OUT_DIR}/ZClip-${RELEASE_VERSION}-macos-${{ matrix.arch }}.app.tar.gz" \
-            -C "${TARGET_DIR}/bundle/macos" "ZClip.app"
-
           # 打包轻量命令行客户端与自建中转服务端
-          CLI_STAGE="$(mktemp -d)"
-          trap 'rm -rf "${DMG_STAGE}" "${CLI_STAGE}"' EXIT
           cp "${TARGET_DIR}/zclip" "${CLI_STAGE}/zclip"
           cp "${TARGET_DIR}/zclip-server" "${CLI_STAGE}/zclip-server"
           tar -czf "${OUT_DIR}/zclip-cli-server-${RELEASE_VERSION}-macos-${{ matrix.arch }}.tar.gz" \
@@ -195,7 +222,7 @@ jobs:
 
           ls -lh "${OUT_DIR}"
 
-      - name: 封装 Windows 发行包 (NSIS / MSI / 绿色便携 ZIP)
+      - name: 封装 Windows 发行包 (签名 NSIS + .sig / MSI / 绿色便携 ZIP)
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
@@ -205,12 +232,19 @@ jobs:
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
           $nsisInstaller = Get-ChildItem -Path "$targetDir\bundle\nsis" -Filter "*.exe" | Select-Object -First 1
+          $nsisSig = Get-ChildItem -Path "$targetDir\bundle\nsis" -Filter "*.exe.sig" | Select-Object -First 1
           $msiInstaller = Get-ChildItem -Path "$targetDir\bundle\msi" -Filter "*.msi" | Select-Object -First 1
+          $msiSig = Get-ChildItem -Path "$targetDir\bundle\msi" -Filter "*.msi.sig" | Select-Object -First 1
           if (-not $nsisInstaller) { throw "未找到 Windows NSIS 安装包产物" }
+          if (-not $nsisSig) { throw "未找到 Windows NSIS 自动更新签名文件 (.exe.sig)" }
           if (-not $msiInstaller) { throw "未找到 Windows MSI 安装包产物" }
 
           Copy-Item -Path $nsisInstaller.FullName -Destination "$outDir\ZClip-$($env:RELEASE_VERSION)-windows-${{ matrix.arch }}-setup.exe"
+          Copy-Item -Path $nsisSig.FullName -Destination "$outDir\ZClip-$($env:RELEASE_VERSION)-windows-${{ matrix.arch }}-setup.exe.sig"
           Copy-Item -Path $msiInstaller.FullName -Destination "$outDir\ZClip-$($env:RELEASE_VERSION)-windows-${{ matrix.arch }}.msi"
+          if ($msiSig) {
+            Copy-Item -Path $msiSig.FullName -Destination "$outDir\ZClip-$($env:RELEASE_VERSION)-windows-${{ matrix.arch }}.msi.sig"
+          }
 
           # 打包桌面端主程序、CLI 与自建中转服务端绿色便携包
           $portableStage = Join-Path $env:RUNNER_TEMP "ZClip-$($env:RELEASE_VERSION)-windows-${{ matrix.arch }}"
@@ -232,10 +266,20 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: 生成校验和并发布 GitHub Release
+    name: 生成 latest.json、校验和并原子发布 GitHub Release
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - name: 检出仓库代码（用于提取 CHANGELOG 更新说明）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: 解析发布版本号与标签
         shell: bash
         run: |
@@ -251,11 +295,26 @@ jobs:
           echo "RELEASE_VERSION=${RELEASE_VERSION}" >> "${GITHUB_ENV}"
           echo "RELEASE_TAG=${RELEASE_TAG}" >> "${GITHUB_ENV}"
 
-      - name: 下载全平台构建产物
+      - name: 下载全平台构建产物与签名文件
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: 从 CHANGELOG 提取面向用户的版本更新说明并生成 latest.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          node v2/scripts/extract-release-notes.mjs --version "${RELEASE_VERSION}" > /tmp/changelog-notes.md
+          cat /tmp/changelog-notes.md
+
+          node v2/scripts/generate-latest-json.mjs \
+            --version "${RELEASE_VERSION}" \
+            --assets-dir release-assets \
+            --notes-file /tmp/changelog-notes.md \
+            --repo "${{ github.repository }}" \
+            --output release-assets/latest.json
+          cat release-assets/latest.json
 
       - name: 生成 SHA-256 校验文件
         shell: bash
@@ -267,57 +326,70 @@ jobs:
           cat SHA256SUMS.txt
           ls -lh
 
-      - name: 创建或更新 GitHub Release
+      - name: 先写草稿/上传二进制再原子公开 GitHub Release（防半成品 latest.json 竞态）
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          cat > /tmp/release-notes.md <<EOF
-          ## ZClip ${RELEASE_TAG}
+          {
+            cat /tmp/changelog-notes.md
+            cat <<EOF
 
-          基于 Rust + Tauri 2 重构的极致轻量跨平台端到端加密（E2EE）剪贴板与文件同步工具。
+          ---
 
-          ### 发行包说明
+          ### 发行包与自动更新说明
 
           | 平台 | 文件 | 说明 |
           | --- | --- | --- |
           | macOS (Apple Silicon) | \`ZClip-${RELEASE_VERSION}-macos-arm64.dmg\` | M 系列芯片拖拽安装包 |
-          | macOS (Apple Silicon) | \`ZClip-${RELEASE_VERSION}-macos-arm64.app.tar.gz\` | \`.app\` 应用压缩包 |
+          | macOS (Apple Silicon) | \`ZClip-${RELEASE_VERSION}-macos-arm64.app.tar.gz\` (+ \`.sig\`) | 自动更新签名应用包 |
           | macOS (Intel) | \`ZClip-${RELEASE_VERSION}-macos-x64.dmg\` | Intel 芯片拖拽安装包 |
-          | macOS (Intel) | \`ZClip-${RELEASE_VERSION}-macos-x64.app.tar.gz\` | \`.app\` 应用压缩包 |
-          | Windows (x64) | \`ZClip-${RELEASE_VERSION}-windows-x64-setup.exe\` | NSIS 安装向导 |
-          | Windows (x64) | \`ZClip-${RELEASE_VERSION}-windows-x64.msi\` | MSI 标准安装包 |
+          | macOS (Intel) | \`ZClip-${RELEASE_VERSION}-macos-x64.app.tar.gz\` (+ \`.sig\`) | 自动更新签名应用包 |
+          | Windows (x64) | \`ZClip-${RELEASE_VERSION}-windows-x64-setup.exe\` (+ \`.sig\`) | NSIS 安装向导（应用内自动更新默认源） |
+          | Windows (x64) | \`ZClip-${RELEASE_VERSION}-windows-x64.msi\` (+ \`.sig\`) | MSI 标准安装包 |
           | Windows (x64) | \`ZClip-${RELEASE_VERSION}-windows-x64-portable.zip\` | 绿色便携包（含桌面端、\`zclip.exe\`、\`zclip-server.exe\`） |
           | macOS CLI & 服务端 | \`zclip-cli-server-${RELEASE_VERSION}-macos-{arm64,x64}.tar.gz\` | 命令行客户端与轻量自建中转服务端 |
-          | 完整性校验 | \`SHA256SUMS.txt\` | 全部发行包 SHA-256 校验和 |
+          | 自动更新清单与校验 | \`latest.json\` / \`SHA256SUMS.txt\` | Tauri v2 Ed25519 签名更新清单与全量 SHA-256 校验和 |
 
-          ### 核心能力
-
-          - **极简黑白毛玻璃界面与单窗水滴边缘吸附**：macOS 与 Windows 视觉及操作高度一致（统一顶栏、可折叠侧栏、双窗口独立通透度滑杆、6px/10px 贴边水滴抽屉、跨屏磁吸与自由悬浮）
-          - **高频剪贴板生产力**：快捷浮窗一键直贴 / 纯文本直贴、智能重复折叠置顶、空格快览（Quick Look）、HEX/RGB 颜色圆点、顺序粘贴队列（Paste Stack）、加密短备注、零体积系统原生离线 OCR 与二维码识别（macOS Vision / Windows.Media.Ocr）
-          - **全链路端到端加密与隐私守卫**：文本、多格式图片（自动标准化 PNG）与大文件分片端到端加密同步（Ed25519 + X25519 + XChaCha20-Poly1305）；高危凭据特征拦截、验证码阅后即焚与 5/15 分钟定时隐身
-          - **三级智能路由与休眠秒级恢复**：局域网直连（mDNS + TLS 1.3）→ 跨网 QUIC P2P 打洞（内置 STUN/NAT 探测）→ 零明文自建中转兜底，切网与唤醒瞬间自动恢复直连
-          - **服务端 Docker 多架构镜像**：配套发布 \`ghcr.io/zycl12138/zclip-server:${RELEASE_VERSION}\`（\`linux/amd64\` 与 \`linux/arm64\`）及 Caddy 一键自动 HTTPS/WSS 编排
+          > **应用内自动更新**：已安装 ZClip 的设备可直接自动检测新版本并校验内嵌 Ed25519 公钥签名后一键重启升级（默认支持国内加速镜像与 GitHub 直连自动容灾）。
 
           ### 首次运行提示
 
-          - **macOS**：当前版本未配置 Apple 开发者签名与公证，首次打开若提示"无法验证开发者"或"已损坏"，可在终端执行：\`xattr -dr com.apple.quarantine /Applications/ZClip.app\`
+          - **macOS**：当前版本使用 ad-hoc 签名，首次打开若提示"无法验证开发者"或"已损坏"，可在终端执行：\`xattr -dr com.apple.quarantine /Applications/ZClip.app\`
           - **Windows**：当前版本未配置商业代码签名证书，SmartScreen 弹窗请选择"更多信息 → 仍要运行"；应用依赖系统内置 Edge WebView2 运行时（Windows 11 默认自带）。
           EOF
+          } > /tmp/release-notes.md
 
           if gh release view "${RELEASE_TAG}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            # 覆盖已有 Release 时先上传二进制与签名文件，最后再覆盖 latest.json，避免客户端读到未就绪资产
+            NON_MANIFEST_ASSETS=()
+            for f in release-assets/*; do
+              base="$(basename "$f")"
+              if [ "${base}" != "latest.json" ] && [ "${base}" != "SHA256SUMS.txt" ]; then
+                NON_MANIFEST_ASSETS+=("$f")
+              fi
+            done
+            gh release upload "${RELEASE_TAG}" "${NON_MANIFEST_ASSETS[@]}" \
+              --repo "${{ github.repository }}" \
+              --clobber
+            gh release upload "${RELEASE_TAG}" release-assets/latest.json release-assets/SHA256SUMS.txt \
+              --repo "${{ github.repository }}" \
+              --clobber
             gh release edit "${RELEASE_TAG}" \
               --repo "${{ github.repository }}" \
               --title "ZClip ${RELEASE_TAG}" \
-              --notes-file /tmp/release-notes.md
-            gh release upload "${RELEASE_TAG}" release-assets/* \
-              --repo "${{ github.repository }}" \
-              --clobber
+              --notes-file /tmp/release-notes.md \
+              --draft=false
           else
+            # 全新版本先创建 Draft Release，上传全部资产与 latest.json 后再原子公开
             gh release create "${RELEASE_TAG}" release-assets/* \
               --repo "${{ github.repository }}" \
               --target "${{ github.sha }}" \
               --title "ZClip ${RELEASE_TAG}" \
-              --notes-file /tmp/release-notes.md
+              --notes-file /tmp/release-notes.md \
+              --draft
+            gh release edit "${RELEASE_TAG}" \
+              --repo "${{ github.repository }}" \
+              --draft=false
           fi

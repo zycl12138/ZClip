@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -290,6 +291,8 @@ pub struct LanDiscovery {
     /// 已注册的本机广播元数据：`(device_id, port, fullname)`，供切网或唤醒后刷新广播地址。
     registered_service: RwLock<Option<(DeviceId, u16, String)>>,
     browse_thread: RwLock<Option<std::thread::JoinHandle<()>>>,
+    /// 幂等关闭标记，防止 `Drop` 与显式 `shutdown()` 重复关闭 mDNS 守护线程。
+    shutdown_done: AtomicBool,
 }
 
 impl LanDiscovery {
@@ -303,6 +306,7 @@ impl LanDiscovery {
             peers: Arc::new(RwLock::new(HashMap::new())),
             registered_service: RwLock::new(None),
             browse_thread: RwLock::new(None),
+            shutdown_done: AtomicBool::new(false),
         })
     }
 
@@ -387,7 +391,9 @@ impl LanDiscovery {
             return Ok(());
         };
 
-        let _ = self.daemon.unregister(&old_fullname);
+        if let Ok(rx) = self.daemon.unregister(&old_fullname) {
+            let _ = rx.recv_timeout(Duration::from_millis(300));
+        }
         let fullname = self.register_service_with_current_addrs(&device_id, port)?;
         *self
             .registered_service
@@ -489,18 +495,25 @@ impl LanDiscovery {
             .unwrap_or_default()
     }
 
-    /// 停止广播与浏览并关闭 mDNS 守护线程。
+    /// 停止广播与浏览并幂等等待 mDNS 守护线程平滑退出，避免通道提前释放引发噪声报错。
     pub fn shutdown(&self) {
+        if self.shutdown_done.swap(true, Ordering::AcqRel) {
+            return;
+        }
         if let Some((_, _, fullname)) = self
             .registered_service
             .write()
             .ok()
             .and_then(|mut g| g.take())
         {
-            let _ = self.daemon.unregister(&fullname);
+            if let Ok(rx) = self.daemon.unregister(&fullname) {
+                let _ = rx.recv_timeout(Duration::from_millis(300));
+            }
         }
         let _ = self.daemon.stop_browse(MDNS_SERVICE_TYPE);
-        let _ = self.daemon.shutdown();
+        if let Ok(rx) = self.daemon.shutdown() {
+            let _ = rx.recv_timeout(Duration::from_millis(500));
+        }
         if let Some(handle) = self.browse_thread.write().ok().and_then(|mut g| g.take()) {
             let _ = handle.join();
         }
