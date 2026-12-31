@@ -2410,7 +2410,7 @@ impl SyncSession {
                     }
                 }
                 Err(err) => {
-                    if err.is_security_blocked() {
+                    if is_fatal_relay_security_error(&err) {
                         return Err(CliError::Net(err));
                     }
                     warn!(error = %err, "拉取远程离线补收失败，将在下轮重试");
@@ -2552,12 +2552,14 @@ impl SyncSession {
 /// 判断远程中转错误是否属于必须立即硬阻断的安全异常（服务端身份不匹配、设备吊销、时钟偏差或密码学阻断）。
 ///
 /// 对 WS 升级不可用（如仅支持 HTTP 暂存/补收的节点返回 404/405）保留回退 HTTP 暂存与补收能力。
+/// 判断中转错误是否属于应当立即向用户报错阻断的致命安全或认证错误（网络不可达仍允许回退局域网）。
 fn is_fatal_relay_security_error(err: &NetError) -> bool {
     matches!(
         err,
         NetError::ServerIdentityMismatch { .. }
             | NetError::DeviceRevoked(_)
             | NetError::ClockSkew(_)
+            | NetError::AuthFailed(_)
             | NetError::SecurityBlocked(_)
             | NetError::Crypto(_)
             | NetError::Protocol(_)
