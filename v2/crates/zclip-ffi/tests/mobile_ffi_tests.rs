@@ -912,236 +912,517 @@ fn c_api_rich_media_files_management_and_members_roundtrip() {
     }
 }
 
-/// 验证双端 `MobileCore` 经本地模拟中转完成跨网 `zclip-relay://` 双签配对、
+/// 面向同步 C ABI 集成测试的独立后台零信任模拟中转服务（完整实现 X25519 + 双向 Ed25519 + PoP MAC + allowlist / PairingGrant）。
+struct ThreadedZeroTrustMockRelay {
+    url: String,
+    server_pubkey: [u8; 32],
+    backfill_with_proof_count: Arc<std::sync::atomic::AtomicUsize>,
+    stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ThreadedZeroTrustMockRelay {
+    /// 启动后台零信任模拟中转；`password = None` 时运行于纯 `allowlist` 零密码模式。
+    fn start(password: Option<&str>, enroll_tokens: &[&str]) -> Self {
+        use std::collections::{HashMap, HashSet};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        use zclip_crypto::auth::{
+            compute_extra_headers_digest, derive_relay_auth_keys, hash_relay_credential,
+            verify_credential_proof, verify_pairing_grant_proof, verify_request_pop_mac,
+            EphemeralX25519Key, ServerIdentityKey,
+        };
+        use zclip_crypto::sha256;
+        use zclip_crypto::signing::{sign_canonical, verify_canonical};
+        use zclip_protocol::delivery::DeliveryDescriptor;
+        use zclip_protocol::relay::{
+            AuthBeginRequest, AuthBeginResponse, AuthChallengeTranscript, AuthCredentialKind,
+            AuthFinishRequest, AuthFinishResponse, BackfillEventItem, BackfillQueryRequest,
+            BackfillQueryResponse, PairingCreateRequest, PairingCreateResponse,
+            PairingExchangeRequest, PairingExchangeResponse, PairingRelayItem, ReceiptAckResponse,
+            RelayErrorEnvelope, ServerAuthChallengeTranscript, ServerCapabilities,
+            StageEventRequest, StageEventResponse, StageFileRequest, StageFileResponse,
+            StageFileUploadTicket, PATH_AUTH_BEGIN, PATH_AUTH_FINISH, PATH_BACKFILL_LIST,
+            PATH_BLOBS_PREFIX, PATH_EVENTS_STAGE, PATH_FILES_STAGE, PATH_PAIRING_CREATE,
+            PATH_PAIRING_EXCHANGE, PATH_RECEIPTS,
+        };
+        use zclip_protocol::types::{
+            DeviceId, Digest32, MembershipId, Signature64, PROTOCOL_VERSION,
+        };
+
+        struct PendingChallenge {
+            device_id: DeviceId,
+            signing_pub: [u8; 32],
+            transcript: AuthChallengeTranscript,
+            auth_proof_key: [u8; 32],
+            session_mac_key: [u8; 32],
+        }
+
+        struct MockState {
+            server_identity: ServerIdentityKey,
+            allowlist_mode: bool,
+            password_hash: Option<[u8; 32]>,
+            enroll_token_hashes: HashSet<[u8; 32]>,
+            enrolled_devices: HashSet<DeviceId>,
+            challenges: HashMap<[u8; 16], PendingChallenge>,
+            sessions: HashMap<String, (DeviceId, [u8; 32])>,
+            pairings: HashMap<[u8; 16], ([u8; 16], Vec<PairingRelayItem>)>,
+            blobs: HashMap<Digest32, Vec<u8>>,
+            events: Vec<(u64, Vec<MembershipId>, DeliveryDescriptor)>,
+            next_seq: u64,
+        }
+
+        fn dec<T: serde::de::DeserializeOwned>(b: &[u8]) -> T {
+            ciborium::from_reader(b).unwrap()
+        }
+        fn enc<T: serde::Serialize>(v: &T) -> Vec<u8> {
+            let mut out = Vec::new();
+            ciborium::into_writer(v, &mut out).unwrap();
+            out
+        }
+
+        let server_identity = ServerIdentityKey::generate();
+        let server_pubkey = server_identity.public_key_bytes();
+        let allowlist_mode = password.is_none();
+        let password_hash = password.map(hash_relay_credential);
+        let enroll_token_hashes: HashSet<[u8; 32]> = enroll_tokens
+            .iter()
+            .map(|t| hash_relay_credential(t))
+            .collect();
+        let backfill_with_proof_count = Arc::new(AtomicUsize::new(0));
+        let proof_counter = Arc::clone(&backfill_with_proof_count);
+
+        let (addr_tx, addr_rx) = std::sync::mpsc::channel::<std::net::SocketAddr>();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let thread = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let state = Arc::new(Mutex::new(MockState {
+                    server_identity,
+                    allowlist_mode,
+                    password_hash,
+                    enroll_token_hashes,
+                    enrolled_devices: HashSet::new(),
+                    challenges: HashMap::new(),
+                    sessions: HashMap::new(),
+                    pairings: HashMap::new(),
+                    blobs: HashMap::new(),
+                    events: Vec::new(),
+                    next_seq: 0,
+                }));
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                addr_tx.send(listener.local_addr().unwrap()).unwrap();
+                tokio::pin!(stop_rx);
+                loop {
+                    tokio::select! {
+                        _ = &mut stop_rx => break,
+                        Ok((mut sock, _)) = listener.accept() => {
+                            let st = Arc::clone(&state);
+                            let pc = Arc::clone(&proof_counter);
+                            tokio::spawn(async move {
+                                let mut raw = Vec::new();
+                                let mut buf = [0u8; 4096];
+                                let header_end = loop {
+                                    let n = match sock.read(&mut buf).await {
+                                        Ok(0) | Err(_) => return,
+                                        Ok(n) => n,
+                                    };
+                                    raw.extend_from_slice(&buf[..n]);
+                                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                                        break pos + 4;
+                                    }
+                                };
+                                let head = String::from_utf8_lossy(&raw[..header_end]).to_string();
+                                let mut lines = head.lines();
+                                let first = lines.next().unwrap_or_default();
+                                let mut parts = first.split_whitespace();
+                                let method = parts.next().unwrap_or_default().to_string();
+                                let path = parts.next().unwrap_or_default().to_string();
+
+                                let mut clen = 0usize;
+                                let mut tok = String::new();
+                                let mut pop_ts: Option<u64> = None;
+                                let mut pop_mac = String::new();
+                                let mut upload_tok: Option<String> = None;
+                                let mut target_mid: Option<String> = None;
+                                let mut event_id_hdr: Option<String> = None;
+                                for l in lines {
+                                    if let Some((k, v)) = l.split_once(':') {
+                                        let v = v.trim();
+                                        if k.eq_ignore_ascii_case("content-length") {
+                                            clen = v.parse().unwrap_or(0);
+                                        } else if k.eq_ignore_ascii_case("x-zclip-session") {
+                                            tok = v.to_string();
+                                        } else if k.eq_ignore_ascii_case("x-zclip-ts") {
+                                            pop_ts = v.parse().ok();
+                                        } else if k.eq_ignore_ascii_case("x-zclip-mac") {
+                                            pop_mac = v.to_string();
+                                        } else if k.eq_ignore_ascii_case("x-zclip-upload-token") {
+                                            upload_tok = Some(v.to_string());
+                                        } else if k.eq_ignore_ascii_case("x-zclip-target-membership") {
+                                            target_mid = Some(v.to_string());
+                                        } else if k.eq_ignore_ascii_case("x-zclip-event-id") {
+                                            event_id_hdr = Some(v.to_string());
+                                        }
+                                    }
+                                }
+                                while raw.len() < header_end + clen {
+                                    let n = match sock.read(&mut buf).await {
+                                        Ok(0) | Err(_) => return,
+                                        Ok(n) => n,
+                                    };
+                                    raw.extend_from_slice(&buf[..n]);
+                                }
+                                let body = &raw[header_end..header_end + clen];
+
+                                let verify_pop = |g: &MockState| -> Option<DeviceId> {
+                                    let (dev, mac_key) = g.sessions.get(&tok)?;
+                                    let ts = pop_ts?;
+                                    let mac_bytes = hex::decode(&pop_mac).ok()?;
+                                    let mac_arr: [u8; 32] = mac_bytes.try_into().ok()?;
+                                    let body_sha = sha256(body);
+                                    let extra = compute_extra_headers_digest(
+                                        upload_tok.as_deref(),
+                                        target_mid.as_deref(),
+                                        event_id_hdr.as_deref(),
+                                    );
+                                    if verify_request_pop_mac(
+                                        mac_key, &method, &path, ts, &body_sha, &extra, &mac_arr,
+                                    ) {
+                                        Some(*dev)
+                                    } else {
+                                        None
+                                    }
+                                };
+
+                                let (status, resp_body) = if method == "POST" && path == PATH_AUTH_BEGIN {
+                                    let req: AuthBeginRequest = dec(body);
+                                    let cid = random_bytes::<16>();
+                                    let snonce = random_bytes::<32>();
+                                    let server_eph = EphemeralX25519Key::generate();
+                                    let server_eph_pub = server_eph.public_bytes();
+                                    let dev = DeviceId(req.identity.device_id);
+                                    let now = 1_700_000_000_000u64;
+                                    let exp = 4_102_444_800_000u64;
+
+                                    let mut g = st.lock().unwrap();
+                                    let server_pub = g.server_identity.public_key_bytes();
+                                    let shared = server_eph.diffie_hellman(&req.client_eph_pub).unwrap();
+                                    let keys = derive_relay_auth_keys(
+                                        &shared,
+                                        &cid,
+                                        &req.client_nonce,
+                                        &snonce,
+                                        &req.client_eph_pub,
+                                        &server_eph_pub,
+                                        &dev.0,
+                                        &server_pub,
+                                    )
+                                    .unwrap();
+                                    let server_tx = ServerAuthChallengeTranscript {
+                                        protocol: PROTOCOL_VERSION.to_string(),
+                                        challenge_id: cid,
+                                        client_nonce: req.client_nonce,
+                                        server_nonce: snonce,
+                                        client_eph_pub: req.client_eph_pub,
+                                        server_eph_pub,
+                                        device_id: dev,
+                                        server_identity_pub: server_pub,
+                                        issued_at_ms: now,
+                                        expires_at_ms: exp,
+                                    };
+                                    let sig = sign_canonical(
+                                        &g.server_identity.signing_key(),
+                                        "auth-challenge",
+                                        "server",
+                                        &server_tx,
+                                    )
+                                    .unwrap();
+                                    let client_tx = AuthChallengeTranscript {
+                                        protocol: PROTOCOL_VERSION.to_string(),
+                                        challenge_id: cid,
+                                        server_nonce: snonce,
+                                        client_nonce: req.client_nonce,
+                                        client_eph_pub: req.client_eph_pub,
+                                        server_eph_pub,
+                                        device_id: dev,
+                                        server_identity_pub: server_pub,
+                                        issued_at_ms: now,
+                                        expires_at_ms: exp,
+                                    };
+                                    g.challenges.insert(
+                                        cid,
+                                        PendingChallenge {
+                                            device_id: dev,
+                                            signing_pub: req.identity.signing_public_key,
+                                            transcript: client_tx,
+                                            auth_proof_key: keys.auth_proof_key,
+                                            session_mac_key: keys.session_mac_key,
+                                        },
+                                    );
+                                    ("200 OK", enc(&AuthBeginResponse {
+                                        challenge_id: cid,
+                                        server_nonce: snonce,
+                                        server_eph_pub,
+                                        server_identity_pub: server_pub,
+                                        issued_at_ms: now,
+                                        expires_at_ms: exp,
+                                        server_signature: Signature64(sig),
+                                    }))
+                                } else if method == "POST" && path == PATH_AUTH_FINISH {
+                                    let req: AuthFinishRequest = dec(body);
+                                    let mut g = st.lock().unwrap();
+                                    let Some(ch) = g.challenges.remove(&req.challenge_id) else {
+                                        return;
+                                    };
+                                    assert!(verify_canonical(
+                                        &ch.signing_pub,
+                                        "auth-challenge",
+                                        "device",
+                                        &ch.transcript,
+                                        &req.signature.0
+                                    )
+                                    .is_ok());
+                                    let mut authorized = false;
+                                    if g.allowlist_mode {
+                                        if g.enrolled_devices.contains(&ch.device_id) {
+                                            authorized = true;
+                                        } else {
+                                            match req.credential_kind {
+                                                AuthCredentialKind::SecretProof => {
+                                                    if let Some(pv) = req.credential_proof.as_ref() {
+                                                        if let Ok(pa) = <[u8; 32]>::try_from(pv.as_slice()) {
+                                                            let matched = g
+                                                                .enroll_token_hashes
+                                                                .iter()
+                                                                .copied()
+                                                                .find(|h| {
+                                                                    verify_credential_proof(
+                                                                        &ch.auth_proof_key,
+                                                                        h,
+                                                                        &pa,
+                                                                    )
+                                                                });
+                                                            if let Some(h) = matched {
+                                                                g.enroll_token_hashes.remove(&h);
+                                                                g.enrolled_devices.insert(ch.device_id);
+                                                                authorized = true;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                AuthCredentialKind::PairingGrant { pairing_id } => {
+                                                    if let (Some(pv), Some((psec, _))) = (
+                                                        req.credential_proof.as_ref(),
+                                                        g.pairings.get(&pairing_id),
+                                                    ) {
+                                                        if let Ok(pa) = <[u8; 32]>::try_from(pv.as_slice()) {
+                                                            if verify_pairing_grant_proof(
+                                                                &ch.auth_proof_key,
+                                                                &pairing_id,
+                                                                psec,
+                                                                &pa,
+                                                            ) {
+                                                                g.enrolled_devices.insert(ch.device_id);
+                                                                authorized = true;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                AuthCredentialKind::None => {}
+                                            }
+                                        }
+                                    } else if let (Some(pw_hash), Some(pv)) =
+                                        (g.password_hash, req.credential_proof.as_ref())
+                                    {
+                                        if let Ok(pa) = <[u8; 32]>::try_from(pv.as_slice()) {
+                                            authorized =
+                                                verify_credential_proof(&ch.auth_proof_key, &pw_hash, &pa);
+                                        }
+                                    }
+
+                                    if !authorized {
+                                        ("401 Unauthorized", enc(&RelayErrorEnvelope {
+                                            code: "auth_failed".to_string(),
+                                            retryable: false,
+                                            message: "unauthorized".to_string(),
+                                        }))
+                                    } else {
+                                        let s = random_bytes::<16>();
+                                        g.sessions.insert(hex::encode(s), (ch.device_id, ch.session_mac_key));
+                                        ("200 OK", enc(&AuthFinishResponse {
+                                            session_token: s,
+                                            expires_at_ms: 4_102_444_800_000,
+                                            server_capabilities: ServerCapabilities {
+                                                max_relay_file_bytes: 50 * 1024 * 1024,
+                                                udp_stun_addr: None,
+                                                auth_mode: if g.allowlist_mode {
+                                                    "allowlist".to_string()
+                                                } else {
+                                                    "password".to_string()
+                                                },
+                                                device_enrolled: g.enrolled_devices.contains(&ch.device_id),
+                                            },
+                                        }))
+                                    }
+                                } else if method == "POST" && path == PATH_PAIRING_CREATE {
+                                    let _req: PairingCreateRequest = dec(body);
+                                    let mut g = st.lock().unwrap();
+                                    assert!(verify_pop(&g).is_some());
+                                    let pid = random_bytes::<16>();
+                                    let psec = random_bytes::<16>();
+                                    g.pairings.insert(pid, (psec, Vec::new()));
+                                    ("200 OK", enc(&PairingCreateResponse {
+                                        pairing_id: pid,
+                                        pairing_secret: psec,
+                                        short_code: "654321".to_string(),
+                                        expires_at_ms: 4_102_444_800_000,
+                                    }))
+                                } else if method == "POST" && path == PATH_PAIRING_EXCHANGE {
+                                    let req: PairingExchangeRequest = dec(body);
+                                    let mut g = st.lock().unwrap();
+                                    let sender = verify_pop(&g).expect("PoP MAC 校验必须通过");
+                                    let (_psec, items) = g.pairings.get_mut(&req.pairing_id).unwrap();
+                                    if let Some(payload) = req.outbound_payload {
+                                        let seq = (items.len() as u64) + 1;
+                                        items.push(PairingRelayItem { seq, sender_device_id: sender, payload });
+                                    }
+                                    let out: Vec<PairingRelayItem> = items
+                                        .iter()
+                                        .filter(|i| i.seq > req.after_seq && i.sender_device_id != sender)
+                                        .cloned()
+                                        .collect();
+                                    ("200 OK", enc(&PairingExchangeResponse { items: out }))
+                                } else if method == "POST" && path == PATH_FILES_STAGE {
+                                    let req: StageFileRequest = dec(body);
+                                    let g = st.lock().unwrap();
+                                    assert!(verify_pop(&g).is_some());
+                                    let tickets = req
+                                        .chunks
+                                        .into_iter()
+                                        .map(|c| StageFileUploadTicket {
+                                            digest: c.digest,
+                                            upload_token: hex::encode(random_bytes::<8>()),
+                                            already_present: g.blobs.contains_key(&c.digest),
+                                        })
+                                        .collect();
+                                    ("200 OK", enc(&StageFileResponse {
+                                        tickets,
+                                        staging_expires_at_ms: req.expires_at_ms,
+                                    }))
+                                } else if method == "POST" && path == PATH_EVENTS_STAGE {
+                                    let req: StageEventRequest = dec(body);
+                                    let mut g = st.lock().unwrap();
+                                    assert!(verify_pop(&g).is_some());
+                                    g.next_seq += 1;
+                                    let seq = g.next_seq;
+                                    let present = g.blobs.contains_key(&req.descriptor.ciphertext_digest);
+                                    let exp = req.descriptor.expires_at_ms;
+                                    g.events.push((seq, req.stage_targets, req.descriptor));
+                                    ("200 OK", enc(&StageEventResponse {
+                                        upload_token: hex::encode(random_bytes::<8>()),
+                                        blob_already_present: present,
+                                        staging_expires_at_ms: exp,
+                                    }))
+                                } else if let Some(h) = path.strip_prefix(&format!("{PATH_BLOBS_PREFIX}/")) {
+                                    let d = Digest32::from_hex(h).unwrap();
+                                    let mut g = st.lock().unwrap();
+                                    assert!(verify_pop(&g).is_some());
+                                    if method == "PUT" {
+                                        g.blobs.insert(d, body.to_vec());
+                                        ("200 OK", Vec::new())
+                                    } else {
+                                        match g.blobs.get(&d).cloned() {
+                                            Some(b) => ("200 OK", b),
+                                            None => ("404 Not Found", Vec::new()),
+                                        }
+                                    }
+                                } else if method == "POST" && path == PATH_BACKFILL_LIST {
+                                    let req: BackfillQueryRequest = dec(body);
+                                    let g = st.lock().unwrap();
+                                    assert!(verify_pop(&g).is_some());
+                                    if req.membership_proof.is_some() {
+                                        pc.fetch_add(1, Ordering::Relaxed);
+                                    }
+                                    let items: Vec<BackfillEventItem> = g
+                                        .events
+                                        .iter()
+                                        .filter(|(seq, targets, _)| {
+                                            *seq > req.after_seq && targets.contains(&req.target_membership_id)
+                                        })
+                                        .take(req.limit)
+                                        .map(|(seq, _, desc)| BackfillEventItem {
+                                            server_seq: *seq,
+                                            descriptor: desc.clone(),
+                                            staging_expires_at_ms: desc.expires_at_ms,
+                                        })
+                                        .collect();
+                                    ("200 OK", enc(&BackfillQueryResponse { items, has_more: false }))
+                                } else if method == "POST" && path == PATH_RECEIPTS {
+                                    let receipt: zclip_protocol::delivery::SignedReceipt = dec(body);
+                                    let g = st.lock().unwrap();
+                                    assert!(verify_pop(&g).is_some());
+                                    ("200 OK", enc(&ReceiptAckResponse {
+                                        op_id: receipt.op_id,
+                                        accepted: true,
+                                    }))
+                                } else {
+                                    ("404 Not Found", Vec::new())
+                                };
+
+                                let hdr = format!(
+                                    "HTTP/1.1 {status}\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                    resp_body.len()
+                                );
+                                let _ = sock.write_all(hdr.as_bytes()).await;
+                                let _ = sock.write_all(&resp_body).await;
+                            });
+                        }
+                    }
+                }
+            });
+        });
+
+        let addr = addr_rx.recv().unwrap();
+        Self {
+            url: format!("http://{addr}"),
+            server_pubkey,
+            backfill_with_proof_count,
+            stop_tx: Some(stop_tx),
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for ThreadedZeroTrustMockRelay {
+    fn drop(&mut self) {
+        if let Some(tx) = self.stop_tx.take() {
+            let _ = tx.send(());
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// 验证双端 `MobileCore` 经本地零信任模拟中转完成跨网 `zclip-relay://` 双签配对、
 /// 文件分块预上传、`sync_now` 离线补收与按需从中转下载还原全链路闭环（全程 C ABI 调用）。
 #[test]
 fn c_api_two_mobile_devices_relay_pairing_sync_and_file_download() {
-    use std::collections::HashMap;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
     use zclip_ffi::c_api::{
         zclip_mobile_complete_relay_pairing_invite_json, zclip_mobile_configure_relay_json,
         zclip_mobile_create_relay_pairing_invite_json, zclip_mobile_join_pairing_code_json,
         zclip_mobile_materialize_file_json, zclip_mobile_send_files_json,
         zclip_mobile_sync_now_json,
     };
-    use zclip_protocol::delivery::DeliveryDescriptor;
-    use zclip_protocol::relay::{
-        AuthBeginRequest, AuthBeginResponse, AuthFinishRequest, AuthFinishResponse,
-        BackfillEventItem, BackfillQueryRequest, BackfillQueryResponse, PairingCreateRequest,
-        PairingCreateResponse, PairingExchangeRequest, PairingExchangeResponse, PairingRelayItem,
-        ReceiptAckResponse, StageEventRequest, StageEventResponse, StageFileRequest,
-        StageFileResponse, StageFileUploadTicket, PATH_AUTH_BEGIN, PATH_AUTH_FINISH,
-        PATH_BACKFILL_LIST, PATH_BLOBS_PREFIX, PATH_EVENTS_STAGE, PATH_FILES_STAGE,
-        PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE, PATH_RECEIPTS,
-    };
-    use zclip_protocol::types::{DeviceId, Digest32, MembershipId};
 
-    #[derive(Default)]
-    struct MockRelay {
-        challenges: HashMap<[u8; 16], DeviceId>,
-        sessions: HashMap<String, DeviceId>,
-        pairings: HashMap<[u8; 16], Vec<PairingRelayItem>>,
-        blobs: HashMap<Digest32, Vec<u8>>,
-        events: Vec<(u64, Vec<MembershipId>, DeliveryDescriptor)>,
-        next_seq: u64,
-    }
-
-    fn dec<T: serde::de::DeserializeOwned>(b: &[u8]) -> T {
-        ciborium::from_reader(b).unwrap()
-    }
-    fn enc<T: serde::Serialize>(v: &T) -> Vec<u8> {
-        let mut out = Vec::new();
-        ciborium::into_writer(v, &mut out).unwrap();
-        out
-    }
-
-    // 在独立后台线程托管内存模拟中转，确保 C ABI 的同步阻塞调用安全执行。
-    let (addr_tx, addr_rx) = std::sync::mpsc::channel::<std::net::SocketAddr>();
-    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-    let server_thread = std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        rt.block_on(async move {
-            let state = Arc::new(Mutex::new(MockRelay::default()));
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            addr_tx.send(listener.local_addr().unwrap()).unwrap();
-            tokio::pin!(stop_rx);
-            loop {
-                tokio::select! {
-                    _ = &mut stop_rx => break,
-                    Ok((mut sock, _)) = listener.accept() => {
-                        let st = Arc::clone(&state);
-                        tokio::spawn(async move {
-                            let mut raw = Vec::new();
-                            let mut buf = [0u8; 4096];
-                            let header_end = loop {
-                                let n = match sock.read(&mut buf).await {
-                                    Ok(0) | Err(_) => return,
-                                    Ok(n) => n,
-                                };
-                                raw.extend_from_slice(&buf[..n]);
-                                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-                                    break pos + 4;
-                                }
-                            };
-                            let head = String::from_utf8_lossy(&raw[..header_end]).to_string();
-                            let mut lines = head.lines();
-                            let first = lines.next().unwrap_or_default();
-                            let mut parts = first.split_whitespace();
-                            let method = parts.next().unwrap_or_default().to_string();
-                            let path = parts.next().unwrap_or_default().to_string();
-
-                            let mut clen = 0usize;
-                            let mut tok = String::new();
-                            for l in lines {
-                                if let Some((k, v)) = l.split_once(':') {
-                                    if k.eq_ignore_ascii_case("content-length") {
-                                        clen = v.trim().parse().unwrap_or(0);
-                                    } else if k.eq_ignore_ascii_case("x-zclip-session") {
-                                        tok = v.trim().to_string();
-                                    }
-                                }
-                            }
-                            while raw.len() < header_end + clen {
-                                let n = match sock.read(&mut buf).await {
-                                    Ok(0) | Err(_) => return,
-                                    Ok(n) => n,
-                                };
-                                raw.extend_from_slice(&buf[..n]);
-                            }
-                            let body = &raw[header_end..header_end + clen];
-
-                            let (status, resp_body) = if method == "POST" && path == PATH_AUTH_BEGIN {
-                                let req: AuthBeginRequest = dec(body);
-                                assert_eq!(req.instance_password, "FFI_RELAY_PW");
-                                let cid = random_bytes::<16>();
-                                st.lock().unwrap().challenges.insert(cid, DeviceId(req.identity.device_id));
-                                ("200 OK", enc(&AuthBeginResponse {
-                                    challenge_id: cid,
-                                    server_nonce: random_bytes::<32>(),
-                                    issued_at_ms: 1_700_000_000_000,
-                                    expires_at_ms: 4_102_444_800_000,
-                                }))
-                            } else if method == "POST" && path == PATH_AUTH_FINISH {
-                                let req: AuthFinishRequest = dec(body);
-                                let s = random_bytes::<16>();
-                                let dev = st.lock().unwrap().challenges.remove(&req.challenge_id).unwrap();
-                                st.lock().unwrap().sessions.insert(hex::encode(s), dev);
-                                ("200 OK", enc(&AuthFinishResponse {
-                                    session_token: s,
-                                    expires_at_ms: 4_102_444_800_000,
-                                }))
-                            } else if method == "POST" && path == PATH_PAIRING_CREATE {
-                                let _req: PairingCreateRequest = dec(body);
-                                let pid = random_bytes::<16>();
-                                let psec = random_bytes::<16>();
-                                st.lock().unwrap().pairings.insert(pid, Vec::new());
-                                ("200 OK", enc(&PairingCreateResponse {
-                                    pairing_id: pid,
-                                    pairing_secret: psec,
-                                    short_code: "654321".to_string(),
-                                    expires_at_ms: 4_102_444_800_000,
-                                }))
-                            } else if method == "POST" && path == PATH_PAIRING_EXCHANGE {
-                                let req: PairingExchangeRequest = dec(body);
-                                let mut g = st.lock().unwrap();
-                                let sender = *g.sessions.get(&tok).unwrap();
-                                let items = g.pairings.get_mut(&req.pairing_id).unwrap();
-                                if let Some(payload) = req.outbound_payload {
-                                    let seq = (items.len() as u64) + 1;
-                                    items.push(PairingRelayItem { seq, sender_device_id: sender, payload });
-                                }
-                                let out: Vec<PairingRelayItem> = items
-                                    .iter()
-                                    .filter(|i| i.seq > req.after_seq && i.sender_device_id != sender)
-                                    .cloned()
-                                    .collect();
-                                ("200 OK", enc(&PairingExchangeResponse { items: out }))
-                            } else if method == "POST" && path == PATH_FILES_STAGE {
-                                let req: StageFileRequest = dec(body);
-                                let g = st.lock().unwrap();
-                                let tickets = req
-                                    .chunks
-                                    .into_iter()
-                                    .map(|c| StageFileUploadTicket {
-                                        digest: c.digest,
-                                        upload_token: hex::encode(random_bytes::<8>()),
-                                        already_present: g.blobs.contains_key(&c.digest),
-                                    })
-                                    .collect();
-                                ("200 OK", enc(&StageFileResponse {
-                                    tickets,
-                                    staging_expires_at_ms: req.expires_at_ms,
-                                }))
-                            } else if method == "POST" && path == PATH_EVENTS_STAGE {
-                                let req: StageEventRequest = dec(body);
-                                let mut g = st.lock().unwrap();
-                                g.next_seq += 1;
-                                let seq = g.next_seq;
-                                let present = g.blobs.contains_key(&req.descriptor.ciphertext_digest);
-                                let exp = req.descriptor.expires_at_ms;
-                                g.events.push((seq, req.stage_targets, req.descriptor));
-                                ("200 OK", enc(&StageEventResponse {
-                                    upload_token: hex::encode(random_bytes::<8>()),
-                                    blob_already_present: present,
-                                    staging_expires_at_ms: exp,
-                                }))
-                            } else if let Some(h) = path.strip_prefix(&format!("{PATH_BLOBS_PREFIX}/")) {
-                                let d = Digest32::from_hex(h).unwrap();
-                                if method == "PUT" {
-                                    st.lock().unwrap().blobs.insert(d, body.to_vec());
-                                    ("200 OK", Vec::new())
-                                } else {
-                                    match st.lock().unwrap().blobs.get(&d).cloned() {
-                                        Some(b) => ("200 OK", b),
-                                        None => ("404 Not Found", Vec::new()),
-                                    }
-                                }
-                            } else if method == "POST" && path == PATH_BACKFILL_LIST {
-                                let req: BackfillQueryRequest = dec(body);
-                                let g = st.lock().unwrap();
-                                let items: Vec<BackfillEventItem> = g
-                                    .events
-                                    .iter()
-                                    .filter(|(seq, targets, _)| {
-                                        *seq > req.after_seq && targets.contains(&req.target_membership_id)
-                                    })
-                                    .take(req.limit)
-                                    .map(|(seq, _, desc)| BackfillEventItem {
-                                        server_seq: *seq,
-                                        descriptor: desc.clone(),
-                                        staging_expires_at_ms: desc.expires_at_ms,
-                                    })
-                                    .collect();
-                                ("200 OK", enc(&BackfillQueryResponse { items, has_more: false }))
-                            } else if method == "POST" && path == PATH_RECEIPTS {
-                                let receipt: zclip_protocol::delivery::SignedReceipt = dec(body);
-                                ("200 OK", enc(&ReceiptAckResponse {
-                                    op_id: receipt.op_id,
-                                    accepted: true,
-                                }))
-                            } else {
-                                ("404 Not Found", Vec::new())
-                            };
-
-                            let hdr = format!(
-                                "HTTP/1.1 {status}\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                                resp_body.len()
-                            );
-                            let _ = sock.write_all(hdr.as_bytes()).await;
-                            let _ = sock.write_all(&resp_body).await;
-                        });
-                    }
-                }
-            }
-        });
-    });
-
-    let relay_addr = addr_rx.recv().unwrap();
-    let relay_url = format!("http://{relay_addr}");
+    let relay = ThreadedZeroTrustMockRelay::start(Some("FFI_RELAY_PW"), &[]);
+    let relay_url = relay.url.clone();
     let tmp = TempDirGuard::new("c_api_two_mobile_relay");
     let dir_a = tmp.path().join("ios_a");
     let dir_b = tmp.path().join("android_b");
@@ -1232,6 +1513,13 @@ fn c_api_two_mobile_devices_relay_pairing_sync_and_file_download() {
         assert_eq!(sync_b["ok"], Value::Bool(true));
         assert_eq!(sync_b["data"]["backfilled"], 2);
         assert_eq!(sync_b["data"]["security_blocked"], 0);
+        assert!(
+            relay
+                .backfill_with_proof_count
+                .load(std::sync::atomic::Ordering::Relaxed)
+                >= 1,
+            "移动端 sync_now 补收必须附带成员归属证明"
+        );
 
         let file_q = CString::new(r#"{"kind":"file","limit":10}"#).unwrap();
         let b_files_before =
@@ -1265,9 +1553,6 @@ fn c_api_two_mobile_devices_relay_pairing_sync_and_file_download() {
         zclip_mobile_free(handle_a);
         zclip_mobile_free(handle_b);
     }
-
-    let _ = stop_tx.send(());
-    let _ = server_thread.join();
 }
 
 /// 验证移动端快捷指令 / 快捷磁贴专用入口 `quick_push_text_and_sync` 与
@@ -1417,175 +1702,13 @@ fn quick_push_and_pull_rust_api_c_abi_and_zero_plaintext() {
 /// 设备 B 通过 `zclip_mobile_quick_pull_latest_json(handle, 1)` 轻量补收并按显式用户动作解密获取最新正文。
 #[test]
 fn quick_push_and_pull_cross_device_relay_roundtrip() {
-    use std::collections::HashMap;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
     use zclip_ffi::c_api::{
         zclip_mobile_configure_relay_json, zclip_mobile_quick_pull_latest_json,
         zclip_mobile_quick_push_text_json,
     };
-    use zclip_protocol::delivery::DeliveryDescriptor;
-    use zclip_protocol::relay::{
-        AuthBeginRequest, AuthBeginResponse, AuthFinishRequest, AuthFinishResponse,
-        BackfillEventItem, BackfillQueryRequest, BackfillQueryResponse, ReceiptAckResponse,
-        StageEventRequest, StageEventResponse, PATH_AUTH_BEGIN, PATH_AUTH_FINISH,
-        PATH_BACKFILL_LIST, PATH_BLOBS_PREFIX, PATH_EVENTS_STAGE, PATH_RECEIPTS,
-    };
-    use zclip_protocol::types::{DeviceId, Digest32, MembershipId};
 
-    #[derive(Default)]
-    struct QuickMockRelay {
-        challenges: HashMap<[u8; 16], DeviceId>,
-        blobs: HashMap<Digest32, Vec<u8>>,
-        events: Vec<(u64, Vec<MembershipId>, DeliveryDescriptor)>,
-        next_seq: u64,
-    }
-
-    fn dec<T: serde::de::DeserializeOwned>(b: &[u8]) -> T {
-        ciborium::from_reader(b).unwrap()
-    }
-    fn enc<T: serde::Serialize>(v: &T) -> Vec<u8> {
-        let mut out = Vec::new();
-        ciborium::into_writer(v, &mut out).unwrap();
-        out
-    }
-
-    let (addr_tx, addr_rx) = std::sync::mpsc::channel::<std::net::SocketAddr>();
-    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-    let server_thread = std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        rt.block_on(async move {
-            let state = Arc::new(Mutex::new(QuickMockRelay::default()));
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            addr_tx.send(listener.local_addr().unwrap()).unwrap();
-            tokio::pin!(stop_rx);
-            loop {
-                tokio::select! {
-                    _ = &mut stop_rx => break,
-                    Ok((mut sock, _)) = listener.accept() => {
-                        let st = Arc::clone(&state);
-                        tokio::spawn(async move {
-                            let mut raw = Vec::new();
-                            let mut buf = [0u8; 4096];
-                            let header_end = loop {
-                                let n = match sock.read(&mut buf).await {
-                                    Ok(0) | Err(_) => return,
-                                    Ok(n) => n,
-                                };
-                                raw.extend_from_slice(&buf[..n]);
-                                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-                                    break pos + 4;
-                                }
-                            };
-                            let head = String::from_utf8_lossy(&raw[..header_end]).to_string();
-                            let mut lines = head.lines();
-                            let first = lines.next().unwrap_or_default();
-                            let mut parts = first.split_whitespace();
-                            let method = parts.next().unwrap_or_default().to_string();
-                            let path = parts.next().unwrap_or_default().to_string();
-                            let mut clen = 0usize;
-                            for l in lines {
-                                if let Some((k, v)) = l.split_once(':') {
-                                    if k.eq_ignore_ascii_case("content-length") {
-                                        clen = v.trim().parse().unwrap_or(0);
-                                    }
-                                }
-                            }
-                            while raw.len() < header_end + clen {
-                                let n = match sock.read(&mut buf).await {
-                                    Ok(0) | Err(_) => return,
-                                    Ok(n) => n,
-                                };
-                                raw.extend_from_slice(&buf[..n]);
-                            }
-                            let body = &raw[header_end..header_end + clen];
-
-                            let (status, resp_body) = if method == "POST" && path == PATH_AUTH_BEGIN {
-                                let req: AuthBeginRequest = dec(body);
-                                let cid = random_bytes::<16>();
-                                st.lock().unwrap().challenges.insert(cid, DeviceId(req.identity.device_id));
-                                ("200 OK", enc(&AuthBeginResponse {
-                                    challenge_id: cid,
-                                    server_nonce: random_bytes::<32>(),
-                                    issued_at_ms: 1_700_000_000_000,
-                                    expires_at_ms: 4_102_444_800_000,
-                                }))
-                            } else if method == "POST" && path == PATH_AUTH_FINISH {
-                                let req: AuthFinishRequest = dec(body);
-                                let _ = st.lock().unwrap().challenges.remove(&req.challenge_id);
-                                ("200 OK", enc(&AuthFinishResponse {
-                                    session_token: random_bytes::<16>(),
-                                    expires_at_ms: 4_102_444_800_000,
-                                }))
-                            } else if method == "POST" && path == PATH_EVENTS_STAGE {
-                                let req: StageEventRequest = dec(body);
-                                let mut g = st.lock().unwrap();
-                                g.next_seq += 1;
-                                let seq = g.next_seq;
-                                let present = g.blobs.contains_key(&req.descriptor.ciphertext_digest);
-                                let exp = req.descriptor.expires_at_ms;
-                                g.events.push((seq, req.stage_targets, req.descriptor));
-                                ("200 OK", enc(&StageEventResponse {
-                                    upload_token: hex::encode(random_bytes::<8>()),
-                                    blob_already_present: present,
-                                    staging_expires_at_ms: exp,
-                                }))
-                            } else if let Some(h) = path.strip_prefix(&format!("{PATH_BLOBS_PREFIX}/")) {
-                                let d = Digest32::from_hex(h).unwrap();
-                                if method == "PUT" {
-                                    st.lock().unwrap().blobs.insert(d, body.to_vec());
-                                    ("200 OK", Vec::new())
-                                } else {
-                                    match st.lock().unwrap().blobs.get(&d).cloned() {
-                                        Some(b) => ("200 OK", b),
-                                        None => ("404 Not Found", Vec::new()),
-                                    }
-                                }
-                            } else if method == "POST" && path == PATH_BACKFILL_LIST {
-                                let req: BackfillQueryRequest = dec(body);
-                                let g = st.lock().unwrap();
-                                let items: Vec<BackfillEventItem> = g
-                                    .events
-                                    .iter()
-                                    .filter(|(seq, targets, _)| {
-                                        *seq > req.after_seq && targets.contains(&req.target_membership_id)
-                                    })
-                                    .take(req.limit)
-                                    .map(|(seq, _, desc)| BackfillEventItem {
-                                        server_seq: *seq,
-                                        descriptor: desc.clone(),
-                                        staging_expires_at_ms: desc.expires_at_ms,
-                                    })
-                                    .collect();
-                                ("200 OK", enc(&BackfillQueryResponse { items, has_more: false }))
-                            } else if method == "POST" && path == PATH_RECEIPTS {
-                                let receipt: zclip_protocol::delivery::SignedReceipt = dec(body);
-                                ("200 OK", enc(&ReceiptAckResponse {
-                                    op_id: receipt.op_id,
-                                    accepted: true,
-                                }))
-                            } else {
-                                ("404 Not Found", Vec::new())
-                            };
-
-                            let hdr = format!(
-                                "HTTP/1.1 {status}\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                                resp_body.len()
-                            );
-                            let _ = sock.write_all(hdr.as_bytes()).await;
-                            let _ = sock.write_all(&resp_body).await;
-                        });
-                    }
-                }
-            }
-        });
-    });
-
-    let relay_addr = addr_rx.recv().unwrap();
-    let relay_url = format!("http://{relay_addr}");
+    let relay = ThreadedZeroTrustMockRelay::start(Some("QUICK_RELAY_PW"), &[]);
+    let relay_url = relay.url.clone();
     let tmp = TempDirGuard::new("quick_cross_device_relay");
     let dir_a = tmp.path().join("ios_sender");
     let dir_b = tmp.path().join("android_receiver");
@@ -1654,6 +1777,13 @@ fn quick_push_and_pull_cross_device_relay_roundtrip() {
         assert_eq!(pull_b["data"]["synced_before_pull"], Value::Bool(true));
         assert_eq!(pull_b["data"]["backfilled_count"], 1);
         assert_eq!(pull_b["data"]["is_local"], Value::Bool(false));
+        assert!(
+            relay
+                .backfill_with_proof_count
+                .load(std::sync::atomic::Ordering::Relaxed)
+                >= 1,
+            "移动端快捷补收必须携带成员归属证明"
+        );
 
         zclip_mobile_free(handle_a);
         zclip_mobile_free(handle_b);
@@ -1667,7 +1797,190 @@ fn quick_push_and_pull_cross_device_relay_roundtrip() {
             .any(|w| w == b"CROSS_DEVICE_SHORTCUT_TO_TILE_SECRET_9988"),
         "接收端加密 SQLite 磁盘文件严禁留存明文"
     );
+}
 
-    let _ = stop_tx.send(());
-    let _ = server_thread.join();
+/// 验证移动端在公网零信任 `allowlist` 模式下的全链路安全闭环：
+/// 1. 一次性注册码入白名单 + TOFU 自动锁定服务端 Ed25519 公钥并加密落盘（重启仍保留指纹）；
+/// 2. 清空注册码后支持纯 Ed25519 免密发邀请，新移动端无密码凭 `PairingGrant` 自动准入并继承钉扎服务端公钥；
+/// 3. 免密跨设备端到端同步（附带成员归属证明，永不自动覆写剪贴板）；
+/// 4. 显式钉扎错误服务端公钥后立即硬阻断（返回安全错误 JSON，绝不静默放行）。
+#[test]
+fn c_api_mobile_allowlist_tofu_pairing_grant_and_wrong_pubkey_hard_block() {
+    use zclip_crypto::auth::{format_server_pubkey_short_fingerprint, ServerIdentityKey};
+    use zclip_ffi::c_api::{
+        zclip_mobile_complete_relay_pairing_invite_json, zclip_mobile_configure_relay_json,
+        zclip_mobile_configure_relay_pinned_json, zclip_mobile_create_relay_pairing_invite_json,
+        zclip_mobile_join_pairing_code_json, zclip_mobile_sync_now_json,
+    };
+
+    let enroll_token = format!(
+        "{}{}",
+        zclip_protocol::relay::ENROLLMENT_TOKEN_PREFIX,
+        hex::encode(random_bytes::<16>())
+    );
+    let relay = ThreadedZeroTrustMockRelay::start(None, &[enroll_token.as_str()]);
+    let expected_fp = format_server_pubkey_short_fingerprint(&relay.server_pubkey);
+
+    let tmp = TempDirGuard::new("c_api_mobile_zero_trust");
+    let dir_a = tmp.path().join("ios_owner");
+    let dir_b = tmp.path().join("android_invitee");
+
+    let dir_a_c = CString::new(dir_a.to_str().unwrap()).unwrap();
+    let dir_b_c = CString::new(dir_b.to_str().unwrap()).unwrap();
+    let name_a_c = CString::new("iPhone-Owner").unwrap();
+    let name_b_c = CString::new("Pixel-Invitee").unwrap();
+    let url_c = CString::new(relay.url.clone()).unwrap();
+    let token_c = CString::new(enroll_token.clone()).unwrap();
+
+    unsafe {
+        let handle_a = zclip_mobile_open(dir_a_c.as_ptr(), 2, name_a_c.as_ptr());
+        assert!(!handle_a.is_null());
+
+        // 1. 设备 A 使用一次性注册码配置中转并首次 sync_now：自动完成入白名单 + TOFU 锁定服务端指纹并持久化。
+        let cfg_enroll = take_and_parse_c_json(zclip_mobile_configure_relay_json(
+            handle_a,
+            url_c.as_ptr(),
+            token_c.as_ptr(),
+        ));
+        assert_eq!(cfg_enroll["ok"], Value::Bool(true));
+        assert!(cfg_enroll["data"]["relay_server_fingerprint"].is_null());
+
+        let sync_enroll = take_and_parse_c_json(zclip_mobile_sync_now_json(handle_a));
+        assert_eq!(sync_enroll["ok"], Value::Bool(true));
+
+        let summary_a = take_and_parse_c_json(zclip_mobile_device_summary_json(handle_a));
+        assert_eq!(summary_a["ok"], Value::Bool(true));
+        assert_eq!(
+            summary_a["data"]["relay_server_fingerprint"],
+            Value::String(expected_fp.clone()),
+            "首次连接后应经 TOFU 自动锁定并暴露服务端短指纹"
+        );
+
+        // 验证磁盘加密配置文件绝不留存注册码明文。
+        let relay_blob = fs::read(dir_a.join("mobile_relay.cbor")).unwrap();
+        assert!(
+            !relay_blob
+                .windows(enroll_token.len())
+                .any(|w| w == enroll_token.as_bytes()),
+            "加密 mobile_relay.cbor 严禁留存一次性注册码明文"
+        );
+        zclip_mobile_free(handle_a);
+
+        // 2. 重启重新打开设备 A，验证 TOFU 公钥持久化生效，随后清空注册码切为纯免密模式（保留同 URL 已锁定公钥）。
+        let handle_a = zclip_mobile_open(dir_a_c.as_ptr(), 2, name_a_c.as_ptr());
+        assert!(!handle_a.is_null());
+        let summary_reopened = take_and_parse_c_json(zclip_mobile_device_summary_json(handle_a));
+        assert_eq!(
+            summary_reopened["data"]["relay_server_fingerprint"],
+            Value::String(expected_fp.clone())
+        );
+
+        let cfg_pwless = take_and_parse_c_json(zclip_mobile_configure_relay_json(
+            handle_a,
+            url_c.as_ptr(),
+            ptr::null(),
+        ));
+        assert_eq!(cfg_pwless["ok"], Value::Bool(true));
+        assert_eq!(cfg_pwless["data"]["relay_configured"], Value::Bool(true));
+        assert_eq!(
+            cfg_pwless["data"]["relay_server_fingerprint"],
+            Value::String(expected_fp.clone()),
+            "清空密码保留相同 URL 时必须延续既有服务端公钥钉扎"
+        );
+
+        // 3. 设备 A 免密生成跨网邀请码，设备 B 传 NULL 密码凭 PairingGrant 自动准入并自动持久化服务端公钥。
+        let invite_resp =
+            take_and_parse_c_json(zclip_mobile_create_relay_pairing_invite_json(handle_a, 30));
+        assert_eq!(invite_resp["ok"], Value::Bool(true));
+        let invite_code = invite_resp["data"]["invite_code"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let handle_b = zclip_mobile_open(dir_b_c.as_ptr(), 1, name_b_c.as_ptr());
+        assert!(!handle_b.is_null());
+
+        let handle_a_addr = handle_a as usize;
+        let inviter_thread = std::thread::spawn(move || {
+            let ptr_a = handle_a_addr as *mut zclip_ffi::c_api::ZClipMobileHandle;
+            take_and_parse_c_json(zclip_mobile_complete_relay_pairing_invite_json(ptr_a, 15))
+        });
+
+        let code_c = CString::new(invite_code).unwrap();
+        let join_resp = take_and_parse_c_json(zclip_mobile_join_pairing_code_json(
+            handle_b,
+            code_c.as_ptr(),
+            ptr::null(),
+        ));
+        let inviter_done = inviter_thread.join().unwrap();
+        assert_eq!(inviter_done["ok"], Value::Bool(true));
+        assert_eq!(join_resp["ok"], Value::Bool(true));
+        assert_eq!(join_resp["data"]["active_member_count"], 2);
+
+        let summary_b = take_and_parse_c_json(zclip_mobile_device_summary_json(handle_b));
+        assert_eq!(summary_b["data"]["relay_configured"], Value::Bool(true));
+        assert_eq!(
+            summary_b["data"]["relay_server_fingerprint"],
+            Value::String(expected_fp.clone()),
+            "跨网配对后被邀请方应自动持久化邀请码携带的服务端公钥"
+        );
+
+        // 4. 设备 A 免密发送加密文本并上送，设备 B 免密补收（验证成员归属证明已传递且无自动写入）。
+        let msg_c = CString::new("MOBILE_ALLOWLIST_PASSWORDLESS_E2EE_OK").unwrap();
+        let send_a = take_and_parse_c_json(zclip_mobile_send_text_json(handle_a, msg_c.as_ptr()));
+        assert_eq!(send_a["ok"], Value::Bool(true));
+        let sync_a = take_and_parse_c_json(zclip_mobile_sync_now_json(handle_a));
+        assert_eq!(sync_a["ok"], Value::Bool(true));
+        assert_eq!(sync_a["data"]["staged_on_server"], 1);
+
+        let sync_b = take_and_parse_c_json(zclip_mobile_sync_now_json(handle_b));
+        assert_eq!(sync_b["ok"], Value::Bool(true));
+        assert_eq!(sync_b["data"]["backfilled"], 1);
+        assert!(
+            relay
+                .backfill_with_proof_count
+                .load(std::sync::atomic::Ordering::Relaxed)
+                >= 1
+        );
+
+        // 5. 校验非法公钥字符串被拒绝，且钉扎错误服务端公钥后 sync_now 必须硬阻断。
+        let bad_hex_c = CString::new("not-valid-hex").unwrap();
+        let bad_pin_resp = take_and_parse_c_json(zclip_mobile_configure_relay_pinned_json(
+            handle_b,
+            url_c.as_ptr(),
+            ptr::null(),
+            bad_hex_c.as_ptr(),
+        ));
+        assert_eq!(bad_pin_resp["ok"], Value::Bool(false));
+
+        let wrong_server = ServerIdentityKey::generate();
+        let wrong_hex_c = CString::new(wrong_server.public_key_hex()).unwrap();
+        let wrong_fp = format_server_pubkey_short_fingerprint(&wrong_server.public_key_bytes());
+        let set_wrong_pin = take_and_parse_c_json(zclip_mobile_configure_relay_pinned_json(
+            handle_b,
+            url_c.as_ptr(),
+            ptr::null(),
+            wrong_hex_c.as_ptr(),
+        ));
+        assert_eq!(set_wrong_pin["ok"], Value::Bool(true));
+        assert_eq!(
+            set_wrong_pin["data"]["relay_server_fingerprint"],
+            Value::String(wrong_fp)
+        );
+
+        let blocked_sync = take_and_parse_c_json(zclip_mobile_sync_now_json(handle_b));
+        assert_eq!(
+            blocked_sync["ok"],
+            Value::Bool(false),
+            "错误服务端公钥必须触发硬阻断，绝不能静默成功"
+        );
+        let err_text = blocked_sync["error"].as_str().unwrap_or_default();
+        assert!(
+            err_text.contains("指纹不匹配") || err_text.contains("网络同步错误"),
+            "错误信封应清晰提示服务端指纹不匹配: {err_text}"
+        );
+
+        zclip_mobile_free(handle_a);
+        zclip_mobile_free(handle_b);
+    }
 }

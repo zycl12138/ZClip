@@ -60,6 +60,7 @@ fn run_zclip(data_dir: &Path, args: &[&str], stdin_data: Option<&[u8]>) -> Outpu
     cmd.env_remove("ZCLIP_DATA_DIR")
         .env_remove("ZCLIP_RELAY_URL")
         .env_remove("ZCLIP_RELAY_PASSWORD")
+        .env_remove("ZCLIP_RELAY_PUBKEY")
         .arg("--data-dir")
         .arg(data_dir)
         .args(args)
@@ -509,6 +510,7 @@ async fn app_lan_pairing_member_management_image_export_and_redaction() {
         relay: Some(RelayConfig {
             url: "https://relay.example.invalid".to_string(),
             password: "SUPER_SECRET_RELAY_PW_NEVER_LOG".to_string(),
+            server_pubkey: None,
         }),
         device_name: Some("CLI-Inviter".to_string()),
     })
@@ -520,16 +522,21 @@ async fn app_lan_pairing_member_management_image_export_and_redaction() {
     })
     .expect("初始化被邀请方 CliApp 应成功");
 
-    // 校验 RelayConfig Debug 严格脱敏，绝不泄露密码。
+    // 校验 RelayConfig Debug 严格脱敏，绝不泄露密码且展示服务端公钥短指纹。
+    let fake_server = zclip_crypto::auth::ServerIdentityKey::generate();
+    let expected_fp =
+        zclip_crypto::auth::format_server_pubkey_short_fingerprint(&fake_server.public_key_bytes());
     let debug_str = format!(
         "{:?}",
         RelayConfig {
             url: "https://relay.example.invalid".to_string(),
             password: "SUPER_SECRET_RELAY_PW_NEVER_LOG".to_string(),
+            server_pubkey: Some(fake_server.public_key_bytes()),
         }
     );
     assert!(!debug_str.contains("SUPER_SECRET_RELAY_PW_NEVER_LOG"));
     assert!(debug_str.contains("[REDACTED]"));
+    assert!(debug_str.contains(&expected_fp));
 
     // 1. 真实局域网回环 TLS 1.3 双签配对。
     let (code_tx, code_rx) = oneshot::channel::<String>();
@@ -726,6 +733,7 @@ fn cli_auto_loads_desktop_encrypted_settings_cbor() {
         relay: Some(RelayConfig {
             url: "https://relay.env.override".to_string(),
             password: "ENV_OVERRIDE_PW".to_string(),
+            server_pubkey: None,
         }),
         device_name: None,
     })
@@ -1021,58 +1029,107 @@ async fn cli_lan_file_chunk_fetch_and_membership_broadcast() {
     c_lan.shutdown().await;
 }
 
-/// 验证经中转 `zclip-relay://` 跨网双签配对、`send_files` 自动签名上传分块、离线补收与 `get_item` 自动从中转下载还原闭环。
-#[tokio::test]
-async fn cli_relay_pairing_and_file_upload_download_roundtrip() {
-    use std::collections::HashMap;
+/// 零信任协议模拟中转服务端状态（支持 password / allowlist 模式、一次性注册码、PairingGrant 与 PoP MAC 校验）。
+struct ZeroTrustMockRelayState {
+    server_identity: zclip_crypto::auth::ServerIdentityKey,
+    allowlist_mode: bool,
+    password_hash: Option<[u8; 32]>,
+    enroll_token_hashes: std::collections::HashSet<[u8; 32]>,
+    enrolled_devices: std::collections::HashSet<zclip_protocol::types::DeviceId>,
+    challenges: std::collections::HashMap<[u8; 16], MockPendingChallenge>,
+    sessions: std::collections::HashMap<String, (zclip_protocol::types::DeviceId, [u8; 32])>,
+    pairings: std::collections::HashMap<
+        [u8; 16],
+        ([u8; 16], Vec<zclip_protocol::relay::PairingRelayItem>),
+    >,
+    blobs: std::collections::HashMap<zclip_protocol::types::Digest32, Vec<u8>>,
+    staged_events: Vec<(
+        u64,
+        Vec<zclip_protocol::types::MembershipId>,
+        zclip_protocol::delivery::DeliveryDescriptor,
+    )>,
+    staged_file_requests: usize,
+    backfill_with_proof_count: usize,
+    next_seq: u64,
+}
+
+/// 模拟服务端待完成握手上下文。
+struct MockPendingChallenge {
+    device_id: zclip_protocol::types::DeviceId,
+    signing_pub: [u8; 32],
+    transcript: zclip_protocol::relay::AuthChallengeTranscript,
+    auth_proof_key: [u8; 32],
+    session_mac_key: [u8; 32],
+}
+
+/// 启动本地零信任协议模拟中转服务，返回 `(base_url, state, server_pubkey, task_handle)`。
+async fn spawn_zero_trust_mock_relay(
+    password: Option<&str>,
+    enroll_tokens: &[&str],
+) -> (
+    String,
+    std::sync::Arc<std::sync::Mutex<ZeroTrustMockRelayState>>,
+    [u8; 32],
+    tokio::task::JoinHandle<()>,
+) {
+    use std::collections::{HashMap, HashSet};
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
-    use zclip_protocol::relay::{
-        AuthBeginRequest, AuthBeginResponse, AuthFinishRequest, AuthFinishResponse,
-        BackfillEventItem, BackfillQueryRequest, BackfillQueryResponse, PairingCreateRequest,
-        PairingCreateResponse, PairingExchangeRequest, PairingExchangeResponse, PairingRelayItem,
-        ReceiptAckResponse, StageEventRequest, StageEventResponse, StageFileRequest,
-        StageFileResponse, StageFileUploadTicket, PATH_AUTH_BEGIN, PATH_AUTH_FINISH,
-        PATH_BACKFILL_LIST, PATH_BLOBS_PREFIX, PATH_EVENTS_STAGE, PATH_FILES_STAGE,
-        PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE, PATH_RECEIPTS,
+    use zclip_crypto::auth::{
+        compute_extra_headers_digest, derive_relay_auth_keys, hash_relay_credential,
+        verify_credential_proof, verify_pairing_grant_proof, verify_request_pop_mac,
+        EphemeralX25519Key, ServerIdentityKey,
     };
-    use zclip_protocol::types::{DeviceId, Digest32, MembershipId};
+    use zclip_crypto::sha256;
+    use zclip_crypto::signing::{sign_canonical, verify_canonical};
+    use zclip_protocol::relay::{
+        AuthBeginRequest, AuthBeginResponse, AuthChallengeTranscript, AuthCredentialKind,
+        AuthFinishRequest, AuthFinishResponse, BackfillEventItem, BackfillQueryRequest,
+        BackfillQueryResponse, PairingCreateRequest, PairingCreateResponse, PairingExchangeRequest,
+        PairingExchangeResponse, PairingRelayItem, ReceiptAckResponse, RelayErrorEnvelope,
+        ServerAuthChallengeTranscript, ServerCapabilities, StageEventRequest, StageEventResponse,
+        StageFileRequest, StageFileResponse, StageFileUploadTicket, PATH_AUTH_BEGIN,
+        PATH_AUTH_FINISH, PATH_BACKFILL_LIST, PATH_BLOBS_PREFIX, PATH_EVENTS_STAGE,
+        PATH_FILES_STAGE, PATH_PAIRING_CREATE, PATH_PAIRING_EXCHANGE, PATH_RECEIPTS,
+    };
+    use zclip_protocol::types::{DeviceId, Digest32, Signature64, PROTOCOL_VERSION};
 
-    /// 内存模拟中转状态（仅用于无外部依赖的端到端 CLI 集成测试）。
-    #[derive(Default)]
-    struct MockRelayState {
-        challenges: HashMap<[u8; 16], DeviceId>,
-        sessions: HashMap<String, DeviceId>,
-        pairings: HashMap<[u8; 16], ([u8; 16], Vec<PairingRelayItem>)>,
-        blobs: HashMap<Digest32, Vec<u8>>,
-        staged_events: Vec<(
-            u64,
-            Vec<MembershipId>,
-            zclip_protocol::delivery::DeliveryDescriptor,
-        )>,
-        staged_file_requests: usize,
-        next_seq: u64,
-    }
-
-    /// 辅助将 CBOR 请求体解码为指定类型（与服务端 `ciborium::from_reader` 保持一致）。
     fn decode_cbor<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> T {
         ciborium::from_reader(bytes).expect("解码 CBOR 请求体应成功")
     }
-
-    /// 辅助将响应体编码为 CBOR 字节。
     fn encode_cbor<T: serde::Serialize>(val: &T) -> Vec<u8> {
         let mut out = Vec::new();
         ciborium::into_writer(val, &mut out).expect("编码 CBOR 响应体应成功");
         out
     }
 
-    let state = Arc::new(Mutex::new(MockRelayState::default()));
+    let server_identity = ServerIdentityKey::generate();
+    let server_pub = server_identity.public_key_bytes();
+    let state = Arc::new(Mutex::new(ZeroTrustMockRelayState {
+        server_identity,
+        allowlist_mode: password.is_none(),
+        password_hash: password.map(hash_relay_credential),
+        enroll_token_hashes: enroll_tokens
+            .iter()
+            .map(|t| hash_relay_credential(t))
+            .collect::<HashSet<_>>(),
+        enrolled_devices: HashSet::new(),
+        challenges: HashMap::new(),
+        sessions: HashMap::new(),
+        pairings: HashMap::new(),
+        blobs: HashMap::new(),
+        staged_events: Vec::new(),
+        staged_file_requests: 0,
+        backfill_with_proof_count: 0,
+        next_seq: 0,
+    }));
+
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server_state = Arc::clone(&state);
 
-    let server_task = tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         while let Ok((mut sock, _)) = listener.accept().await {
             let st = Arc::clone(&server_state);
             tokio::spawn(async move {
@@ -1097,12 +1154,28 @@ async fn cli_relay_pairing_and_file_upload_download_roundtrip() {
 
                 let mut content_len: usize = 0;
                 let mut session_tok = String::new();
+                let mut pop_ts: Option<u64> = None;
+                let mut pop_mac = String::new();
+                let mut upload_tok: Option<String> = None;
+                let mut target_mid: Option<String> = None;
+                let mut event_id_hdr: Option<String> = None;
                 for line in lines {
                     if let Some((k, v)) = line.split_once(':') {
+                        let v = v.trim();
                         if k.eq_ignore_ascii_case("content-length") {
-                            content_len = v.trim().parse().unwrap_or(0);
+                            content_len = v.parse().unwrap_or(0);
                         } else if k.eq_ignore_ascii_case("x-zclip-session") {
-                            session_tok = v.trim().to_string();
+                            session_tok = v.to_string();
+                        } else if k.eq_ignore_ascii_case("x-zclip-ts") {
+                            pop_ts = v.parse().ok();
+                        } else if k.eq_ignore_ascii_case("x-zclip-mac") {
+                            pop_mac = v.to_string();
+                        } else if k.eq_ignore_ascii_case("x-zclip-upload-token") {
+                            upload_tok = Some(v.to_string());
+                        } else if k.eq_ignore_ascii_case("x-zclip-target-membership") {
+                            target_mid = Some(v.to_string());
+                        } else if k.eq_ignore_ascii_case("x-zclip-event-id") {
+                            event_id_hdr = Some(v.to_string());
                         }
                     }
                 }
@@ -1115,42 +1188,215 @@ async fn cli_relay_pairing_and_file_upload_download_roundtrip() {
                 }
                 let body = &raw[header_end..header_end + content_len];
 
+                let verify_pop = |guard: &ZeroTrustMockRelayState| -> Option<DeviceId> {
+                    let (dev, mac_key) = guard.sessions.get(&session_tok)?;
+                    let ts = pop_ts?;
+                    let mac_bytes = hex::decode(&pop_mac).ok()?;
+                    let mac_arr: [u8; 32] = mac_bytes.try_into().ok()?;
+                    let body_sha = sha256(body);
+                    let extra = compute_extra_headers_digest(
+                        upload_tok.as_deref(),
+                        target_mid.as_deref(),
+                        event_id_hdr.as_deref(),
+                    );
+                    if verify_request_pop_mac(
+                        mac_key, &method, &path, ts, &body_sha, &extra, &mac_arr,
+                    ) {
+                        Some(*dev)
+                    } else {
+                        None
+                    }
+                };
+
                 let (status, resp_body) = if method == "POST" && path == PATH_AUTH_BEGIN {
                     let req: AuthBeginRequest = decode_cbor(body);
-                    assert_eq!(req.instance_password, "TEST_RELAY_PW");
                     let cid = random_bytes::<16>();
                     let snonce = random_bytes::<32>();
-                    st.lock()
-                        .unwrap()
-                        .challenges
-                        .insert(cid, DeviceId(req.identity.device_id));
+                    let server_eph = EphemeralX25519Key::generate();
+                    let server_eph_pub = server_eph.public_bytes();
+                    let dev = DeviceId(req.identity.device_id);
+                    let now = 1_700_000_000_000u64;
+                    let exp = 4_102_444_800_000u64;
+
+                    let mut guard = st.lock().unwrap();
+                    let server_pub = guard.server_identity.public_key_bytes();
+                    let shared = server_eph.diffie_hellman(&req.client_eph_pub).unwrap();
+                    let keys = derive_relay_auth_keys(
+                        &shared,
+                        &cid,
+                        &req.client_nonce,
+                        &snonce,
+                        &req.client_eph_pub,
+                        &server_eph_pub,
+                        &dev.0,
+                        &server_pub,
+                    )
+                    .unwrap();
+                    let server_tx = ServerAuthChallengeTranscript {
+                        protocol: PROTOCOL_VERSION.to_string(),
+                        challenge_id: cid,
+                        client_nonce: req.client_nonce,
+                        server_nonce: snonce,
+                        client_eph_pub: req.client_eph_pub,
+                        server_eph_pub,
+                        device_id: dev,
+                        server_identity_pub: server_pub,
+                        issued_at_ms: now,
+                        expires_at_ms: exp,
+                    };
+                    let sig = sign_canonical(
+                        &guard.server_identity.signing_key(),
+                        "auth-challenge",
+                        "server",
+                        &server_tx,
+                    )
+                    .unwrap();
+                    let client_tx = AuthChallengeTranscript {
+                        protocol: PROTOCOL_VERSION.to_string(),
+                        challenge_id: cid,
+                        server_nonce: snonce,
+                        client_nonce: req.client_nonce,
+                        client_eph_pub: req.client_eph_pub,
+                        server_eph_pub,
+                        device_id: dev,
+                        server_identity_pub: server_pub,
+                        issued_at_ms: now,
+                        expires_at_ms: exp,
+                    };
+                    guard.challenges.insert(
+                        cid,
+                        MockPendingChallenge {
+                            device_id: dev,
+                            signing_pub: req.identity.signing_public_key,
+                            transcript: client_tx,
+                            auth_proof_key: keys.auth_proof_key,
+                            session_mac_key: keys.session_mac_key,
+                        },
+                    );
                     let resp = AuthBeginResponse {
                         challenge_id: cid,
                         server_nonce: snonce,
-                        issued_at_ms: 1_700_000_000_000,
-                        expires_at_ms: 4_102_444_800_000,
+                        server_eph_pub,
+                        server_identity_pub: server_pub,
+                        issued_at_ms: now,
+                        expires_at_ms: exp,
+                        server_signature: Signature64(sig),
                     };
                     ("200 OK", encode_cbor(&resp))
                 } else if method == "POST" && path == PATH_AUTH_FINISH {
                     let req: AuthFinishRequest = decode_cbor(body);
-                    let tok = random_bytes::<16>();
-                    let dev = st
-                        .lock()
-                        .unwrap()
-                        .challenges
-                        .remove(&req.challenge_id)
-                        .unwrap();
-                    st.lock().unwrap().sessions.insert(hex::encode(tok), dev);
-                    let resp = AuthFinishResponse {
-                        session_token: tok,
-                        expires_at_ms: 4_102_444_800_000,
+                    let mut guard = st.lock().unwrap();
+                    let Some(ch) = guard.challenges.remove(&req.challenge_id) else {
+                        return;
                     };
-                    ("200 OK", encode_cbor(&resp))
+                    assert!(
+                        verify_canonical(
+                            &ch.signing_pub,
+                            "auth-challenge",
+                            "device",
+                            &ch.transcript,
+                            &req.signature.0
+                        )
+                        .is_ok(),
+                        "设备 Ed25519 挑战签名必须通过"
+                    );
+
+                    let mut authorized = false;
+                    if guard.allowlist_mode {
+                        if guard.enrolled_devices.contains(&ch.device_id) {
+                            authorized = true;
+                        } else {
+                            match req.credential_kind {
+                                AuthCredentialKind::SecretProof => {
+                                    if let Some(proof_vec) = req.credential_proof.as_ref() {
+                                        if let Ok(proof_arr) =
+                                            <[u8; 32]>::try_from(proof_vec.as_slice())
+                                        {
+                                            let matched =
+                                                guard.enroll_token_hashes.iter().copied().find(
+                                                    |h| {
+                                                        verify_credential_proof(
+                                                            &ch.auth_proof_key,
+                                                            h,
+                                                            &proof_arr,
+                                                        )
+                                                    },
+                                                );
+                                            if let Some(h) = matched {
+                                                guard.enroll_token_hashes.remove(&h);
+                                                guard.enrolled_devices.insert(ch.device_id);
+                                                authorized = true;
+                                            }
+                                        }
+                                    }
+                                }
+                                AuthCredentialKind::PairingGrant { pairing_id } => {
+                                    if let (Some(proof_vec), Some((psec, _))) = (
+                                        req.credential_proof.as_ref(),
+                                        guard.pairings.get(&pairing_id),
+                                    ) {
+                                        if let Ok(proof_arr) =
+                                            <[u8; 32]>::try_from(proof_vec.as_slice())
+                                        {
+                                            if verify_pairing_grant_proof(
+                                                &ch.auth_proof_key,
+                                                &pairing_id,
+                                                psec,
+                                                &proof_arr,
+                                            ) {
+                                                guard.enrolled_devices.insert(ch.device_id);
+                                                authorized = true;
+                                            }
+                                        }
+                                    }
+                                }
+                                AuthCredentialKind::None => {}
+                            }
+                        }
+                    } else if let (Some(pw_hash), Some(proof_vec)) =
+                        (guard.password_hash, req.credential_proof.as_ref())
+                    {
+                        if let Ok(proof_arr) = <[u8; 32]>::try_from(proof_vec.as_slice()) {
+                            authorized =
+                                verify_credential_proof(&ch.auth_proof_key, &pw_hash, &proof_arr);
+                        }
+                    }
+
+                    if !authorized {
+                        let err = RelayErrorEnvelope {
+                            code: "auth_failed".to_string(),
+                            retryable: false,
+                            message: "unauthorized".to_string(),
+                        };
+                        ("401 Unauthorized", encode_cbor(&err))
+                    } else {
+                        let tok = random_bytes::<16>();
+                        guard
+                            .sessions
+                            .insert(hex::encode(tok), (ch.device_id, ch.session_mac_key));
+                        let resp = AuthFinishResponse {
+                            session_token: tok,
+                            expires_at_ms: 4_102_444_800_000,
+                            server_capabilities: ServerCapabilities {
+                                max_relay_file_bytes: 50 * 1024 * 1024,
+                                udp_stun_addr: None,
+                                auth_mode: if guard.allowlist_mode {
+                                    "allowlist".to_string()
+                                } else {
+                                    "password".to_string()
+                                },
+                                device_enrolled: guard.enrolled_devices.contains(&ch.device_id),
+                            },
+                        };
+                        ("200 OK", encode_cbor(&resp))
+                    }
                 } else if method == "POST" && path == PATH_PAIRING_CREATE {
                     let _req: PairingCreateRequest = decode_cbor(body);
+                    let mut guard = st.lock().unwrap();
+                    assert!(verify_pop(&guard).is_some(), "PoP MAC 校验必须通过");
                     let pid = random_bytes::<16>();
                     let psec = random_bytes::<16>();
-                    st.lock().unwrap().pairings.insert(pid, (psec, Vec::new()));
+                    guard.pairings.insert(pid, (psec, Vec::new()));
                     let resp = PairingCreateResponse {
                         pairing_id: pid,
                         pairing_secret: psec,
@@ -1161,7 +1407,7 @@ async fn cli_relay_pairing_and_file_upload_download_roundtrip() {
                 } else if method == "POST" && path == PATH_PAIRING_EXCHANGE {
                     let req: PairingExchangeRequest = decode_cbor(body);
                     let mut guard = st.lock().unwrap();
-                    let sender = *guard.sessions.get(&session_tok).unwrap();
+                    let sender = verify_pop(&guard).expect("PoP MAC 校验必须通过");
                     let (_sec, items) = guard.pairings.get_mut(&req.pairing_id).unwrap();
                     if let Some(payload) = req.outbound_payload {
                         let seq = (items.len() as u64) + 1;
@@ -1181,6 +1427,7 @@ async fn cli_relay_pairing_and_file_upload_download_roundtrip() {
                 } else if method == "POST" && path == PATH_FILES_STAGE {
                     let req: StageFileRequest = decode_cbor(body);
                     let mut guard = st.lock().unwrap();
+                    assert!(verify_pop(&guard).is_some(), "PoP MAC 校验必须通过");
                     guard.staged_file_requests += 1;
                     let tickets = req
                         .chunks
@@ -1202,6 +1449,7 @@ async fn cli_relay_pairing_and_file_upload_download_roundtrip() {
                 } else if method == "POST" && path == PATH_EVENTS_STAGE {
                     let req: StageEventRequest = decode_cbor(body);
                     let mut guard = st.lock().unwrap();
+                    assert!(verify_pop(&guard).is_some(), "PoP MAC 校验必须通过");
                     guard.next_seq += 1;
                     let seq = guard.next_seq;
                     let present = guard.blobs.contains_key(&req.descriptor.ciphertext_digest);
@@ -1218,11 +1466,13 @@ async fn cli_relay_pairing_and_file_upload_download_roundtrip() {
                 } else if let Some(hex_digest) = path.strip_prefix(&format!("{PATH_BLOBS_PREFIX}/"))
                 {
                     let digest = Digest32::from_hex(hex_digest).unwrap();
+                    let mut guard = st.lock().unwrap();
+                    assert!(verify_pop(&guard).is_some(), "Blob PoP MAC 校验必须通过");
                     if method == "PUT" {
-                        st.lock().unwrap().blobs.insert(digest, body.to_vec());
+                        guard.blobs.insert(digest, body.to_vec());
                         ("200 OK", Vec::new())
                     } else if method == "GET" {
-                        match st.lock().unwrap().blobs.get(&digest).cloned() {
+                        match guard.blobs.get(&digest).cloned() {
                             Some(bytes) => ("200 OK", bytes),
                             None => ("404 Not Found", Vec::new()),
                         }
@@ -1231,7 +1481,11 @@ async fn cli_relay_pairing_and_file_upload_download_roundtrip() {
                     }
                 } else if method == "POST" && path == PATH_BACKFILL_LIST {
                     let req: BackfillQueryRequest = decode_cbor(body);
-                    let guard = st.lock().unwrap();
+                    let mut guard = st.lock().unwrap();
+                    assert!(verify_pop(&guard).is_some(), "PoP MAC 校验必须通过");
+                    if req.membership_proof.is_some() {
+                        guard.backfill_with_proof_count += 1;
+                    }
                     let items: Vec<BackfillEventItem> = guard
                         .staged_events
                         .iter()
@@ -1252,6 +1506,8 @@ async fn cli_relay_pairing_and_file_upload_download_roundtrip() {
                     ("200 OK", encode_cbor(&resp))
                 } else if method == "POST" && path == PATH_RECEIPTS {
                     let receipt: zclip_protocol::delivery::SignedReceipt = decode_cbor(body);
+                    let guard = st.lock().unwrap();
+                    assert!(verify_pop(&guard).is_some(), "PoP MAC 校验必须通过");
                     let resp = ReceiptAckResponse {
                         op_id: receipt.op_id,
                         accepted: true,
@@ -1271,13 +1527,22 @@ async fn cli_relay_pairing_and_file_upload_download_roundtrip() {
         }
     });
 
-    let relay_url = format!("http://{addr}");
+    (format!("http://{addr}"), state, server_pub, task)
+}
+
+/// 验证经中转 `zclip-relay://` 跨网双签配对、`send_files` 自动签名上传分块、离线补收（携带成员归属证明）与 `get_item` 自动从中转下载还原闭环。
+#[tokio::test]
+async fn cli_relay_pairing_and_file_upload_download_roundtrip() {
+    let (relay_url, state, server_pub, server_task) =
+        spawn_zero_trust_mock_relay(Some("TEST_RELAY_PW"), &[]).await;
+
     let tmp = TempDirGuard::new("relay_pair_and_file");
     let inviter = CliApp::open(CliConfig {
         data_dir: tmp.path().join("inviter"),
         relay: Some(RelayConfig {
             url: relay_url.clone(),
             password: "TEST_RELAY_PW".to_string(),
+            server_pubkey: Some(server_pub),
         }),
         device_name: Some("Relay-Inviter".to_string()),
     })
@@ -1287,6 +1552,7 @@ async fn cli_relay_pairing_and_file_upload_download_roundtrip() {
         relay: Some(RelayConfig {
             url: relay_url,
             password: "TEST_RELAY_PW".to_string(),
+            server_pubkey: Some(server_pub),
         }),
         device_name: Some("Relay-Invitee".to_string()),
     })
@@ -1334,6 +1600,10 @@ async fn cli_relay_pairing_and_file_upload_download_roundtrip() {
     // 3. 被邀请方执行 sync_once 离线补收元数据信封，随后调用 get_item 自动从中转下载全部分块并校验还原。
     let synced = invitee.sync_once().await.expect("被邀请方补收应成功");
     assert_eq!(synced.backfilled, 1);
+    assert!(
+        state.lock().unwrap().backfill_with_proof_count >= 1,
+        "CLI 离线补收必须透传 self_membership_record 归属证明"
+    );
 
     let restore_dir = tmp.path().join("relay_restored");
     let got = invitee
@@ -1352,6 +1622,213 @@ async fn cli_relay_pairing_and_file_upload_download_roundtrip() {
         }
         other => panic!("期望 FilesRestored，实际 {other:?}"),
     }
+
+    server_task.abort();
+}
+
+/// 验证命令行 `--relay-url` / `--relay-pubkey` 与环境变量 `ZCLIP_RELAY_URL` / `ZCLIP_RELAY_PUBKEY`
+/// 的无密码白名单配置、短指纹展示及非法公钥中文拒绝。
+#[test]
+fn cli_relay_pubkey_flag_and_env_validation() {
+    let tmp = TempDirGuard::new("relay_pubkey_cli");
+    let data_dir = tmp.path().join("data");
+    let server_id = zclip_crypto::auth::ServerIdentityKey::generate();
+    let pub_hex = server_id.public_key_hex();
+    let expected_fp =
+        zclip_crypto::auth::format_server_pubkey_short_fingerprint(&server_id.public_key_bytes());
+
+    // 1. 仅传 --relay-url 与 --relay-pubkey（无密码）：status --json 显示已配置及服务端短指纹。
+    let out = run_zclip(
+        &data_dir,
+        &[
+            "--relay-url",
+            "https://relay.allowlist.example",
+            "--relay-pubkey",
+            &pub_hex,
+            "status",
+            "--json",
+        ],
+        None,
+    );
+    let report: StatusReport =
+        serde_json::from_str(&assert_ok_stdout(&out)).expect("status JSON 应合法");
+    assert!(report.relay_configured);
+    assert_eq!(
+        report.relay_server_fingerprint.as_deref(),
+        Some(expected_fp.as_str())
+    );
+
+    // 2. 非法 --relay-pubkey 必须失败并返回清晰中文报错。
+    let bad_flag = run_zclip(
+        &data_dir,
+        &["--relay-pubkey", "invalid-hex", "status"],
+        None,
+    );
+    assert!(!bad_flag.status.success());
+    let bad_stderr = String::from_utf8_lossy(&bad_flag.stderr);
+    assert!(bad_stderr.contains("--relay-pubkey") && bad_stderr.contains("64 位十六进制"));
+
+    // 3. 环境变量 ZCLIP_RELAY_URL + ZCLIP_RELAY_PUBKEY（无 ZCLIP_RELAY_PASSWORD）支持免密加载；非法公钥被拒绝。
+    let bin =
+        std::env::var("ZCLIP_TEST_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_zclip").to_string());
+    let env_ok = Command::new(&bin)
+        .env_remove("ZCLIP_DATA_DIR")
+        .env_remove("ZCLIP_RELAY_PASSWORD")
+        .env("ZCLIP_RELAY_URL", "https://relay.env.allowlist.example")
+        .env("ZCLIP_RELAY_PUBKEY", &pub_hex)
+        .arg("--data-dir")
+        .arg(&data_dir)
+        .args(["status", "--json"])
+        .output()
+        .expect("执行 zclip 应成功");
+    let env_report: StatusReport =
+        serde_json::from_str(&assert_ok_stdout(&env_ok)).expect("status JSON 应合法");
+    assert!(env_report.relay_configured);
+    assert_eq!(
+        env_report.relay_server_fingerprint.as_deref(),
+        Some(expected_fp.as_str())
+    );
+
+    let env_bad = Command::new(&bin)
+        .env_remove("ZCLIP_DATA_DIR")
+        .env_remove("ZCLIP_RELAY_PASSWORD")
+        .env("ZCLIP_RELAY_URL", "https://relay.env.allowlist.example")
+        .env("ZCLIP_RELAY_PUBKEY", "not-64-hex")
+        .arg("--data-dir")
+        .arg(&data_dir)
+        .arg("status")
+        .output()
+        .expect("执行 zclip 应成功");
+    assert!(!env_bad.status.success());
+    assert!(String::from_utf8_lossy(&env_bad.stderr).contains("ZCLIP_RELAY_PUBKEY"));
+}
+
+/// 验证 CLI 在 `allowlist` 零信任模式下完整闭环：
+/// 一次性注册码入白名单 -> 无密码免密发邀请 -> 被邀请方无密码凭 `PairingGrant` 自动准入并继承服务端公钥
+/// -> 无密码同步与归属证明补收 -> 错误服务端公钥硬阻断。
+#[tokio::test]
+async fn cli_zero_trust_allowlist_passwordless_pairing_grant_and_pubkey_pin_block() {
+    let enroll_token = format!(
+        "{}{}",
+        zclip_protocol::relay::ENROLLMENT_TOKEN_PREFIX,
+        hex::encode(random_bytes::<16>())
+    );
+    let (relay_url, state, server_pub, server_task) =
+        spawn_zero_trust_mock_relay(None, &[enroll_token.as_str()]).await;
+
+    let tmp = TempDirGuard::new("cli_zt_allowlist");
+    let inviter_dir = tmp.path().join("inviter");
+    let invitee_dir = tmp.path().join("invitee");
+
+    // 1. 邀请方首次凭一次性注册码完成认证入白名单。
+    {
+        let inviter_enroll = CliApp::open(CliConfig {
+            data_dir: inviter_dir.clone(),
+            relay: Some(RelayConfig {
+                url: relay_url.clone(),
+                password: enroll_token,
+                server_pubkey: Some(server_pub),
+            }),
+            device_name: Some("CLI-Owner".to_string()),
+        })
+        .unwrap();
+        let _ = inviter_enroll
+            .sync_once()
+            .await
+            .expect("一次性注册码首次认证入白名单应成功");
+    }
+
+    // 2. 邀请方彻底清空密码，纯 Ed25519 免密发起 zclip-relay:// 邀请；被邀请方无密码无预配置直接 pair_join。
+    let inviter = CliApp::open(CliConfig {
+        data_dir: inviter_dir,
+        relay: Some(RelayConfig {
+            url: relay_url.clone(),
+            password: String::new(),
+            server_pubkey: Some(server_pub),
+        }),
+        device_name: Some("CLI-Owner".to_string()),
+    })
+    .unwrap();
+    let invitee_join = CliApp::open(CliConfig {
+        data_dir: invitee_dir.clone(),
+        relay: None,
+        device_name: Some("CLI-Invitee-NoPw".to_string()),
+    })
+    .unwrap();
+
+    let (code_tx, code_rx) = oneshot::channel::<String>();
+    let code_tx_slot = std::sync::Mutex::new(Some(code_tx));
+    let loopback = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+    let (inv_res, join_res) = tokio::join!(
+        inviter.pair_invite_relay(
+            15,
+            move |info| {
+                if let Some(tx) = code_tx_slot.lock().unwrap().take() {
+                    let _ = tx.send(info.invite_code.clone());
+                }
+            },
+            std::future::pending::<()>(),
+        ),
+        async {
+            let code = code_rx.await.unwrap();
+            invitee_join.pair_join(&code, loopback).await
+        }
+    );
+    assert_eq!(
+        inv_res.expect("免密邀请方配对应成功").active_member_count,
+        2
+    );
+    assert_eq!(
+        join_res
+            .expect("无密码 PairingGrant 跨网配对入组应成功")
+            .active_member_count,
+        2
+    );
+
+    // 3. 邀请方免密发送文本，被邀请方无密码同步并经归属证明补收。
+    let sent = inviter
+        .send_text("ZERO_TRUST_ALLOWLIST_CLI_SYNC".to_string(), false)
+        .await
+        .expect("免密发送文本应成功");
+    assert_eq!(sent.outbound_tasks, 1);
+
+    let invitee_pwless = CliApp::open(CliConfig {
+        data_dir: invitee_dir.clone(),
+        relay: Some(RelayConfig {
+            url: relay_url.clone(),
+            password: String::new(),
+            server_pubkey: Some(server_pub),
+        }),
+        device_name: None,
+    })
+    .unwrap();
+    let sync_rep = invitee_pwless
+        .sync_once()
+        .await
+        .expect("已入白名单设备无密码同步应成功");
+    assert_eq!(sync_rep.backfilled, 1);
+    assert!(state.lock().unwrap().backfill_with_proof_count >= 1);
+
+    // 4. 错误服务端钉扎公钥必须立即触发 ServerIdentityMismatch 硬阻断。
+    let wrong_server = zclip_crypto::auth::ServerIdentityKey::generate();
+    let invitee_wrong_pin = CliApp::open(CliConfig {
+        data_dir: invitee_dir,
+        relay: Some(RelayConfig {
+            url: relay_url,
+            password: String::new(),
+            server_pubkey: Some(wrong_server.public_key_bytes()),
+        }),
+        device_name: None,
+    })
+    .unwrap();
+    let pin_err = invitee_wrong_pin
+        .sync_once()
+        .await
+        .expect_err("错误服务端公钥必须硬阻断同步");
+    assert!(matches!(
+        pin_err,
+        zclip_cli::app::CliError::Net(zclip_net::NetError::ServerIdentityMismatch { .. })
+    ));
 
     server_task.abort();
 }

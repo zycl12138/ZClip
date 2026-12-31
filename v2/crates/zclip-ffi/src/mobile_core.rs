@@ -23,9 +23,11 @@ use zclip_core::{
     Clock, CoreError, InboundDecision, MembershipMergeOutcome, PeerDispatchError, SyncEngine,
     SystemClock, Transport,
 };
+use zclip_crypto::auth::{format_server_pubkey_short_fingerprint, parse_server_pubkey_hex};
 use zclip_crypto::canonical::{from_canonical_cbor, to_canonical_cbor};
 use zclip_crypto::e2ee::LocalStorageCipher;
 use zclip_crypto::identity::DeviceKeyMaterial;
+use zclip_crypto::Zeroizing;
 use zclip_net::{
     file_chunk_handler_from_vault, invitee_run_relay_pairing, inviter_run_relay_pairing,
     open_relay_pairing_invite, HybridTransport, LanHandlers, LanInviteCode, LanNode, LanTransport,
@@ -102,20 +104,61 @@ pub const DEFAULT_MOBILE_PAIR_TTL_SECS: u64 = 300;
 /// 默认跨网配对等待超时（秒）。
 pub const DEFAULT_MOBILE_PAIR_TIMEOUT_SECS: u64 = 300;
 
-/// 移动端远程密文中转配置（自定义 `Debug` 严格隐藏密码）。
+/// `Option<[u8; 32]>` 以 64 位小写十六进制字符串持久化到加密 `mobile_relay.cbor` 的编解码模块。
+mod opt_hex_pubkey {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use zclip_crypto::auth::parse_server_pubkey_hex;
+
+    /// 将可选 32 字节公钥编码为可选 64 位小写十六进制字符串。
+    pub fn serialize<S>(val: &Option<[u8; 32]>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match val {
+            Some(bytes) => serializer.serialize_some(&hex::encode(bytes)),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    /// 将可选 64 位十六进制字符串解码并校验为合法 Ed25519 公钥。
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<[u8; 32]>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let opt = Option::<String>::deserialize(deserializer)?;
+        match opt {
+            None => Ok(None),
+            Some(raw) if raw.trim().is_empty() => Ok(None),
+            Some(raw) => parse_server_pubkey_hex(&raw)
+                .map(Some)
+                .map_err(serde::de::Error::custom),
+        }
+    }
+}
+
+/// 移动端远程密文中转配置（自定义 `Debug` 严格隐藏密码，仅输出服务端公钥短指纹）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MobileRelayConfig {
     /// 远程自建中转服务基础地址（如 `https://relay.example.com`）。
     pub url: String,
-    /// 自建中转实例连接密码（严禁写入日志）。
+    /// 自建中转实例连接密码或一次性注册码（允许为空字符串，支持白名单设备免密认证；严禁写入日志）。
+    #[serde(default)]
     pub password: String,
+    /// 可选的已钉扎或 TOFU 锁定的服务端 Ed25519 长期身份公钥（以 64 位 hex 加密落盘）。
+    #[serde(default, with = "opt_hex_pubkey")]
+    pub server_pubkey: Option<[u8; 32]>,
 }
 
 impl fmt::Debug for MobileRelayConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let server_fp = self
+            .server_pubkey
+            .as_ref()
+            .map(format_server_pubkey_short_fingerprint);
         f.debug_struct("MobileRelayConfig")
             .field("url", &self.url)
             .field("password", &"[REDACTED]")
+            .field("server_fingerprint", &server_fp)
             .finish()
     }
 }
@@ -187,6 +230,9 @@ pub struct MobileDeviceSummary {
     /// 是否已配置远程密文中转。
     #[serde(default)]
     pub relay_configured: bool,
+    /// 已钉扎或 TOFU 锁定的远程中转服务端公钥短指纹（未锁定时为 `None`）。
+    #[serde(default)]
+    pub relay_server_fingerprint: Option<String>,
 }
 
 /// 移动端历史条目按需解密后的完整详情（仅在用户点击查看或复制时读取）。
@@ -525,7 +571,7 @@ pub struct MobileCore {
     engine: Arc<SyncEngine<SqliteStore, SystemClock>>,
     vault: Arc<EncryptedFileVault>,
     platform: MobilePlatform,
-    relay_config: RwLock<Option<MobileRelayConfig>>,
+    relay_config: Arc<RwLock<Option<MobileRelayConfig>>>,
     pending_relay_invite: Mutex<Option<RelayInviteCode>>,
     send_lock: Mutex<()>,
 }
@@ -554,7 +600,7 @@ impl MobileCore {
             engine,
             vault,
             platform,
-            relay_config: RwLock::new(relay),
+            relay_config: Arc::new(RwLock::new(relay)),
             pending_relay_invite: Mutex::new(None),
             send_lock: Mutex::new(()),
         })
@@ -580,13 +626,73 @@ impl MobileCore {
         self.relay_config.read().ok().and_then(|g| g.clone())
     }
 
+    /// 返回当前已钉扎或 TOFU 锁定的远程中转服务端公钥短指纹（未锁定时返回 `None`）。
+    pub fn relay_server_fingerprint(&self) -> Option<String> {
+        self.relay_config()
+            .and_then(|c| c.server_pubkey)
+            .map(|pk| format_server_pubkey_short_fingerprint(&pk))
+    }
+
+    /// 统一构造移动端远程密文中转客户端，透传服务端钉扎公钥与设备备注名，
+    /// 并注册 TOFU 回调在首次验签服务端公钥时自动加密持久化到 `mobile_relay.cbor`。
+    fn build_relay_client(
+        &self,
+        relay_cfg: &MobileRelayConfig,
+        keys: Arc<DeviceKeyMaterial>,
+        timeout_ms: u64,
+    ) -> FfiResult<RelayClient> {
+        let device_label = self
+            .engine
+            .current_meta()
+            .ok()
+            .map(|m| m.display_name)
+            .filter(|s| !s.is_empty());
+        let client_cfg = RelayClientConfig {
+            base_url: relay_cfg.url.clone(),
+            instance_password: relay_cfg.password.clone(),
+            request_timeout_ms: timeout_ms,
+            expected_server_pubkey: relay_cfg.server_pubkey,
+            device_label,
+            pairing_grant: None,
+        };
+        let relay_state = Arc::clone(&self.relay_config);
+        let data_dir = self.data_dir.clone();
+        let master_key = Zeroizing::new(*self.engine.key_material().storage_master_key());
+        let expected_url = relay_cfg.url.clone();
+
+        let client = RelayClient::new(client_cfg, keys)?.with_on_server_pubkey_observed(Arc::new(
+            move |observed_pk| {
+                let updated = {
+                    let Ok(mut guard) = relay_state.write() else {
+                        return;
+                    };
+                    match guard.as_mut() {
+                        Some(cfg) if cfg.url == expected_url && cfg.server_pubkey.is_none() => {
+                            cfg.server_pubkey = Some(observed_pk);
+                            Some(cfg.clone())
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some(cfg) = updated {
+                    let _ = save_encrypted_relay_config(&data_dir, &master_key, Some(&cfg));
+                }
+            },
+        ));
+        Ok(client)
+    }
+
     /// 获取本机脱敏设备摘要、成员概览、文件缓存占用、中转配置态、暂停态与待发任务数量。
     pub fn device_summary(&self) -> FfiResult<MobileDeviceSummary> {
         let meta = self.engine.current_meta()?;
         let group_state = self.engine.active_group_state()?;
         let pending_outbox_count = self.pending_outbox_count()?;
         let file_vault_bytes = self.vault.disk_usage_bytes()?;
-        let relay_configured = self.relay_config().is_some();
+        let relay_cfg = self.relay_config();
+        let relay_configured = relay_cfg.is_some();
+        let relay_server_fingerprint = relay_cfg
+            .and_then(|c| c.server_pubkey)
+            .map(|pk| format_server_pubkey_short_fingerprint(&pk));
 
         Ok(MobileDeviceSummary {
             device_id_masked: mask_device_id(&self.engine.device_id()),
@@ -600,6 +706,7 @@ impl MobileCore {
             pending_outbox_count,
             file_vault_bytes,
             relay_configured,
+            relay_server_fingerprint,
         })
     }
 
@@ -755,16 +862,9 @@ impl MobileCore {
             let keys = self.load_identity_keys()?;
             let self_mid = self.engine.self_membership_id()?;
             let vault = Arc::clone(&self.vault);
+            let client = self.build_relay_client(&relay_cfg, keys, DEFAULT_RELAY_TIMEOUT_MS)?;
 
             downloaded_chunks = run_current_thread_async(async move {
-                let client = RelayClient::new(
-                    RelayClientConfig {
-                        base_url: relay_cfg.url,
-                        instance_password: relay_cfg.password,
-                        request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-                    },
-                    keys,
-                )?;
                 let mut count = 0usize;
                 for (_file_idx, chunk) in missing {
                     let bytes = client
@@ -964,6 +1064,7 @@ impl MobileCore {
     pub fn approve_member(&self, target: MembershipId) -> FfiResult<MobileMembershipActionReport> {
         let group_id = self.engine.current_group_id()?;
         let self_mid = self.engine.self_membership_id()?;
+        let self_proof = self.engine.self_membership_record().ok();
         let (record, outcome) = self.engine.approve_quarantined_member(target)?;
         let after = self.engine.active_group_state()?;
         let targets: Vec<MembershipId> = after
@@ -971,7 +1072,13 @@ impl MobileCore {
             .into_iter()
             .map(|m| m.membership_id)
             .collect();
-        self.try_broadcast_membership_via_relay(group_id, self_mid, targets, vec![record]);
+        self.try_broadcast_membership_via_relay(
+            group_id,
+            self_mid,
+            self_proof,
+            targets,
+            vec![record],
+        );
 
         Ok(MobileMembershipActionReport {
             target_membership_id_hex: target.to_hex(),
@@ -985,6 +1092,7 @@ impl MobileCore {
     pub fn remove_member(&self, target: MembershipId) -> FfiResult<MobileMembershipActionReport> {
         let group_id = self.engine.current_group_id()?;
         let self_mid = self.engine.self_membership_id()?;
+        let self_proof = self.engine.self_membership_record().ok();
         let pre_state = self.engine.active_group_state()?;
         let targets: Vec<MembershipId> = pre_state
             .peer_members(&self_mid)
@@ -994,7 +1102,13 @@ impl MobileCore {
 
         let (record, outcome) = self.engine.remove_member(target)?;
         let after = self.engine.active_group_state()?;
-        self.try_broadcast_membership_via_relay(group_id, self_mid, targets, vec![record]);
+        self.try_broadcast_membership_via_relay(
+            group_id,
+            self_mid,
+            self_proof,
+            targets,
+            vec![record],
+        );
 
         Ok(MobileMembershipActionReport {
             target_membership_id_hex: target.to_hex(),
@@ -1008,6 +1122,7 @@ impl MobileCore {
     pub fn exit_group(&self) -> FfiResult<MembershipMergeOutcome> {
         let old_group_id = self.engine.current_group_id()?;
         let old_self_mid = self.engine.self_membership_id()?;
+        let old_self_proof = self.engine.self_membership_record().ok();
         let pre_state = self.engine.active_group_state()?;
         let targets: Vec<MembershipId> = pre_state
             .peer_members(&old_self_mid)
@@ -1016,24 +1131,74 @@ impl MobileCore {
             .collect();
 
         let (record, outcome) = self.engine.exit_group()?;
-        self.try_broadcast_membership_via_relay(old_group_id, old_self_mid, targets, vec![record]);
+        self.try_broadcast_membership_via_relay(
+            old_group_id,
+            old_self_mid,
+            old_self_proof,
+            targets,
+            vec![record],
+        );
         Ok(outcome)
     }
 
-    /// 配置或清空远程密文中转连接信息（以本机存储主密钥加密落盘 `mobile_relay.cbor`，绝不留明文密码）。
+    /// 配置或清空远程密文中转连接信息（允许密码留空以支持白名单设备免密接入，加密落盘 `mobile_relay.cbor`）。
+    ///
+    /// 当 `url` 与当前已保存地址一致时，自动保留此前已钉扎或 TOFU 锁定的服务端公钥。
     pub fn configure_relay(
         &self,
         url: Option<String>,
         password: Option<String>,
     ) -> FfiResult<bool> {
+        self.configure_relay_pinned(url, password, None)
+    }
+
+    /// 配置或清空远程密文中转连接信息与可选服务端 Ed25519 钉扎公钥（64 位十六进制）。
+    ///
+    /// - `url` 为 `None` 或空串时清空配置；
+    /// - `password` 允许为 `None` 或空串（支持 `allowlist` 模式下已入白名单设备纯 Ed25519 免密认证）；
+    /// - `server_pubkey_hex` 为 `Some(64hex)` 时显式校验并钉扎公钥；为 `Some("")` 时主动清除已有钉扎；
+    ///   为 `None` 且中转地址未变更时保留既有钉扎公钥。
+    pub fn configure_relay_pinned(
+        &self,
+        url: Option<String>,
+        password: Option<String>,
+        server_pubkey_hex: Option<String>,
+    ) -> FfiResult<bool> {
+        enum PubkeyAction {
+            PreserveIfSameUrl,
+            Clear,
+            Pin([u8; 32]),
+        }
+
         let url_clean = url.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let pw_clean = password
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        let pubkey_action = match server_pubkey_hex {
+            None => PubkeyAction::PreserveIfSameUrl,
+            Some(raw) if raw.trim().is_empty() => PubkeyAction::Clear,
+            Some(raw) => {
+                let pk = parse_server_pubkey_hex(&raw).map_err(|_| {
+                    FfiError::InvalidArgument(
+                        "server_pubkey_hex 必须为合法的 64 位十六进制 Ed25519 服务端公钥"
+                            .to_string(),
+                    )
+                })?;
+                PubkeyAction::Pin(pk)
+            }
+        };
 
-        let new_cfg = match (url_clean, pw_clean) {
-            (None, None) => None,
-            (Some(url), Some(password)) => {
+        let existing = self.relay_config();
+        let new_cfg = match url_clean {
+            None => {
+                if pw_clean.is_some() || matches!(pubkey_action, PubkeyAction::Pin(_)) {
+                    return Err(FfiError::InvalidArgument(
+                        "配置远程中转或钉扎服务端公钥时必须提供有效的 url".to_string(),
+                    ));
+                }
+                None
+            }
+            Some(url) => {
                 let valid_scheme = url.starts_with("https://")
                     || url.starts_with("http://")
                     || url.starts_with("wss://")
@@ -1043,13 +1208,19 @@ impl MobileCore {
                         "中转地址必须以 http://、https://、ws:// 或 wss:// 开头".to_string(),
                     ));
                 }
-                Some(MobileRelayConfig { url, password })
-            }
-            _ => {
-                return Err(FfiError::InvalidArgument(
-                    "配置远程中转时必须同时提供 url 与 password，或两者均留空以清空配置"
-                        .to_string(),
-                ));
+                let server_pubkey = match pubkey_action {
+                    PubkeyAction::Pin(pk) => Some(pk),
+                    PubkeyAction::Clear => None,
+                    PubkeyAction::PreserveIfSameUrl => existing
+                        .as_ref()
+                        .filter(|cfg| cfg.url == url)
+                        .and_then(|cfg| cfg.server_pubkey),
+                };
+                Some(MobileRelayConfig {
+                    url,
+                    password: pw_clean.unwrap_or_default(),
+                    server_pubkey,
+                })
             }
         };
 
@@ -1069,6 +1240,8 @@ impl MobileCore {
     }
 
     /// 自动识别 `zclip-lan://` 与 `zclip-relay://` 配对邀请码并执行端到端加密双签入组。
+    ///
+    /// 跨网配对支持无密码 `PairingGrant` 自动准入，并自动将邀请码携带或首次验签确认的服务端公钥钉扎落盘。
     pub fn join_pairing_code(
         &self,
         code: &str,
@@ -1084,31 +1257,42 @@ impl MobileCore {
 
         if trimmed.starts_with(RELAY_INVITE_PREFIX) {
             let invite = RelayInviteCode::decode_string(trimmed)?;
-            let password = relay_password
+            let password_opt = relay_password
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
-                .or_else(|| self.relay_config().map(|c| c.password))
-                .ok_or_else(|| {
-                    FfiError::InvalidArgument(
-                        "加入 zclip-relay:// 跨网配对需要提供 relay_password 或先配置远程中转"
-                            .to_string(),
-                    )
-                })?;
+                .or_else(|| {
+                    self.relay_config()
+                        .map(|c| c.password.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                });
 
-            let relay_url = invite.relay_url.clone();
             let relay_url_for_save = invite.relay_url.clone();
-            let pw_for_save = password.clone();
+            let pw_for_save = password_opt.clone();
+            let invite_server_pub = invite.server_identity_pub;
             let display_name = meta.display_name.clone();
 
-            let completed = run_current_thread_async(async move {
-                let client = RelayClient::new(
-                    RelayClientConfig {
-                        base_url: relay_url,
-                        instance_password: password,
-                        request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-                    },
-                    Arc::clone(&keys),
-                )?;
+            let mut client_cfg = invite
+                .to_invitee_relay_config(Some(display_name.clone()), DEFAULT_RELAY_TIMEOUT_MS);
+            if let Some(pw) = password_opt {
+                client_cfg.instance_password = pw;
+            }
+            if client_cfg.expected_server_pubkey.is_none() {
+                client_cfg.expected_server_pubkey = self
+                    .relay_config()
+                    .filter(|c| c.url == relay_url_for_save)
+                    .and_then(|c| c.server_pubkey);
+            }
+
+            let observed_pub = Arc::new(Mutex::new(None::<[u8; 32]>));
+            let observed_pub_cb = Arc::clone(&observed_pub);
+            let client = RelayClient::new(client_cfg, Arc::clone(&keys))?
+                .with_on_server_pubkey_observed(Arc::new(move |pk| {
+                    if let Ok(mut slot) = observed_pub_cb.lock() {
+                        *slot = Some(pk);
+                    }
+                }));
+
+            let (completed, client_pinned) = run_current_thread_async(async move {
                 let res = invitee_run_relay_pairing(
                     &client,
                     &invite,
@@ -1118,17 +1302,36 @@ impl MobileCore {
                     Duration::from_secs(DEFAULT_MOBILE_PAIR_TIMEOUT_SECS),
                 )
                 .await?;
-                Ok::<_, FfiError>(res)
+                Ok::<_, FfiError>((res, client.pinned_server_pubkey()))
             })?;
 
             let joined = self.engine.join_group_with_records(
                 &completed.group_records,
                 completed.assigned_membership_id,
             )?;
-            // 若尚未保存中转配置，顺手加密保存该中转参数，方便后续 sync_now 直接生效。
+
+            // 将邀请码自带或握手观测到的服务端长期公钥加密钉扎持久化，防止后续接入遭中间人劫持。
+            let pinned_pub = invite_server_pub
+                .or_else(|| observed_pub.lock().ok().and_then(|g| *g))
+                .or(client_pinned);
+            let pinned_hex = pinned_pub.map(hex::encode);
             if self.relay_config().is_none() {
-                let _ = self.configure_relay(Some(relay_url_for_save), Some(pw_for_save));
+                let _ =
+                    self.configure_relay_pinned(Some(relay_url_for_save), pw_for_save, pinned_hex);
+            } else if let (Some(existing), Some(pk_hex)) = (self.relay_config(), pinned_hex) {
+                if existing.url == relay_url_for_save && existing.server_pubkey.is_none() {
+                    let _ = self.configure_relay_pinned(
+                        Some(existing.url),
+                        if existing.password.is_empty() {
+                            None
+                        } else {
+                            Some(existing.password)
+                        },
+                        Some(pk_hex),
+                    );
+                }
             }
+
             let after = self.engine.active_group_state()?;
             return Ok(MobilePairJoinReport {
                 group_id_hex: joined.current_group_id.to_hex(),
@@ -1190,15 +1393,9 @@ impl MobileCore {
             .saturating_mul(1000)
             .clamp(10_000, 10 * 60 * 1000);
 
+        let client =
+            self.build_relay_client(&relay_cfg, Arc::clone(&keys), DEFAULT_RELAY_TIMEOUT_MS)?;
         let invite = run_current_thread_async(async move {
-            let client = RelayClient::new(
-                RelayClientConfig {
-                    base_url: relay_cfg.url,
-                    instance_password: relay_cfg.password,
-                    request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-                },
-                Arc::clone(&keys),
-            )?;
             let code = open_relay_pairing_invite(
                 &client,
                 meta.current_group_id,
@@ -1254,15 +1451,9 @@ impl MobileCore {
                 .unwrap_or(DEFAULT_MOBILE_PAIR_TIMEOUT_SECS),
         );
 
+        let client =
+            self.build_relay_client(&relay_cfg, Arc::clone(&keys), DEFAULT_RELAY_TIMEOUT_MS)?;
         let outcome = run_current_thread_async(async move {
-            let client = RelayClient::new(
-                RelayClientConfig {
-                    base_url: relay_cfg.url,
-                    instance_password: relay_cfg.password,
-                    request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-                },
-                Arc::clone(&keys),
-            )?;
             let on_accepted = Arc::new(move |add_record: MembershipRecord, _member: MemberInfo| {
                 engine_cb
                     .merge_membership_records(std::slice::from_ref(&add_record))
@@ -1301,9 +1492,17 @@ impl MobileCore {
     /// 安全红线：补收的全部入站信封均经移动端校验断言，永久禁止自动覆写系统剪贴板；
     /// 同步完成后立即释放临时轻量化运行时，零闲置后台线程驻留。
     pub fn sync_now(&self) -> FfiResult<MobileSyncReport> {
-        let relay_cfg = self.relay_config();
+        let relay_client = match self.relay_config() {
+            Some(cfg) => Some(Arc::new(self.build_relay_client(
+                &cfg,
+                self.load_identity_keys()?,
+                DEFAULT_RELAY_TIMEOUT_MS,
+            )?)),
+            None => None,
+        };
         let keys = self.load_identity_keys()?;
         let meta = self.engine.current_meta()?;
+        let self_proof = self.engine.self_membership_record().ok();
         let state = self.engine.active_group_state()?;
         let engine = Arc::clone(&self.engine);
         let vault = Arc::clone(&self.vault);
@@ -1311,22 +1510,26 @@ impl MobileCore {
         run_sync_runtime_async(async move {
             let handle = tokio::runtime::Handle::current();
 
-            // 1. 构建可选远程中转客户端与传输器。
-            let relay_transport = if let Some(cfg) = relay_cfg {
-                let client = Arc::new(RelayClient::new(
-                    RelayClientConfig {
-                        base_url: cfg.url,
-                        instance_password: cfg.password,
-                        request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-                    },
-                    Arc::clone(&keys),
-                )?);
-                let transport = Arc::new(RelayTransport::new(client, handle.clone()));
+            // 1. 构建可选远程中转传输器并透传成员归属证明（安全校验阻断必须立即中止，不得静默忽略）。
+            let relay_transport = if let Some(client) = relay_client {
+                let transport = Arc::new(
+                    RelayTransport::new(client, handle.clone())
+                        .with_membership_proof(self_proof.clone()),
+                );
                 let handlers = build_mobile_relay_handlers(Arc::clone(&engine));
-                // 若中转 WS 不可达，依然继续走 HTTP 离线暂存与补收，不中断同步。
-                let _ = transport
-                    .connect_ws(meta.current_group_id, meta.self_membership_id, handlers)
-                    .await;
+                if let Err(err) = transport
+                    .connect_ws_with_proof(
+                        meta.current_group_id,
+                        meta.self_membership_id,
+                        self_proof.clone(),
+                        handlers,
+                    )
+                    .await
+                {
+                    if is_fatal_relay_security_error(&err) {
+                        return Err(FfiError::Net(err));
+                    }
+                }
                 Some(transport)
             } else {
                 None
@@ -1355,14 +1558,19 @@ impl MobileCore {
 
             let mut report = MobileSyncReport::default();
 
-            // 3. 若配置了远程中转，先执行分页离线补收并逐条提交目标签名回执（严格禁止自动覆写剪贴板）。
+            // 3. 若配置了远程中转，先执行分页离线补收并逐条提交目标签名回执（附带成员归属证明，严格禁止自动覆写剪贴板）。
             if let Some(relay) = relay_transport.as_ref() {
                 let self_mid = engine.self_membership_id()?;
                 let mut after_seq = 0u64;
                 for _ in 0..MAX_BACKFILL_PAGES {
                     match relay
                         .client()
-                        .fetch_backfill(self_mid, after_seq, BACKFILL_PAGE_LIMIT)
+                        .fetch_backfill_with_proof(
+                            self_mid,
+                            after_seq,
+                            BACKFILL_PAGE_LIMIT,
+                            self_proof.clone(),
+                        )
                         .await
                     {
                         Ok((envelopes, has_more)) => {
@@ -1401,7 +1609,16 @@ impl MobileCore {
                                 break;
                             }
                         }
-                        Err(_) => break,
+                        Err(err) => {
+                            if err.is_security_blocked() {
+                                if let Some(r) = relay_transport {
+                                    r.disconnect_ws();
+                                }
+                                lan_node.shutdown().await;
+                                return Err(FfiError::Net(err));
+                            }
+                            break;
+                        }
                     }
                 }
             }
@@ -1475,6 +1692,7 @@ impl MobileCore {
                 security_blocked: report.security_blocked,
             }),
             Err(err @ FfiError::SecurityInvariantViolation(_)) => Err(err),
+            Err(FfiError::Net(err)) if err.is_security_blocked() => Err(FfiError::Net(err)),
             Err(_) => {
                 // 密文与待发任务已原子落盘，网络暂不可达时不回滚本地记录，留待后续自动/手动重试。
                 Ok(MobileQuickPushReport {
@@ -1562,9 +1780,17 @@ impl MobileCore {
 
     /// 执行一次有界快速出站刷新（专为快捷指令 / 快捷磁贴一键发送设计，使用短超时并在返回前释放运行时）。
     fn quick_flush_outbound(&self) -> FfiResult<MobileSyncReport> {
-        let relay_cfg = self.relay_config();
+        let relay_client = match self.relay_config() {
+            Some(cfg) => Some(Arc::new(self.build_relay_client(
+                &cfg,
+                self.load_identity_keys()?,
+                QUICK_RELAY_TIMEOUT_MS,
+            )?)),
+            None => None,
+        };
         let keys = self.load_identity_keys()?;
         let meta = self.engine.current_meta()?;
+        let self_proof = self.engine.self_membership_record().ok();
         let state = self.engine.active_group_state()?;
         let engine = Arc::clone(&self.engine);
         let vault = Arc::clone(&self.vault);
@@ -1572,23 +1798,28 @@ impl MobileCore {
         run_sync_runtime_async(async move {
             let handle = tokio::runtime::Handle::current();
 
-            let relay_transport = if let Some(cfg) = relay_cfg {
-                let client = Arc::new(RelayClient::new(
-                    RelayClientConfig {
-                        base_url: cfg.url,
-                        instance_password: cfg.password,
-                        request_timeout_ms: QUICK_RELAY_TIMEOUT_MS,
-                    },
-                    Arc::clone(&keys),
-                )?);
-                let transport = Arc::new(RelayTransport::new(client, handle.clone()));
+            let relay_transport = if let Some(client) = relay_client {
+                let transport = Arc::new(
+                    RelayTransport::new(client, handle.clone())
+                        .with_membership_proof(self_proof.clone()),
+                );
                 let handlers = build_mobile_relay_handlers(Arc::clone(&engine));
-                // 快捷发送阶段限制 WS 握手等待时间，握手超时即回退 HTTP 密文暂存，避免阻塞用户交互。
-                let _ = tokio::time::timeout(
+                // 快捷发送阶段限制 WS 握手等待时间；若命中安全校验阻断必须立即中止，非安全错误回退 HTTP 暂存。
+                if let Ok(Err(err)) = tokio::time::timeout(
                     Duration::from_millis(QUICK_WS_CONNECT_TIMEOUT_MS),
-                    transport.connect_ws(meta.current_group_id, meta.self_membership_id, handlers),
+                    transport.connect_ws_with_proof(
+                        meta.current_group_id,
+                        meta.self_membership_id,
+                        self_proof,
+                        handlers,
+                    ),
                 )
-                .await;
+                .await
+                {
+                    if is_fatal_relay_security_error(&err) {
+                        return Err(FfiError::Net(err));
+                    }
+                }
                 Some(transport)
             } else {
                 None
@@ -1640,30 +1871,28 @@ impl MobileCore {
         })
     }
 
-    /// 执行一次轻量有界远程补收（仅单线程运行时、短超时，并强制校验移动端绝不自动覆写剪贴板）。
+    /// 执行一次轻量有界远程补收（仅单线程运行时、短超时，附带成员归属证明并强制校验移动端绝不自动覆写剪贴板）。
     fn quick_pull_backfill(&self) -> FfiResult<(bool, usize)> {
         let Some(relay_cfg) = self.relay_config() else {
             return Ok((false, 0));
         };
         let keys = self.load_identity_keys()?;
         let self_mid = self.engine.self_membership_id()?;
+        let self_proof = self.engine.self_membership_record().ok();
         let engine = Arc::clone(&self.engine);
+        let client = self.build_relay_client(&relay_cfg, keys, QUICK_RELAY_TIMEOUT_MS)?;
 
         run_current_thread_async(async move {
-            let client = RelayClient::new(
-                RelayClientConfig {
-                    base_url: relay_cfg.url,
-                    instance_password: relay_cfg.password,
-                    request_timeout_ms: QUICK_RELAY_TIMEOUT_MS,
-                },
-                keys,
-            )?;
-
             let mut after_seq = 0u64;
             let mut backfilled = 0usize;
             for _ in 0..MAX_QUICK_BACKFILL_PAGES {
                 match client
-                    .fetch_backfill(self_mid, after_seq, BACKFILL_PAGE_LIMIT)
+                    .fetch_backfill_with_proof(
+                        self_mid,
+                        after_seq,
+                        BACKFILL_PAGE_LIMIT,
+                        self_proof.clone(),
+                    )
                     .await
                 {
                     Ok((envelopes, has_more)) => {
@@ -1691,8 +1920,11 @@ impl MobileCore {
                             return Ok((true, backfilled));
                         }
                     }
-                    Err(_) => {
-                        // 网络暂不可达时优雅降级为读取本地最新历史，不阻断用户显式拉取本地记录。
+                    Err(err) => {
+                        if err.is_security_blocked() {
+                            return Err(FfiError::Net(err));
+                        }
+                        // 非安全网络暂不可达时优雅降级为读取本地最新历史，不阻断用户显式拉取本地记录。
                         return Ok((false, backfilled));
                     }
                 }
@@ -1765,15 +1997,8 @@ impl MobileCore {
 
         let keys = self.load_identity_keys()?;
         let vault = Arc::clone(&self.vault);
+        let client = self.build_relay_client(&relay_cfg, keys, DEFAULT_RELAY_TIMEOUT_MS)?;
         run_current_thread_async(async move {
-            let client = RelayClient::new(
-                RelayClientConfig {
-                    base_url: relay_cfg.url,
-                    instance_password: relay_cfg.password,
-                    request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-                },
-                keys,
-            )?;
             let resp = client
                 .stage_signed_file_chunks(event_id, group_id, targets, expires_at_ms, chunks)
                 .await?;
@@ -1793,6 +2018,7 @@ impl MobileCore {
         &self,
         group_id: GroupId,
         self_mid: MembershipId,
+        self_proof: Option<MembershipRecord>,
         targets: Vec<MembershipId>,
         records: Vec<MembershipRecord>,
     ) {
@@ -1805,22 +2031,20 @@ impl MobileCore {
         let Ok(keys) = self.load_identity_keys() else {
             return;
         };
+        let Ok(client) = self.build_relay_client(&relay_cfg, keys, DEFAULT_RELAY_TIMEOUT_MS) else {
+            return;
+        };
         let engine = Arc::clone(&self.engine);
 
         let _ = run_sync_runtime_async(async move {
             let handle = tokio::runtime::Handle::current();
-            let client = Arc::new(RelayClient::new(
-                RelayClientConfig {
-                    base_url: relay_cfg.url,
-                    instance_password: relay_cfg.password,
-                    request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-                },
-                keys,
-            )?);
-            let transport = Arc::new(RelayTransport::new(client, handle));
+            let transport = Arc::new(
+                RelayTransport::new(Arc::new(client), handle)
+                    .with_membership_proof(self_proof.clone()),
+            );
             let handlers = build_mobile_relay_handlers(engine);
             if transport
-                .connect_ws(group_id, self_mid, handlers)
+                .connect_ws_with_proof(group_id, self_mid, self_proof, handlers)
                 .await
                 .is_ok()
             {
@@ -1844,6 +2068,21 @@ impl MobileCore {
         let key_path = self.data_dir.join(IDENTITY_KEY_FILE);
         Ok(Arc::new(DeviceKeyMaterial::load_or_create(&key_path)?))
     }
+}
+
+/// 判断远程中转 WS 握手错误是否属于必须立即硬阻断的安全异常（服务端身份不匹配、设备吊销、时钟偏差或密码学阻断）。
+///
+/// 对非安全类 WS 升级拒绝（例如仅开放 HTTP 暂存/补收接口的反代返回 404/405）保留回退 HTTP 同步能力。
+fn is_fatal_relay_security_error(err: &NetError) -> bool {
+    matches!(
+        err,
+        NetError::ServerIdentityMismatch { .. }
+            | NetError::DeviceRevoked(_)
+            | NetError::ClockSkew(_)
+            | NetError::SecurityBlocked(_)
+            | NetError::Crypto(_)
+            | NetError::Protocol(_)
+    )
 }
 
 /// 在单次极轻量 `current_thread` Tokio 运行时中执行异步网络操作，完成后立即销毁运行时释放资源。

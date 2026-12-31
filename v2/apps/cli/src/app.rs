@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, Notify};
 use tracing::{debug, warn};
 use zclip_core::{CoreError, DeliveryRoute, PeerDispatchError, SyncEngine, SystemClock, Transport};
+use zclip_crypto::auth::{format_server_pubkey_short_fingerprint, parse_server_pubkey_hex};
 use zclip_crypto::identity::DeviceKeyMaterial;
 use zclip_crypto::CryptoError;
 use zclip_net::{
@@ -53,8 +54,11 @@ pub const DATA_DIR_ENV_KEY: &str = "ZCLIP_DATA_DIR";
 /// 环境变量名：远程密文中转服务器基础地址。
 pub const RELAY_URL_ENV_KEY: &str = "ZCLIP_RELAY_URL";
 
-/// 环境变量名：远程密文中转实例连接密码（严禁写入日志或错误文本）。
+/// 环境变量名：远程密文中转实例连接密码或一次性注册码（严禁写入日志或错误文本）。
 pub const RELAY_PASSWORD_ENV_KEY: &str = "ZCLIP_RELAY_PASSWORD";
+
+/// 环境变量名：远程密文中转服务端钉扎 Ed25519 公钥（64 位十六进制字符串）。
+pub const RELAY_PUBKEY_ENV_KEY: &str = "ZCLIP_RELAY_PUBKEY";
 
 /// 默认配对邀请等待超时时长（秒）。
 pub const DEFAULT_PAIR_TIMEOUT_SECS: u64 = 300;
@@ -74,20 +78,27 @@ const MAX_BACKFILL_PAGES: usize = 20;
 /// 短期广播后等待中转 WS 写协程刷出帧的缓冲时长（毫秒）。
 const WS_BROADCAST_FLUSH_MS: u64 = 150;
 
-/// 远程密文中转连接配置（`Debug` 严格隐藏实例密码）。
+/// 远程密文中转连接配置（`Debug` 严格隐藏实例密码，并仅展示服务端公钥短指纹）。
 #[derive(Clone, PartialEq, Eq)]
 pub struct RelayConfig {
     /// 远程中转服务端基础地址（如 `https://relay.example.com`）。
     pub url: String,
-    /// 自建实例连接密码（仅用于实例鉴权，严禁输出到日志）。
+    /// 自建实例连接密码或一次性注册码（允许为空字符串，用于已入白名单设备免密连接）。
     pub password: String,
+    /// 可选的服务端 Ed25519 长期身份钉扎公钥（设置后握手必须严格匹配，否则硬阻断）。
+    pub server_pubkey: Option<[u8; 32]>,
 }
 
 impl fmt::Debug for RelayConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let server_fp = self
+            .server_pubkey
+            .as_ref()
+            .map(format_server_pubkey_short_fingerprint);
         f.debug_struct("RelayConfig")
             .field("url", &self.url)
             .field("password", &"[REDACTED]")
+            .field("server_fingerprint", &server_fp)
             .finish()
     }
 }
@@ -203,6 +214,9 @@ pub struct StatusReport {
     pub paused: bool,
     /// 是否已配置远程密文中转（仅布尔值，绝不输出密码）。
     pub relay_configured: bool,
+    /// 已钉扎的远程中转服务端公钥短指纹（未钉扎时为 `None`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_server_fingerprint: Option<String>,
 }
 
 /// `zclip send-text` 执行结果。
@@ -514,17 +528,44 @@ pub fn resolve_default_data_dir() -> PathBuf {
         .join("v2")
 }
 
-/// 从环境变量 `ZCLIP_RELAY_URL` 与 `ZCLIP_RELAY_PASSWORD` 读取可选远程中转配置。
-pub fn load_relay_from_env() -> Option<RelayConfig> {
+/// 解析并校验 64 位十六进制服务端 Ed25519 公钥，非法时返回清晰中文参数错误。
+pub fn parse_relay_pubkey_arg(raw: &str, source: &str) -> CliResult<[u8; 32]> {
+    parse_server_pubkey_hex(raw).map_err(|_| {
+        CliError::InvalidArgument(format!(
+            "{source} 必须为合法的 64 位十六进制 Ed25519 服务端公钥"
+        ))
+    })
+}
+
+/// 从环境变量 `ZCLIP_RELAY_URL`、`ZCLIP_RELAY_PASSWORD` 与 `ZCLIP_RELAY_PUBKEY` 读取可选远程中转配置。
+///
+/// 允许仅设置 `ZCLIP_RELAY_URL` 而不设置 `ZCLIP_RELAY_PASSWORD`（支持 `allowlist` 模式下已入白名单设备免密连接）；
+/// 若设置了 `ZCLIP_RELAY_PUBKEY` 则强制校验其为合法 64 位十六进制 Ed25519 公钥。
+pub fn load_relay_from_env() -> CliResult<Option<RelayConfig>> {
     let url = std::env::var(RELAY_URL_ENV_KEY)
         .ok()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())?;
+        .filter(|s| !s.is_empty());
     let password = std::env::var(RELAY_PASSWORD_ENV_KEY)
         .ok()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())?;
-    Some(RelayConfig { url, password })
+        .unwrap_or_default();
+    let server_pubkey = load_relay_pubkey_from_env()?;
+    Ok(url.map(|u| RelayConfig {
+        url: u,
+        password,
+        server_pubkey,
+    }))
+}
+
+/// 单独读取并校验 `ZCLIP_RELAY_PUBKEY` 环境变量（未设置或为空串返回 `Ok(None)`）。
+pub fn load_relay_pubkey_from_env() -> CliResult<Option<[u8; 32]>> {
+    match std::env::var(RELAY_PUBKEY_ENV_KEY) {
+        Ok(raw) if !raw.trim().is_empty() => {
+            Ok(Some(parse_relay_pubkey_arg(&raw, RELAY_PUBKEY_ENV_KEY)?))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// 返回当前操作系统对应的协议平台标识。
@@ -657,6 +698,43 @@ impl CliApp {
         self.relay.as_ref()
     }
 
+    /// 按需将命令行或环境变量中的密码/钉扎公钥覆盖到已加载的桌面端中转配置上。
+    pub fn apply_relay_overrides(
+        &mut self,
+        password_override: Option<String>,
+        server_pubkey_override: Option<[u8; 32]>,
+    ) {
+        if let Some(relay) = self.relay.as_mut() {
+            if let Some(pw) = password_override
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
+                relay.password = pw;
+            }
+            if let Some(pk) = server_pubkey_override {
+                relay.server_pubkey = Some(pk);
+            }
+        }
+    }
+
+    /// 统一构造远程密文中转客户端配置（填入服务端钉扎公钥与本机设备备注名，`pairing_grant` 置为 `None`）。
+    fn build_relay_client_config(&self, relay_cfg: &RelayConfig) -> RelayClientConfig {
+        let device_label = self
+            .engine
+            .current_meta()
+            .ok()
+            .map(|m| m.display_name)
+            .filter(|s| !s.is_empty());
+        RelayClientConfig {
+            base_url: relay_cfg.url.clone(),
+            instance_password: relay_cfg.password.clone(),
+            request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
+            expected_server_pubkey: relay_cfg.server_pubkey,
+            device_label,
+            pairing_grant: None,
+        }
+    }
+
     /// 返回当前是否启用 QUIC P2P 直连打洞。
     pub fn p2p_enabled(&self) -> bool {
         self.p2p_enabled
@@ -690,6 +768,11 @@ impl CliApp {
             file_vault_bytes,
             paused: meta.paused,
             relay_configured: self.relay.is_some(),
+            relay_server_fingerprint: self
+                .relay
+                .as_ref()
+                .and_then(|r| r.server_pubkey.as_ref())
+                .map(format_server_pubkey_short_fingerprint),
         })
     }
 
@@ -1021,6 +1104,7 @@ impl CliApp {
         let (
             group_id,
             self_mid,
+            self_proof,
             target,
             record,
             outcome,
@@ -1032,6 +1116,7 @@ impl CliApp {
             let _lock = self.acquire_write_lock()?;
             let group_id = self.engine.current_group_id()?;
             let self_mid = self.engine.self_membership_id()?;
+            let self_proof = self.engine.self_membership_record().ok();
             let pre_state = self.engine.active_group_state()?;
             let candidates: Vec<MembershipId> =
                 pre_state.quarantined_adds.keys().copied().collect();
@@ -1053,6 +1138,7 @@ impl CliApp {
             (
                 group_id,
                 self_mid,
+                self_proof,
                 target,
                 record,
                 outcome,
@@ -1067,6 +1153,7 @@ impl CliApp {
             .broadcast_membership_records(
                 group_id,
                 self_mid,
+                self_proof,
                 auth_peers,
                 targets,
                 vec![record],
@@ -1101,6 +1188,7 @@ impl CliApp {
         let (
             group_id,
             self_mid,
+            self_proof,
             target,
             record,
             outcome,
@@ -1113,6 +1201,7 @@ impl CliApp {
             // 必须在修改引擎状态前抓取目标成员列表，确保被移除成员与其他成员均能收到签名移除记录。
             let group_id = self.engine.current_group_id()?;
             let self_mid = self.engine.self_membership_id()?;
+            let self_proof = self.engine.self_membership_record().ok();
             let pre_state = self.engine.active_group_state()?;
             let pre_peers: Vec<MemberInfo> = pre_state
                 .peer_members(&self_mid)
@@ -1132,6 +1221,7 @@ impl CliApp {
             (
                 group_id,
                 self_mid,
+                self_proof,
                 target,
                 record,
                 outcome,
@@ -1146,6 +1236,7 @@ impl CliApp {
             .broadcast_membership_records(
                 group_id,
                 self_mid,
+                self_proof,
                 pre_peers,
                 targets,
                 vec![record],
@@ -1172,11 +1263,12 @@ impl CliApp {
         &self,
         peer_addrs: &[(MembershipId, SocketAddr)],
     ) -> CliResult<ExitGroupReport> {
-        let (old_group_id, old_self_mid, old_peers, targets, record, outcome) = {
+        let (old_group_id, old_self_mid, old_self_proof, old_peers, targets, record, outcome) = {
             let _lock = self.acquire_write_lock()?;
-            // 必须在退组重置前抓取旧组 ID、旧本机入组标识与旧组全部对端成员。
+            // 必须在退组重置前抓取旧组 ID、旧本机入组标识、旧成员归属证明与旧组全部对端成员。
             let old_group_id = self.engine.current_group_id()?;
             let old_self_mid = self.engine.self_membership_id()?;
+            let old_self_proof = self.engine.self_membership_record().ok();
             let pre_state = self.engine.active_group_state()?;
             let old_peers: Vec<MemberInfo> = pre_state
                 .peer_members(&old_self_mid)
@@ -1188,6 +1280,7 @@ impl CliApp {
             (
                 old_group_id,
                 old_self_mid,
+                old_self_proof,
                 old_peers,
                 targets,
                 record,
@@ -1199,6 +1292,7 @@ impl CliApp {
             .broadcast_membership_records(
                 old_group_id,
                 old_self_mid,
+                old_self_proof,
                 old_peers,
                 targets,
                 vec![record],
@@ -1341,21 +1435,15 @@ impl CliApp {
 
         let relay_cfg = self.relay.as_ref().ok_or_else(|| {
             CliError::InvalidArgument(
-                "跨网配对需要先配置远程中转（设置 ZCLIP_RELAY_URL / ZCLIP_RELAY_PASSWORD 或在桌面端保存 settings.cbor）"
+                "跨网配对需要先配置远程中转（传 --relay-url、设置 ZCLIP_RELAY_URL 或在桌面端保存 settings.cbor）"
                     .to_string(),
             )
         })?;
         let keys = self.load_identity_keys()?;
         let meta = self.engine.current_meta()?;
         let state = self.engine.active_group_state()?;
-        let client = RelayClient::new(
-            RelayClientConfig {
-                base_url: relay_cfg.url.clone(),
-                instance_password: relay_cfg.password.clone(),
-                request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-            },
-            Arc::clone(&keys),
-        )?;
+        let client =
+            RelayClient::new(self.build_relay_client_config(relay_cfg), Arc::clone(&keys))?;
 
         let ttl_ms = timeout_secs
             .saturating_mul(1000)
@@ -1475,34 +1563,37 @@ impl CliApp {
     }
 
     /// 解析 `zclip-relay://...` 邀请码并经远程密文中转完成端到端加密双签入组。
+    ///
+    /// 支持无密码 `PairingGrant` 自动准入，并自动继承邀请码中携带的服务端 Ed25519 钉扎公钥。
     async fn pair_join_relay(
         &self,
         raw_invite_code: &str,
         relay_password_override: Option<&str>,
     ) -> CliResult<PairJoinCompleted> {
         let invite = RelayInviteCode::decode_string(raw_invite_code)?;
-        let password = relay_password_override
+        let password_opt = relay_password_override
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned)
-            .or_else(|| self.relay.as_ref().map(|r| r.password.clone()))
-            .ok_or_else(|| {
-                CliError::InvalidArgument(
-                    "加入 zclip-relay:// 跨网配对需要中转密码（请传 --relay-password、设置 ZCLIP_RELAY_PASSWORD 或先在桌面端保存 settings.cbor）"
-                        .to_string(),
-                )
-            })?;
+            .or_else(|| {
+                self.relay
+                    .as_ref()
+                    .map(|r| r.password.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            });
 
         let keys = self.load_identity_keys()?;
         let meta = self.engine.current_meta()?;
-        let client = RelayClient::new(
-            RelayClientConfig {
-                base_url: invite.relay_url.clone(),
-                instance_password: password,
-                request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-            },
-            Arc::clone(&keys),
-        )?;
+        // 无密码时直接复用 PairingGrant 与服务端公钥；有密码时同时保留 expected_server_pubkey 与 pairing_grant。
+        let mut client_cfg = invite
+            .to_invitee_relay_config(Some(meta.display_name.clone()), DEFAULT_RELAY_TIMEOUT_MS);
+        if let Some(password) = password_opt {
+            client_cfg.instance_password = password;
+        }
+        if client_cfg.expected_server_pubkey.is_none() {
+            client_cfg.expected_server_pubkey = self.relay.as_ref().and_then(|r| r.server_pubkey);
+        }
+        let client = RelayClient::new(client_cfg, Arc::clone(&keys))?;
 
         let completed = invitee_run_relay_pairing(
             &client,
@@ -1588,8 +1679,15 @@ impl CliApp {
                 }
                 _ = reconnect_notify.notified() => {
                     // 中转 WS 断线重连成功后立即执行分页离线补收并刷新出站队列。
-                    let backfilled = session.run_backfill_only().await;
-                    total.backfilled = total.backfilled.saturating_add(backfilled);
+                    match session.run_backfill_only().await {
+                        Ok(backfilled) => {
+                            total.backfilled = total.backfilled.saturating_add(backfilled);
+                        }
+                        Err(err) => {
+                            warn!(error = %err, "重连后离线补收触发安全阻断");
+                            total.security_blocked = total.security_blocked.saturating_add(1);
+                        }
+                    }
                     if let Ok(flushed) = session.flush_only().await {
                         total.accumulate(&flushed);
                     }
@@ -1676,14 +1774,7 @@ impl CliApp {
         }
 
         let keys = self.load_identity_keys()?;
-        let client = RelayClient::new(
-            RelayClientConfig {
-                base_url: relay_cfg.url.clone(),
-                instance_password: relay_cfg.password.clone(),
-                request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-            },
-            keys,
-        )?;
+        let client = RelayClient::new(self.build_relay_client_config(relay_cfg), keys)?;
 
         let resp = client
             .stage_signed_file_chunks(event_id, group_id, targets, expires_at_ms, chunks)
@@ -1817,10 +1908,12 @@ impl CliApp {
     }
 
     /// 通过当前可用通道（LAN / P2P / Relay）主动广播签名成员变更记录，返回成功通知的对端数。
+    #[allow(clippy::too_many_arguments)]
     async fn broadcast_membership_records(
         &self,
         group_id: GroupId,
         self_mid: MembershipId,
+        self_proof: Option<MembershipRecord>,
         authorized_peers: Vec<MemberInfo>,
         targets: Vec<MembershipId>,
         records: Vec<MembershipRecord>,
@@ -1867,19 +1960,15 @@ impl CliApp {
         };
 
         let relay_transport = if let Some(relay_cfg) = self.relay.as_ref() {
-            match RelayClient::new(
-                RelayClientConfig {
-                    base_url: relay_cfg.url.clone(),
-                    instance_password: relay_cfg.password.clone(),
-                    request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-                },
-                Arc::clone(&keys),
-            ) {
+            match RelayClient::new(self.build_relay_client_config(relay_cfg), Arc::clone(&keys)) {
                 Ok(client) => {
-                    let transport = Arc::new(RelayTransport::new(Arc::new(client), handle.clone()));
+                    let transport = Arc::new(
+                        RelayTransport::new(Arc::new(client), handle.clone())
+                            .with_membership_proof(self_proof.clone()),
+                    );
                     let handlers = build_relay_handlers(Arc::clone(&self.engine), None, None);
                     if transport
-                        .connect_ws(group_id, self_mid, handlers)
+                        .connect_ws_with_proof(group_id, self_mid, self_proof, handlers)
                         .await
                         .is_ok()
                     {
@@ -2022,19 +2111,16 @@ impl CliApp {
             Arc::new(P2pTransport::new(Arc::clone(node), handle.clone())) as Arc<dyn Transport>
         });
 
-        // 4. 若配置了远程中转，构建 RelayClient + RelayTransport，挂载 P2P 信令转发与断线重连补收回调。
+        // 4. 若配置了远程中转，构建 RelayClient + RelayTransport，挂载成员归属证明、P2P 信令转发与断线重连补收回调。
         let relay_transport = if let Some(relay_cfg) = self.relay.as_ref() {
-            match RelayClient::new(
-                RelayClientConfig {
-                    base_url: relay_cfg.url.clone(),
-                    instance_password: relay_cfg.password.clone(),
-                    request_timeout_ms: DEFAULT_RELAY_TIMEOUT_MS,
-                },
-                Arc::clone(&keys),
-            ) {
+            match RelayClient::new(self.build_relay_client_config(relay_cfg), Arc::clone(&keys)) {
                 Ok(client) => {
                     let client = Arc::new(client);
-                    let transport = Arc::new(RelayTransport::new(client, handle.clone()));
+                    let self_proof = self.engine.self_membership_record().ok();
+                    let transport = Arc::new(
+                        RelayTransport::new(client, handle.clone())
+                            .with_membership_proof(self_proof.clone()),
+                    );
                     let recon_notify = Arc::clone(&relay_reconnected);
                     transport.set_on_reconnected(Some(Arc::new(move || {
                         recon_notify.notify_one();
@@ -2045,9 +2131,24 @@ impl CliApp {
                         Some(Arc::clone(&membership_changed)),
                     );
                     if let Err(err) = transport
-                        .connect_ws(meta.current_group_id, meta.self_membership_id, handlers)
+                        .connect_ws_with_proof(
+                            meta.current_group_id,
+                            meta.self_membership_id,
+                            self_proof,
+                            handlers,
+                        )
                         .await
                     {
+                        if is_fatal_relay_security_error(&err) {
+                            if let Some(p2p) = p2p_node {
+                                p2p.shutdown().await;
+                            }
+                            if let Some(disc) = discovery {
+                                disc.shutdown();
+                            }
+                            lan_node.shutdown().await;
+                            return Err(CliError::Net(err));
+                        }
                         warn!(error = %err, "连接远程中转 WebSocket 失败，出站将回退离线暂存");
                     }
                     Some(transport)
@@ -2244,7 +2345,7 @@ impl SyncSession {
         }
 
         let mut report = SyncReport {
-            backfilled: self.run_backfill_only().await,
+            backfilled: self.run_backfill_only().await?,
             ..Default::default()
         };
 
@@ -2253,21 +2354,27 @@ impl SyncSession {
         Ok(report)
     }
 
-    /// 仅执行分页远程离线补收并提交目标签名回执，返回本次新增落盘条数。
-    async fn run_backfill_only(&self) -> usize {
+    /// 仅执行分页远程离线补收并提交目标签名回执（附带成员归属证明），返回本次新增落盘条数。
+    async fn run_backfill_only(&self) -> CliResult<usize> {
         let Some(relay) = self.relay_transport.as_ref() else {
-            return 0;
+            return Ok(0);
         };
         let Ok(self_mid) = self.engine.self_membership_id() else {
-            return 0;
+            return Ok(0);
         };
+        let self_proof = self.engine.self_membership_record().ok();
 
         let mut backfilled = 0usize;
         let mut after_seq = 0u64;
         for _ in 0..MAX_BACKFILL_PAGES {
             match relay
                 .client()
-                .fetch_backfill(self_mid, after_seq, BACKFILL_PAGE_LIMIT)
+                .fetch_backfill_with_proof(
+                    self_mid,
+                    after_seq,
+                    BACKFILL_PAGE_LIMIT,
+                    self_proof.clone(),
+                )
                 .await
             {
                 Ok((envelopes, has_more)) => {
@@ -2303,12 +2410,15 @@ impl SyncSession {
                     }
                 }
                 Err(err) => {
+                    if err.is_security_blocked() {
+                        return Err(CliError::Net(err));
+                    }
                     warn!(error = %err, "拉取远程离线补收失败，将在下轮重试");
                     break;
                 }
             }
         }
-        backfilled
+        Ok(backfilled)
     }
 
     /// 仅刷新当前出站队列（供 `send-text` / `send-file` 快速即时派发复用）。
@@ -2358,14 +2468,28 @@ impl SyncSession {
         self.bound_self_mid = cur_mid;
 
         if let Some(relay) = self.relay_transport.as_ref() {
-            relay.disconnect_ws();
-            let handlers = build_relay_handlers(
-                Arc::clone(&self.engine),
-                self.p2p_node.clone(),
-                Some(Arc::clone(&self.membership_changed)),
-            );
-            if let Err(err) = relay.connect_ws(cur_group, cur_mid, handlers).await {
-                warn!(error = %err, "成员身份变更后重绑中转 WebSocket 路由失败，将在后续周期重试");
+            let self_proof = self.engine.self_membership_record().ok();
+            let rebind_ok = if relay.is_ws_connected() {
+                relay
+                    .rebind_membership_with_proof(cur_group, cur_mid, self_proof.clone())
+                    .await
+                    .is_ok()
+            } else {
+                false
+            };
+            if !rebind_ok {
+                relay.disconnect_ws();
+                let handlers = build_relay_handlers(
+                    Arc::clone(&self.engine),
+                    self.p2p_node.clone(),
+                    Some(Arc::clone(&self.membership_changed)),
+                );
+                if let Err(err) = relay
+                    .connect_ws_with_proof(cur_group, cur_mid, self_proof, handlers)
+                    .await
+                {
+                    warn!(error = %err, "成员身份变更后重绑中转 WebSocket 路由失败，将在后续周期重试");
+                }
             }
         }
     }
@@ -2423,6 +2547,21 @@ impl SyncSession {
         }
         self.lan_node.shutdown().await;
     }
+}
+
+/// 判断远程中转错误是否属于必须立即硬阻断的安全异常（服务端身份不匹配、设备吊销、时钟偏差或密码学阻断）。
+///
+/// 对 WS 升级不可用（如仅支持 HTTP 暂存/补收的节点返回 404/405）保留回退 HTTP 暂存与补收能力。
+fn is_fatal_relay_security_error(err: &NetError) -> bool {
+    matches!(
+        err,
+        NetError::ServerIdentityMismatch { .. }
+            | NetError::DeviceRevoked(_)
+            | NetError::ClockSkew(_)
+            | NetError::SecurityBlocked(_)
+            | NetError::Crypto(_)
+            | NetError::Protocol(_)
+    )
 }
 
 /// 构造局域网与 QUIC P2P 共用的入站处理器（含流式加密文件分块处理器与成员变更唤醒通知）。
